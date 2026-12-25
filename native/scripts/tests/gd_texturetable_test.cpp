@@ -263,7 +263,7 @@ void TestUploadOrder() {
     rec.events.clear();
     CHECK(queue.LoadTextureLevel(tick.x, 0, 0, 0, 1, 1, 3, 1, 0, b, false));
     CHECK(queue.Empty() && !rec.events.empty() && rec.events.back() == "load " + std::to_string(tick.x) + " 187" && rec.events.size() >= 3);
-    // a paint without a turn makes its textures at once; what the simulation deleted meanwhile (the kept picture may show it) goes in the next turn
+    // a paint without the city makes its textures at once; what the simulation deleted meanwhile (the kept picture may show it) goes in the next turn
     CHECK(queue.CreateTexture(tick.y, 0, kFmtARGB8888, 1, 1, 1, false));
     const std::string gone = "destroy " + std::to_string(tick.y);
     std::uint32_t own = 0;

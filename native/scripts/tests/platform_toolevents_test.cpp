@@ -252,7 +252,7 @@ int main() {
         queue.Push({.kind = ToolEventKind::Call, .call = note(4), .stays = true});
         queue.Push({.kind = ToolEventKind::Call, .call = [&] {
             order.push_back(0);
-            AskInTurn([&] { order.push_back(1); return 2; }, [&](int answer) { order.push_back(answer); });
+            AskPlayer([&] { order.push_back(1); return 2; }, [&](int answer) { order.push_back(answer); });
         }});
         FinishCityCalls();
         CHECK(order == std::vector<int>{0} && queue.AwaitsMain() && queue.Asks() && queue.Unfinished());

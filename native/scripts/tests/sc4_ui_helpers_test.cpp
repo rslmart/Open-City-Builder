@@ -768,7 +768,7 @@ struct WorkerHooks final : platform::CityWorkerHooks {
 };
 
 static void TestTickerCopies() {
-    using Need = platform::TurnNeeds::Need;
+    using Need = platform::ListenerNeeds::Need;
     platform::MarkMainThread();
     static WorkerHooks hooks;
     platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
@@ -819,7 +819,7 @@ static void TestTickerCopies() {
         CHECK_EQ(proc->Messages().size(), 1u);
         WorkerHooks::Run();   // if the simulation thread has not yet
         CHECK_EQ(newsOnly.refs, 0);
-        // closed in the list, in a turn: the city's advice is what is sent
+        // closed in the list, with the city: the city's advice is what is sent
         cRZMessage2Standard removed;
         removed.SetType(sc4::kNewsTickerAdviceRemoved);
         removed.SetIGZUnknown(&advice);

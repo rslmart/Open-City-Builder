@@ -332,16 +332,16 @@ inline bool OnSimThread() { return CityHasSteps() && !OnMainThread(); }
 // caller returns before either, and both hold by value what they work on. The tool itself stays: a change of the tools waits for the answer, and
 // when the city view goes neither is called.
 template <class Show, class After>
-void AskInTurn(Show show, After after) {
+void AskPlayer(Show show, After after) {
     if (!OnSimThread() && !tAheadOfSave) return after(show());
     ToolEventQueue().Ask([show = std::move(show), after = std::move(after)]() mutable -> ToolEvents::Answer {
         return [after = std::move(after), result = show()]() mutable { after(result); };
     });
 }
 template <class Show>
-auto AskInTurn(Show show) {   // where it waits nothing has a use for what it returns
+auto AskPlayer(Show show) {   // where it waits nothing has a use for what it returns
     if (!OnSimThread() && !tAheadOfSave) return show();
-    AskInTurn(std::move(show), [](const auto&) {});
+    AskPlayer(std::move(show), [](const auto&) {});
     return decltype(show()){};
 }
 
@@ -400,7 +400,7 @@ inline void BehindStep(std::function<void()>&& call) {
 
 // Before a save is written, also one that an event being handled has asked for: the calls for the city that wait are made now, by this
 // thread, which has it. Clicks and keys stay, and count as made after the save, with the reads that wait for them (`stays`) and the answers
-// of those. What a call does to the city is in the file; a dialog that it opens comes in the next frame (AskInTurn), and a window
+// of those. What a call does to the city is in the file; a dialog that it opens comes in the next frame (AskPlayer), and a window
 // (cSC4View3DWin::HearLink).
 inline void FinishCityCalls() {
     const CityLockState& city = CityLockData();
@@ -414,7 +414,7 @@ inline void FinishCityCalls() {
 }
 
 // ---- what a panel wants of the city ----------------------------------------------------------------------------------------
-// CityCall(token, work, show), the mirror of AskInTurn: `work` is made with the city and returns a value, `show(value)` on the main thread.
+// CityCall(token, work, show), the mirror of AskPlayer: `work` is made with the city and returns a value, `show(value)` on the main thread.
 // Both at once with the mod off, in lockstep, or with the city in hand, no event being handled and nothing waiting; else behind what waits,
 // `show` in a later frame (made by the main thread's own drain: at once, after what was before; ahead of a save: after all that wait).
 // `work` holds by value what it needs and looks the city's things up itself: the panel may be gone. A change is made though its token died;

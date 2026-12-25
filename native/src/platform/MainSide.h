@@ -53,10 +53,10 @@ protected:
 // City: the handler only notes what the city's owner keeps for the next picture, must hear it at once for the step that runs (the
 // renderer's zoom and rotation), or works on the city alone (the application lets go of what is unused). It hears the message as the
 // city's listeners do, at once on the thread that sends it, and not again later. It too depends on the message alone.
-struct TurnNeeds {
+struct ListenerNeeds {
     enum class Need { No, Free, City };
     virtual Need Needs(cIGZMessage2* message) const = 0;
 protected:
-    virtual ~TurnNeeds() = default;
+    virtual ~ListenerNeeds() = default;
 };
 }  // namespace platform

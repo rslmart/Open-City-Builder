@@ -64,7 +64,7 @@ public:
         published_.Acquire();
         return published_.Front();
     }
-    // The end of a turn of the city's, by its owner: a tick, and the main thread's own turn (a tool, a pause, another city).
+    // The end of a tick, by the city's owner, and of what the main thread does with the city (a tool, a pause, another city).
     void Publish() {
         const platform::ShowScope city(false);
         published_.Back() = Copy();

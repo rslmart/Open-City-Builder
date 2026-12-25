@@ -257,7 +257,7 @@ int main() {
         save(3002);
         CHECK(city->saves == 2);
         --platform::CityLockData().parkDepth;
-        {   // the announcement as the game's own server delivers it: the application hears it on the city's owner, not in a turn
+        {   // the announcement as the game's own server delivers it: the application hears it on the city's owner, not in the next frame
             auto* messages = new cGZMessageServer2();
             messages->AddRef();
             messages->HoldForWindows([](cIGZMessageTarget2* target) { return dynamic_cast<platform::MainSide*>(target) != nullptr; });
@@ -486,8 +486,8 @@ int main() {
             std::string opened;
             const auto link = [&] {
                 funding = 4;
-                platform::AskInTurn([&] { return opened += 'd', 5; }, [&](int answer) { funding = answer; });
-                CHECK(platform::AskInTurn([&] { return opened += 'q', true; }) == false);
+                platform::AskPlayer([&] { return opened += 'd', 5; }, [&](int answer) { funding = answer; });
+                CHECK(platform::AskPlayer([&] { return opened += 'q', true; }) == false);
                 platform::ToolReplyQueue().Make([&] { opened += 'w'; }, true);   // cSC4View3DWin::HearLink
             };
             ++platform::CityLockData().parkDepth;

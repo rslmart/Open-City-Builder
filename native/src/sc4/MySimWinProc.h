@@ -266,7 +266,7 @@ constexpr bool MySimPageCommand(std::uint32_t command) {
     }
 }
 
-class cSC4MySimWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown, public platform::TurnNeeds, public platform::HearsInput {
+class cSC4MySimWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown, public platform::ListenerNeeds, public platform::HearsInput {
 public:
     Need Needs(cIGZMessage2* message) const override {   // port: news brings copies, and the sims are read again by a call
         const std::uint32_t type = message->GetType();

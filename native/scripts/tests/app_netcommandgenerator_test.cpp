@@ -1,4 +1,4 @@
-// OCB-P5 R4: the -NetCommandGenerator socket's idle tick asks for no turn and takes the city only when a command has arrived.
+// OCB-P5 R4: the -NetCommandGenerator socket's idle tick asks for no city and takes the city only when a command has arrived.
 #include <SDL.h>
 #include <netinet/in.h>
 #include <sys/socket.h>

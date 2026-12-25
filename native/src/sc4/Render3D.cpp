@@ -667,7 +667,7 @@ void cSC43DRender::MirrorView() {
     cityMove_.reset();
 }
 
-// A turn ends without a picture. After a zoom or a rotation in it the kept picture stays, with the view it was made for.
+// A named take ends without a picture. After a zoom or a rotation in it the kept picture stays, with the view it was made for.
 void cSC43DRender::LeaveView() {
     if (cityView_ != shownView_) return;   // the same after a step's
     if (kept_ && !(keptKey_ == KeyOf(*drawContext_))) return;
@@ -682,7 +682,7 @@ void cSC43DRender::ShakeDrawnView() {
     drawnView_.UpdateCameraPosition(drawnControl_.get());
 }
 
-// The view scrolls without the city (ScrollsFreely), and the city's camera follows by mail: the newest target, with the next step or turn.
+// The view scrolls without the city (ScrollsFreely), and the city's camera follows by mail: the newest target, with the next step or named take.
 static bool Differ(const cS3DVector3& a, const cS3DVector3& b) { return a.x != b.x || a.y != b.y || a.z != b.z; }
 bool cSC43DRender::ScrollView(float angle, float distance) {
     const cS3DVector3 before = drawnControl_->ViewTarget();
@@ -762,7 +762,7 @@ CameraZoomRotation cSC43DRender::AskedView() {
 }
 // What was asked of the mod "moderncamera" before it went off counts no more, nor when it is on again by now. With mailMutex_.
 void cSC43DRender::DropOldAsks() {
-    const std::uint32_t switched = moderncamera::g_state.switched;   // (a turn of the main thread changes it, or a step with this lock)
+    const std::uint32_t switched = moderncamera::g_state.switched;   // (the main thread with the city changes it, or a step with this lock)
     if (std::exchange(mailedSwitched_, switched) == switched) return;
     mailedCamera_.clear();
     mailedTurns_ = 0;
@@ -801,7 +801,7 @@ void cSC43DRender::TakeViewMail() {
     platform::ToolEventQueue().WhileNoMouseWaits([&] {   // else the mail stays for a later step
         const std::lock_guard lock(mailMutex_);
         switched = std::exchange(mailedSwitch_, std::nullopt);
-        if (switched && switched->on == moderncamera::On()) switched.reset();   // a turn has done it, or it was changed back
+        if (switched && switched->on == moderncamera::On()) switched.reset();   // a named take has done it, or it was changed back
         if (switched) moderncamera::SetOn(*switched->on);
         DropOldAsks();
         view = std::exchange(mailedView_, std::nullopt).value_or(view);
@@ -823,7 +823,7 @@ void cSC43DRender::TakeViewMail() {
         const float seen = moderncamera::OnScreenZoomLevel(cameraControl_->Zoom(), cameraControl_->GetCustomMagnification(), kViewportCellPixelWidth);
         cameraControl_->SetZoom(static_cast<float>(std::max(switched->zoomMin, std::min(moderncamera::NearestClassicZoomLevel(seen, kViewportCellPixelWidth), switched->zoomMax))));
     }
-    for (const moderncamera::Ask& ask : asks) {   // one by one, as cSC4View3DWin's commands, ModernCameraZoom and UpdateModernCamera do in a turn
+    for (const moderncamera::Ask& ask : asks) {   // one by one, as cSC4View3DWin's commands, ModernCameraZoom and UpdateModernCamera do with the city
         if (ask.turnBy != 0) {
             cameraControl_->SetRotation((cameraControl_->Rotation() + ask.turnBy) & 3);
             continue;
@@ -3158,7 +3158,7 @@ void cSC43DRender::SceneModelChanged(s3d::cIS3DModelInstance* model) {
 
 void cSC43DRender::SyncStatics() {
     if (!quadGrid_ || !statics_->Extract(*quadGrid_, drawContext_->LightingManager(), sceneCheck, StaticRecorder()) || !AcquireStatics()) return;
-    // Only here is decided when the replaced ones go. At once is right in a turn that draws its whole picture itself: no other picture has them.
+    // Only here is decided when the replaced ones go. At once is right where the main thread has the city and draws its whole picture itself: no other picture has them.
     statics_->FreeReplaced();
 }
 
@@ -3456,7 +3456,7 @@ SC4DrawContext& cSC43DRender::Recorder(const SC4DrawContext& view, const s3d::cS
 // shake is only in how it is shown. What moves over it is drawn by the shaken camera, as ever.
 bool cSC43DRender::DrawsLevel() const { return movers_ && platform::CityRunsAlone() && mbBackingStoreEnabled && !DrawsRegionPicture(); }
 
-// A save's region pictures (sc4/RegionViewThumbnail.h) show the whole city eight times in one turn, which has the city all through: they
+// A save's region pictures (sc4/RegionViewThumbnail.h) show the whole city eight times in one take of it: they
 // are drawn as without the mod. A packet of one holds the shadows of the whole city, hundreds of megabytes, and there are four packets.
 bool cSC43DRender::DrawsRegionPicture() const {
     constexpr std::uint32_t kRenderSnapshot = 28;
@@ -5029,7 +5029,7 @@ void cSC43DRender::UpdateVisibleTerrainMetrics() {
                      centre[1], centre[2], reach, rect[0], rect[1], rect[2], rect[3], citySizeX_, citySizeZ_);
 }
 
-platform::TurnNeeds::Need cSC43DRender::Needs(cIGZMessage2* message) const {
+platform::ListenerNeeds::Need cSC43DRender::Needs(cIGZMessage2* message) const {
     const std::uint32_t type = message->GetType();
     const bool zoomed = movers_ && (type == kMsgCameraZoomRotationChanged || type == kMsgCameraZoomRotationDone || type == kMsgCameraMagnificationChanged);
     return zoomed || (statics_ && type == 0x870bc918) ? Need::City : Need::Free;   // the rest is the drawing's own

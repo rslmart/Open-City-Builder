@@ -182,7 +182,7 @@ int main() {
         CHECK(other.refs == 1);
     }
 
-    // Port, the simulation thread: a window's changes come from both threads, without a turn. Each list changes on its owner's thread: free_ at
+    // Port, the simulation thread: a window's changes come from both threads, without the city. Each list changes on its owner's thread: free_ at
     // the main thread's next frame, the buckets with the city; the buckets' reference is let go on the main thread, behind the change.
     {
         platform::MarkMainThread();
@@ -300,7 +300,7 @@ int main() {
     std::stringstream text;
     text << file.rdbuf();
     const std::string loop = text.str();
-    const std::size_t turn = loop.find("bool FrameTurn("), end = loop.find("\n}\n", turn);
+    const std::size_t turn = loop.find("bool FrameWithCity("), end = loop.find("\n}\n", turn);
     const std::size_t messages = loop.find("gMessages2->OnTick(16)", turn), tick = loop.find("native::TickAnimation()", turn);
     CHECK(turn != std::string::npos && messages < tick && tick < end);
     const std::size_t pump = loop.find("native::PumpToolTicks(16)", turn), without = loop.find("    if (!has) {", end);   // and the budget window's, with the city or without
@@ -313,7 +313,7 @@ int main() {
     std::ifstream host("src/app/NativeWinMapView.cpp");
     std::stringstream hostText;
     hostText << host.rdbuf();
-    CHECK(hostText.str().find("atm->SetNewPriority(target, flags)") != std::string::npos && hostText.str().find("InTurn") == std::string::npos);
+    CHECK(hostText.str().find("atm->SetNewPriority(target, flags)") != std::string::npos && hostText.str().find("AskPlayer") == std::string::npos);
 
     if (failures == 0) std::printf("sc4_animationtickmanager: all ok\n");
     return failures ? 1 : 0;

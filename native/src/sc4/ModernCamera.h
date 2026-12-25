@@ -163,7 +163,7 @@ inline ZoomTarget ZoomInView(int zoom, float magnification, float wheelNotches, 
     return target;
 }
 
-// Port (built-in mod "simthread"): what the player asks of the camera without a turn; the next step does it (cSC43DRender::TakeViewMail).
+// Port (built-in mod "simthread"): what the player asks of the camera without the city; the next step does it (cSC43DRender::TakeViewMail).
 // Each is one of a key's (`level`, a shipped zoom level, which puts the magnification back to 1; `zoomBy` steps from the virtual zoom there
 // is then; `turnBy` quarter turns), a tilt and the wheel's notches, or one of the view's own: `settle` alone, as the end of all of them, and `on`,
 // the mod's switch, of which the last one counts. None of the others joins another: each is held inside the limits by itself.

@@ -44,7 +44,7 @@ public:
     }
     void Forget() { speed_ = paused_ = -1; ++wish_; }   // what is shown is the simulator's own again
 private:
-    // A click that has no turn (built-in mod "simthread"): the buttons show what it asks for at once, the simulation thread does it between two
+    // A click without the city (built-in mod "simthread"): the buttons show what it asks for at once, the simulation thread does it between two
     // ticks, and in the next frame they show what the simulator then has (an emergency refuses a change of the speed).
     void Wish(int& shown, int value, std::function<void(sc4::cSC4Simulator&)> call) {
         shown = value;

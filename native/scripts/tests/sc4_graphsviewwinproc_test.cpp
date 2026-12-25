@@ -351,7 +351,7 @@ std::vector<std::vector<float>> Data(cSC4GraphsViewWinProc* proc) {
 
 // Port (simulation thread): open, the graph follows the months without the city; shown without it, the panel appears filled.
 void TestWithoutCity(cSC4GraphsViewWinProc* proc, Host& host, Tree& tree) {
-    using Need = platform::TurnNeeds::Need;
+    using Need = platform::ListenerNeeds::Need;
     FakeMessage month;
     month.type = kMonthly;
     // What this thread reads with the city, which is what is to be shown without it too.
@@ -659,7 +659,7 @@ int main() {
         FakeMessage month;
         month.type = kMonthly;
         const int before = host.historyCalls;
-        using Need = platform::TurnNeeds::Need;
+        using Need = platform::ListenerNeeds::Need;
         CHECK(proc->Needs(&month) == Need::No && proc->DoMessage(&month) && host.historyCalls == before);
         proc->ShowWindow();
         const int shown = host.historyCalls;

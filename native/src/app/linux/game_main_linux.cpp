@@ -1354,7 +1354,7 @@ void TickGlyphs() { native::TickGlyphTextures(static_cast<std::uint32_t>(SDL_Get
 void DrawWhole();
 void TickAutoSave() { native::TickAutoSave(ScriptNowMs(), (native::g_buttons & SDL_BUTTON_LMASK) != 0, &DrawWhole); }   // Play Options' Auto Save (native)
 
-// A frame that has not the city: the services that need none. (In other frames FrameTurn does them, in the original's order.) The timers of the
+// A frame that has not the city: the services that need none. (In other frames FrameWithCity does them, in the original's order.) The timers of the
 // windows post to them.
 void FrameFree() {
     TickDrawSystem();
@@ -1373,7 +1373,7 @@ void FrameFree() {
 
 // The work of a frame that has the city: on it and on everything that is not the picture alone. False: a city was loaded in it and is the
 // simulation thread's now; nothing is left to do here.
-bool FrameTurn() {
+bool FrameWithCity() {
     TickDrawSystem();
     native::PumpToolTicks(16);
     native::PumpStepTicks(16);
@@ -1494,7 +1494,7 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
     platform::FixedStepFrame();
     if (platform::DetTraceOn()) { static std::uint64_t frame = 0; platform::DetTrace("frame", ++frame); }
     gLaps.Start();
-    const bool given = has && !FrameTurn();
+    const bool given = has && !FrameWithCity();
     if (!has) {   // the city view's picture and the windows over it, without the city (a running script takes it for its tick first)
         TickAutoSave();   // behind this frame's input
         if (!AwaitsFirstPicture()) native::TickScriptsWithCity(native::InputHeld(), &native::ScriptsRun, &native::HandleToolEvents, gMessages2, &native::TickScriptServer, &LeaveCity);
@@ -2719,7 +2719,7 @@ int RunScenario(const std::string& path) {
             float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
             std::string held;
             words >> x0 >> y0 >> x1 >> y1 >> held;
-            bool pressed = false;   // not native::g_buttons: with the simulation thread a press may wait for its turn
+            bool pressed = false;   // not native::g_buttons: with the simulation thread a press may wait in the line of input
             const auto push = [&](SDL_EventType type, float px, float py) {
                 SDL_Event e{};
                 e.type = type;

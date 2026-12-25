@@ -1058,16 +1058,16 @@ int main() {
             static_cast<gz::cIGZWinProc*>(proc)->DoWinProcMessage(rig.budgetWindow, command);
         }
         proc->HideWindow();
-        CHECK(proc->Needs(&funds) == platform::TurnNeeds::Need::No);
+        CHECK(proc->Needs(&funds) == platform::ListenerNeeds::Need::No);
         const std::string before = sheet();
         g_taken = 0;
         {
             const WithoutCity window;
             // chosen, then hidden before the answer: it stays hidden
             proc->ShowWindow();
-            CHECK(proc->IsVisible() && !rig.budgetWindow->IsVisible() && proc->Needs(&funds) == platform::TurnNeeds::Need::Free);
+            CHECK(proc->IsVisible() && !rig.budgetWindow->IsVisible() && proc->Needs(&funds) == platform::ListenerNeeds::Need::Free);
             proc->HideWindow();
-            CHECK(!proc->IsVisible() && proc->Needs(&funds) == platform::TurnNeeds::Need::No);
+            CHECK(!proc->IsVisible() && proc->Needs(&funds) == platform::ListenerNeeds::Need::No);
             platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&sim] { sim.asked = 1; }});
             wait([&] { return sim.passed == 1; });   // the call before it was made
         }

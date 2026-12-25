@@ -461,7 +461,7 @@ int main() {
     CHECK(window->GetFrameRate() == 1.0f);
     CHECK(window->CurrentScreen() == nullptr);
     CHECK(window->View3D() == nullptr);
-    CHECK(window->Needs(nullptr) == platform::TurnNeeds::Need::Free);   // the cheat box's message waits for no turn (OCB-P5 R4)
+    CHECK(window->Needs(nullptr) == platform::ListenerNeeds::Need::Free);   // the cheat box's message waits for no turn (OCB-P5 R4)
 
     // ---- Init happens when the application window is added to the desktop
     CHECK(f.main->ChildAdd(window));   // AddRef -> 1 and Init

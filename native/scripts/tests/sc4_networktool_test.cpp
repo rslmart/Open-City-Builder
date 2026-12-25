@@ -48,7 +48,7 @@ bool SC4GetResourceAsFile(const cGZPersistResourceKey&, cIGZFile** out, bool) {
 using namespace sc4;
 
 // OCB-P5 R2: the camera's message carries its zoom by pointer, so the tool is a city listener: heard inside the send, never on a copy.
-static_assert(!std::is_base_of_v<platform::MainSide, cSC4NetworkTool> && !std::is_base_of_v<platform::TurnNeeds, cSC4NetworkTool>);
+static_assert(!std::is_base_of_v<platform::MainSide, cSC4NetworkTool> && !std::is_base_of_v<platform::ListenerNeeds, cSC4NetworkTool>);
 
 namespace sc4 {
 // Reaches the private members the public interface cannot (see the friend declaration in NetworkTool.h).

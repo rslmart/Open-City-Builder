@@ -282,7 +282,7 @@ IBudgetUIWinProcHost* BudgetUIWinProcHost();
 void SetBudgetUIWinProcHost(IBudgetUIWinProcHost* host);
 
 // ---- the window procedure ------------------------------------------------------------------------------
-class cSC4BudgetUIWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown, public platform::TurnNeeds, public platform::HearsInput {
+class cSC4BudgetUIWinProc final : public gz::cIGZWinProc, public cIGZMessageTarget2, public cRZUnknown, public platform::ListenerNeeds, public platform::HearsInput {
 public:
     cSC4BudgetUIWinProc();                   // @ 0x1002e3966
     ~cSC4BudgetUIWinProc() override;         // @ 0x1002e4776

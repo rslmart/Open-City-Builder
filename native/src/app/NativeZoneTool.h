@@ -19,7 +19,7 @@ void PumpToolTicks(int elapsedMs);
 void StartToolTick(cIGZMessageTarget2* target, std::uint32_t interval);
 void StopToolTick(cIGZMessageTarget2* target, std::uint32_t interval = 0xffffffffu);   // 0xffffffff: whatever its interval
 // The same for the tools, which need the city alone: pumped in the frame, or with the simulation thread in the city's step. With that thread
-// also for the data view and the mini map, which make there of the city what their windows show, without a turn.
+// also for the data view and the mini map, which make there of the city what their windows show, without the city.
 void StartStepTick(cIGZMessageTarget2* target, std::uint32_t interval);
 void StopStepTick(cIGZMessageTarget2* target, std::uint32_t interval = 0xffffffffu);
 void PumpStepTicks(int elapsedMs);

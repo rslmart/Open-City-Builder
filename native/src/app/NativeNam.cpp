@@ -139,7 +139,7 @@ void Report(const std::filesystem::path& dll, const NamSettings& s) {
     for (const Row& row : rows) std::fprintf(stderr, "NAM:   %s %s\n", row.name, row.on ? "on" : "off");
 }
 
-class NamTarget final : public cIGZMessageTarget2, public platform::MainSide, public platform::TurnNeeds {
+class NamTarget final : public cIGZMessageTarget2, public platform::MainSide, public platform::ListenerNeeds {
 public:
     Need Needs(cIGZMessage2*) const override { return Need::Free; }   // the type only; the view queues the tool change
     bool QueryInterface(std::uint32_t iid, void** out) override {

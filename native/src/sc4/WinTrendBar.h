@@ -66,7 +66,7 @@ public:
 };
 void SetTrendBarHost(ITrendBarHost* host);
 
-class cSC4WinTrendBar : public cGZWin, public cISC4WinTrendBar, public cIGZMessageTarget2, public platform::TurnNeeds {
+class cSC4WinTrendBar : public cGZWin, public cISC4WinTrendBar, public cIGZMessageTarget2, public platform::ListenerNeeds {
 public:
     explicit cSC4WinTrendBar(cIGZWinMgr* mgr);                                          // @ 0x1004653c0
     ~cSC4WinTrendBar() override;                                                       // @ 0x1004654a6 / 0x10046557e

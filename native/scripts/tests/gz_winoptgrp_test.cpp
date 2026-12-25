@@ -220,7 +220,7 @@ int main() {
     g->SetBackBMP(nullptr);
     bmp->Release();
 
-    CHECK(g->TakesFree(cGZMessage{kGZMsgMouseMove, 0, 0, 0}) && g->TakesFree(cGZMessage{kGZMsgCommand, kGZCmdOptGrpSelect, 1, 0}));   // port: input without a turn
+    CHECK(g->TakesFree(cGZMessage{kGZMsgMouseMove, 0, 0, 0}) && g->TakesFree(cGZMessage{kGZMsgCommand, kGZCmdOptGrpSelect, 1, 0}));   // port: input without the city
 
     // deleting
     CHECK(g->OptBtnDelete(1) && !g->ChildExists(1u) && g->GetValue() == 0);               // deleting the selected button clears the value

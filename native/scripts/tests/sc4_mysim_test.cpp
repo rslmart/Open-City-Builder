@@ -1355,7 +1355,7 @@ int main() {
         CHECK(advice->flags & 1);                                        // shown
         CHECK(sim->GetCurrentBalloonAdvice() == advice);
         CHECK(sim->GetNextBalloonAdvice() == advice);
-        for (const bool threaded : {false, true}) {   // the balloon's own window: with the simulation thread it follows its sim without a turn
+        for (const bool threaded : {false, true}) {   // the balloon's own window: with the simulation thread it follows its sim without the city
             FakeWinGraphics graphics;
             SetWinGraphics(&graphics);
             FakeBalloonHost balloonHost;
@@ -1539,7 +1539,7 @@ int main() {
         CHECK(sim->DoMessage(message));
         message->Release();
         CHECK(host.toolCreates == before + 1);
-        // port (mod "simthread"): from the city's step it is heard behind it, on its thread and without a turn
+        // port (mod "simthread"): from the city's step it is heard behind it, on its thread and without the city
         {
             SimHooks simThread;
             static int taken;

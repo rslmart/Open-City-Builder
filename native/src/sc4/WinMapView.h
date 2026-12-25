@@ -434,7 +434,7 @@ class cSC4WinMapView final : public gz::cGZWinGen,
                             public cIGZMessageTarget2,
                             public cISC4ViewManager,
                             public platform::TicksWithoutCity,
-                            public platform::TurnNeeds {
+                            public platform::ListenerNeeds {
 public:
     // Port: what the view watches only marks it, by its type; a turned map is seen by the step.
     Need Needs(cIGZMessage2* message) const override;

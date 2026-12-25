@@ -18,7 +18,7 @@
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
-struct Target final : cIGZMessageTarget2, platform::TurnNeeds {   // as a window: it gets a copy
+struct Target final : cIGZMessageTarget2, platform::ListenerNeeds {   // as a window: it gets a copy
     Need Needs(cIGZMessage2*) const override { return Need::Free; }
     int refs = 1;
     std::vector<std::uint32_t> got;
@@ -34,7 +34,7 @@ struct Target final : cIGZMessageTarget2, platform::TurnNeeds {   // as a window
 };
 
 // A window that says how it hears the simulation thread.
-struct Bar final : cIGZMessageTarget2, platform::TurnNeeds {
+struct Bar final : cIGZMessageTarget2, platform::ListenerNeeds {
     Need need = Need::Free;
     std::vector<std::uint32_t> got;
     bool QueryInterface(std::uint32_t, void**) override { return false; }
@@ -53,7 +53,7 @@ struct Mute final : cIGZMessageTarget2 {
 };
 
 // A window that is long in saying what it needs.
-struct Slow final : cIGZMessageTarget2, platform::TurnNeeds {
+struct Slow final : cIGZMessageTarget2, platform::ListenerNeeds {
     int refs = 1;
     mutable std::atomic<bool> asked{false}, go{false}, gaveUp{false};
     bool QueryInterface(std::uint32_t, void**) override { return false; }
@@ -226,10 +226,10 @@ int main() {
             const auto post = [&] { std::thread([&] { server->GeneralMessagePostToTarget(twelve, &bar); server->OnTick(0); }).join(); };
             late.got.clear();
             window.got.clear();
-            bar.need = platform::TurnNeeds::Need::No;
+            bar.need = platform::ListenerNeeds::Need::No;
             send(twelve);
             post();
-            bar.need = platform::TurnNeeds::Need::Free;
+            bar.need = platform::ListenerNeeds::Need::Free;
             server->SendFree(true);
             CHECK(late.got.size() == 1 && bar.got.empty());
             // the copies: once they are released, in the order they were sent, each once
@@ -270,7 +270,7 @@ int main() {
             CHECK(server->RemoveNotification(&other, 12));
             CHECK((bar.got == std::vector<std::uint32_t>{13, 12, 12}) && other.got.empty() && window.got.size() == 1);
             // one that goes away first: with its cancelled posts nothing of it is left, the others' stay released; one that cancels nothing is kept until it has heard
-            struct Gone final : cIGZMessageTarget2, platform::TurnNeeds {
+            struct Gone final : cIGZMessageTarget2, platform::ListenerNeeds {
                 struct Seen { int heard = 0, ended = 0; };
                 Seen& seen;
                 int refs = 1;
@@ -317,7 +317,7 @@ int main() {
             // what a main side listener only notes for the city: at once on the sending thread, and not again with the others' copies
             window.got.clear();
             bar.got.clear();
-            bar.need = platform::TurnNeeds::Need::City;
+            bar.need = platform::ListenerNeeds::Need::City;
             send(twelve);
             post();
             CHECK(bar.got.size() == 2);
@@ -360,7 +360,7 @@ int main() {
     {
         static Slow tool;
         static Bar window;
-        window.need = platform::TurnNeeds::Need::Free;
+        window.need = platform::ListenerNeeds::Need::Free;
         server->HoldForWindows([](cIGZMessageTarget2* target) { return target == &tool || target == &window; });
         CHECK(server->AddNotification(&tool, 33) && server->AddNotification(&window, 33));
         auto* message = Msg(33);
@@ -391,7 +391,7 @@ int main() {
 
     // port: the free replay, without the city, takes no reference on a listener of the city's, nor on a window that takes this one as the city does
     {
-        struct Counted final : cIGZMessageTarget2, platform::TurnNeeds {
+        struct Counted final : cIGZMessageTarget2, platform::ListenerNeeds {
             Need need = Need::Free;
             int added = 0, heard = 0;
             bool QueryInterface(std::uint32_t, void**) override { return false; }
@@ -401,7 +401,7 @@ int main() {
             Need Needs(cIGZMessage2*) const override { return need; }
         };
         static Counted city, asCity, window;
-        asCity.need = platform::TurnNeeds::Need::City;
+        asCity.need = platform::ListenerNeeds::Need::City;
         CHECK(server->AddNotification(&city, 32) && server->AddNotification(&asCity, 32) && server->AddNotification(&window, 32));
         auto* message = Msg(32);
         const int added = city.added;
@@ -440,7 +440,7 @@ int main() {
 
     // port: a window that hears one message on the sending thread (Need::City) and another on the main one, without the city: both count it
     {
-        struct Window final : cGZWin, cIGZMessageTarget2, platform::TurnNeeds {
+        struct Window final : cGZWin, cIGZMessageTarget2, platform::ListenerNeeds {
             using cGZWin::cGZWin;
             std::atomic<int> heard{0}, freed{0};
             bool QueryInterface(std::uint32_t, void**) override { return false; }

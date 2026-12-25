@@ -145,7 +145,7 @@ void cSC4WinTrendBar::InterpolateValue(float step) {   // @ 0x100465c92
     if (next != old) RepaintIfVisible();   // NaN counts as changed
 }
 
-platform::TurnNeeds::Need cSC4WinTrendBar::Needs(cIGZMessage2* message) const {
+platform::ListenerNeeds::Need cSC4WinTrendBar::Needs(cIGZMessage2* message) const {
     const bool other = message->GetType() == kTrendBarStoreMessage && static_cast<cIGZMessage2Standard*>(message)->GetData1() != series_;
     return other ? Need::No : Need::Free;
 }

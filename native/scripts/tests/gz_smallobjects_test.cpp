@@ -94,7 +94,7 @@ int main() {
     cGZMessage other{kGZMsgCommand, 5, 6, 0};
     custom->DoMessage(other);
     CHECK(parentWindow->got[1].param1 == 5);                    // non-mouse messages are not shifted
-    CHECK(!custom->TakesFree(mouse));                           // port: input without a turn, if the parent takes it so
+    CHECK(!custom->TakesFree(mouse));                           // port: input without the city, if the parent takes it so
     parentWindow->free = true;
     CHECK(custom->TakesFree(mouse));
     CHECK(custom->GZOnKeyDown(65, 2) && parentWindow->got[2].type == kGZMsgKeyDown && parentWindow->got[2].param1 == 65);

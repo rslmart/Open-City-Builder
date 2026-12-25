@@ -291,7 +291,7 @@ public:
 
 // ---- the web system ----------------------------------------------------------------------------------------------------------
 
-class WebSystem final : public html::IHtmlWebSystem, public cIGZMessageTarget2, public platform::MainSide, public platform::TurnNeeds {
+class WebSystem final : public html::IHtmlWebSystem, public cIGZMessageTarget2, public platform::MainSide, public platform::ListenerNeeds {
 public:
     Need Needs(cIGZMessage2*) const override { return Need::Free; }   // pages and pictures: its own queue, the resource manager and HTML windows
     std::uint32_t StartJob(const std::string&) override { return 0; }   // nothing to report to

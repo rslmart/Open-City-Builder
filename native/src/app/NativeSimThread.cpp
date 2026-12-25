@@ -170,7 +170,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
     }
 
     void HandleToolEvents() override { native::HandleToolEvents(); }
-    void EndTurn() override {
+    void EndPart() override {
         PublishToolState();
         g_shownCity.Publish();   // a message of a step changes the figures as well, also while the game is paused
         if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->ReleaseFree();   // the windows show them in the next frame

@@ -125,7 +125,7 @@ bool cSC4CitySituationManager::DoMessage(cIGZMessage2* message) {
         auto later = [self = cRZAutoRefCount<cSC4CitySituationManager>(this), kept = cRZAutoRefCount<cIGZMessage2>(message)] {
             return self->initialized_ && self->DoMessage(kept.get());
         };
-        if (dialog) platform::AskInTurn(std::move(later));
+        if (dialog) platform::AskPlayer(std::move(later));
         else platform::BehindStep(std::move(later));
         return true;
     }

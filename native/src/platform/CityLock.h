@@ -67,7 +67,7 @@ struct CityWorkerHooks {
     virtual void Work() {}                                 // ... one piece of it
     virtual double MsUntilWork() { return -1.0; }          // ... and when the clock alone brings more: the longest sleep; negative: never
     virtual bool HoldsSteps() { return false; }            // ... and no step of its own is wanted until it is done
-    virtual void EndTurn() {}                              // once after each Tick, Step and Work, before the lock goes
+    virtual void EndPart() {}                              // once after each Tick, Step and Work, before the lock goes
 };
 
 constexpr double kStepMs = 1000.0 / 30.0;   // from one step's start to the next: the shortest, and what it is while the simulation keeps up
@@ -295,7 +295,7 @@ inline void HandClock(std::thread::id to) {   // lockstep: the counted clock and
 inline void MakeStep(CityLockState& s) {
     StallPoint(StallAt::Sim);
     s.hooks->Step();
-    s.hooks->EndTurn();
+    s.hooks->EndPart();
     s.pace.StepOver(s.workerAcquiredAt, PerfNowMs(), s.hooks->Behind());
 }
 
@@ -325,7 +325,7 @@ inline void RunWorker() {
             if (s.lockstepRequests > lockstepSeen) {
                 lockstepSeen = s.lockstepRequests;
                 s.hooks->Tick(s.lockstepTick);
-                s.hooks->EndTurn();
+                s.hooks->EndPart();
                 HandClock(s.mainId);
                 Give(s);
                 {
@@ -341,14 +341,14 @@ inline void RunWorker() {
             continue;
         } else if (!stands && s.hooks->HasWork()) {   // ahead of the ticks, as when it was one piece; the main thread gets in between two
             s.hooks->Work();
-            s.hooks->EndTurn();
+            s.hooks->EndPart();
             Give(s);
             continue;
         } else if (!stands && s.hooks->CanTick()) {
             const double wait = s.hooks->MsUntilTick();
             if (wait <= 0.0) {
                 const std::uint32_t days = s.hooks->Tick(++number);
-                s.hooks->EndTurn();
+                s.hooks->EndPart();
                 s.ticksDone.fetch_add(1, std::memory_order_relaxed);
                 s.pace.behind = s.hooks->Behind();
                 if (days) {   // counted before the lock goes: a later day wait must not see this day as its own

@@ -776,7 +776,7 @@ public:
         cRZString condition;
         cRZString progress;               // GetProgressText(GetCurrentTargetIndex())
     };
-    // Port: the first three as the shown city has them; the two texts (one runs a script) are read from the city, in a turn.
+    // Port: the first three as the shown city has them; the two texts (one runs a script) are read from the city.
     virtual bool MissionPanelStateNow(MissionPanelState& out) { (void)out; return false; }
     virtual void MissionPanelTexts(MissionPanelState& out) { (void)out; }
     // AddBackgroundImageToRenderer's services: the app's plug-in folder (cISC4App vslot 0xd4 GetPluginDirectory) and a picture
@@ -916,7 +916,7 @@ struct CursorTextInfo {
     int icon = 0;                   // +0x68 (1 = the +0x5f0 image)
 };
 
-class cSC4View3DWin : public cISC4View3DWin, public cIGZMessageTarget2, public cIGZWinMessageFilter, public cGZWin, public platform::TurnNeeds, public platform::HearsInput {
+class cSC4View3DWin : public cISC4View3DWin, public cIGZMessageTarget2, public cIGZWinMessageFilter, public cGZWin, public platform::ListenerNeeds, public platform::HearsInput {
 public:
     explicit cSC4View3DWin(cIGZWinMgr* mgr);             // @ 0x10077efc2
     const std::list<CursorTextInfo>& CursorTextEntries() const { return cursorText_; }   // read-only view for kit reports
@@ -929,7 +929,7 @@ public:
     bool DoMessage(cGZMessage& message) override;                  // @ 0x100784ca4
     bool DoMessage(cIGZWin* window, cGZMessage& message) override; // @ 0x10078af10
     bool DoMessage(cIGZMessage2* message) override;                // @ 0x100785a5e (PARTIAL)
-    Need Needs(cIGZMessage2* message) const override;              // port: no turn for any
+    Need Needs(cIGZMessage2* message) const override;              // port: the city for none
     bool Init() override;                                          // @ 0x10077fbe2
     bool Shutdown() override;                                      // @ 0x100780992
     bool GZPaint() override;                                       // @ 0x100781590
@@ -998,7 +998,7 @@ public:
     bool InputFree(const cGZMessage& message) const override;   // its own mouse messages (gz/Win.h)
     bool KeyFree(const cGZMessage&) const override { return true; }   // a key or a character, by the tools' queue
     bool HearsFree(const cGZMessage& message) const override;   // those it filters
-    int NewestZoom() const;      // port: the virtual zoom, in a turn or not
+    int NewestZoom() const;      // port: the virtual zoom, with the city or without
     void CentreOn(int x, int y);   // port: the right click's work
     bool ToolsDownR(int x, int y, std::uint32_t modifiers);   // ... and what the tools hear of that button; true: one took it
     void ToolsUpR(int x, int y, std::uint32_t modifiers);
@@ -1105,7 +1105,7 @@ public:
     void RecalcScrollVelocity();                                   // @ 0x100781d04
     // Port: the built-in mod "moderncamera" (sc4/ModernCamera.h). UpdateModernCamera runs once per frame before the draw.
     void UpdateModernCamera();
-    bool AskView(std::optional<int> zoom, int zoomBy, int turnBy);   // port: false: this turn's, the caller does it
+    bool AskView(std::optional<int> zoom, int zoomBy, int turnBy);   // port: false: the caller has the city and does it
     void SwitchModernCamera(bool on);   // may change the zoom
     bool AskCamera(moderncamera::Ask ask);
     void ModernCameraZoom(float wheelNotches);
@@ -1115,7 +1115,7 @@ public:
     bool IsScrollStopping() const { return scrollStopping_; }
     bool IsSimHiddenPaused() const { return simHiddenPaused_; }
     void DoTemporarySimHiddenResume();                             // @ 0x100781a20
-    void ScrollStep(float dt, bool turn);                          // GZPaint's
+    void ScrollStep(float dt, bool city);                          // GZPaint's
     bool ProcessKeyDown(std::uint32_t key, std::uint32_t modifiers);   // @ 0x100782ba2
     bool ProcessKeyUp(std::uint32_t key, std::uint32_t modifiers);     // @ 0x100782d20
     void SendViewInputControlChangeMessage(cSC4ViewInputControl* previous, cSC4ViewInputControl* next);   // @ 0x100782556
@@ -1241,7 +1241,7 @@ protected:
     std::vector<cSC4ViewInputControl*> tools_;           // +0x1e8 (each holds one reference)
     std::vector<cSC4ViewInputControl*> persistentTools_; // +0x200 (each holds one reference)
     std::list<cRZAutoRefCount<cIGZMessage2>> deferredMessages_;   // +0x218
-    double deferredAt_ = 0;                             // port: from then on a paint without a turn posts them again (PerfNowMs)
+    double deferredAt_ = 0;                             // port: from then on a paint without the city posts them again (PerfNowMs)
     cIGZUnknown* windowService_ = nullptr;              // +0x230 (referenced)
     ISimulatorPauseSink* simulatorToPause_ = nullptr;   // +0x238 (borrowed; vslots 0x50 / 0x68)
     cRZTimer simHiddenTimer_{cRZTimer::kMilliseconds};  // +0x248

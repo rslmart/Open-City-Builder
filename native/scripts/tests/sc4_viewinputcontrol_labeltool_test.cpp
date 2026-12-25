@@ -130,7 +130,7 @@ struct Hooks final : platform::CityWorkerHooks {
     }
 } g_hooks;
 
-// A click that opens the dialog, and a second one behind it: made on the simulation thread, the dialog on the main thread in a turn, its answer
+// A click that opens the dialog, and a second one behind it: made on the simulation thread, the dialog on the main thread, its answer
 // before the second click.
 void DialogOnSimThread() {
     platform::MarkMainThread();

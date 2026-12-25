@@ -517,11 +517,11 @@ void TestPictureInStep() {
         turned.SetVoid1(before);
         turned.SetVoid2(after);
         const WithoutCity free;
-        CHECK(f.window->Needs(&turned) == platform::TurnNeeds::Need::Free && f.window->DoMessage(&turned));
+        CHECK(f.window->Needs(&turned) == platform::ListenerNeeds::Need::Free && f.window->DoMessage(&turned));
     }
     hooks.Frames(f.window, 4);
     CHECK(f.host.terrain.altitudeCalls == made + 1);
-    // A press and a drag on the map need no turn: the city's owner looks up the ground and moves its camera there.
+    // A press and a drag on the map need no city: the city's owner looks up the ground and moves its camera there.
     {
         const int sets = f.host.cameraControl.sets;
         {
@@ -1205,7 +1205,7 @@ int main() {
         CHECK((f.window->DirtyBlock(3) & (1u << 2)) != 0);
         cRZMessage2Standard camera;
         camera.SetType(kMiniMapMsgCameraZoomRotationDone);
-        CHECK(f.window->DoMessage(&camera) && f.window->Needs(&camera) == platform::TurnNeeds::Need::Free);
+        CHECK(f.window->DoMessage(&camera) && f.window->Needs(&camera) == platform::ListenerNeeds::Need::Free);
         // Windows 0x007a8ea0: a new rotation (second field) rebuilds the whole picture
         std::int32_t before[2] = {3, 0}, after[2] = {3, 1};
         camera.SetVoid1(before);
@@ -1217,12 +1217,12 @@ int main() {
         camera.SetVoid2(nullptr);
         camera.SetType(kMiniMapMsgCameraTargetDone);
         CHECK(f.window->DoMessage(&camera));
-        CHECK(f.window->Needs(&camera) == platform::TurnNeeds::Need::Free);   // the frame moves with the camera, without a turn
+        CHECK(f.window->Needs(&camera) == platform::ListenerNeeds::Need::Free);   // the frame moves with the camera, without the city
         cRZMessage2Standard reload;
         reload.SetType(kMiniMapMsgReloadTunables);
         reload.SetData1(0x65706069);
         reload.SetData2(0x8a356f2c);
-        CHECK(f.window->Needs(&reload) == platform::TurnNeeds::Need::Free);   // no turn for any
+        CHECK(f.window->Needs(&reload) == platform::ListenerNeeds::Need::Free);   // no turn for any
         f.host.rampsRequested = 0;
         CHECK(f.window->DoMessage(&reload));
         CHECK(f.host.rampsRequested == 0);   // the group does not match

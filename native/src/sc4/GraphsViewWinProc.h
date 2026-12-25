@@ -134,7 +134,7 @@ struct GraphSample {
     float value = 0.0f, operand = 0.0f;
 };
 
-class cSC4GraphsViewWinProc final : public cIGZMessageTarget2, public gz::cIGZWinProc, public platform::TurnNeeds, public platform::HearsInput {
+class cSC4GraphsViewWinProc final : public cIGZMessageTarget2, public gz::cIGZWinProc, public platform::ListenerNeeds, public platform::HearsInput {
 public:
     Need Needs(cIGZMessage2*) const override { return hasGraph_ ? Need::Free : Need::No; }   // port: an open graph asks for the month's samples by call
     explicit cSC4GraphsViewWinProc(cIGZWin* window);   // @ 0x1002dfbf6

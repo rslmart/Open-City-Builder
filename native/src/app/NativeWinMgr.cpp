@@ -114,7 +114,7 @@ std::uint64_t WinMgr::RunModalLoop(cIGZWin* window, cIGZFrameWork*, std::uint32_
     // No tick under a dialog (the original holds a game pause around every one), and its pump keeps the city.
     const platform::CityExclusive whole("dialog");
     const platform::PaintScope live(false);   // the dialog's frames are not part of a paint or a handler that opened it
-    const platform::ShowScope turns(false);
+    const platform::ShowScope noPicture(false);
     ++modalCount;
     ModalFrame frame;
     frame.window = window;

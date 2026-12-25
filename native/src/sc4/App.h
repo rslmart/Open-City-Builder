@@ -224,7 +224,7 @@ extern bool gbUsingPackedExemplars;
 extern bool gbUsingPackedTextures;
 
 class cSC4App final : public SL::IApplicationWindowSource, public cIGZMessageTarget, public cIGZMessageTarget2, public cIGZWinMessageFilter,
-                      public cISC4App, public cGZApp, public platform::MainSide, public platform::TurnNeeds {
+                      public cISC4App, public cGZApp, public platform::MainSide, public platform::ListenerNeeds {
 public:
     using SC4VideoPreferences = sc4::SC4VideoPreferences;
 

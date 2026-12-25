@@ -62,7 +62,7 @@ public:
     virtual bool OnMouseMove(int, int, std::uint32_t) { return false; }
     // Port (built-in mod "simthread"): every one of these, Init, Shutdown, Activate and Deactivate too, is called on the simulation thread, with the
     // city (platform/ToolEvents.h). So a tool works on the city alone, not on windows or the camera: what it shows at the pointer goes back by
-    // ToolReplies, a dialog is asked for by AskInTurn. What the main thread must know of it before it sends an event it says here.
+    // ToolReplies, a dialog is asked for by AskPlayer. What the main thread must know of it before it sends an event it says here.
     virtual bool CapturesOnPress() { return false; }   // OnMouseDownL captures the mouse
     virtual bool HearsCharacters() { return false; }   // there is an OnCharacter
     virtual bool TakesRightButton() { return false; }   // OnMouseDownR and OnMouseUpR do, wherever the tool hears the moves: the view does not pan

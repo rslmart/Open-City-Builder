@@ -2,7 +2,7 @@
 // UpdateResidence): text font style, icon, background image (-1, -1), text, point of interest, and the window's ChildAdd on
 // the city view, ShowWindow, SendToBack and HideWindow.
 // Port (built-in mod "simthread"): the box is a window, and a sim makes, moves or hides it from the simulation thread too (its panel tracks it,
-// the camera follows it, its house is demolished). There the main thread makes the call in its next frame, without a turn: it needs nothing of the city
+// the camera follows it, its house is demolished). There the main thread makes the call in its next frame, without the city: it needs nothing of the city
 // (platform/ToolEvents.h, ToolReplies). The call holds the box, so the count of references is both threads'.
 #pragma once
 

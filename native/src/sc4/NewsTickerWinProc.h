@@ -69,7 +69,7 @@ constexpr std::uint32_t kNewsTickerScrollMs = 0x28;      // per scrolled pixel
 // cSC4WinAdviceList as the ticker uses it: the recovered list's own interface (iid 0xca1492a2, the same ten slots).
 using IC4WinAdviceList = cIGZWinAdviceList;
 
-class cSC4NewsTickerWinProc : public cIGZMessageTarget2, public gz::cIGZWinProc, public platform::TurnNeeds, public platform::HearsInput {
+class cSC4NewsTickerWinProc : public cIGZMessageTarget2, public gz::cIGZWinProc, public platform::ListenerNeeds, public platform::HearsInput {
 public:
     // Port: with the simulation thread it shows copies of the city's advices (sc4/ShownAdvice.h), so what the city says of them needs no city.
     Need Needs(cIGZMessage2*) const override { return Need::Free; }

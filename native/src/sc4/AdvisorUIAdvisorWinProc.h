@@ -112,7 +112,7 @@ public:
 IAdvisorUIAdvisorHost* AdvisorUIAdvisorHost();
 void SetAdvisorUIAdvisorHost(IAdvisorUIAdvisorHost* host);
 
-class cSC4AdvisorUIAdvisorWinProc : public gz::cIGZWinProc, public cIGZMessageTarget2, public platform::TurnNeeds, public platform::HearsInput {
+class cSC4AdvisorUIAdvisorWinProc : public gz::cIGZWinProc, public cIGZMessageTarget2, public platform::ListenerNeeds, public platform::HearsInput {
 public:
     // Port (simulation thread): shown, it needs no city: it lists copies of the advices (sc4/ShownAdvice.h) and asks by call for what else
     // it shows. Hidden it shows nothing: it takes no news, and reads again when it is shown.

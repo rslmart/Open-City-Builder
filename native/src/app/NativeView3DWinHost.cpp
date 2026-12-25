@@ -701,7 +701,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         out.timeRemainingSeconds = now.missionRemaining;
         return now.missions;
     }
-    void MissionPanelTexts(MissionPanelState& out) override {   // asked with the city: in a turn, or by call
+    void MissionPanelTexts(MissionPanelState& out) override {   // asked with the city, or by call
         const platform::ShowScope city(false);
         platform::AssertCityOwner("the mission panel's texts");
         auto* m = SituationManager();
@@ -1398,7 +1398,7 @@ public:
 // cSC4View3DWin's +0x4d0 slot: the recovered tracker behind the view's Init / Shutdown interface.
 class AdvisorPopupQueue final : public sc4::IAdvisorPopupQueue {
 public:
-    AdvisorPopupQueue() : tracker_(new sc4::cSC4AdvisorPopupTrackerInTurns()) { tracker_->AddRef(); }
+    AdvisorPopupQueue() : tracker_(new sc4::cSC4AdvisorPopupTrackerOfCity()) { tracker_->AddRef(); }
     ~AdvisorPopupQueue() { tracker_->Release(); }
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return ++refs_; }
@@ -1508,7 +1508,7 @@ void ExecuteViewCommand(std::uint32_t command) {
     // the speed selector's arrows send our own commands, which the mod hears on the message server
     if (command == native::kCommandCheetahFaster || command == native::kCommandCheetahSlower) {
         if (platform::OwnsCityLock()) { native::ExecuteGameCommand(command); return; }
-        // port (built-in mod "simthread"): a click without a turn; the step is the simulation thread's, the mod shows what it hears of it
+        // port (built-in mod "simthread"): a click without the city; the step is the simulation thread's, the mod shows what it hears of it
         const int step = command == native::kCommandCheetahFaster ? 1 : -1;
         platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [step] {
             if (native::StepSelector(native::CitySimulatorObject(), step)) native::g_shownCity.Publish();

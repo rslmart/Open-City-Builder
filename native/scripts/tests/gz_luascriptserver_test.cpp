@@ -571,7 +571,7 @@ int main() {
         g_messages = new cGZMessageServer2();
         g_messages->AddRef();
         g_messages->HoldForWindows([](cIGZMessageTarget2*) { return true; });
-        struct Panel final : cIGZMessageTarget2, platform::TurnNeeds {   // a window that hears of the city
+        struct Panel final : cIGZMessageTarget2, platform::ListenerNeeds {   // a window that hears of the city
             Need Needs(cIGZMessage2*) const override { return Need::Free; }
             bool QueryInterface(std::uint32_t, void**) override { return false; }
             std::uint32_t AddRef() override { return 2; }
@@ -623,7 +623,7 @@ int main() {
             platform::CityLockData().asking = false;
             CHECK(g_takes == 5 && server->HasScriptToGoOn());
             // the next frame shows it, in a take of its own, and the script goes on behind it
-            std::thread([&] { platform::AskInTurn([&] { g_order += "d"; return open = true; }, [&](bool) { open = false; }); }).join();
+            std::thread([&] { platform::AskPlayer([&] { g_order += "d"; return open = true; }, [&](bool) { open = false; }); }).join();
             frame();
             CHECK(g_order == "qcsd" && !open && !platform::CityLockData().asking);
             frame();
@@ -635,7 +635,7 @@ int main() {
             const auto ask = [&](std::shared_ptr<int> kept) {
                 std::thread([&] {
                     says();
-                    platform::AskInTurn([kept] { g_order += platform::OnMainThread() && platform::OwnsCityLock() && platform::CityLockData().parkDepth ? "d" : "!"; return *kept; },
+                    platform::AskPlayer([kept] { g_order += platform::OnMainThread() && platform::OwnsCityLock() && platform::CityLockData().parkDepth ? "d" : "!"; return *kept; },
                                         [](int answer) { g_order += std::to_string(answer); });
                 }).join();
             };

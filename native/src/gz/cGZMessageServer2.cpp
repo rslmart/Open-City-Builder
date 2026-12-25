@@ -72,7 +72,7 @@ static cRZAutoRefCount<cIGZMessage2> NumbersOf(cIGZMessage2* message, cGZMessage
     return cRZAutoRefCount<cIGZMessage2>(copy);
 }
 
-cGZMessageServer2::Need cGZMessageServer2::AskNeed(const platform::TurnNeeds* needs, cIGZMessageTarget2* target, cIGZMessage2* message) {
+cGZMessageServer2::Need cGZMessageServer2::AskNeed(const platform::ListenerNeeds* needs, cIGZMessageTarget2* target, cIGZMessage2* message) {
     if (needs) return needs->Needs(message);
     platform::ThreadCheckFail((std::string(typeid(*target).name()) + " does not say how it hears the simulation thread (platform/MainSide.h)").c_str());
     return Need::Free;
@@ -85,7 +85,7 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
     struct Heard {
         cIGZMessageTarget2* target;
         cRZAutoRefCount<cIGZMessageTarget2> kept;
-        const platform::TurnNeeds* needs;
+        const platform::ListenerNeeds* needs;
         bool window, here = false;
     };
     std::vector<cRZAutoRefCount<cIGZMessageTarget2>> targets;
@@ -189,7 +189,7 @@ void cGZMessageServer2::AddNow(cIGZMessageTarget2* target, std::uint32_t message
 
 void cGZMessageServer2::Side(Listener& listener) const {
     listener.window = isWindow_ && isWindow_(listener.target.get());
-    listener.needs = listener.window ? dynamic_cast<const platform::TurnNeeds*>(listener.target.get()) : nullptr;
+    listener.needs = listener.window ? dynamic_cast<const platform::ListenerNeeds*>(listener.target.get()) : nullptr;
 }
 
 void cGZMessageServer2::HoldForWindows(bool (*isWindow)(cIGZMessageTarget2*), Carry carry) {
@@ -337,7 +337,7 @@ void cGZMessageServer2::SendGeneralMessages() {
             GeneralMessageTargetInfo info = std::move(general_.front());
             general_.pop_front();
             lock.unlock();
-            const Need need = Waits(info.target.get()) ? AskNeed(dynamic_cast<const platform::TurnNeeds*>(info.target.get()), info.target.get(), info.message.get()) : Need::City;
+            const Need need = Waits(info.target.get()) ? AskNeed(dynamic_cast<const platform::ListenerNeeds*>(info.target.get()), info.target.get(), info.message.get()) : Need::City;
             if (need == Need::Free) {
                 info.message = NumbersOf(info.message.get(), carry_);
                 std::lock_guard guard(notificationLock_);

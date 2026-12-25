@@ -25,7 +25,7 @@ struct IdleHooks final : platform::CityWorkerHooks {
     double MsUntilTick() override { return 0.0; }
     std::uint32_t Tick(std::uint32_t) override { return 0; }
 };
-struct Listener final : cIGZMessageTarget2, platform::TurnNeeds {   // as a window: it gets a copy
+struct Listener final : cIGZMessageTarget2, platform::ListenerNeeds {   // as a window: it gets a copy
     Need Needs(cIGZMessage2*) const override { return Need::Free; }
     int refs = 0, touched = 0;
     std::vector<std::uint32_t> got;
@@ -195,7 +195,7 @@ int main() {
         CHECK(first && !again);
     }
 
-    {   // the figures: the owner sees each change at once, a paint those of the last turn's end, all of one moment, and none of a closed city
+    {   // the figures: the owner sees each change at once, a paint those of the last step's end, all of one moment, and none of a closed city
         static native::CityFigures city;
         static int reads, listed;   // of the live city, and those the check lists
         native::ShownCity shown([](native::CityFigures& out) {

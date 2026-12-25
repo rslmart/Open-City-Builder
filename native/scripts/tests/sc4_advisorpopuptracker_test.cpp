@@ -1074,9 +1074,9 @@ void TestWithThread() {
     host.window = &rig.scriptWindow;
     Advice advice, low;
     low.priority = host.threshold - 1;
-    auto* tracker = new cSC4AdvisorPopupTrackerInTurns();
+    auto* tracker = new cSC4AdvisorPopupTrackerOfCity();
     tracker->AddRef();
-    CHECK(!dynamic_cast<platform::TurnNeeds*>(tracker) && dynamic_cast<platform::CitySide*>(tracker));   // the server holds nothing back for it
+    CHECK(!dynamic_cast<platform::ListenerNeeds*>(tracker) && dynamic_cast<platform::CitySide*>(tracker));   // the server holds nothing back for it
     tracker->Init();
     host.server.posts.clear();
     SimHooks sim;

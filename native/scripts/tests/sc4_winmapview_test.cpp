@@ -649,7 +649,7 @@ void TestMessageTarget() {
     CHECK(f.view->DoMessage(static_cast<cIGZMessage2*>(deactivate)));
     CHECK(!f.view->viewActive());
     CHECK(f.host.animationRemoves == 1);
-    CHECK(f.view->Needs(activate) == platform::TurnNeeds::Need::Free && f.view->Needs(deactivate) == platform::TurnNeeds::Need::Free);   // no turn for any
+    CHECK(f.view->Needs(activate) == platform::ListenerNeeds::Need::Free && f.view->Needs(deactivate) == platform::ListenerNeeds::Need::Free);   // no turn for any
 
     // The moved notification marks the view dirty when the two payload rectangles differ in their second int.
     f.view->Init();   // already started, no-op
@@ -659,7 +659,7 @@ void TestMessageTarget() {
     int rectB[4] = {0, 8, 10, 10};
     moved->SetVoid1(rectA);
     moved->SetVoid2(rectB);
-    CHECK(f.view->Needs(moved) == platform::TurnNeeds::Need::No);   // the step sees a turned map itself
+    CHECK(f.view->Needs(moved) == platform::ListenerNeeds::Need::No);   // the step sees a turned map itself
     CHECK(f.view->DoMessage(static_cast<cIGZMessage2*>(moved)));
     CHECK(f.view->isDirty());
     activate->Release();
@@ -950,7 +950,7 @@ void TestViewInStep() {
         hooks.Frames(4);
         CHECK(f.host.sink.overlays == 1 && f.host.sink.overlay != nullptr);
         CHECK(first.highlight == 1 && first.refs == 2 && FakeEffect::alive == effects + 1);
-        // Another plant and none of the first: marked, unmarked and drawn, without a turn.
+        // Another plant and none of the first: marked, unmarked and drawn, without the city.
         f.host.highlights = {WinMapHighlight{&second, 10.0f}};
         hooks.Frames(4);
         CHECK(first.highlight == 0 && first.refs == 1 && second.highlight == 1 && f.host.sink.overlays == 2);

@@ -63,7 +63,7 @@ struct Fake final : CityWorkerHooks {
     }
     bool HoldsSteps() override { return holds; }
     std::atomic<int> turnsEnded{0};
-    void EndTurn() override { if (OwnsCityLock()) ++turnsEnded; }
+    void EndPart() override { if (OwnsCityLock()) ++turnsEnded; }
     void Step() override {
         if (OwnsCityLock()) ++steps;
         if (TickHasCity()) ++stepsTickWindows;

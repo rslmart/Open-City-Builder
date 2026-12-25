@@ -233,7 +233,7 @@ int main() {
         mgr.posted.clear();
         taker->DoMessage(take);
         CHECK(host.captures == 1 && mgr.posted.empty() && taker->IsVisible());   // kept: shown again
-        // Port (built-in mod "simthread"): its input needs no turn. A message goes more than once a picture then, and only the first counts; the photo takes the city.
+        // Port (built-in mod "simthread"): its input needs no city. A message goes more than once a picture then, and only the first counts; the photo takes the city.
         for (const std::uint32_t type : {std::uint32_t{kGZMsgMouseMove}, std::uint32_t{kGZMsgKeyDown}, sc4::kSnapshotTakeMessage}) CHECK(taker->TakesFree(cGZMessage{type, 0, 0, 0}));
         platform::MarkMainThread();
         Sim sim;

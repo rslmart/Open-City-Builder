@@ -199,7 +199,7 @@ public:
 
     bool Met(std::size_t i) const { return entries_[i].picture == picture_; }
     void Publish() {
-        // Over the limit of what may wait: everything is sent again. In a turn at once: the drawing is this same thread, so what it has not
+        // Over the limit of what may wait: everything is sent again. With the city at once: the drawing is this same thread, so what it has not
         // read is read here, and no earlier baseline waits when this one is sent. The simulation thread sends it once the drawing has read
         // all that waits; until then its packets are not whole, and the drawing keeps the picture it has.
         if (drawing.link.Lost() && platform::OnMainThread()) drawing.link.HoldBack();

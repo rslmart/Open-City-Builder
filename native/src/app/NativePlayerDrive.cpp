@@ -189,7 +189,7 @@ public:
     }
     void PostCommand(std::uint32_t command) override {
         if (platform::OwnsCityLock()) ExecuteGameCommand(command);
-        else NativeDriveViewCommand(command);   // port: without a turn
+        else NativeDriveViewCommand(command);   // port: without the city
     }
     float TerrainScale() override { return 16.0f; }   // cSTETerrain vslot 0x18: the meters per cell
     void MinimizeUI(bool minimize) override { NativeDriveViewMinimizeUI(minimize); }

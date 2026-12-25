@@ -1453,7 +1453,7 @@ struct CatalogUiHost : nSC4UI::INSC4UIHost {
 };
 
 // The left button over the city with the simulation thread (built-in mod "simthread"): the tools hear of it there, in order; the main thread
-// has the capture from the press to the release, and what the tools show reaches the windows without a turn.
+// has the capture from the press to the release, and what the tools show reaches the windows without the city.
 struct ToolThread final : platform::CityWorkerHooks {
     cSC4View3DWin* view = nullptr;
     std::atomic<bool> stops{false};   // the simulation thread takes nothing: all waits for the main thread
@@ -1577,7 +1577,7 @@ void TestDragOverPanel(ToolThread& hooks, IView3DWinHost* host) {
     log.heard.clear();
     CHECK(mgr.Shutdown() && log.heard == "m:gone ");
 }
-// The tools' ticks with the simulation thread: in its step, so a tool that ticks takes no turn. Not those of what is the main thread's.
+// The tools' ticks with the simulation thread: in its step, so the main thread takes no city for them. Not those of what is the main thread's.
 template <class Side>
 struct Ticked final : Side, cIGZMessageTarget2 {
     std::atomic<int> ticks{0}, inTurn{0}, mods{0};
@@ -2052,7 +2052,7 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
         mgr.GZSetFocus(field);
         Key(true, 0x43);
         CHECK(frames(done) && took(heard) == "app:down67/0 ");
-        {   // keys without a turn and without the city, also with the focus on a button in the view: one that nobody has a command for, a scroll's,
+        {   // keys without the city and without the city, also with the focus on a button in the view: one that nobody has a command for, a scroll's,
             // the pause and a speed, which are made before the click behind them
             static int takes;
             takes = 0;
@@ -2277,7 +2277,7 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
         Left(false, 20);
         CHECK(frames(done));
         took(log.heard);
-        // the right click that centres the view, with a key held too: no turn, and the main thread takes no city
+        // the right click that centres the view, with a key held too: the main thread takes no city
         const auto rightUp = [&](std::uint32_t flags) { return native::WhyHeld(mgr, city, cGZMessage{kGZMsgMouseUpR, 20, 10, std::uint64_t{flags} << 16}); };
         takes = 0;
         fakeinput::Right(true, 20);
@@ -2586,7 +2586,7 @@ void TestHiddenPauseEnds(cSC4View3DWin& view, ToolThread& hooks, FakeHost& host)
     CHECK(done() && !simulator.IsHiddenPaused());
     held();
     bool heldAtAnswer = false;
-    queue.Push({.kind = platform::ToolEventKind::Call, .call = [&] { platform::AskInTurn([] { return true; }, [&](bool) { heldAtAnswer = simulator.IsHiddenPaused(); }); }});
+    queue.Push({.kind = platform::ToolEventKind::Call, .call = [&] { platform::AskPlayer([] { return true; }, [&](bool) { heldAtAnswer = simulator.IsHiddenPaused(); }); }});
     CHECK(LetTheOwner([] { return platform::CityLockData().asking.load(); }));
     {
         const WithoutCity free;
@@ -2652,7 +2652,7 @@ void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks, std::uint32
     queue.Publish(view.ToolsNow());
 }
 // What is no figure of the simulation thread's: it hears the view's message at once and asks the main thread for the dialog, or for what a
-// script's command does. A failed budget that finds dialogs unsafe is posted again by a paint without a turn.
+// script's command does. A failed budget that finds dialogs unsafe is posted again by a paint without the city.
 void TestViewAsksMainThread(cSC4View3DWin& view, ToolThread& hooks, FakeHost& host) {
     auto* const server = new cGZMessageServer2();
     server->AddRef();
@@ -2725,12 +2725,12 @@ void TestViewAsksMainThread(cSC4View3DWin& view, ToolThread& hooks, FakeHost& ho
     cRZMessage2Standard shown;
     for (const std::uint32_t type : {0x0ab99380u, 0xca1b1e64u, 0xaa1b2002u}) {
         shown.SetType(type);
-        CHECK(view.Needs(&shown) == platform::TurnNeeds::Need::Free);
+        CHECK(view.Needs(&shown) == platform::ListenerNeeds::Need::Free);
     }
     server->Release();
 }
 
-// The leftover buttons (P5 slice 12), each without a turn. The day / night palette shows the choice at once, before the city has it.
+// The leftover buttons (P5 slice 12), each without the city. The day / night palette shows the choice at once, before the city has it.
 void TestLeftoverButtons(cSC4View3DWin& view, FakeMgr& mgr, ToolThread& hooks, FakeHost& host) {
     const auto button = [](std::uint32_t id) { return cGZMessage{kGZMsgCommand, gz::kBtnCmdActivated, id, 0}; };
     const auto settle = [] {
@@ -2878,7 +2878,7 @@ void TestPlayersWork(cSC4View3DWin& view, ToolThread& hooks, FakeHost& host) {
     platform::ToolReplyQueue().Run();
     platform::ToolEventQueue().Publish(view.ToolsNow());
 }
-// Port (simulation thread): a mission's message needs no turn; both texts are read with the city, by call.
+// Port (simulation thread): a mission's message needs no city; both texts are read with the city, by call.
 void TestMissionTexts(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host) {
     auto* panel = new cGZWin(&mgr);
     auto* condition = new cGZWin(&mgr);
@@ -2896,7 +2896,7 @@ void TestMissionTexts(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host) {
     next.SetType(0xac083d7d);
     {
         const WithoutCity free;
-        CHECK(view.Needs(&next) == platform::TurnNeeds::Need::Free && view.DoMessage(&next));
+        CHECK(view.Needs(&next) == platform::ListenerNeeds::Need::Free && view.DoMessage(&next));
         CHECK(std::strcmp(condition->GetCaption().ToChar(), "Reach Target") != 0);   // not read here
         for (const double limit = platform::PerfNowMs() + 5000;
              std::strcmp(progress->GetCaption().ToChar(), "Target 2 of 3") != 0 && platform::PerfNowMs() < limit;) {
@@ -3052,7 +3052,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     view.ClearCostIndicator(false);
     CHECK(view.RemoveCurrentViewInputControl(false));
     says->Release();
-    // keys, without a turn, in order with the mouse: the simulation thread has the tools hear them. What ends at a shortcut or the windows goes
+    // keys, without the city, in order with the mouse: the simulation thread has the tools hear them. What ends at a shortcut or the windows goes
     // on to the main thread, all behind it waiting.
     const auto key = [&](std::uint32_t code, bool down) {
         std::uint32_t record[5] = {0, 0, code, 0, 0};
@@ -3100,7 +3100,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     }
     host.accelerator.found = false;
     view.SetKeyAccelerator(nullptr);
-    // a command that changes the tools, without a turn: behind the mouse's events, and those behind it are the new tool's
+    // a command that changes the tools, without the city: behind the mouse's events, and those behind it are the new tool's
     ControlLog zoneLog;
     host.toolToCreate = new TestControl(zoneLog);
     host.toolToCreate->AddRef();
@@ -3169,7 +3169,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     view.SetKeyAccelerator(nullptr);
     host.toolToCreate->Release();
     host.toolToCreate = nullptr;
-    // a catalog's click and a tool's button, without a turn: the tool is made with the city, and a press behind the click is that tool's
+    // a catalog's click and a tool's button, without the city: the tool is made with the city, and a press behind the click is that tool's
     ControlLog lotLog;
     lotLog.captures = true;
     host.toolToCreate = new TestControl(lotLog);
@@ -3369,10 +3369,10 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         mgr.capture = nullptr;
     }
     {   // a tool's data view switches the filter on the simulation thread: that draws all of the view anew itself, and this window, which
-        // hears of it only with the city, asks for no turn
+        // hears of it only with the city, asks for no city
         cRZMessage2Standard changed;
         changed.SetType(kMsgViewFilterInfoDone);
-        CHECK(view.Needs(&changed) == platform::TurnNeeds::Need::No);
+        CHECK(view.Needs(&changed) == platform::ListenerNeeds::Need::No);
         auto* renderer = static_cast<FakeRenderer*>(view.GetRenderer());
         static FakeOccupant counted;   // any counted object; the view holds it to its own end
         auto* filter = &counted;
@@ -3401,7 +3401,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         view.SetCurrentViewInputControl(tool, 2);
         platform::ToolEventQueue().Publish(view.ToolsNow());
         mgr.capture = nullptr;
-        // there is ground under every point: a miss is of the earlier view's picture alone, queued or in a turn
+        // there is ground under every point: a miss is of the earlier view's picture alone, queued or with the city
         auto* const renderer = static_cast<FakeRenderer*>(view.GetRenderer());
         const bool ground = std::exchange(renderer->pickTerrainResult, true);
         {
@@ -3430,7 +3430,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         cRZMessage2Standard moved;
         moved.SetType(0xa6b79612);
         CHECK(view.DoMessage(&moved) && zoomLog.heard == "m:move ");
-        // ... but not in a drag, let go in a turn too
+        // ... but not in a drag, let go with the city too
         zoomLog.heard.clear();
         host.showsCityView = true;
         CHECK(view.GZOnMouseDownL(11, 10, 0x10));
@@ -3537,7 +3537,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         platform::ToolEventQueue().Publish(view.ToolsNow());
         mgr.capture = nullptr;
     }
-    {   // the catalogs made of resources alone, and a tertiary menu: they show at once, the tool goes with the city, a tutorial hears in a turn
+    {   // the catalogs made of resources alone, and a tertiary menu: they show at once, the tool goes with the city, a tutorial hears with the city
         for (const std::uint32_t id : {0x29920899u, 0xa998af42u, 0xc998af00u, 0xc99231dau, 0x152231f3u, 0x6a3d638cu, 0x29923215u, 0x4a22ea06u, 0x69b9324au})
             CHECK(button(id));
         auto* const sender = new cGZWin(&mgr);
@@ -4769,7 +4769,7 @@ int main() {
                 cRZMessage2Standard figure;   // port: the toolbar's figures need no city
                 for (std::uint32_t type : {0x0772fad4u, 0x08dac3e7u, 0x08dac3e8u, 0x44778231u, 0x44778233u, 0x66956814u, 0x66956816u, 0x4a7fb7e9u, 0xaa7fb7e0u, 0x4a7fb7e2u}) {
                     figure.SetType(type);
-                    CHECK(view->Needs(&figure) == platform::TurnNeeds::Need::Free);
+                    CHECK(view->Needs(&figure) == platform::ListenerNeeds::Need::Free);
                 }
             }
             failed->Release();
@@ -5782,7 +5782,7 @@ int main() {
             view->SetCostIndicator(7);
             view->ClearCostIndicator(false);
             CHECK(View3DWinTestAccess::CostState(*view) == 0 && !costWindow->IsVisible());
-            // Port: paints without a turn are all there are while the simulation thread has the city; a paid cost rises and goes in them.
+            // Port: paints without the city are all there are while the simulation thread has the city; a paid cost rises and goes in them.
             const bool painted = std::exchange(View3DWinTestAccess::PaintEnabled(*view), true);
             host.withoutCity = true;
             view->UpdateCursorTextPositions(500, 400);
