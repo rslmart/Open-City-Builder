@@ -76,11 +76,6 @@ public:
     bool OnMouseDownL(int x, int y, std::uint32_t modifiers) override;     // 0x002b54d6
     bool OnMouseUpL(int x, int y, std::uint32_t modifiers) override;       // 0x002b51a2
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;      // 0x002b5404
-    bool HoverOnSimThread() override { return true; }
-    bool PressOnSimThread() override { return true; }
-    bool StacksOnSimThread() override { return true; }
-    bool KeysOnSimThread() override { return true; }
-    bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t modifiers) override { return (modifiers & 1) != 0 && (key - 0x30u < 10u || key - 0x70u < 10u); }
     bool CapturesOnPress() override { return true; }
     bool OnMouseExit() override;                                           // 0x002b4bb2
     bool DoMessage(cIGZMessage2* message) override;                        // 0x002b573e

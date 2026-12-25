@@ -7,13 +7,10 @@
 #include "app/NativeWinMgr.h"
 #include "gz/cGZInputMessages.h"
 #include "platform/CityLock.h"
-#include "platform/PerfLog.h"
 #include "platform/ToolEvents.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/View3DWin.h"
 #include "sc4/WinSC4App.h"
-
-#include <cstdio>
 
 namespace native {
 
@@ -25,15 +22,9 @@ void HandleToolEvents() {
     const bool threaded = platform::CityWorkerExists();   // else there is nothing to fetch and nobody to tell
     if (platform::OnMainThread()) platform::ToolReplyQueue().Run();   // what the tools said before comes first
     if (threaded) TakeCameraMail();
-    const auto takes = [threaded](const platform::ToolEvent& event) {
-        if (threaded) TakeCameraMail();   // it may have come with this event, since the last one
-        const sc4::cSC4View3DWin* view = platform::OnMainThread() || event.kind == Call ? nullptr : CityView3DWin();
-        if (!view || view->ToolsTake(event)) return true;
-        platform::ToolEventQueue().Refused(view->LeftName(event));
-        return false;
-    };
     bool pressed = false;
-    platform::ToolEventQueue().Drain(takes, [&](const platform::ToolEvent& event) {
+    platform::ToolEventQueue().Drain([&](const platform::ToolEvent& event) {
+        if (threaded) TakeCameraMail();   // it may have come with this event, since the last one
         if (event.kind == Call) return event.call();
         sc4::cSC4View3DWin* view = CityView3DWin();
         if (!view) return;
@@ -52,40 +43,14 @@ void HandleToolEvents() {
 }
 
 std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& message, double waitedMs) {
-    const auto windowName = [](const cIGZWin* window) {
-        char name[24];
-        std::snprintf(name, sizeof name, "window:%08x", window ? window->GetID() : 0);
-        return std::string(name);
-    };
-    const auto named = [](const char* tool, const char* generic) { return std::string(tool ? tool : generic); };
-    const bool move = message.type == kGZMsgMouseMove;
+    const bool threaded = platform::CitySimThreadMode() == platform::SimThreadMode::Normal, move = message.type == kGZMsgMouseMove;
     if (!mgr.InputMayGo(move)) return kWaitsForEarlier;
-    if (view && !mgr.ModalWindow() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal && view->PressWaits(message, waitedMs)) {
-        if (!platform::OwnsCityLock()) mgr.PumpFree();   // what was posted before it does not wait, nor want a turn for that
+    if (view && threaded && !mgr.ModalWindow() && view->PressWaits(message, waitedMs)) {
+        if (!platform::OwnsCityLock()) mgr.PumpBefore();   // what was posted before it does not wait
         return kWaitsForView;
     }
-    if (platform::OwnsCityLock()) {
-        if (!message.type || platform::CitySimThreadMode() != platform::SimThreadMode::Normal) return {};
-        mgr.Pump();   // while this one is still in the line
-        return mgr.InputMayGo(move) ? "" : kWaitsForEarlier;
-    }
-    if (!message.type) return {};   // a middle button: only noted (NoteButtons), in its place
-    const platform::ToolState tools = platform::ToolEventQueue().State();
-    if (tools.tutorial) return "tutorial";
-    const bool pumped = mgr.PumpFree();
-    if (!mgr.InputMayGo(move)) return kWaitsForEarlier;   // for a posted one
-    if (pumped && message.type == sc4::kWinSC4AppMsgFocusChange) return {};   // one that pauses the game: by calls (app/NativeGamePause.cpp)
-    const cGZMessage* before = pumped ? nullptr : mgr.PostedInput();   // a posted one before it that wants the city, by whom that is for
-    const cGZMessage& m = before ? *before : message;
-    const bool key = m.type == kGZMsgKeyDown || m.type == kGZMsgKeyUp || m.type == kGZMsgCharacter;
-    const cIGZWin* window = !pumped && !before ? mgr.PostedNeedsCity() : key ? mgr.KeyNeedsCity(m) : mgr.NeedsCity(m);
-    if (key && !window && m.param3) window = mgr.KeyNeedsCity({kGZMsgCharacter, m.param3, 0, 0});   // sent behind it
-    if (!window) return pumped ? "" : kWaitsForEarlier;
-    if (!view || window != view->AsIGZWin()) return windowName(window);
-    if (!pumped && !before) return "tools";
-    if (key) return named(tools.noKeys, "tools");
-    const bool pressed = m.type == kGZMsgMouseDownL || m.type == kGZMsgMouseUpL || (m.param3 >> 16 & 0x10) != 0;
-    return named(pressed ? tools.noPress : tools.noHover, "tools");
+    if (!message.type || !threaded) return {};   // (a middle button is only noted, NoteButtons, in its place)
+    return mgr.PumpBefore() && mgr.InputMayGo(move) ? "" : kWaitsForEarlier;   // while this one is still in the line
 }
 
 void PublishToolState() {

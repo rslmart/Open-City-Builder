@@ -14,6 +14,8 @@
 
 #include <unistd.h>
 
+#include "platform/WaitProbe.h"   // with its test stalls
+#undef OCB_THREADCHECK   // the rest as in the game's ordinary build, which counts what a thread-check build stops at (platform_citylock_test)
 #include "platform/CityLock.h"
 #include "city_owner.h"
 
@@ -204,6 +206,7 @@ void City() {
         CHECK(Until([] { return Waits(Exclusive, false) == 0; }));
     }
     // the label of the hold follows a named scope where this thread has the city already
+    citylock::GiveMain(s), citylock::AcquireMain(s);
     CHECK(CityWaitId(s) == City);
     {
         const CityExclusive whole("save");
@@ -236,9 +239,8 @@ void City() {
     CHECK(OwnsCityLock() && counted(true, [] {}) == 1);   // it began with the city
     citylock::GiveMain(s);
     const auto takes = [] { const CityExclusive whole("cheat"); };
-    CHECK(!OwnsCityLock() && counted(true, [] {}) == 0 && counted(true, takes) == 1);
-    CHECK(counted(false, takes) == 0);   // a dialog's or a verb's
-    { const CityExclusive whole("dialog"); CHECK(counted(true, [] {}) == 1); }   // a name that lasts over the frame
+    CHECK(!OwnsCityLock() && counted(true, [] {}) == 0 && counted(true, takes) == 0);   // by a name
+    { const CityExclusive whole("dialog"); CHECK(counted(true, [] {}) == 1 && counted(false, [] {}) == 0); }   // it lasts over the frame: a dialog's own is no ordinary one
     // an ordinary wait, then a named one and a frame inside it, whose line has no waits: they are the outer one's
     TakeLockWaitFields();
     const std::uint64_t unnamed = s.unnamedTakes;
@@ -257,14 +259,22 @@ void City() {
     // the log gives a named take's wait for the city and its hold apart
     fake.standsMs = 100;
     fake.Start(Exclusive);
-    { const CityExclusive apart("apart"); }
+    { const CityExclusive apart("save"); }
     fake.standsMs = 0;
+    // of names inside one another only the outer one is logged, and a picture is counted where it takes the city
+    { const CityExclusive outer("photo"); const CityExclusive inner("picture"); }
+    CHECK(s.pictures == 0);
+    { const CityExclusive outer("picture"); const CityExclusive inner("picture"); }
+    CHECK(s.pictures == 1 && Has(CityAllWaitFields(), " pictures=1"));
     {
         std::ifstream log(std::getenv("SC4_PERFLOG"));
         double wait = -1, hold = -1;
-        for (std::string note; std::getline(log, note);)
-            if (const std::size_t at = note.find("excl=apart "); at != std::string::npos) std::sscanf(note.c_str() + at, "excl=apart wait=%lf ms=%lf", &wait, &hold);
-        CHECK(wait >= 99 && hold >= 0 && hold < 50);
+        int photos = 0, pictures = 0;
+        for (std::string note; std::getline(log, note);) {
+            photos += Has(note, "excl=photo "), pictures += Has(note, "excl=picture ");
+            if (const std::size_t at = note.find("excl=save wait=1"); at != std::string::npos) std::sscanf(note.c_str() + at, "excl=save wait=%lf ms=%lf", &wait, &hold);
+        }
+        CHECK(wait >= 99 && hold >= 0 && hold < 50 && photos == 1 && pictures == 1);
     }
     // the game ends: the main thread waits for a tick, by that name, and then for the simulation thread's end
     fake.Start(Quit);

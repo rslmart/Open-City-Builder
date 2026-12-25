@@ -93,15 +93,10 @@ void WinMgr::DispatchPostedMouse() {
 }
 
 bool WinMgr::InputMayGo(bool move) {
-    waits_ = false;
     if (!platform::CityWorkerExists() || ModalWindow()) return true;
-    waits_ = platform::ToolEventQueue().Unfinished(move);
+    const bool waits = platform::ToolEventQueue().Unfinished(move);
     platform::ToolReplyQueue().Run();   // what a finished one left for the windows (the capture's end, a key's command) comes before the next
-    return !waits_;
-}
-
-bool WinMgr::MessagesWantCity() const {
-    return PostedNeedsCity() != nullptr || (!postedMouse_.empty() && !waits_);
+    return !waits;
 }
 
 void WinMgr::DispatchPosted() {

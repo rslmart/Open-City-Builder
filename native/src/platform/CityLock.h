@@ -1,27 +1,22 @@
-// The city lock (built-in mod "simthread", OCB-P5 slice 1): the simulator ticks on its own thread, and one lock guards the
-// city's live state.
-//  - Whose it is (normal mode): while a city is up it is the simulation thread's. A frame of the main thread draws what the drawing side
-//    has, and asks and tries for nothing; what needs the whole city takes it by name (CityExclusive), for as long as that lasts. (Where a comment
-//    elsewhere speaks of the main thread's turn it means such a time, or one with no simulation thread beside it.)
-//  - nocity (start-up, the region screen; SetCityUp): the main thread keeps the city, and the simulation thread makes no step. A load hands
-//    the city over at its end, at the next boundary of a frame (CityHandOver); when a city goes the main thread keeps it.
-//  - Rule H: the simulation thread holds the lock for one whole tick (cSC4Simulator::OnTick). While the main thread waits for
-//    the lock, CityLockWanted() is true and the tick ends at its next budget check, through its ordinary exit.
-//  - Fairness: a turnstile, so the waiting main thread gets the lock at the very next tick end. The simulation never leaves the lock
-//    alone for a main thread that may come.
-//  - Steps: the city's animation and its message pump go with the simulation. The simulation thread makes them at its own pace (CityPace),
-//    also while the simulation is paused; the order stays tick, animation, messages. A step ends with the next picture's data, so an ordinary
-//    picture needs no city.
-//  - Park (city load, close, region switch, quit): a park scope raises the park depth while the main thread owns the lock; the
-//    worker reads it each time it gets the lock and does not tick. What needs the whole city with the simulation stopped goes
-//    one named way, CityExclusive: the blocking take and a park.
-//  - Quit: CityShutdownRelease (once, never reacquires) and the test-only lockstep hand-off CityLockstepTick are the only other
-//    ways the main thread lets go of the lock.
-//  - A tutorial city (CityHideWorker): the worker is hidden while the main thread keeps the lock, and all runs as with the mod off.
-// With the thread off (the mod off, the Vulkan renderer, SC4_FIXEDSTEP without SC4_SIMTHREAD_LOCKSTEP) no worker exists, the lock
-// is never touched and the owner checks are the main-thread checks of platform/MainThread.h.
-// Lock order: the city lock, then any other (texture table, sndsys, job pool, message queue, perflog). Timing reads the
-// machine's clock (PerfNowMs), never the counted one.
+// Who may touch the city (built-in mod "simthread", port; OCB-P5): one lock guards all of its live state.
+//  - Normal mode: while a city is up it belongs to the simulation thread. That one makes the ticks, the steps (animation, messages, the player's clicks,
+//    keys and calls: platform/ToolEvents.h) and at the end of each step the copies that the next picture is drawn from (render/scene/, sc4/Render3D.h).
+//    A frame of the main thread draws the newest copies and never waits for the city, nor does the simulation wait for the drawing.
+//  - Named takes: what cannot be done beside the simulation takes the whole city with the simulation stopped, by a name of platform/CityNames.h
+//    (CityExclusive: the wait for the tick under way, which ends at its next budget check, and a park). There is no other way: a thread-check build
+//    stops at a take by no name and at an ordinary frame that begins or ends with the city (CityFrameCheck). A turnstile gives the main
+//    thread the lock at the very next end of a tick, step or piece of work.
+//  - No city (start-up, the region screen; SetCityUp): the main thread keeps the lock and the simulation thread sleeps. A load ends with the hand-over
+//    at the next frame's start (CityHandOver); when a city goes the main thread keeps it.
+//  - A tutorial city (CityHideWorker): its windows and tasks touch the city on nearly every event, so the thread is hidden, the main thread keeps
+//    the lock, and all runs as with the mod off.
+//  - Lockstep (tests, SC4_SIMTHREAD_LOCKSTEP=1 under SC4_FIXEDSTEP): the main thread has the city and hands it over for exactly one tick a frame, so
+//    the pictures and saves can be compared with the mod off.
+//  - Off (the mod off, the Vulkan renderer, a fixed step without lockstep): no thread exists, the lock is never touched, every question here is one
+//    load, and the owner checks are the main-thread checks of platform/MainThread.h.
+//  - Quit: CityShutdownRelease, once. The lock goes for good and the thread is joined.
+// Lock order: the city lock, then any other (the queues', the textures' ...). Nobody waits for the city, or for the other thread, with one of those
+// in hand; the longest holds are a glyph drawn and a record read from its file. Timing reads the machine's clock (PerfNowMs), never the counted one.
 #pragma once
 #include <algorithm>
 #include <atomic>
@@ -37,6 +32,7 @@
 #include <thread>
 #include <utility>
 
+#include "platform/CityNames.h"
 #include "platform/DetTrace.h"
 #include "platform/MainThread.h"
 #include "platform/Painting.h"
@@ -138,6 +134,7 @@ struct CityLockState {
     bool ends = false;                         // main thread only: the game ends (CityGameEnds)
     std::atomic<CountedLockId> label{CountedLockId::City};   // what a wait for the main thread's hold, or the one it goes for, counts as (MainGoes, CityNamedScope)
     std::uint64_t mainTakes = 0, unnamedTakes = 0, unnamedFrames = 0;   // main thread only: its takes, those by no name; CityFrameCheck's count
+    std::uint64_t pictures = 0;                // ... and those that a picture needed ("picture")
     int frames = 0;                            // main thread only: frames under way, one in the other
 };
 
@@ -226,7 +223,7 @@ inline void AssertMainSide(const char*) {}
 inline void AssertCityParked(const char*) {}
 #endif
 
-// The named states in which the main thread may have the city (OCB-P5 slice 8, section 4): a named scope, nocity, a load that no frame has
+// The named states in which the main thread may have the city: a named scope, nocity, a load that no frame has
 // handed over yet (it has the city still), and the end of the game.
 inline CountedLockId CityStateLabel(const CityLockState& s) {
     if (s.ends) return CountedLockId::Quit;
@@ -255,7 +252,7 @@ inline void Give(CityLockState& s) {
 inline void MainGoes(CityLockState& s) { s.label.store(CityStateLabel(s), std::memory_order_relaxed); }
 inline void MainCame(CityLockState& s) {
     ++s.mainTakes;
-    if (s.label == CountedLockId::City) ++s.unnamedTakes;
+    if (s.label == CountedLockId::City) ++s.unnamedTakes, ThreadCheckFail("the main thread took the city by no name (platform/CityNames.h)");
     s.mainHoldSince = s.mainPartSince = PerfNowMs();
 }
 inline void MainHasIt(CityLockState& s) {
@@ -420,27 +417,27 @@ struct CityNamedScope {
     CityNamedScope& operator=(const CityNamedScope&) = delete;
 };
 
-// The one way for the main thread to have the whole city with the simulation stopped, for what cannot be done beside it: a save,
-// a load, leaving the city, quit, obliterate, a dialog, a typed cheat, a tool on the whole terrain, a test script's city verb, a
-// running Lua script's tick (app/ScriptTick.h). It is the blocking take (the tick under way ends at its next budget check) and a park
+// The one way for the main thread to have the whole city with the simulation stopped, for what cannot be done beside it: the names are those of
+// platform/CityNames.h. It is the blocking take (the tick under way ends at its next budget check) and a park
 // scope, nothing else. It lasts for the scope, however that is left, and gives back what it took; inside another one, or where this
-// thread has the city already, it only parks. SC4_PERFLOG: excl=name, how long it waited for the city and how long it had it (ms=), once a use. Main thread (lockstep: a dialog of
-// a tick runs on the worker, which has the city then).
+// thread has the city already, it only parks. SC4_PERFLOG: excl=name, how long it waited for the city and how long it had it (ms=), once a use,
+// of one inside another only the outer. Main thread (lockstep: a dialog of a tick runs on the worker, which has the city then).
 // Inside it the picture is kept as ever, so that the first frame after it draws the last one again.
 class CityExclusive {
 public:
-    explicit CityExclusive(const char* name) : name_(name) {
+    explicit CityExclusive(CityName name) : name_(name) {
         CityLockState& s = CityLockData();
-        const bool threaded = s.worker.load(std::memory_order_acquire), timed = threaded && PerfLogOn();
+        const bool threaded = s.worker.load(std::memory_order_acquire), timed = threaded && s.exclusive == 1 && PerfLogOn();   // 1: named_ alone
         if (timed) goes_ = PerfNowMs();
         took_ = threaded && !OwnsCityLock();
         if (took_) citylock::AcquireMain(s);
+        if (took_ && name == "picture") ++s.pictures;
         switches_ = s.switches;
         park_.emplace();
         if (timed) began_ = PerfNowMs();
     }
     ~CityExclusive() {
-        if (began_ > 0) PerfNote("excl=%s wait=%.2f ms=%.2f", name_, began_ - goes_, PerfNowMs() - began_);
+        if (began_ > 0) PerfNote("excl=%s wait=%.2f ms=%.2f", name_.Text(), began_ - goes_, PerfNowMs() - began_);
         park_.reset();
         if (Gives()) citylock::GiveMain(CityLockData());
     }
@@ -451,7 +448,7 @@ public:
     CityExclusive& operator=(const CityExclusive&) = delete;
 
 private:
-    const char* name_;
+    CityName name_;
     bool took_ = false;
     std::uint32_t switches_ = 0;
     double goes_ = 0, began_ = 0;
@@ -509,8 +506,8 @@ inline void CityHideWorker(bool hide) {
     s.hidden = s.mode.exchange(s.hidden, std::memory_order_relaxed);
     s.worker.store(!hide, std::memory_order_release);
 }
-// One frame. `ordinary`, its caller says it: one of the game's own loop, not a dialog's or a script verb's. It is counted if with a city up the
-// main thread had the city in it, by whatever name: when it began, by a take at any time, or still at its end.
+// One frame. `ordinary`, its caller says it: one of the game's own loop, not a dialog's or a script verb's. With a city up it begins
+// and ends without the city, unless one came or went in it, and takes it only by a name: else it is counted (unnamed=), and a thread-check build stops.
 class CityFrameCheck {
 public:
     explicit CityFrameCheck(bool ordinary) {
@@ -518,12 +515,15 @@ public:
         ++s.frames;
         counts_ = ordinary && s.cityUp && CityWorkerExists() && s.mode == SimThreadMode::Normal;
         had_ = OwnsCityLock();
-        takes_ = s.mainTakes;
+        takes_ = s.unnamedTakes;
+        switches_ = s.switches;
     }
     ~CityFrameCheck() { --CityLockData().frames; }
     void Ends() const {
         CityLockState& s = CityLockData();
-        if (counts_ && s.cityUp && (had_ || s.mainTakes != takes_ || OwnsCityLock())) ++s.unnamedFrames;
+        if (!counts_ || !s.cityUp) return;
+        const bool had = (had_ || OwnsCityLock()) && s.switches == switches_;
+        if (had || s.unnamedTakes != takes_) ++s.unnamedFrames, ThreadCheckFail("an ordinary frame had the city outside of a named take");
     }
     CityFrameCheck(const CityFrameCheck&) = delete;
     CityFrameCheck& operator=(const CityFrameCheck&) = delete;
@@ -531,11 +531,13 @@ public:
 private:
     bool counts_ = false, had_ = false;
     std::uint64_t takes_ = 0;
+    std::uint32_t switches_ = 0;
 };
-// The frame line's last fields: the waits, and " unnamed=FRAMES/TAKES" so far. None in a frame inside another: they stay the outer one's.
+// The frame line's last fields: the waits, " unnamed=FRAMES/TAKES" so far (0/0: it cannot be otherwise), and " pictures=TAKES", those for a picture.
+// None in a frame inside another: they stay the outer one's.
 inline std::string CityAllWaitFields() {
     const CityLockState& s = CityLockData();
-    return TakeLockWaitFields() + " unnamed=" + std::to_string(s.unnamedFrames) + '/' + std::to_string(s.unnamedTakes);
+    return TakeLockWaitFields() + " unnamed=" + std::to_string(s.unnamedFrames) + '/' + std::to_string(s.unnamedTakes) + " pictures=" + std::to_string(s.pictures);
 }
 inline std::string CityWaitFields() { return CityWorkerExists() && CityLockData().frames <= 1 ? CityAllWaitFields() : std::string(); }
 

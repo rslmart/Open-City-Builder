@@ -1062,7 +1062,7 @@ struct SimHooks final : platform::CityWorkerHooks {
     double MsUntilTick() override { return 1.0; }
     std::uint32_t Tick(std::uint32_t) override { return 1; }
     void HandleToolEvents() override {
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
     }
 };
 

@@ -122,7 +122,7 @@ struct Hooks final : platform::CityWorkerHooks {
     double MsUntilTick() override { return 0; }
     std::uint32_t Tick(std::uint32_t) override { ++ticks; return 0; }
     void HandleToolEvents() override {
-        platform::ToolEventQueue().Drain([](const ToolEvent&) { return true; }, [&](const ToolEvent& e) {
+        platform::ToolEventQueue().Drain([&](const ToolEvent& e) {
             if (e.kind == DownL) tool->OnMouseDownL(e.x, e.y, e.mods);
             else if (e.kind == UpL) tool->OnMouseUpL(e.x, e.y, e.mods);
             g_log += (e.kind == DownL ? "down" : "up") + std::to_string(e.x) + (tool->Selection() ? "+" : "-") + Where();
@@ -161,7 +161,7 @@ void DialogOnSimThread() {
         const int ticks = g_hooks.ticks;
         { const WithoutCity free; std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
         CHECK(g_log == "made/step down1-/step " && g_hooks.ticks == ticks);   // it stands, and the second click waits
-        CHECK(!platform::ToolEventQueue().WaitsForTurn() && !platform::ToolEventQueue().AwaitsMain());   // the frame shows it, without a turn
+        CHECK(!platform::ToolEventQueue().AwaitsMain());   // the frame shows it
         platform::ToolEventQueue().ShowAsked();
         CHECK(g_log == "made/step down1-/step window/turn dialog/turn ");
         CHECK(until(asked));
@@ -298,9 +298,7 @@ int main() {
     CHECK(tool->GetState() == cSC4ViewInputControlLabelTool::kIdle && !label->Dynamic());
 
     // ---- Delete while idle removes the selection without touching its alpha
-    CHECK(tool->TakesKeyOnSimThread(0x2e, 0) && !tool->TakesKeyOnSimThread(0x24, 0));   // Home also goes on to the windows
     CHECK(tool->OnKeyDown(0x2e, 0));
-    CHECK(!tool->TakesKeyOnSimThread(0x2e, 0));
     CHECK(host.removed == 1 && tool->Selection() == nullptr);
     CHECK(Near(label->Alpha(), 0.7f));
 

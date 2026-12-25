@@ -996,9 +996,8 @@ public:
 
     // --- port (built-in mod "simthread", platform/ToolEvents.h): the mouse over the city, no button down or the left one
     bool InputFree(const cGZMessage& message) const override;   // its own mouse messages (gz/Win.h)
-    bool KeyFree(const cGZMessage& message) const override;     // a key or a character, by the tools' queue
+    bool KeyFree(const cGZMessage&) const override { return true; }   // a key or a character, by the tools' queue
     bool HearsFree(const cGZMessage& message) const override;   // those it filters
-    bool HearsKeysFree(const cGZMessage&) const override { return true; }   // ... no key among them
     int NewestZoom() const;      // port: the virtual zoom, in a turn or not
     void CentreOn(int x, int y);   // port: the right click's work
     bool ToolsDownR(int x, int y, std::uint32_t modifiers);   // ... and what the tools hear of that button; true: one took it
@@ -1015,18 +1014,14 @@ public:
     bool PushMouse(platform::ToolEvent event) const;   // ... if it is so, to the tools
     void PushRelease(platform::ToolEvent up) const;    // ... in any case
     static cRZPoint ToolsPointer() { return {platform::ToolEventQueue().pointerX, platform::ToolEventQueue().pointerY}; }
-    bool ToolsTake(const platform::ToolEvent& event) const;   // the simulation thread may hand it to its tools (the city's owner)
-    bool CommandOnSimThread(std::uint32_t command) const;   // the same of a command that changes the tools
     void PushCommand(std::uint32_t id, std::uint32_t item, std::function<void()>&& call = {});   // the main thread's, without the city (platform::ToolEvent::item)
     void ChangeTools(std::function<void()>&& change);       // a panel's own change of them (the My Sims'): a choice in its place among the clicks
-    bool StackOnSimThread() const;                          // ... and of the whole stack's (StacksOnSimThread)
     bool Shortcut(std::uint32_t key, std::uint32_t modifiers, bool down);   // the accelerator's command of a key that no tool took
     void ScriptCommand(std::uint32_t command, bool param0, bool param1, std::uint32_t item);
     void HandOn(std::uint32_t command, std::function<void()> step);
     void PassKeyOn(std::uint32_t key, std::uint32_t modifiers, bool down);  // ... and, unbound and down, the parent windows (the main thread)
     std::uint32_t CommandAbove(std::uint32_t key, std::uint32_t modifiers, bool down);   // a window above has one for the key (platform::KeyCommands)
-    static const char* TakesCityAs(std::uint32_t command);   // the name under which the main thread has the city for a key's command; null: without it
-    const char* LeftName(const platform::ToolEvent& event) const;   // platform/LeftAllowed.h: why it waits for the main thread
+    static platform::CityName TakesCityAs(std::uint32_t command);   // the name under which the main thread has the city for a key's command; none: without it
     void ToolsHandle(const platform::ToolEvent& event);   // the tools' part of an event (the city's owner)
     platform::ToolState ToolsNow() const;  // the same
 

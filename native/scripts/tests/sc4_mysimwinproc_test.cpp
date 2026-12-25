@@ -840,7 +840,7 @@ struct SimHooks final : platform::CityWorkerHooks {
     void HandleToolEvents() override {
         if (busy) return;
         if (platform::OnMainThread()) platform::ToolReplyQueue().Run();   // as native::HandleToolEvents
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
     }
 };
 // The transport button pictures asked for; there are none.

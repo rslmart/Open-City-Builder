@@ -1,19 +1,18 @@
 // The events for the city view's tools (platform/ToolEvents.h) with a fake simulation: they are handed on in order between two ticks and
-// while the simulation is paused, a turn takes them first, and they go with the view. So does the migration's take by name
-// (platform/LeftAllowed.h), what says that an input is not finished yet (ToolEvents::Unfinished), and the times of input that rest on it
+// while the simulation is paused, a named take makes them first, also in the middle of the line, and they go with the view. The names of
+// platform/CityNames.h, what says that an input is not finished yet (ToolEvents::Unfinished), and the times of input that rest on it
 // (app/InputTimes.h).
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include <stdlib.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include "app/InputTimes.h"
-#include "platform/LeftAllowed.h"
 #include "platform/ToolEvents.h"
 #include "city_owner.h"
 
@@ -29,16 +28,25 @@ bool Wait(Until&& until) {
     return until();
 }
 
+template <std::size_t N> struct Text {
+    char s[N];
+    consteval Text(const char (&text)[N]) { std::copy_n(text, N, s); }
+};
+template <Text name> concept OnTheList = requires { typename std::bool_constant<static_cast<bool>(CityName(name.s))>; };
+// The closed list: another name has no value, so CityExclusive("another") does not compile. None of those by which the main thread once took a turn is on it.
+static_assert(OnTheList<"photo"> && OnTheList<"save"> && OnTheList<"picture"> && !OnTheList<"">);
+static_assert(!OnTheList<"left:photo"> && !OnTheList<"tool:query"> && !OnTheList<"window:0992fd36"> && !OnTheList<"tutorial"> && !OnTheList<"focus"> && !OnTheList<"keys">);
+static_assert(!CityName() && CityName("photo") && CityName("photo") == "photo" && !(CityName("photo") == "save"));
+
 struct Fake final : CityWorkerHooks {
     std::vector<int> seen;   // with the city lock
     std::atomic<int> handled{0}, onWorker{0}, ticks{0}, cut{0};
     std::atomic<bool> runs{false};
-    std::atomic<bool> refuses{false};
     bool openBefore = false;
     bool CanTick() override { return runs; }
     double MsUntilTick() override { return 0; }
     void Hand() {
-        ToolEventQueue().Drain([&](const ToolEvent&) { return OnMainThread() || !refuses; }, [&](const ToolEvent& event) {
+        ToolEventQueue().Drain([&](const ToolEvent& event) {
             CHECK(OwnsCityLock());
             if (event.kind == ToolEventKind::Call) return event.call();
             if (event.kind == ToolEventKind::Command) return ToolEventQueue().Drop();   // one that leaves the city
@@ -63,27 +71,13 @@ void Push(int x) { ToolEventQueue().Push({ToolEventKind::Move, x, 0, 0}); }
 int main() {
     setenv("SC4_PERFLOG", "/dev/null", 1);   // before anyone asks: FinishedAt is stamped only with the log on
     MarkMainThread();
-    const ToolState state{0xa766c101, 3, true, false, true, false, true, true, true, "tool:drive", "tool:query", "tools", true};
+    const ToolState state{0xa766c101, 3, true, false, true, false};
     ToolEventQueue().Publish(state);
     CHECK(ToolEventQueue().State() == state);
 
-    // the closed list: a name on it passes the thread check, another stops the program
-    CHECK(!LeftAllowed("tool:network") && !LeftAllowed("window:0992fd36") && !LeftAllowed("window:2988bc85") && !LeftAllowed("keys") && !LeftAllowed("view") && !LeftAllowed("scroll") && LeftAllowed("photo") && !LeftAllowed("command") && !LeftAllowed("window:00000000") && !LeftAllowed("tool:query"));
-    CHECK(!LeftAllowed("focus") && !LeftAllowed("event") && !LeftAllowed("tutorial") && !LeftAllowed("tools"));
-    const auto passes = [](const char* name) {
-        const pid_t child = fork();
-        if (child == 0) {
-            AssertLeftAllowed(name);
-            _exit(0);
-        }
-        int status = 0;
-        return waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
-    };
-    CHECK(passes("photo") && !LeftAllowed("posted") && !passes("scroll"));
-
     Fake fake;
     CityStartWorker(SimThreadMode::Normal, &fake);
-    {   // paused: the simulation thread wakes for them, no turn is asked for
+    {   // paused: the simulation thread wakes for them, the main thread's take is not needed
         const WithoutCity window;
         for (int x = 1; x <= 50; ++x) Push(x);
         CHECK(Wait([&] { return fake.handled == 50; }) && fake.onWorker == 50 && fake.ticks == 0);
@@ -99,7 +93,7 @@ int main() {
     CHECK(waits.count == 51 && waits.longestMs > 0 && waits.longestMs < 5000 && ToolEventQueue().TakeWaits().count == 0);
     for (int x = 1; x <= 51; ++x) CHECK(fake.seen[static_cast<std::size_t>(x - 1)] == x);
 
-    // a turn begins with those that wait: here the main thread has the city before the simulation thread could take them
+    // a named take begins with those that wait: here the main thread has the city before the simulation thread could take them
     Push(52);
     Push(53);
     CHECK(CityLockWanted());
@@ -121,43 +115,39 @@ int main() {
     fake.openBefore = false;
     CHECK(!ToolEventQueue().Unfinished());
 
-    // one that the simulation thread does not take waits for a turn, with those behind it, and cuts no tick
-    fake.refuses = true;
+    // input stays in the order in which it was made, also with something in the middle that needs a named take (a shortcut, by AwaitMain): the
+    // simulation thread makes what is before it and nothing behind it, a call included; the main thread with the city makes the rest
+    ToolEvents& line = ToolEventQueue();
+    const auto leaves = [&](int what) {
+        line.Push({.kind = ToolEventKind::Call, .call = [&fake, &line, what] { line.AwaitMain([&fake, what] { fake.seen.push_back(what); }, "photo"); }});
+        CHECK(Wait([&] { return line.AwaitsMain() == "photo"; }));
+    };
     {
         const WithoutCity window;
         Push(60);
-        CHECK(Wait([&] { return ToolEventQueue().WaitsForTurn(); }) && ToolEventQueue().Unfinished());   // also a move, once refused
+        leaves(-60);
         Push(61);
-        CHECK(!CityLockWanted() && fake.handled == 56);
-    }
-    fake.Hand();
-    CHECK(fake.handled == 58 && fake.onWorker == 51 && fake.seen.back() == 61 && !ToolEventQueue().WaitsForTurn());
-
-    // a call (the speed, a pause) keeps its place between the events, also behind one that waits for a turn
-    {
-        const WithoutCity window;
-        Push(70);
-        CHECK(Wait([&] { return ToolEventQueue().WaitsForTurn(); }));
-        ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [&] { fake.seen.push_back(-70); }});
+        line.Push({.kind = ToolEventKind::Call, .call = [&] { fake.seen.push_back(-70); }});
         Push(71);
-        CHECK(ToolEventQueue().WaitsForTurn() && fake.handled == 58);
+        CHECK(Wait([] { return !CityLockWanted(); }) && line.Unfinished());   // they cut no tick
+        CHECK(fake.handled == 57 && fake.onWorker == 52);
     }
     fake.Hand();
-    CHECK((std::vector<int>(fake.seen.end() - 3, fake.seen.end()) == std::vector<int>{70, -70, 71}));
+    CHECK(fake.handled == 59 && fake.onWorker == 52 && !line.AwaitsMain());
+    CHECK((std::vector<int>(fake.seen.end() - 5, fake.seen.end()) == std::vector<int>{60, -60, 61, -70, 71}));
 
-    // the take by name, at the frame's boundary: a queued answer, then the refused event and the two behind it
+    // a question that was asked meanwhile, and its answer, come before that step
     {
         const WithoutCity window;
-        Push(80);
-        CHECK(Wait([&] { return ToolEventQueue().WaitsForTurn(); }));
+        leaves(80);
         Push(81);
         Push(82);
         {
-            const CityExclusive left("left:tool:query");
+            const CityExclusive photo("photo");
             {   // with the keys of the event that asks, to the answer's end
                 const InputKeys keys{5, 1};
                 const InputScope event(&keys);
-                ToolEventQueue().Ask([&] {
+                line.Ask([&] {
                     CHECK(tInputKeys && tInputKeys->mods == 5);
                     return ToolEvents::Answer([&] {
                         CHECK(tInputKeys && tInputKeys->mods == 5);
@@ -166,23 +156,22 @@ int main() {
                 });
             }
             fake.Hand();
-            CHECK(fake.handled == 60 && ToolEventQueue().Unfinished() && !ToolEventQueue().WaitsForTurn());   // not while the dialog is asked, which needs no turn
-            ToolEventQueue().ShowAsked();
-            CHECK(ToolEventQueue().Unfinished());   // nor until its answer has run
+            CHECK(fake.handled == 59 && line.Unfinished());   // not while the dialog is asked
+            line.ShowAsked();
+            CHECK(line.Unfinished());   // nor until its answer has run
             fake.Hand();
-            CHECK(!ToolEventQueue().Unfinished());
+            CHECK(!line.Unfinished());
         }
-        CHECK(!OwnsCityLock() && !ToolEventQueue().WaitsForTurn() && ToolEventQueue().Empty());
+        CHECK(!OwnsCityLock() && line.Empty());
     }
-    CHECK(fake.handled == 63 && (std::vector<int>(fake.seen.end() - 4, fake.seen.end()) == std::vector<int>{-80, 80, 81, 82}));
+    CHECK(fake.handled == 61 && (std::vector<int>(fake.seen.end() - 4, fake.seen.end()) == std::vector<int>{-80, 80, 81, 82}));
 
     // the city is left with an event's end still the main thread's, a key behind it and a dialog's answer still waiting: none of it runs or is
     // waited for, and the next city's events do
-    fake.refuses = false;
     {
         const WithoutCity window;
-        ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [&] { ToolEventQueue().AwaitMain([&] { fake.seen.push_back(-94); }, "photo"); }});
-        CHECK(Wait([&] { return ToolEventQueue().AwaitsMain(); }) && std::string(ToolEventQueue().AwaitsMain()) == "photo" && ToolEventQueue().Unfinished());
+        leaves(-94);
+        CHECK(ToolEventQueue().Unfinished());
         ToolEventQueue().Push({.kind = ToolEventKind::KeyDown, .x = 93, .id = 0x51});
         {
             const CityExclusive leaving("leave");   // the view goes with the city, which the main thread has for it
@@ -199,7 +188,7 @@ int main() {
             CHECK(!ToolEventQueue().AwaitsMain() && ToolEventQueue().Empty() && !ToolEventQueue().Unfinished());
         }
         Push(94);
-        CHECK(Wait([&] { return fake.handled == 64; }));
+        CHECK(Wait([&] { return fake.handled == 62; }));
     }
     CHECK(fake.seen.back() == 94);
 
@@ -232,22 +221,6 @@ int main() {
         fake.Hand();
         Sleep(40);
         CHECK(look(PerfNowMs()).empty());
-        // one that the simulation thread does not take: it waited for what refused it
-        fake.refuses = true;
-        {
-            const WithoutCity window;
-            arrived = PerfNowMs();
-            times.Taken(InputTimes::Click, "left up", arrived, arrived);
-            ToolEventQueue().Push({ToolEventKind::UpL, 97, 0, 0});
-            CHECK(Wait([&] { return ToolEventQueue().WaitsForTurn(); }));
-        }
-        ToolEventQueue().Refused("tool:drive");
-        CHECK(look(PerfNowMs()).empty());
-        Sleep(40);
-        fake.Hand();
-        fake.refuses = false;
-        std::vector<std::string> lines = look(PerfNowMs());
-        CHECK(lines.size() == 1 && lines[0].find("input click left up ms=") == 0 && lines[0].find(" for=tool:drive") != std::string::npos);
         // a handler's dialog is all that the player waits for: the event ends there, whatever is still open
         times.Taken(InputTimes::Click, "right down", base, base);
         ToolEventQueue().Push({ToolEventKind::DownL, 98, 0, 0});
@@ -259,7 +232,7 @@ int main() {
             many.Taken(InputTimes::Wheel, "up", base, base);
             many.Look(ToolEventQueue(), false, base + ms, 1000);
         }
-        lines = many.Summary();
+        const std::vector<std::string> lines = many.Summary();
         CHECK(lines.size() == InputTimes::kKinds && lines[0] == "input summary click n=0 median=0.0 p90=0.0 p99=0.0 max=0.0");
         CHECK(lines.size() > 2 && lines[2] == "input summary wheel n=100 median=50.0 p90=90.0 p99=99.0 max=100.0");
     }
@@ -273,7 +246,7 @@ int main() {
         {
             const WithoutCity window;
             queue.Push({.kind = ToolEventKind::Call, .call = [&] { queue.AwaitMain(note(3), "photo"); }});
-            CHECK(Wait([&] { return queue.AwaitsMain(); }));
+            CHECK(Wait([&] { return static_cast<bool>(queue.AwaitsMain()); }));
         }
         CHECK(queue.Empty() && !CityCallsAtOnce());
         queue.Push({.kind = ToolEventKind::Call, .call = note(4), .stays = true});
@@ -293,7 +266,7 @@ int main() {
     ToolEventQueue().Drop();
     CHECK(ToolEventQueue().pointerX == 0 && ToolEventQueue().pointerY == 0);   // nor where the mouse was over it
     { const WithoutCity window; Sleep(20); }
-    CHECK(fake.handled == 69 && !CityLockWanted() && ToolEventQueue().State() == ToolState{});
+    CHECK(fake.handled == 66 && !CityLockWanted() && ToolEventQueue().State() == ToolState{});
 
     CityShutdownRelease();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "all tool events tests passed", failures);

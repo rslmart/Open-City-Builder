@@ -346,7 +346,6 @@ struct Hooks final : platform::CityWorkerHooks {
     }
     void HandleToolEvents() override {
         platform::ToolEventQueue().Drain(
-            [&](const platform::ToolEvent& e) { return e.call || (view ? view->ToolsTake(e) : tool->TakesKeyOnSimThread(e.id, e.mods)); },
             [&](const platform::ToolEvent& e) { if (e.call) e.call(); else if (view) view->ToolsHandle(e); else tool->OnKeyDown(e.id, e.mods); });
     }
 };
@@ -356,6 +355,10 @@ bool Within(Done done) {   // the main thread without the city; it does nothing,
         if (done()) return true;
     return false;
 }
+
+constexpr auto kHandled = [] {   // the last one is off the queue before it is handled: whoever handles it has the city until then
+    return platform::ToolEventQueue().Empty() && std::unique_lock(platform::CityLockData().city, std::try_to_lock).owns_lock();
+};
 
 struct Drive {   // a tool of its own, a vehicle and new windows
     Host& host;
@@ -429,10 +432,10 @@ void DriveInRealView(Host& host, IAutomatonHost& automata, Hooks& hooks) {
     {
         const WithoutCity free;
         platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::DownL, .x = 5, .y = 5});
-        CHECK(Within([] { return platform::ToolEventQueue().Empty(); }) && !drive.tool->DashboardWindow());
+        CHECK(Within(kHandled) && !drive.tool->DashboardWindow());
         platform::ToolReplyQueue().Run();
         CHECK(!platform::OwnsCityLock() && drive.tool->DashboardWindow() && map && map->CitySizeX() == 2048.0f && cityReads == 0);
-        CHECK(Within([] { return platform::ToolEventQueue().Empty(); }));
+        CHECK(Within(kHandled));
     }
     CHECK(map->OccupantMessagesHooked());   // the city's part of the map, by the simulation thread
     {
@@ -442,7 +445,7 @@ void DriveInRealView(Host& host, IAutomatonHost& automata, Hooks& hooks) {
         CHECK(Within([&] { return view->GetKeyAccelerator() == &host.viewKeys && host.view.ended == ended + 1; }));   // main looks shortcuts up
         platform::ToolReplyQueue().Run();
         CHECK(!drive.tool->DashboardWindow() && !drive.tool->DashboardHelpWindow());
-        CHECK(Within([] { return platform::ToolEventQueue().Empty(); }));
+        CHECK(Within(kHandled));
     }
     CHECK(!map->OccupantMessagesHooked());   // (the animation ticks still have the window)
     CHECK(!view->GetCurrentViewInputControl() && !drive.tool->DrivenAutomaton() && view->GetChildCount() == 0);

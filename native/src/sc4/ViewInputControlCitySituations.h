@@ -50,9 +50,6 @@ public:
     bool OnMouseDownL(int x, int y, std::uint32_t modifiers) override;   // i386 0x00490f14
     bool OnMouseUpL(int x, int y, std::uint32_t modifiers) override;     // i386 0x00490ddc
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;    // i386 0x00490f90
-    bool HoverOnSimThread() override { return true; }
-    bool PressOnSimThread() override { return true; }
-    bool KeysOnSimThread() override { return true; }
 
 private:
     std::uint32_t hovered_ = 0;   // +0x34

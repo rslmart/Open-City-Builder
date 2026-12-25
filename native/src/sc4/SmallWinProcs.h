@@ -29,7 +29,6 @@ public:
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;
     // port: save, leave, quit and the two snapshot buttons have the whole city to themselves, by name (platform/CityDialog.h), as their keys do
     bool HearsFree(const cGZMessage&) const override { return true; }
-    bool HearsKeysFree(const cGZMessage&) const override { return true; }   // port: it does nothing with one
 private:
     std::uint32_t refCount_ = 0;
 };

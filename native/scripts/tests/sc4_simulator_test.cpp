@@ -378,7 +378,7 @@ int main() {
         platform::CityStartWorker(platform::SimThreadMode::Normal, &g_idle);
         ask(true);
         CHECK(!paused.IsHiddenPaused());
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
         CHECK(paused.IsHiddenPaused());
         ask(false);
         platform::ToolEventQueue().Drop();

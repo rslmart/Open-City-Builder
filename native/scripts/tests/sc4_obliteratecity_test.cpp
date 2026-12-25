@@ -193,7 +193,7 @@ int main() {
             double MsUntilTick() override { return 0; }
             std::uint32_t Tick(std::uint32_t) override { return 0; }
             void HandleToolEvents() override {
-                platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [&](const platform::ToolEvent& e) {
+                platform::ToolEventQueue().Drain([&](const platform::ToolEvent& e) {
                     here += !platform::OnMainThread();
                     if (e.kind == platform::ToolEventKind::KeyDown) CHECK(tool->OnKeyDown(e.id, 0));
                     else e.call();
@@ -203,7 +203,6 @@ int main() {
         platform::MarkMainThread();
         auto* third = hooks.tool = new cSC4ObliterateCity();
         third->AddRef();
-        CHECK(third->HoverOnSimThread() && third->PressOnSimThread() && third->KeysOnSimThread() && third->StacksOnSimThread() && third->TakesKeyOnSimThread(0x1b, 0) && third->TakesKeyOnSimThread('A', 0));
         platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
         {
             const WithoutCity free;

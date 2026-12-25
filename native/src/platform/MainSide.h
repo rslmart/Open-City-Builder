@@ -19,13 +19,11 @@ struct TicksWithoutCity {
 protected:
     virtual ~TicksWithoutCity() = default;
 };
-// The player's input (a window's mouse messages, a button's commands, the focus) for a window's procedure or message filter that hears of it:
-// whether what it does with this one needs no city. For one without this the city is taken by name (gz/Win.h, TakesFree). Asked before the
-// message is sent, on the main thread without the city.
+// The player's input (a window's mouse messages, a button's commands, the focus, the keys in all their forms) for a window's procedure or message filter
+// that hears of it: whether what it does with this one needs no city, as a frame has it not. A thread-check build asks (gz/Win.h, AssertTakesFree)
+// and stops where one does not say so.
 struct HearsInput {
     virtual bool HearsFree(const cGZMessage& message) const = 0;
-    // ... and of a key or a character, in all its forms (cGZWin::IsKey). Asked apart, for one that hears all clicks freely may not mean the keys.
-    virtual bool HearsKeysFree(const cGZMessage& message) const { (void)message; return false; }
 
 protected:
     virtual ~HearsInput() = default;

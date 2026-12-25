@@ -108,7 +108,7 @@ struct SimHooks final : platform::CityWorkerHooks {
     std::uint32_t Tick(std::uint32_t) override { return 0; }
     int clicks = 0;   // handed to the tools
     void HandleToolEvents() override {
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [this](const platform::ToolEvent& e) {
+        platform::ToolEventQueue().Drain([this](const platform::ToolEvent& e) {
             if (e.call) e.call();
             else ++clicks;
         });
@@ -120,7 +120,7 @@ std::string g_settings;
 // The city's owner while the main thread draws without it: it runs flat out and takes what waits.
 struct Simulation final : platform::CityWorkerHooks {
     void HandleToolEvents() override {
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
     }
     bool CanTick() override { return true; }
     double MsUntilTick() override { return 0.0; }

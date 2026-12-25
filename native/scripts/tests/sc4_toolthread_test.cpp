@@ -304,7 +304,7 @@ struct Hooks final : platform::CityWorkerHooks {
     double MsUntilTick() override { return 0; }
     std::uint32_t Tick(std::uint32_t) override { return 0; }
     void HandleToolEvents() override {
-        platform::ToolEventQueue().Drain([](const ToolEvent&) { return true; }, [&](const ToolEvent& e) { here += !platform::OnMainThread(); Hand(*tool, e); });
+        platform::ToolEventQueue().Drain([&](const ToolEvent& e) { here += !platform::OnMainThread(); Hand(*tool, e); });
     }
 } g_hooks;
 
@@ -338,12 +338,9 @@ Outcome Try(const std::function<cSC4ViewInputControl*()>& make, Run&& run) {
     if (tool->GetID() == kGameOfLifeToolId) tool->OnKeyDown(0x43, 0), g_log.clear();   // its first cells are random
     g_input.view.top = g_hooks.tool = tool;
     run(*tool, Events());
-    CHECK(tool->StacksOnSimThread() && tool->KeysOnSimThread());
-    if (tool->GetID() == 0x46ddb5f1u) CHECK(tool->TakesKeyOnSimThread(0x1b, 0));   // the bulldozer in its drag
     tool->OnKeyDown(0x1b, 0);
-    CHECK(!tool->TakesKeyOnSimThread(0x1b, 0));
     run(*tool, kAfterEscape);
-    if (tool->GetID() == kGameOfLifeToolId) CHECK(tool->CapturesOnPress() && tool->TakesKeyOnSimThread(0x43, 0));
+    if (tool->GetID() == kGameOfLifeToolId) CHECK(tool->CapturesOnPress());
     if (tool->HearsCharacters() || tool->GetID() == kGameOfLifeToolId) run(*tool, kTyped);
     tool->Shutdown();
     tool->Release();

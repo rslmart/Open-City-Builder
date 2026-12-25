@@ -2832,7 +2832,7 @@ int main() {
             double MsUntilTick() override { return 0; }
             std::uint32_t Tick(std::uint32_t) override { return 0; }
             void HandleToolEvents() override {
-                platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& e) { e.call(); });
+                platform::ToolEventQueue().Drain([](const platform::ToolEvent& e) { e.call(); });
             }
         } hooks;
         struct Routes final : IQueryRoutes {
@@ -2988,7 +2988,7 @@ int main() {
             double MsUntilTick() override { return 0; }
             std::uint32_t Tick(std::uint32_t) override { return 0; }
             void HandleToolEvents() override {
-                platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [this](const platform::ToolEvent& e) {
+                platform::ToolEventQueue().Drain([this](const platform::ToolEvent& e) {
                     cRZMessage2Standard off;
                     off.SetType(0x26d31ec2);
                     if (e.call) e.call();
@@ -2996,14 +2996,13 @@ int main() {
                     else if (e.id == 3) CHECK(!tool->DoMessage(&off));
                     else if (e.id == 5) tool->ShowAllRoutesThatIntersectCityRect(SC4CellRect{0, 0, 3, 3});
                     else if (e.id == 6) for (held = true; held;) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                    else if (e.id == 4) for (const std::uint32_t keys : {0u, 1u, 2u}) CHECK(tool->TakesOnSimThread({.kind = platform::ToolEventKind::DownL, .mods = keys}) && tool->OnMouseDownL(3, 4, keys));
+                    else if (e.id == 4) for (const std::uint32_t keys : {0u, 1u, 2u}) CHECK(tool->OnMouseDownL(3, 4, keys));
                     else if (tool->Shutdown()) tool->Release();
                 });
             }
         } hooks;
         hooks.tool = new Tool;
         hooks.tool->AddRef();
-        CHECK(hooks.tool->StacksOnSimThread());
         Callout box;
         host.callout = &box;
         host.view.window = viewWin;
@@ -3059,7 +3058,7 @@ int main() {
             hooks.tool = new Tool(cSC4ViewInputControlQuery::kQueryNetwork);
             hooks.tool->AddRef();
             hand(1);
-            CHECK(hooks.tool->StacksOnSimThread() && host.legendInstances.empty());
+            CHECK(host.legendInstances.empty());
             return parent;
         };
         const auto answers = [] {
@@ -3102,7 +3101,6 @@ int main() {
                 host.lastLegendProc->DoWinProcMessage(panels[0], message);
             };
             start();
-            CHECK(hooks.tool->TakesOnSimThread({.kind = platform::ToolEventKind::DownL}));
             hand(5);
             CHECK(paths.shown == 0);
             const auto settle = [&](auto&& work) {

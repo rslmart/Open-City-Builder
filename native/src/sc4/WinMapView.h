@@ -448,11 +448,7 @@ public:
 
     // ---- cGZWin / cIGZWinGen
     bool DoMessage(cGZMessage& message) override;                  // 0x10034d7ee
-    // port: a button's switch of the view is made by the city's owner (WithCity); the one that ends the tool needs the city
-    bool InputFree(const cGZMessage& message) const override {
-        const bool tool = !gz::IsNoClick(message) && message.param1 == kWinMapMsgTrafficRoutes && static_cast<std::uint32_t>(message.param2) == kWinMapIdRefresh;
-        return !tool && GenInputFree(message);
-    }
+    bool InputFree(const cGZMessage& message) const override { return GenInputFree(message); }   // port: a button's switch of the view is made by the city's owner (WithCity)
     bool KeyFree(const cGZMessage& message) const override { return GenKeyFree(message); }   // port: DoMessage hands it on
     bool DoMessage(cIGZMessage2* message) override;                // 0x100349df6
     bool Init() override;                                          // 0x1003499a4

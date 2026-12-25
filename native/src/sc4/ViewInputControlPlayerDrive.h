@@ -172,12 +172,7 @@ void ClosePlayerDriveDashboard();   // port: the city view goes (main thread), a
 // drive's number and copies.
 class cSC4ViewInputControlPlayerDrive final : public cSC4ViewInputControl, public cIGZMessageTarget2 {
 public:
-    bool HoverOnSimThread() override { return true; }
-    bool PressOnSimThread() override { return true; }
-    bool StacksOnSimThread() override { return true; }
-    bool KeysOnSimThread() override { return true; }
     bool TakesRightButton() override { return true; }
-    bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t modifiers) override;   // Escape and the drive commands' keys
     cSC4ViewInputControlPlayerDrive();                                            // 0x004b70fa
     ~cSC4ViewInputControlPlayerDrive() override;
 

@@ -3,6 +3,7 @@
 // service life cycle (Init / Shutdown against a fake framework).
 #include <cstdio>
 #include <functional>
+#include <string>
 #include <vector>
 
 #include "gz/Cursor.h"
@@ -10,6 +11,7 @@
 #include "gz/WinBtn.h"
 #include "gz/WinMgrBase.h"
 #include "platform/MainSide.h"
+#include "city_stops.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -131,7 +133,7 @@ struct CountFilter final : cIGZWinMessageFilter {
     bool DoMessage(cIGZWin* w, cGZMessage&) override { ++calls; return eat && w == nullptr; }
 };
 
-// A filter that hears of a click with one button's id only in a turn.
+// A filter that wants the city for a click with one button's id.
 struct ClickFilter final : cIGZWinMessageFilter, platform::HearsInput {
     std::uint32_t slow = 0;
     bool QueryInterface(std::uint32_t, void**) override { return false; }
@@ -617,7 +619,8 @@ int main() {
         mgr->ProcessPostedMessages();
     }
 
-    // ---- port: which mouse messages need the city (built-in mod "simthread") ----------------------------------------
+    // ---- port: a frame has not the city, so every window says that it takes the player's input without it (built-in mod "simthread"): a thread-check
+    // build stops where one does not. And which posted messages hold the next input up --------------------------------
     {
         auto* m = new TestMgr(&host);
         m->AddRef();
@@ -640,102 +643,55 @@ int main() {
         button.SetNotificationTarget(&right);
         const auto at = [](std::uint32_t type, int x, int y) { return cGZMessage{type, std::uint64_t(x), std::uint64_t(y), 0}; };
         const auto send = [&](cGZMessage message) { m->ProcessMouseMessage(message); };
-        send(at(kGZMsgMouseMove, 10, 10));
-        CHECK(m->MouseWindow() == &left && !m->NeedsCity(at(kGZMsgMouseMove, 11, 10)));
+        const auto stops = [&](const cIGZWin& window, auto body) {
+            char who[32];
+            std::snprintf(who, sizeof who, "window %08x does not", window.GetID());
+            return Beside(body).find(who) != std::string::npos;
+        };
+        left.SetID(0x11), right.SetID(0x22);
+        const auto move = [&] { send(at(kGZMsgMouseMove, 10, 10)); };
+        CHECK(Beside(move).empty());
         left.city = kGZMsgMouseMove;
-        CHECK(m->NeedsCity(at(kGZMsgMouseMove, 11, 10)) == &left && !m->NeedsCity(at(kGZMsgMouseMove, 110, 10)));
-        left.city = kGZMsgMouseExit;   // the window that the mouse leaves counts too
-        CHECK(!m->NeedsCity(at(kGZMsgMouseMove, 11, 10)) && m->NeedsCity(at(kGZMsgMouseMove, 110, 10)) == &left);
+        CHECK(stops(left, move));
+        move();   // with the city, or the mod off: nothing is asked
         left.city = 0;
-        CountFilter dumb;   // it does not say, so the city it is
-        right.AddMessageFilter(&dumb);
-        CHECK(m->NeedsCity(at(kGZMsgMouseMove, 110, 10)) == &right);
-        right.RemoveMessageFilter(&dumb);
-        // a button: the press is its own, the release does what the target's filter says
+        // a button has the capture; its release is a command, and the target's filter says what it is
         ClickFilter clicks;
-        clicks.slow = 7;
         right.AddMessageFilter(&clicks);
-        CHECK(!m->NeedsCity(at(kGZMsgMouseMove, 130, 30)) && !m->NeedsCity(at(kGZMsgMouseDownL, 130, 30)));
-        send(at(kGZMsgMouseDownL, 130, 30));
-        CHECK(m->GZGetCapture() == &button && m->NeedsCity(at(kGZMsgMouseUpL, 130, 30)) == &button && !m->NeedsCity(at(kGZMsgMouseMove, 10, 10)));
-        clicks.slow = 8;
-        CHECK(!m->NeedsCity(at(kGZMsgMouseUpL, 130, 30)));
-        send(at(kGZMsgMouseUpL, 130, 30));
-        CHECK(m->GZGetCapture() == nullptr && right.count(kGZMsgCommand) >= 3);
+        const auto click = [&] { send(at(kGZMsgMouseDownL, 130, 30)); send(at(kGZMsgMouseUpL, 130, 30)); };
+        CHECK(Beside(click).empty());
+        clicks.slow = 7;
+        CHECK(stops(button, click));
         right.RemoveMessageFilter(&clicks);
-        // a drag that leaves the screen goes on over the desktop, and comes back
-        CHECK(top->GetID() == 0 && !m->NeedsCity(at(kGZMsgMouseMove, 300, 30)) && !m->NeedsCity(at(kGZMsgMouseUpL, 300, 30)));
-        send(at(kGZMsgMouseMove, 300, 30));
-        CHECK(m->MouseWindow() == top && !m->NeedsCity(at(kGZMsgMouseMove, 110, 10)));
-        // a key with the focus on the button, which sends it on to the right half: all that would hear of it, in all its forms
-        m->GZSetFocus(&button);
-        const auto key = [&](std::uint32_t code) { return m->KeyNeedsCity(cGZMessage{kGZMsgKeyDown, code, 0, 0}); };
-        CHECK(key(0x1b) == &button);   // ... that is a derived class, and says nothing
+        // a key, in the form before it too; a filter that says nothing at all
         m->GZSetFocus(&right);
-        CHECK(key(0x1b) == &right);
-        m->GZSetFocus(&button);
+        const auto key = [&] { cGZMessage down{kGZMsgKeyDown, 0x1b, 0, 0}; m->ProcessKeyboardMessage(down); };
+        CHECK(stops(right, key));
         right.keys = true;
-        CHECK(!key(0x1b) && !key(0x0d) && !key(0x20) && m->GZGetFocus() == &button);
-        right.city = kGZMsgKeyDown;
-        CHECK(key(0x1b) == &button && !key(0x0d));   // it sends that to one who refuses it; Return is a command
-        right.city = kGZMsgCommand;
-        CHECK(!key(0x1b) && key(0x0d) == &button);
-        for (const std::uint32_t form : {kWinMgrMsgKeyPreview, kWinMgrMsgKeyUnhandled}) {
+        CHECK(Beside(key).empty());
+        for (const std::uint32_t form : {std::uint32_t(kWinMgrMsgKeyPreview), std::uint32_t(kGZMsgKeyDown)}) {
             right.city = form;
-            CHECK(key(0x1b) == &right);
+            CHECK(stops(right, key));
         }
         right.city = 0;
-        right.AddMessageFilter(&clicks);   // hears clicks freely, and says nothing of keys
-        CHECK(key(0x1b) == &button);
-        right.RemoveMessageFilter(&clicks);
-        m->GZRegisterKeyFilter(&dumb);
-        CHECK(key(0x1b) == &button);
-        m->GZUnregisterKeyFilter(&dumb);
+        CountFilter dumb;
+        right.AddMessageFilter(&dumb);
+        CHECK(stops(right, key));
+        right.RemoveMessageFilter(&dumb);
         m->GZSetFocus(nullptr);
-        CHECK(!key(0x1b));
-        // the posted messages that need no city go on at once, in order; one that does stays for the turn, with those behind it
-        const int lefts = left.count(kGZMsgCommand), rights = right.count(kGZMsgCommand);
+        // what is posted
         const cGZMessage command{kGZMsgCommand, 1, 0, 0};
-        m->PostMessageToTarget(&left, command);
-        CHECK(!m->PostedNeedsCity() && m->PumpFreePosted() && left.count(kGZMsgCommand) == lefts + 1);
+        const auto posts = [&] { m->PostMessageToTarget(&left, command); m->ProcessPostedMessages(); };
+        CHECK(Beside(posts).empty());
         left.city = kGZMsgCommand;
-        m->PostMessageToTarget(&left, command);
-        m->PostMessageToTarget(&right, command);
-        CHECK(m->PostedNeedsCity() == &left && !m->PumpFreePosted() && left.count(kGZMsgCommand) == lefts + 1 && right.count(kGZMsgCommand) == rights);
-        m->ProcessPostedMessages();
-        CHECK(left.count(kGZMsgCommand) == lefts + 2 && right.count(kGZMsgCommand) == rights + 1 && m->PumpFreePosted());
-        // ... of any type (a scroll, a flash); where no command waits behind it, one that needs the city holds no input up
-        left.city = 0x78;
-        for (const std::uint32_t type : {0x77u, 0x78u, 0x77u}) m->PostMessageToTarget(&left, cGZMessage{type, 0, 0, 0});
-        CHECK(m->PumpFreePosted() && left.count(0x77) == 1 && left.count(0x78) == 0 && m->PostedMessageCount() == 2 && m->PostedNeedsCity() == &left);
-        m->PostMessageToTarget(&right, command);
-        CHECK(!m->PumpFreePosted() && m->PostedMessageCount() == 3);
-        m->ProcessPostedMessages();
-        // one that posts itself again waits for the next call; one for a window that is gone is dropped
-        struct Again final : cGZWin {
-            using cGZWin::cGZWin;
-            int heard = 0;
-            bool InputFree(const cGZMessage&) const override { return true; }
-            bool DoMessage(cGZMessage& message) override { ++heard; mgr_->PostMessageToTarget(this, message); return true; }
-        };
-        auto* again = new Again(m);
-        CHECK(again->Init() && top->ChildAdd(again));
-        m->PostMessageToTarget(again, cGZMessage{0x77, 0, 0, 0});
-        CHECK(m->PumpFreePosted() && again->heard == 1 && m->PostedMessageCount() == 1);
-        top->ChildRemove(again);
-        CHECK(!m->PostedNeedsCity() && m->PumpFreePosted() && m->PostedMessageCount() == 0);
-        struct Pumping final : cGZWin {   // its handler takes the rest itself
-            using cGZWin::cGZWin;
-            int heard = 0;
-            bool InputFree(const cGZMessage&) const override { return true; }
-            bool DoMessage(cGZMessage&) override { ++heard; static_cast<cGZWinMgrBase*>(mgr_)->PumpFreePosted(); return true; }
-        };
-        auto* pumping = new Pumping(m);
-        CHECK(pumping->Init() && top->ChildAdd(pumping));
-        for (int i = 0; i < 3; ++i) m->PostMessageToTarget(pumping, cGZMessage{0x77, 0, 0, 0});
-        CHECK(m->PumpFreePosted() && pumping->heard == 3 && m->PostedMessageCount() == 0);
-        top->ChildRemove(pumping);
+        CHECK(stops(left, posts));
         left.city = 0;
+        m->PostMessageToTarget(&left, cGZMessage{0x77, 0, 0, 0});
+        CHECK(!m->CommandPosted());
+        m->PostMessageToTarget(&left, command);
+        CHECK(m->CommandPosted());
+        m->ProcessPostedMessages();
+        CHECK(!m->CommandPosted() && left.count(0x77) == 1);
         right.ChildRemove(&button);
         for (Probe* w : {&left, &right}) top->ChildRemove(w);
         m->Shutdown();

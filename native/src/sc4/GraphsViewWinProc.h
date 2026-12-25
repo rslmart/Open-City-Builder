@@ -148,7 +148,6 @@ public:
     // cIGZWinProc
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x1002e0358
     bool HearsFree(const cGZMessage&) const override { return true; }   // port: the samples come by call, and the graph before stays until then
-    bool HearsKeysFree(const cGZMessage&) const override { return true; }   // port: it does nothing with one
     // cIGZMessageTarget2
     bool DoMessage(cIGZMessage2* message) override;                         // @ 0x1002e29b2
 

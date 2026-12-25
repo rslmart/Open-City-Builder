@@ -622,7 +622,7 @@ int main() {
             double MsUntilTick() override { return 0; }
             std::uint32_t Tick(std::uint32_t) override { return 0; }
             void HandleToolEvents() override {
-                platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return !platform::OnMainThread(); }, [](const platform::ToolEvent& e) { e.call(); });
+                platform::ToolEventQueue().Drain([](const platform::ToolEvent& e) { e.call(); });
             }
         } hooks;
         platform::MarkMainThread();

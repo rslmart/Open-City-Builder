@@ -19,7 +19,7 @@ int main() {
     proc->Release();
     CHECK(!proc->QueryInterface(2, &iface));
     CHECK(proc->Init());
-    CHECK(proc->HearsFree(cGZMessage{}) && proc->HearsKeysFree(cGZMessage{}));   // port: nothing of the city
+    CHECK(proc->HearsFree(cGZMessage{}));   // port: nothing of the city
     const std::uint32_t before = proc->Seconds();
     CHECK(before % 86400 == 0);                           // the constructor stores whole days
     proc->UpdateTimeDisplay();

@@ -588,7 +588,7 @@ int main() {
         {
             CHECK(platform::CityHandOver([] {}));
             bool open = false;   // a dialog's answer has not reached the city yet
-            const auto events = [] { platform::ToolEventQueue().Drain([](const auto&) { return true; }, [](const auto& event) { event.call(); }); };
+            const auto events = [] { platform::ToolEventQueue().Drain([](const auto& event) { event.call(); }); };
             const auto over = [](bool leaves) { if (leaves) platform::SetCityUp(false); };   // what the main thread did left the city
             const auto dialogs = [&](bool leaves) { return native::ShowAskedDialogs(events, g_messages, [&] { over(leaves); }); };
             const auto frame = [&](bool held = false, bool leaves = false, bool shows = true) {
@@ -644,7 +644,7 @@ int main() {
             CHECK(g_order.empty() && platform::CityLockData().asking);
             CHECK(dialogs(false) && g_order == "cd" && g_takes == 9 && !platform::OwnsCityLock() && !platform::CityLockData().asking);
             {
-                const platform::CityExclusive city("test");
+                const platform::CityExclusive city("cheat");
                 events();
                 CHECK(g_order == "cd7" && seven.use_count() == 1);
                 // with the city it takes nothing more, and gives nothing back
@@ -660,7 +660,7 @@ int main() {
                 platform::ToolEventQueue().AwaitMain([] { g_order += "k"; }, "save");
                 ask(seven);
                 CHECK(dialogs(false) && g_order == "cd" && platform::ToolEventQueue().AwaitsMain());
-                const platform::CityExclusive city("test");
+                const platform::CityExclusive city("cheat");
                 events();
                 CHECK(g_order == "cd7k" && !platform::ToolEventQueue().AwaitsMain());
                 g_takes = before;
@@ -698,13 +698,13 @@ int main() {
             named += line.find("excl=script") != std::string::npos;
             dialogs += line.find("excl=dialog") != std::string::npos;
         }
-        CHECK(named == 8 && dialogs == 5);
+        CHECK(named == 8 && dialogs == 4);   // a dialog with the city already in hand is the outer name's
         std::filesystem::remove(perf);
         // The frame shows them before it hands out the input. The frame loop links into no test: its text.
         std::ifstream file("src/app/linux/game_main_linux.cpp");
         const std::string loop((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         const std::size_t at = loop.find("\nvoid Frame(bool ordinary) {"), shown = loop.find("native::ShowAskedDialogs(", at);
-        CHECK(at != std::string::npos && shown < loop.find("TakeLeft();", at) && shown < loop.find("\n}\n", at));
+        CHECK(at != std::string::npos && shown < loop.find("TakeKeysStep();", at) && shown < loop.find("\n}\n", at));
         // ... and draws with the city, by name, what no kept picture will do for. A test script holds the city between its frames.
         const std::size_t whole = loop.find("native::WantsWhole(native::CityRenderer())) native::TakeCityFor(\"picture\"", at);
         CHECK(whole != std::string::npos && whole < loop.find("else PlotFrame();", at) && loop.find("const native::ScriptRuns ") != std::string::npos);

@@ -29,11 +29,7 @@ public:
     // the player waits for. Returns the lines to log, of those that took longer than `frame` ms.
     std::vector<std::string> Look(const platform::ToolEvents& tools, bool dialog, double now, double frame) {
         std::vector<std::string> lines;
-        if (!dialog && tools.Unfinished()) {
-            if (tools.WaitsForTurn())
-                for (Event& e : open_) e.why = tools.RefusedBy();
-            return lines;
-        }
+        if (!dialog && tools.Unfinished()) return lines;
         const double published = tools.FinishedAt();
         for (const Event& e : open_) {
             const double ms = (!dialog && published > e.taken ? published : now) - e.arrived;

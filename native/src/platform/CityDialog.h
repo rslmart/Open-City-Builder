@@ -10,7 +10,7 @@ namespace platform {
 
 class CityDialog {
 public:
-    explicit CityDialog(const char* name) : whole_(name) { FinishToolEvents(); }
+    explicit CityDialog(CityName name) : whole_(name) { FinishToolEvents(); }
 
 private:
     const CityExclusive whole_;

@@ -775,7 +775,7 @@ struct SimThread final : platform::CityWorkerHooks {
     double MsUntilTick() override { return 0; }
     std::uint32_t Tick(std::uint32_t) override { return 0; }
     void HandleToolEvents() override {
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
     }
     void Step() override {
         if (!now) return;   // a test without the clock wants none
@@ -866,7 +866,7 @@ void TestClicksWithoutCity() {
     f.view->DoMessage(static_cast<cIGZMessage2*>(&activate));
     f.view->SetBaseView(0x18);
     const auto button = [](std::uint32_t id) { return cGZMessage{kGZMsgCommand, 0x287259f6, id, 0}; };
-    CHECK(f.view->InputFree(button(0x500b)) && f.view->InputFree(button(0x8101)) && !f.view->InputFree(button(kWinMapIdRefresh)));   // the last ends the tool
+    CHECK(f.view->InputFree(button(0x500b)) && f.view->InputFree(button(0x8101)) && f.view->InputFree(button(kWinMapIdRefresh)));
     {
         const WithoutCity free;
         std::atomic<bool> hold{true}, done{false};

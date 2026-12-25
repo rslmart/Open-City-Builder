@@ -19,6 +19,7 @@
 #include "platform/CrtRand.h"
 #include "platform/ToolEvents.h"
 #include "city_owner.h"
+#include "city_stops.h"
 
 using namespace platform;
 static int failures = 0;
@@ -73,7 +74,7 @@ struct Fake final : CityWorkerHooks {
     }
     std::atomic<int> events{0};
     void HandleToolEvents() override {
-        ToolEventQueue().Drain([](const ToolEvent&) { return true; }, [this](const ToolEvent& event) {
+        ToolEventQueue().Drain([this](const ToolEvent& event) {
             if (event.call) event.call();   // a panel's
             else ++events;
         });
@@ -117,6 +118,17 @@ int main() {
     CHECK(SimThreadModeFor(true, true, false, true) == SimThreadMode::Off);
     CHECK(SimThreadModeFor(true, true, true, true) == SimThreadMode::Lockstep);
     CHECK(SimThreadModeFor(true, true, true, false) == SimThreadMode::Off);
+
+    // a take by no name stops a thread-check build, and so does an ordinary frame that has the city outside of a take that ends in it
+    const auto stops = [](const char* why, auto body) { const std::string said = Beside(body); return said.starts_with("thread check: ") && said.find(why) != std::string::npos; };
+    const auto frame = [](auto body) {
+        const CityFrameCheck check(true);
+        body();
+        check.Ends();
+    };
+    CHECK(stops("took the city by no name", [] { citylock::AcquireMain(CityLockData()); }));
+    CHECK(stops("an ordinary frame had the city", [frame] { const CityExclusive whole("save"); frame([] {}); }));
+    CHECK(Beside([frame] { frame([] { const CityExclusive whole("save"); }); }).empty());
 
     // the pace, on a counted clock: ticks of 15 ms and steps that cost what is given. While the simulation is behind, the steps get 30 % of the
     // time, but there are 10 a second at least and 30 at most; when it is not, 30
@@ -544,15 +556,13 @@ int main() {
             const auto returns = [&] { std::thread([&] { queue.Return([&] { ++back; }); }).join(); };
             const auto none = [](const ToolEvent&) {};
             queue.Push({.kind = ToolEventKind::Move});
-            queue.Drain([&](const ToolEvent&) { returns(); return false; }, none);   // refused: it waits for the main thread
-            CHECK(back == 0 && s.toolEvents);
-            queue.Drain([](const ToolEvent&) { return true; }, none);
+            queue.Drain([&](const ToolEvent&) { returns(); });   // while the last one is handled
             CHECK(back == 1 && !s.toolEvents && queue.Empty());
             queue.Push({.kind = ToolEventKind::Call, .call = [] {}});
             returns();
             queue.DrainCalls();   // a save's: the last call goes, the answer stays
             CHECK(back == 1 && s.toolEvents);
-            queue.Drain([](const ToolEvent&) { return true; }, none);
+            queue.Drain(none);
             CHECK(back == 2 && !s.toolEvents);
             // ... and at any moment of a drain's last look: the next answer comes from another thread as soon as one is made, and this
             // one drains when the flag says so, as the worker does
@@ -565,12 +575,12 @@ int main() {
                 }
             });
             for (double limit = Now() + 2000; back < kAnswers + 2 && !lost;) {
-                if (s.toolEvents) queue.Drain([](const ToolEvent&) { return true; }, none), limit = Now() + 2000;
+                if (s.toolEvents) queue.Drain(none), limit = Now() + 2000;
                 else if (Now() > limit) lost = true;
             }
             other.join();
             CHECK(!lost && queue.Empty());
-            queue.Drain([](const ToolEvent&) { return true; }, none);
+            queue.Drain(none);
         }
         CityCallsWaited() = {};
         fake.can = true;

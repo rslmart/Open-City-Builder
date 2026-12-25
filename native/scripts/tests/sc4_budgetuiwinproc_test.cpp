@@ -411,8 +411,7 @@ struct SimHooks final : platform::CityWorkerHooks {
         return 1;
     }
     void HandleToolEvents() override {
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; },
-                                         [](const platform::ToolEvent& event) { event.call(); });
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
     }
 };
 int g_taken = 0;   // the times this thread got the city (CityLockState::reacquireHook)

@@ -15,7 +15,9 @@ public:
         if (open_) platform::citylock::GiveMain(platform::CityLockData());
     }
     ~WithoutCity() {
-        if (open_ && !platform::OwnsCityLock()) platform::citylock::AcquireMain(platform::CityLockData());
+        if (!open_ || platform::OwnsCityLock()) return;
+        const platform::CityNamedScope named;
+        platform::citylock::AcquireMain(platform::CityLockData());
     }
     bool Open() const { return open_; }
     WithoutCity(const WithoutCity&) = delete;

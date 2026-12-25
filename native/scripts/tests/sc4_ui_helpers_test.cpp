@@ -762,7 +762,7 @@ struct WorkerHooks final : platform::CityWorkerHooks {
     double MsUntilTick() override { return 0; }
     void HandleToolEvents() override { Run(); }
     static void Run() {
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
     }
     std::uint32_t Tick(std::uint32_t) override { return 0; }
 };

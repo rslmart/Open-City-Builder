@@ -1,5 +1,5 @@
 // What the main thread does with the city in a frame that has it not (built-in mod "simthread", port; platform/CityLock.h): the questions the
-// simulation thread asks (app/ToolDialog.h), the input that no free path takes (Frame()), and the script server's tick. A script's commands reach
+// simulation thread asks (app/ToolDialog.h), what a key left for it (Frame()), and the script server's tick. A script's commands reach
 // the city and the windows, so the tick is the main thread's: it takes the city for the tick alone, only while a script waits to go on. In a frame
 // that has the city the script server ticks in its old place.
 // The shipped game never comes here: none of its data starts a script on the script server (the advisors', the automata's and the tutorials' Lua
@@ -16,7 +16,7 @@ namespace native {
 // the city (the camera's moves), then what that left for the city. over: the last of it with the city. If the city went in it, or another was
 // loaded, this thread keeps it (platform::SetCityUp). Where this thread has the city already it is the same work, and nothing is over.
 template <class Events, class Work, class Over>
-void TakeCityFor(const char* name, Events&& events, cGZMessageServer2* messages, Work&& work, Over&& over) {
+void TakeCityFor(platform::CityName name, Events&& events, cGZMessageServer2* messages, Work&& work, Over&& over) {
     const bool had = platform::OwnsCityLock();
     const platform::CityExclusive city(name);
     events();

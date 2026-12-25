@@ -1580,7 +1580,7 @@ int main() {
     };
     const auto asked = [] { return platform::CityLockData().asking.load(); };
     const auto behindStep = [&] {   // what the simulation thread makes between two steps
-        onCityThread([] { platform::ToolEventQueue().Drain([](const auto&) { return true; }, [](const auto& event) { event.call(); }); });
+        onCityThread([] { platform::ToolEventQueue().Drain([](const auto& event) { event.call(); }); });
     };
     for (const auto& [leaves, fails] : {std::pair{false, false}, {false, true}, {true, false}}) {
         platform::MarkMainThread();

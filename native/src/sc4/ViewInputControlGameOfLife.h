@@ -74,11 +74,6 @@ public:
     bool OnMouseUpL(int x, int y, std::uint32_t modifiers) override;       // @ 0x002382ae
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;      // @ 0x00238aca
 
-    bool HoverOnSimThread() override { return true; }
-    bool PressOnSimThread() override { return true; }
-    bool KeysOnSimThread() override { return true; }
-    bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) override { return key == 0x43 || key == 0x2e || key == 8 || key == 0x52; }
-    bool StacksOnSimThread() override { return true; }
     bool CapturesOnPress() override { return true; }
 
     void Update();                                                       // @ 0x00238540

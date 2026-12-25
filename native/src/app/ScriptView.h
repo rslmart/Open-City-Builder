@@ -19,7 +19,7 @@ namespace native {
 // A script runs and plays no frames: it holds the city, where the simulation thread runs.
 inline bool g_scriptHolds = false;
 inline std::optional<platform::CityExclusive> g_scriptHold;
-inline void HoldForScript() { if (g_scriptHolds && platform::CityHasSteps() && !g_scriptHold) g_scriptHold.emplace("script"); }
+inline void HoldForScript() { if (g_scriptHolds && platform::CityHasSteps() && !g_scriptHold) g_scriptHold.emplace(platform::CityName("script")); }
 // The last that is done with the city before the hold gives it back: as at any end of the main thread's work on it (LeaveCity).
 inline void (*g_scriptLeaves)() = [] {};
 

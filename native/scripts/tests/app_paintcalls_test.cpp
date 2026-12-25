@@ -19,7 +19,7 @@ static int failures = 0;
 namespace {
 struct IdleHooks final : platform::CityWorkerHooks {
     void HandleToolEvents() override {
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
     }
     bool CanTick() override { return false; }
     double MsUntilTick() override { return 0.0; }

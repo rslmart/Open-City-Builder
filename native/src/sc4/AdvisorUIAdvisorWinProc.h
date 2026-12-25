@@ -129,7 +129,6 @@ public:
     std::uint32_t Release() override;                              // @ 0x001fd47c
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x002000ba
     bool HearsFree(const cGZMessage&) const override { return true; }   // port: a page is turned to when the city's owner has read it (TurnPage)
-    bool HearsKeysFree(const cGZMessage&) const override { return true; }   // port: it does nothing with one
     bool DoMessage(cIGZMessage2* message) override;                // @ 0x001ff0b8
 
     void Init();                                                   // @ 0x001ff692

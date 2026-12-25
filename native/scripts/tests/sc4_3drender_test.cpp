@@ -836,7 +836,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
     };
     const auto frame = [&](bool wants) {   // wants: with the city, taken by name; else without, and it takes nothing
         std::optional<platform::CityExclusive> whole;
-        if (step && wants) whole.emplace("picture"), cityGround();
+        if (step && wants) whole.emplace(platform::CityName("picture")), cityGround();
         const std::uint64_t takes = platform::CityLockData().mainTakes;
         render->SetFreeDraw(step != nullptr);
         driver.frame.clear();
@@ -846,7 +846,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         return driver.frame;
     };
     const auto city = [&](const std::function<void()>& work) {   // on the main thread, no picture after it
-        const platform::CityExclusive whole("test");
+        const platform::CityExclusive whole("script");
         work();
     };
     if (!step) {
@@ -1200,7 +1200,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(render->GetCameraControl()->Zoom() == 4 && render->GetCameraControl()->ViewTarget().x == far.x && click());
             step([&] {   // the ground under the click is the shown one
                 render->TakeCameraMail();
-                events.Drain([](const platform::ToolEvent&) { return true; }, [&](const platform::ToolEvent&) { CHECK(control->ViewTarget().x == far.x); });
+                events.Drain([&](const platform::ToolEvent&) { CHECK(control->ViewTarget().x == far.x); });
             });
             // It always scrolls further than a step looked: the fourth picture is shown where it was made, the rest of the scroll given up.
             zoomTo(3);
@@ -1338,7 +1338,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             std::vector<std::pair<float, float>> picked;   // the ground under each click that the tools get
             const auto hand = [&] {
                 step([&] {
-                    events.Drain([](const platform::ToolEvent&) { return true; }, [&](const platform::ToolEvent& e) {
+                    events.Drain([&](const platform::ToolEvent& e) {
                         float point[3] = {static_cast<float>(e.x), static_cast<float>(e.y), 0.0f};
                         render->GetViewUtilities()->UnProjectPointFromViewportCoordinatesToWorldCoordinates(point);
                         picked.emplace_back(point[0], point[2]);
@@ -1504,7 +1504,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 CHECK(!render->AwaitsStep() && !render->TakesStep() && !render->StepContext() && movers.out == 0);
             });
         }
-        platform::citylock::AcquireMain(platform::CityLockData());   // the renderers come and go with the city
+        { const platform::CityNamedScope named; platform::citylock::AcquireMain(platform::CityLockData()); }   // the renderers come and go with the city
     }
     sc4::SetCameraControlHost(hostBefore);
     CHECK(driver.parts == 0);
@@ -3790,7 +3790,7 @@ int main() {
             void Step() override { if (everyStep) everyStep(); }
             void HandleToolEvents() override {
                 if (!goesOn) return;
-                platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+                platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
             }
         };
         // the drawing's own light: another colour for every place
@@ -4022,7 +4022,7 @@ int main() {
                 {
                     const WithoutCity loop;
                     std::optional<platform::CityExclusive> whole;   // from the work for a picture with the city to that picture's end
-                    const auto take = [&] { if (!whole) whole.emplace("test"); };
+                    const auto take = [&] { if (!whole) whole.emplace(platform::CityName("script")); };
                     const auto frame = [&](bool wants) {   // true: it had the city, by `take` or as nothing that is kept will do
                         if (wants) take();
                         CHECK(platform::OwnsCityLock() == wants);
@@ -4224,7 +4224,7 @@ int main() {
                         const s3d::cS3DCamera old = *control->Camera();
                         const cS3DVector3 target = control->ViewTarget();
                         const auto put = [&](const cS3DVector3& to) {
-                            const platform::CityExclusive moves("test");
+                            const platform::CityExclusive moves("script");
                             control->SetViewTargetPosition(to);
                             render->GetViewUtilities()->UpdateCameraPosition(control);
                         };
@@ -4268,7 +4268,7 @@ int main() {
                         };
                         std::vector<FakeModel> wide(200);   // all over the view
                         {
-                            const platform::CityExclusive builds("test");
+                            const platform::CityExclusive builds("script");
                             for (std::size_t i = 0; i < wide.size(); ++i) {
                                 wide[i].id = 800;
                                 wide[i].texture = 5000 + static_cast<std::uint32_t>(i);
@@ -4509,12 +4509,12 @@ int main() {
                                     render->LeaveView();
                                 }));
                                 CHECK(shows().x == shown.x && shows().z == shown.z && !render->ViewWaits());
-                                step([] { platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent&) {}); });
+                                step([] { platform::ToolEventQueue().Drain([](const platform::ToolEvent&) {}); });
                             }
                             back();
                         }
                         sc4::SetCameraControlHost(hostBefore);
-                        const platform::CityExclusive goes("test");
+                        const platform::CityExclusive goes("script");
                         for (FakeModel& m : wide) CHECK(render->RemoveModel(&m));
                         render->ProcessModelChangeQueue();   // the queue holds them
                     }
@@ -4557,7 +4557,7 @@ int main() {
                     const std::uint64_t unnamed = platform::CityLockData().unnamedTakes;
                     cSC43DRender::CreateBackingStore();
                     CHECK(frame(false) && platform::CityLockData().unnamedTakes == unnamed && !frame(false));
-                    platform::citylock::AcquireMain(platform::CityLockData());   // the renderers come and go with the city
+                    { const platform::CityNamedScope named; platform::citylock::AcquireMain(platform::CityLockData()); }   // the renderers come and go with the city
                     for (const bool withStore : {true, false}) {
                         const auto original = KeptPictures(store, withStore, nullptr), shown = KeptPictures(store, withStore, step);
                         const char* const names[] = {"before", "after", "shaken", "shaken on", "after the shake", "zoomed", "2/0", "2/1", "5/1", "4/1", "0/3", "1/0", "tilted", "tilted and magnified", "level again"};

@@ -80,10 +80,6 @@ public:
     bool Init() override;                                                 // @ 0x004948bc
     bool Shutdown() override;                                             // @ 0x00494bf8
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;     // @ 0x00494c4c
-    bool HoverOnSimThread() override { return true; }
-    bool PressOnSimThread() override { return true; }
-    bool KeysOnSimThread() override { return true; }
-    bool StacksOnSimThread() override { return true; }
 
     // @ 0x004948f4: the state, the lot configuration and the orientation of a booth at a city cell; `position` comes in
     // empty and goes out as the cell centre, moved half a cell off the piece for a booth beside it.

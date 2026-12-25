@@ -134,7 +134,6 @@ __declspec(dllexport) unsigned long AmdPowerXpressRequestHighPerformance = 1;
 #include "app/NativeIntro.h"
 #include "platform/PerfLog.h"
 #include "platform/DetTrace.h"
-#include "platform/LeftAllowed.h"
 #include "platform/MainThread.h"
 #include "platform/SimClock.h"
 #include "platform/SimProfile.h"
@@ -1355,13 +1354,13 @@ void TickGlyphs() { native::TickGlyphTextures(static_cast<std::uint32_t>(SDL_Get
 void DrawWhole();
 void TickAutoSave() { native::TickAutoSave(ScriptNowMs(), (native::g_buttons & SDL_BUTTON_LMASK) != 0, &DrawWhole); }   // Play Options' Auto Save (native)
 
-// A frame that has not the city: the services that need none, before it looks whether something needs it. (In other frames FrameTurn does them, in
-// the original's order.) The timers of the windows post to them; what else is posted waits for the city if it needs that (TakeLeft).
+// A frame that has not the city: the services that need none. (In other frames FrameTurn does them, in the original's order.) The timers of the
+// windows post to them.
 void FrameFree() {
     TickDrawSystem();
     if (gMessages2) gMessages2->SendFree();   // the figures that the windows show
     ReleaseHeld();
-    gMgr->PumpFree();
+    gMgr->PumpBefore();
     const bool posted = gMgr->MessagesWait();
     PumpTimers(cRZCallbackTimer::kWindow);
     cSC4App* app = native::BootApplication();
@@ -1472,21 +1471,10 @@ void LeaveCity() {
     if (sc4::cSC43DRender* render = native::CityRenderer()) render->LeaveView();
 }
 
-// What still needs the whole city takes it at the frame's input boundary, by name. Input that no free path takes, and what a key left for this
-// thread: platform/LeftAllowed.h's names. A window's posted message that needs it ("message"): none does in ordinary play.
-void TakeLeft() {
-    if (platform::OwnsCityLock()) return;
-    const platform::ToolEvents& tools = platform::ToolEventQueue();
-    std::string why = "message";
-    if (native::HeldWantsCity() || tools.WaitsForTurn() || tools.AwaitsMain()) {
-        why = native::HeldWantsCity() ? native::g_heldFor : tools.AwaitsMain() ? tools.AwaitsMain() : tools.RefusedBy();
-        platform::AssertLeftAllowed(why);
-        if (!platform::LeftAllowed(why)) why = "left:" + why;
-    } else if (AwaitsFirstPicture() || !gMgr->MessagesWantCity()) return;
-    native::TakeCityFor(why.c_str(), &native::HandleToolEvents, gMessages2, [] {
-        ReleaseHeld();
-        gMgr->Pump();   // what the last one posted
-    }, &LeaveCity);
+// What a key left for this thread, with the whole city (cSC4View3DWin::TakesCityAs: save, leave, quit, the album, the cheat box).
+void TakeKeysStep() {
+    const platform::CityName city = platform::ToolEventQueue().AwaitsMain();
+    if (city && !platform::OwnsCityLock()) native::TakeCityFor(city, &native::HandleToolEvents, gMessages2, [] {}, &LeaveCity);
 }
 
 void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a script's that stands for it (platform::CityFrameCheck)
@@ -1495,7 +1483,7 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
     const platform::CityFrameCheck check(ordinary);
     if (!platform::OwnsCityLock()) native::NoteDialogsSafe(), FrameFree();
     native::ShowAskedDialogs(&native::HandleToolEvents, gMessages2, &LeaveCity);   // before what is held of the input
-    TakeLeft();
+    TakeKeysStep();
     const bool has = platform::OwnsCityLock();   // the input may have left the city, or another came
     if (has) {
         native::HandleToolEvents();   // the mouse's events of before this frame
@@ -2590,7 +2578,7 @@ int RunScenario(const std::string& path) {
         std::printf("scenario %d: %s\n", number, line.c_str());
         platform::PerfNote("scenario %d: %s", number, line.c_str());
         std::optional<platform::CityExclusive> whole;
-        if (ScriptCityVerb(command)) whole.emplace("script");
+        if (ScriptCityVerb(command)) whole.emplace(platform::CityName("script"));
         std::optional<Played> played;
         if (ScriptInputVerb(command)) played.emplace();
         if (command == "frames") {
@@ -3881,7 +3869,7 @@ int RunScenario(const std::string& path) {
                 left = SweepDiff(gSweepBase, SweepStateOf(gMgr->GetMainWindow(), nullptr), false);
             }
             if (left.empty()) std::printf("basecheck: clean\n");
-            else { gSweepDirty = true; std::printf("basecheck: dirty (left:%s)\n", left.c_str()); }
+            else { gSweepDirty = true; std::printf("basecheck: dirty (differs:%s)\n", left.c_str()); }
         } else if (command == "unwind") {   // unwind ID,ID...: the pose's path clicked again in reverse (its panels and menus close)
             std::string pathText, id;
             words >> pathText;
@@ -3926,7 +3914,7 @@ int RunScenario(const std::string& path) {
                 if (m.done) { std::printf("presssweep %08x: done\n", root); break; }
                 if (m.unreached || m.stopped < 0) break;
                 const std::string left = SweepDiff(outside, SweepStateOf(gMgr->GetMainWindow(), nullptr), false);
-                if (!left.empty()) { std::printf("presssweep: stopped at %d (left:%s)\n", m.stopped, left.c_str()); break; }
+                if (!left.empty()) { std::printf("presssweep: stopped at %d (differs:%s)\n", m.stopped, left.c_str()); break; }
                 from = m.stopped + 1;
                 if (from >= int(m.buttons.size())) { std::printf("presssweep %08x: done\n", root); break; }
             }
@@ -4094,7 +4082,7 @@ int RunScenario(const std::string& path) {
                     left = diff(start, state(nullptr), false);
                     std::printf("  after cycling %d:%s\n", turn + 1, left.empty() ? " restored" : left.c_str());
                 }
-                if (!left.empty()) { std::printf("presssweep: stopped at %d (left:%s)\n", k, left.c_str()); stoppedAt = k; break; }
+                if (!left.empty()) { std::printf("presssweep: stopped at %d (differs:%s)\n", k, left.c_str()); stoppedAt = k; break; }
             }
             if (stoppedAt < 0) std::printf("presssweep %08x: done\n", rootId);
             const platform::CityExclusive onCity("script");

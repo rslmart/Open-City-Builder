@@ -1024,7 +1024,7 @@ struct SimHooks final : platform::CityWorkerHooks {
     std::atomic<std::function<void()>*> step{nullptr};   // made once, as the city's step: outside the events
     void HandleToolEvents() override {
         if (auto* const now = step.load()) (*now)(), step = nullptr;
-        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
     }
 };
 
@@ -1161,7 +1161,6 @@ static void BuildingTools(FakeBuilding* building, bool threaded) {   // threaded
     int city = 0;   // (this tool asks nothing of the agents)
     {
         const cRZAutoRefCount<BuildingTool> tool(new BuildingTool);
-        CHECK(tool->HoverOnSimThread() && tool->PressOnSimThread() && tool->StacksOnSimThread() && tool->KeysOnSimThread() && tool->TakesKeyOnSimThread(0x1b, 0) && !tool->TakesKeyOnSimThread(0x20, 0));
         {
             const auto away = threaded ? std::make_unique<WithoutCity>() : nullptr;
             std::atomic<bool> done{false};
@@ -2196,8 +2195,6 @@ int main() {
             CHECK(street->CreateMyStreetSimTool());
             auto* tool = static_cast<cSC4MyStreetSimInputControl*>(toolHost.view.pushed);
             CHECK(tool && toolHost.view.pushOp == 2 && tool->GetID() == kMyStreetSimToolId && !tool->ShouldStack());
-            // with the mod "simthread" all of it is the simulation thread's: it is made there by its button, and Escape ends it there
-            CHECK(tool && tool->StacksOnSimThread() && tool->HoverOnSimThread() && tool->PressOnSimThread() && tool->KeysOnSimThread() && tool->TakesKeyOnSimThread(0x1b, 0));
             if (tool) {
                 // a bus under the pointer is marked; a flagged one (automata flag 1) is not
                 walker->group = 0x4200;

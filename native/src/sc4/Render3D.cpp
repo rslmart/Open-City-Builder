@@ -4461,7 +4461,7 @@ void cSC43DRender::Draw() {
     std::optional<platform::CityExclusive> city;
     if (movers_ && !platform::OwnsCityLock()) {
         if (DrawKept()) return;
-        city.emplace("picture");
+        city.emplace(platform::CityName("picture"));
     }
     movingStats.open = false;
     if (movers_) TakeCameraMail(), TakeCityView();

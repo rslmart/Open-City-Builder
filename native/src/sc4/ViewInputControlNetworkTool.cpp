@@ -130,10 +130,6 @@ bool cSC4ViewInputControlNetworkTool::OnMouseDownL(int x, int y, std::uint32_t m
     return handled;
 }
 
-bool cSC4ViewInputControlNetworkTool::TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) {
-    return key == 0x1b || (key == 0x09 && networkType_ == 5 && cSC4PowerLineTool::HasPoleStyles());
-}
-
 bool cSC4ViewInputControlNetworkTool::OnMouseUpL(int x, int y, std::uint32_t modifiers) {
     if (Trace()) std::fprintf(stderr, "network input: mouse up at %d,%d (down %d)\n", x, y, mouseDown_ ? 1 : 0);
     if (!mouseDown_) return false;

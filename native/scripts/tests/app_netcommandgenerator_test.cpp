@@ -27,7 +27,7 @@ using namespace platform;
 
 struct Idle final : CityWorkerHooks {
     void HandleToolEvents() override {
-        ToolEventQueue().Drain([](const ToolEvent&) { return true; }, [](const ToolEvent& event) { event.call(); });
+        ToolEventQueue().Drain([](const ToolEvent& event) { event.call(); });
     }
     bool CanTick() override { return false; }
     double MsUntilTick() override { return 100; }
