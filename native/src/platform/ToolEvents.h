@@ -16,12 +16,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <deque>
 #include <functional>
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -51,6 +53,13 @@ struct ToolEvent {
     float viewX = 0, viewY = 0;
     bool resting = false;     // Move: the view moved under a mouse that rests (kMsgCameraTargetDone)
     std::vector<scene::MovingPlace> drawn = {};   // a mouse event's: the automata on their way near it, each where the player saw it (cSC43DRender::DrawnNear)
+    // Where the city's view, `now`, has on the screen what was at (x, y) when the event was made: the city may have moved its camera since (it
+    // follows a car). None: it has zoomed or turned it, and that is no place on its screen.
+    std::optional<std::pair<int, int>> On(const ToolEvent& now) const {
+        if (view < 0) return std::pair{x, y};
+        if (now.view != view) return std::nullopt;
+        return std::pair{x - static_cast<int>(std::lround(now.viewX - viewX)), y + static_cast<int>(std::lround(now.viewY - viewY))};
+    }
     bool Mouse() const { return kind <= ToolEventKind::Centre; }
     bool Key() const { return kind >= ToolEventKind::KeyDown; }
     bool ModifierKey() const { return Key() && id - 0x10u < 3u; }   // Shift, Control, Alt: no shortcut is one alone

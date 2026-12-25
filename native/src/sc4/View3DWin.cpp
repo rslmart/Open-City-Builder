@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <tuple>
 #include <utility>
 
 #include "gz/CommandParameterSet.h"
@@ -1707,14 +1708,14 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
     using enum platform::ToolEventKind;
     platform::ToolEvents& events = platform::ToolEventQueue();
     events.pointerX = event.x, events.pointerY = event.y;
-    // The city may have moved its camera since (it follows a car): the tools pick what was under the mouse on the picture. If it has zoomed or
-    // turned the view itself, that is no place on its screen: they hear of a release alone, as of a late one.
+    // The tools pick what was under the mouse on the picture. If that is not on the city's screen they hear of a release alone, as of a late one.
     int x = event.x, y = event.y;
     bool gone = false;
     if (platform::ToolEvent now; event.view >= 0 && host_) {
         host_->ViewPlace(now);
-        gone = now.view != event.view;
-        if (!gone) x -= static_cast<int>(std::lround(now.viewX - event.viewX)), y += static_cast<int>(std::lround(now.viewY - event.viewY));
+        const auto at = event.On(now);
+        gone = !at;
+        if (at) std::tie(x, y) = *at;
     }
     if (event.kind == Centre) return gone ? void() : CentreOn(x, y);
     if (event.kind == DownR) return (void)ToolsDownR(x, y, event.mods);

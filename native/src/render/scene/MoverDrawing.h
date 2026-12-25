@@ -224,7 +224,7 @@ public:
     std::vector<MovingPlace> DrawnNear(const float* origin, const float* direction, float reach) const {
         std::vector<std::pair<float, std::size_t>> near;
         for (std::size_t row = 0; row < places.Count(); ++row) {
-            if (!places.OnItsWay(row)) continue;
+            if (!places.OnItsWay(row) || places.Number(row) == kTheView) continue;
             const MovingPlaces::Pose at = places.At(row, fraction);
             float r[3], away = 0.0f;   // squared
             for (int i = 0; i < 3; ++i) r[i] = at.place[i] - origin[i];

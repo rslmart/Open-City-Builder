@@ -368,6 +368,21 @@ void Clicked() {
     using Near = std::vector<std::pair<std::uint32_t, float>>;
     CHECK((near(road.now, 40.0f) == Near{{10, 200.0f}, {11, 204.0f}, {9, 196.0f}, {12, 208.0f}, {8, 192.0f}, {13, 212.0f}, {7, 188.0f}, {14, 216.0f}}));
     CHECK((near(road.now, 4.0f) == Near{{10, 200.0f}, {11, 204.0f}}));
+    {   // the view's own row takes no place of an automaton's
+        scene::MoverDrawing follow{1u << 20};
+        for (const float x : {0.0f, 10.0f}) {
+            follow.link.PacketBody().Clear();
+            follow.link.PacketBody().places = {Row(3, x), Row(scene::kTheView, x)};
+            follow.link.PacketBody().ticks = {x == 0.0f ? 1u : 2u, 0.0};
+            follow.link.Publish();
+            CHECK(follow.Acquire(1000.0));
+        }
+        follow.Walk(1000.0);
+        const float origin[3] = {0.0f, 100.0f, 0.0f}, down[3] = {0.0f, -1.0f, 0.0f};
+        const std::vector<MovingPlace> drawn = follow.DrawnNear(origin, down, 40.0f);
+        CHECK(drawn.size() == 1 && drawn[0].number == 3);
+        follow.Drop();
+    }
     CHECK((near(road.now + 1000.0, 2.0f) == Near{{8, 202.0f}}));   // arrived: the city may have it further by now
     road.drawing.Drop();
 }
