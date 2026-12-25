@@ -582,6 +582,8 @@ struct FakeHost final : IRender3DHost {
     void DrawnViewChanged() override { if (viewChanged) viewChanged(); }
     IRender3DSettings* Settings() override { return &settings; }
     cSC4RenderProperties* RenderProperties() override { return nullptr; }
+    float low = 0.0f, high = 0.0f;
+    bool TerrainHeights(float& lowest, float& highest) override { lowest = low, highest = high; return true; }
     float citySize = 0.0f;   // 0: no city
     bool CitySize(float& x, float& z) override {
         if (citySize == 0.0f) return false;
@@ -1245,8 +1247,12 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 step([&] { render->TakeViewMail(); publish(); });
                 CHECK(takes() && !frame(false).empty() && render->PictureKept());
                 const scene::MoverPicture& made = render->Movers()->drawing.link.Current().body;
-                const float across = static_cast<float>(made.madeX1 - made.madeX0 + 1) * made.pitch / 32.0f;
-                const float down = static_cast<float>(made.madeZ1 - made.madeZ0 + 1) * made.pitch / 32.0f / std::sin(control->PitchAngle());
+                const cS3DVector3& middle = control->ViewTarget();
+                SC4RectFloat at;   // the view's middle on the grid, widened alike on every side
+                render->WorldToContainerRect(&middle.x, &middle.x, at, control->Rotation());
+                const float x = (at.x0 + at.x1) / 2.0f, z = (at.z0 + at.z1) / 2.0f;
+                const float across = std::max(x - static_cast<float>(made.madeX0) * made.pitch, static_cast<float>(made.madeX1 + 1) * made.pitch - x) / 16.0f;
+                const float down = std::max(z - static_cast<float>(made.madeZ0) * made.pitch, static_cast<float>(made.madeZ1 + 1) * made.pitch - z) / 16.0f / std::sin(control->PitchAngle());
                 const float cells = std::max(across * 0.9239f + down * 0.3827f, across * 0.3827f + down * 0.9239f);
                 CHECK(cells <= static_cast<float>(render->PictureReach()) && static_cast<float>(render->PictureReach()) < cells + 5.0f);
             }
@@ -2722,8 +2728,10 @@ int main() {
         control->SetViewportSize(1024, 768);
         control->SetCitySize(4096.0f, 4096.0f);
         render->SetCamera(camera);
-        struct { int zoom; float magnification, scale; int cells; } const views[] = {   // a wheel's magnification, a UI scale of 2, the farther stages' lower pitch
-            {4, 1.0f, 1.0f, 12}, {3, 1.0f, 1.0f, 19}, {2, 1.0f, 1.0f, 42}, {4, 0.7071f, 1.0f, 15}, {3, 0.7071f, 1.0f, 26}, {4, 1.0f, 2.0f, 19}, {3, 1.0f, 2.0f, 35}};
+        // a wheel's magnification, a UI scale of 2, the farther stages' lower pitch, and a hillside: a hill or a valley 320 m from the view's middle
+        struct { int zoom; float magnification, scale; int cells; float low = 270.0f, high = 270.0f; } const views[] = {
+            {4, 1.0f, 1.0f, 12}, {3, 1.0f, 1.0f, 19}, {2, 1.0f, 1.0f, 42}, {4, 0.7071f, 1.0f, 15}, {3, 0.7071f, 1.0f, 26}, {4, 1.0f, 2.0f, 19}, {3, 1.0f, 2.0f, 35},
+            {4, 1.0f, 1.0f, 30, 270.0f, 590.0f}, {4, 1.0f, 1.0f, 30, -50.0f, 300.0f}, {2, 1.0f, 1.0f, 64, 250.0f, 590.0f}};
         for (const auto& view : views) {
             cSC4CameraControl::SetDevicePixelScale(view.scale);
             control->SetZoomAndRotation(view.zoom, 0);
@@ -2731,6 +2739,8 @@ int main() {
             control->UpdateCameraPosition(kCameraUpdateCitySize);
             render->SetCameraControl(nullptr);
             render->SetCameraControl(control);
+            host.low = view.low, host.high = view.high;
+            render->GetViewUtilities()->MutableTerrainCenter()[1] = 270.0f;
             CHECK(render->PictureReach() == view.cells);
         }
         cSC4CameraControl::SetDevicePixelScale(1.0f);

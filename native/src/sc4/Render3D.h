@@ -221,7 +221,7 @@ public:
         (void)origin; (void)direction; (void)out; (void)includeWater;
         return false;
     }
-    // Port (built-in mod "moderncamera"): the terrain's lowest and highest point. False without a terrain.
+    // Port (built-in mods "moderncamera" and "simthread"): the terrain's lowest and highest point. False without a terrain.
     virtual bool TerrainHeights(float& low, float& high) { (void)low; (void)high; return false; }
     // The city's cell counts (i386 +0x19c vslots 0x1c / 0x20, PickTerrainAlways's clip box). False without a city.
     virtual bool CityCellCounts(int& x, int& z) { (void)x; (void)z; return false; }

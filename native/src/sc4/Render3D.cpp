@@ -932,14 +932,16 @@ void cSC43DRender::TakeCityView(bool whole) {
 
 static constexpr float kScrollMargin = 0.125f;   // of the view, on each of its sides: what a picture looks at beyond it, for a scroll (ExtractMovingView)
 
-// With the city. The margin that ExtractMovingView looks at on every side of the view, and the rest of a quadrant; on level ground
-// (a high hill at the view's edge may bring further cells into it).
+// With the city. The margin that ExtractMovingView looks at on every side of the view, and the rest of a quadrant. Ground above or below that
+// in the view's middle is seen from further away: as far as the city's highest and lowest point allow, wherever they are.
 int cSC43DRender::PictureReach() const {
     const SC4ViewUtilities* view = GetViewUtilities();
-    if (!view || !quadGrid_) return 0;
+    float low = 0.0f, high = 0.0f;
+    if (!view || !quadGrid_ || !Render3DHost()->TerrainHeights(low, high)) return 0;
+    const float middle = view->ViewportTerrainCenter()[1], relief = std::max(high - middle, middle - low), pitch = view->PitchAngle();
     const float metres = view->WorldPerViewportUnit() * (0.5f + kScrollMargin), c = std::cos(kSC4YViewAngle[0]), s = std::fabs(std::sin(kSC4YViewAngle[0]));
     const float across = static_cast<float>(viewportWidth_) * metres + quadGrid_->CellSize();
-    const float down = (static_cast<float>(viewportHeight_) * metres + quadGrid_->CellSize()) / std::max(std::sin(view->PitchAngle()), 0.01f);
+    const float down = (static_cast<float>(viewportHeight_) * metres + quadGrid_->CellSize() + relief * std::cos(pitch)) / std::max(std::sin(pitch), 0.01f);
     return static_cast<int>(std::ceil(std::max(across * c + down * s, across * s + down * c) / 16.0f));
 }
 
