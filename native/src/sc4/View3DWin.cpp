@@ -488,11 +488,11 @@ void cSC4View3DWin::ModernCameraZoom(float wheelNotches) {
     modernCameraRefresh_ = true;
 }
 
-bool cSC4View3DWin::ProcessCommand(std::uint32_t command, cIGZCommandParameterSet&, cIGZCommandParameterSet& out) {   // 0x10078e2e0
-    // The commands that read parameters take them from the second set: parameter 0 / 1 as bools (vslot 0x50), parameter 0 as the
-    // lot of 0xec3e82f8 (vslot 0x258).
-    cIGZVariant* first = out.GetParameterCount() > 0 ? out.GetParameter(0) : nullptr;
-    cIGZVariant* second = out.GetParameterCount() > 1 ? out.GetParameter(1) : nullptr;
+bool cSC4View3DWin::ProcessCommand(std::uint32_t command, cIGZCommandParameterSet& in, cIGZCommandParameterSet&) {   // 0x10078e2e0
+    // The commands that read parameters take them from the first set (Windows 0x007f1c10): parameter 0 / 1 as bools, parameter 0
+    // as the lot of 0xec3e82f8. A shortcut's three numbers from the key table arrive in this set.
+    cIGZVariant* first = in.GetParameterCount() > 0 ? in.GetParameter(0) : nullptr;
+    cIGZVariant* second = in.GetParameterCount() > 1 ? in.GetParameter(1) : nullptr;
     const bool param0 = first && first->GetValBool();
     const bool param1 = second && second->GetValBool();
     const std::uint32_t item = first ? first->AsUint32() : 0;   // vslot 0x258: the stored word, no conversion
@@ -547,17 +547,18 @@ static bool ZoomsOrTurns(std::uint32_t command) {
 }
 
 constexpr std::uint32_t kCentreOnCursor = 0x6a935ce5u;
+constexpr std::uint32_t kPlaceLotOfShortcut = 0xec3e82f8u;   // Ctrl+M: the lot is the shortcut's first parameter
 // ... and what the city's owner makes for a key without a tool: the drawing anew, the grid, the contours.
 static bool ForCitysOwner(std::uint32_t command) { return command == 0x6a9391a0u || command == 0x6a935ce8u || command == 0x2a94a04bu; }
 
 // The rest is the main thread's. A closed list: a thread-check build stops at a command that is not on it.
 const char* cSC4View3DWin::TakesCityAs(std::uint32_t command) {
     const auto in = [command](std::initializer_list<std::uint32_t> list) { return std::find(list.begin(), list.end(), command) != list.end(); };
-    // Without the city, as their buttons: scroll and stop, one step, pause and the speeds, the four panels, the selector's arrows, the tool tips. No
-    // command here (a tool's key, or its lot is never set): to turn or place a lot, the region's bitmap.
+    // Without the city, as their buttons: scroll and stop, one step, pause and the speeds, the four panels, the selector's arrows, the tool tips, a
+    // shortcut's lot. No command here (a tool's key): to turn a lot, the region's bitmap.
     if (in({0x6a935cd8u, 0x6a935cddu, 0x6a935ce0u, 0x6a935ce2u, 0x2a94826bu, 0x2a94826eu, 0x2a948272u, 0x2a948275u, 0x2a9484dau, 0x2a9484f2u, 0x2a9484ffu,
             0x2a94850bu, 0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u, 0x6a935c34u, 0x6a935ca4u, 0x6a935ca8u, 0x6a935cabu, 0x0cbc4f01u, 0x0cbc4f02u,
-            0x6aa9fe51u, 0x6a935cd5u, 0x6a935cd1u, 0xec3e82f8u, 0x6a9757c2u})) return nullptr;
+            0x6aa9fe51u, 0x6a935cd5u, 0x6a935cd1u, kPlaceLotOfShortcut, 0x6a9757c2u})) return nullptr;
     if (in({0x6a935e36u, 0x6a935e37u})) return "save";
     if (command == 0x6a935e39u) return "leave";
     if (command == 0x6a935e3cu) return "quit";
@@ -768,7 +769,7 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
         case 0x2a94a5b6: if (cityAllowsTools()) ObliterateCity(); return false;
         case 0x2a94a04b: ToggleContourDisplay(); return false;
         case 0xcab22c64: AddWinAnimationRecorder(true); return false;
-        case 0xec3e82f8: if (item != 0) InvokeCatalogItemCommand(0x6a2b245fu, item, false); return false;
+        case kPlaceLotOfShortcut: if (item != 0) InvokeCatalogItemCommand(0x6a2b245fu, item, false); return false;
         case 0x6a935e1e: DoDayNightMenu(0xca35cb76u); return false;
         case 0x6a935e21: DoDayNightMenu(0xca35cb78u); return false;
         case 0x6a935e27: DoDayNightMenu(0xca35cb74u); return false;
@@ -1840,6 +1841,7 @@ bool cSC4View3DWin::Shortcut(std::uint32_t key, std::uint32_t modifiers, bool do
     cIGZWinKeyAccelerator* const keys = keyAccelerator_;
     if (!keys || !keys->TestForAccelerator(key, modifiers, down, accelerator)) return false;
     if (platform::OnSimThread()) ProcessViewCommand(accelerator.type, false);   // ToolsTake: one of the view's own
+    else if (WithoutTurn() && accelerator.type == kPlaceLotOfShortcut) ProcessViewCommand(accelerator.type, false, false, static_cast<std::uint32_t>(accelerator.param1));
     else if (host_ && WithoutTurn()) host_->ExecuteCommand(accelerator.type);   // TakesCityAs: as a button's
     else if (host_) host_->ExecuteAcceleratorCommand(accelerator.type, static_cast<std::uint32_t>(accelerator.param1),
                                                 static_cast<std::uint32_t>(accelerator.param2), static_cast<std::uint32_t>(accelerator.param3));

@@ -38,6 +38,7 @@
 #include "app/ScriptTick.h"
 #include "app/ScriptView.h"
 #include "gz/WinBtn.h"
+#include "gz/CommandParameterSet.h"
 #include "gz/WinGen.h"
 #include "gz/WinMgrBase.h"
 #include "sc4/DllMods.h"
@@ -2891,6 +2892,20 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
             }
             CHECK(zoneLog.lastX == 51 && !view.GetCurrentViewInputControl());
         }
+    {   // ... and the lot that the shortcut itself names (Ctrl+M): the main thread sends it on, as a catalog's
+        host.accelerator.command = 0xec3e82f8;
+        host.lastPlaceLot = zoneLog.inits = 0;
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        {
+            const platform::CityReleaseWindow free;
+            CHECK(key(0x4d, true) && wait(done));
+            platform::ToolReplyQueue().Run();
+            CHECK(wait(done));
+        }
+        CHECK(host.lastPlaceLot == 7 && zoneLog.inits == 1);
+        const platform::CityReleaseWindow free;
+        CHECK(!view.ProcessViewCommand(0x6a935cf1, false) && wait(done) && !view.GetCurrentViewInputControl());
+    }
     CHECK(host.acceleratorCommands == 0);
     {   // Escape without a tool needs no turn either
         const platform::CityReleaseWindow free;
@@ -4319,6 +4334,14 @@ int main() {
         CHECK(host.saves == 1 && host.lastSaveAnnounce && host.lastSaveAlternate);
         view->ProcessViewCommand(0x6a935e39u, true);
         CHECK(host.regionRequests == 1);
+        // The parameters are read from the first set: the lot of 0xec3e82f8 (Ctrl+M) and the flag of the save.
+        cGZCommandParameterSet lot, flags, unused;
+        lot.AppendParameter(cRZVariant(std::uint32_t{0x8bd88057u}));
+        view->ProcessCommand(0xec3e82f8u, lot, unused);
+        CHECK(host.placeLots == 3 && host.lastPlaceLot == 0x8bd88057u);
+        flags.AppendParameter(cRZVariant(std::uint32_t{1}));
+        view->ProcessCommand(0x6a935e36u, flags, unused);
+        CHECK(host.saves == 2 && !host.lastSaveAnnounce);
 
         // The cheat-code message: the string in param2 split into a command line for ProcessCheatCode; the answer is
         // whether the view took the cheat.
