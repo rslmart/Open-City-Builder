@@ -832,7 +832,7 @@ struct SimHooks final : platform::CityWorkerHooks {
     void HandleToolEvents() override {
         if (busy) return;
         if (platform::OnMainThread()) platform::ToolReplyQueue().Run();   // as native::HandleToolEvents
-        platform::ToolEventQueue().DrainCalls();
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
     }
 };
 // The transport button pictures asked for; there are none.
@@ -1051,14 +1051,41 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
             CHECK(platform::OwnsCityLock() && platform::CityLockData().parkDepth == 1);
             ++loops;
         };
-        g_taken = 0;
-        for (const std::uint32_t id : {0x2bbaaa68u, 0xebbaaa70u, 0x8a1f1dccu}) {   // the two vehicles, slot 1
-            CHECK(free(id));
+        const auto asked = [] {   // a frame shows what is asked by now (app/ToolDialog.h)
+            for (int i = 0; i < 25000 && !platform::ToolEventQueue().Asks(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
+            CHECK(platform::ToolEventQueue().Asks());
+            const platform::CityExclusive city("dialog");
+            platform::ToolEventQueue().ShowAsked();
+        };
+        const auto press = [&](std::uint32_t id) {
             cGZMessage message = command(id);
             proc->DoWinProcMessage(proc->Panel()->AsIGZWin(), message);
             CHECK(!platform::OwnsCityLock());
+        };
+        g_taken = 0;
+        for (const std::uint32_t id : {0x2bbaaa68u, 0xebbaaa70u, 0x8a1f1dccu}) {   // the two vehicles, slot 1
+            CHECK(free(id));
+            const int before = g_taken;
+            press(id);
+            if (id == 0x8a1f1dccu) break;
+            CHECK(g_taken == before && loops == before);   // the click takes nothing: the sim is looked up in its turn, and the dialog asked for
+            asked();
         }
         CHECK(loops == 3 && g_taken == 3);
+        proc->SetCurrentSim(0, false, false);
+        Settle();
+        press(0x2bbaaa68);   // of two clicks the last one's dialog is shown; none that the panel was hidden before
+        press(0xebbaaa70);
+        asked();
+        CHECK(loops == 3);
+        asked();
+        CHECK(loops == 4 && proc->PedestrianFilter());
+        press(0x2bbaaa68);
+        proc->Hide();
+        asked();
+        CHECK(loops == 4);
+        proc->Show();
+        Settle();
         FakePickSim::inInit = host.mgr->inPopup = nullptr;
         proc->SetCurrentSim(0, false, false);
         Settle();

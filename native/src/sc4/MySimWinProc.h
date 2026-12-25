@@ -300,8 +300,8 @@ public:
 
     // gz::cIGZWinProc
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x100316192
-    // port: the sims, the pages (the city's owner reads them; the old one stays until then), and the buttons that open a dialog, which takes the
-    // city itself (platform/CityDialog.h): the two vehicles, a slot without a sim. The tools' buttons need the city.
+    // port: the sims, the pages (the city's owner reads them; the old one stays until then), and the buttons that open a dialog, which has the
+    // city by its own name: the two vehicles (asked for as a tool's is), a slot without a sim (platform/CityDialog.h). The tools' buttons need the city.
     bool HearsFree(const cGZMessage& message) const override {
         const auto command = static_cast<std::uint32_t>(message.param2);
         return gz::IsNoClick(message) || message.param1 != kMySimCommandSender || MySimSlotOf(command) >= 0 || MySimTransportCommand(command) || MySimPageCommand(command);
@@ -361,6 +361,7 @@ private:
     void ShowListPage(std::uint32_t page, std::uint32_t body, std::uint32_t large);
     void WithAgent(void (*call)(IMySimAgentSimulator&));
     cISC4MySim* SimInTurn() const;
+    void RunTransportDialog(cISC4MySim* sim, bool pedestrian);   // port: with the city, ShowChooseTransportDialog's
     gz::cIGZWinGen* panel_ = nullptr;         // +0x20 (referenced)
     cIGZUnknown* unknown28_ = nullptr;        // +0x28 (referenced; never used)
     IWinAdviceList* adviceList_ = nullptr;    // +0x30 (referenced)
@@ -378,7 +379,7 @@ private:
     bool mainPage_ = false;                   // port: the main page waits for its captions
     bool news_ = false;                       // port: heard of an advice since the list was asked for
     std::function<void()> head_;              // port: the name and the portrait over a page on its way: shown with it
-    platform::CityToken simsToken_, pageToken_, buttonsToken_;   // port: the five slots, the shown page, the transport buttons
+    platform::CityToken simsToken_, pageToken_, buttonsToken_, transportToken_;   // port: the five slots, the shown page, the transport buttons, their dialog
     std::uint32_t totalIcons_ = 0;            // +0xb4
     std::uint32_t iconsPerPage_ = kMySimIconsPerPageVehicles;   // +0xb8
     std::int32_t iconPage_ = 0;               // +0xbc

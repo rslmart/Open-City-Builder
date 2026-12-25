@@ -294,7 +294,7 @@ void cSC4MySimWinProc::SetDialogState(std::uint32_t state) {
 bool cSC4MySimWinProc::Shutdown() {
     AddRef();
     chosen_ = false;
-    for (platform::CityToken* token : {&simsToken_, &pageToken_, &buttonsToken_}) token->Cancel();
+    for (platform::CityToken* token : {&simsToken_, &pageToken_, &buttonsToken_, &transportToken_}) token->Cancel();
     if (adviceList_) adviceList_->ClearList();
     if (cISC4GameDataRegistry* registry = g_host ? g_host->GameDataRegistry() : nullptr) {
         cIGZUnknown* node = nullptr;
@@ -420,7 +420,10 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                 default:
                     break;
             }
-            if (target >= 0) SetCurrentSim(target, true, true);
+            if (target >= 0) {
+                transportToken_.Cancel();   // port: a dialog on its way is of the one before
+                SetCurrentSim(target, true, true);
+            }
             if (stat) SetMySimStatWindow();
             if (small) SetMySimSmallWindow();
             if (large) SetMySimLargeWindow();
@@ -700,11 +703,21 @@ void cSC4MySimWinProc::SetMySimStatWindow() {
 // filter buttons, fills and pages the model icons, restores/saves the dialog position and, when the modal loop answers 1,
 // applies the chosen exemplar to the sim (car or pedestrian) and updates the transport button image.
 void cSC4MySimWinProc::ShowChooseTransportDialog(bool pedestrian) {
-    if (transportExemplar_) { transportExemplar_->Release(); transportExemplar_ = nullptr; }
+    if (transportExemplar_) platform::LetGoWithCity(std::exchange(transportExemplar_, nullptr));
     pedestrianFilter_ = pedestrian;
-    const platform::CityExclusive whole("transport");   // port; what waits comes first in SimInTurn
-    cISC4MySim* sim = SimInTurn();
-    if (!sim) return;
+    // Port: the sim that was shown is looked up behind what waits for the city, and its dialog is asked for as a tool's is.
+    transportToken_.Cancel();
+    platform::CityCall([this, pedestrian, shown = sims_[currentSim_], ask = transportToken_.Now()] {
+        cISC4MySim* sim = shown.Find();
+        if (!sim) return;
+        platform::AskInTurn([this, pedestrian, ask, sim = cRZAutoRefCount<cISC4MySim>(sim)] {
+            if (ask.Lives()) RunTransportDialog(sim.get(), pedestrian);   // else the panel may be gone
+            return true;
+        });
+    });
+}
+
+void cSC4MySimWinProc::RunTransportDialog(cISC4MySim* sim, bool pedestrian) {
     sim->AddRef();
     cSC4AutoGamePause pause(false, true, true, true);
     cGZPersistResourceKey key{0, kMySimPortraitImageGroup,
@@ -1083,6 +1096,7 @@ void cSC4MySimWinProc::Hide() {
     });
     simsToken_.Cancel();
     buttonsToken_.Cancel();
+    transportToken_.Cancel();
     chosen_ = mainPage_ = shown_ = false;
 }
 
