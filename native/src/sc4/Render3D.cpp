@@ -2035,11 +2035,12 @@ namespace {
 
 // The depth key the two view draws build for one element (0x100764240 / 0x100764c54): the element's projected half
 // extent plus its projected centre, rounded to 1/65535, mixed with the model's own sort value (vslot 0x88):
-// key = round(value * 65535) + (sortValue & 0xffff0000) + sortValue * 0x10000. withSortValue false: the depth alone (0x10076466a).
+// key = round(value * 65535) + (sortValue & 0xffff0000) + sortValue * 0x10000. withSortValue false: the depth alone, for the
+// second and the third dynamic list. The half extent is of the products' absolute values, as in Windows (0x007c2eb0, 0x007c7a80).
 std::uint32_t ModelSortKey(const SC43DGridElement& element, const float* projection, bool withSortValue = true) {
-    const float extentX = std::fabs(element.boundsMaxX - element.boundsMinX) * projection[0];
-    const float extentY = std::fabs(element.boundsMaxY - element.boundsMinY) * projection[1];
-    const float extentZ = std::fabs(element.boundsMaxZ - element.boundsMinZ) * projection[2];
+    const float extentX = std::fabs((element.boundsMaxX - element.boundsMinX) * projection[0]);
+    const float extentY = std::fabs((element.boundsMaxY - element.boundsMinY) * projection[1]);
+    const float extentZ = std::fabs((element.boundsMaxZ - element.boundsMinZ) * projection[2]);
     const float centreX = (element.boundsMinX + element.boundsMaxX) * 0.5f * projection[0];
     const float centreY = (element.boundsMinY + element.boundsMaxY) * 0.5f * projection[1];
     const float centreZ = (element.boundsMinZ + element.boundsMaxZ) * 0.5f * projection[2];
@@ -2613,7 +2614,7 @@ void cSC43DRender::DrawDynamicView() {
                         ((x - 1 - element->x0) | (x - x0 - 1)) < 0 && ((z - 1 - element->z0) | (z - z0 - 1)) < 0;
                     if (!overlaps) continue;
                     if ((flags & 0x8) == 0) {
-                        cSC4ModelSortElement entry{element->model, ModelSortKey(*element, projection, (flags & 0x1) == 0)};
+                        cSC4ModelSortElement entry{element->model, ModelSortKey(*element, projection, (flags & 0x101) == 0)};
                         if ((flags & 0x1) == 0) {
                             if ((flags & 0x100) == 0)
                                 modelSortFront_.push_back(entry);
