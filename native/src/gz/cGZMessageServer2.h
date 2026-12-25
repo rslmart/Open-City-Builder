@@ -77,7 +77,7 @@ public:
         std::lock_guard guard(notificationLock_);
         return std::any_of(held_.begin(), held_.end(), [](const GeneralMessageTargetInfo& held) {
             const Need need = held.Asks();
-            return need >= Need::Later || need == Need::Free;   // Free: posted to the window itself, so it waits here
+            return need >= Need::Later || need == Need::Free;   // Free: only one that became so while it waited here
         });
     }
     std::string HeldByType() const;   // for the perf log: " 66956814x2 a6b79621x1! callx1!", with a mark at what asks for a turn
@@ -167,6 +167,6 @@ private:
     bool (*isWindow_)(cIGZMessageTarget2*) = nullptr;
     Carry carry_ = nullptr;
     std::deque<GeneralMessageTargetInfo> held_;   // no target: the listeners of its type. Under notificationLock_
-    std::deque<GeneralMessageTargetInfo> free_;        // the same; the first released_ may be delivered
+    std::deque<GeneralMessageTargetInfo> free_;   // the same (a target: posted to it alone); the first released_ may be delivered
     std::size_t released_ = 0;
 };
