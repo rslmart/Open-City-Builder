@@ -650,7 +650,9 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
     };
 
     auto options = [&](int which) {
-        const platform::CityDialog city("options");   // port
+        // Port: on platform/LeftAllowed.h's list of dialogs. It stops the game, as in the original, and what is chosen in it changes the drawing, the
+        // sound and the city at once.
+        const platform::CityDialog city("options");
         if (host_) host_->RunPreferencesDialog(which);
     };
 

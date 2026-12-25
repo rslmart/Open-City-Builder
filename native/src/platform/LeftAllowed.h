@@ -16,6 +16,9 @@ inline constexpr Leftover kLeftAllowed[] = {
     {"photo", "stays"}, {"save", "stays"}, {"leave", "stays"}, {"quit", "stays"}, {"cheat", "stays"},   // a key's (cSC4View3DWin::TakesCityAs), the options bar's
 };
 
+// Not input that is left, but taken by name where they open: the dialogs, which stop the game as in the original (platform::CityDialog): options, taxes,
+// loans, budget, picksim, establish, obliterate, photo (a frame's picture), and "dialog" (app/ToolDialog.h: what the simulation thread asks).
+
 constexpr bool LeftAllowed(std::string_view name) {
     for (const Leftover& entry : kLeftAllowed)
         if (entry.name == name) return true;
