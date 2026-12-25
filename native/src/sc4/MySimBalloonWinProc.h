@@ -83,7 +83,7 @@ private:
     bool set_new_balloon();                                            // @ 0x0047c93c
     cIGZWin* Win() const;
 
-    using Icons = std::vector<std::pair<cRZAutoRefCount<cIGZBuffer>, std::uint32_t>>;   // from the simulation thread the ids alone
+    using Icons = std::vector<std::pair<cRZAutoRefCount<cIGZBuffer>, std::uint32_t>>;   // with the simulation thread the ids alone
     template <class Call>
     void OnWindow(Call call);                                          // port: with the window, on the main thread
     void SetIcons(const Icons& icons);                                 // port: the same

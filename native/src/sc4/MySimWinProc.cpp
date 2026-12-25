@@ -146,20 +146,16 @@ struct StatTexts {
 
 cSC4MySimWinProc::ShownSim::ShownSim(cISC4MySim* sim)
     : here(true), active(sim->IsActive()), slot(sim->GetSlot()), advisor(sim->AsAdvisor()->GetID()), bitmapId(sim->GetBitmapID()),
-      bitmapFile(sim->GetBitmapFile()) {
+      resident(sim->Resident()), bitmapFile(sim->GetBitmapFile()) {
     if (!cShownAdvice::Used()) live = sim;
     Assign(name, sim->AsAdvisor()->GetPersonalName());
-}
-
-bool cSC4MySimWinProc::ShownSim::Same(const ShownSim& other) const {
-    return slot == other.slot && advisor == other.advisor && name.IsEqualToStringRef(other.name, true);
 }
 
 cISC4MySim* cSC4MySimWinProc::ShownSim::Find() const {
     if (live || !here) return live.get();
     platform::AssertCityOwner("the panel's sim");
     for (const auto& sim : ActiveSims())
-        if (sim && Same(ShownSim(sim.get()))) return sim.get();   // the city counts it
+        if (sim && sim->Resident() == resident) return sim.get();   // the city counts it
     return nullptr;
 }
 
@@ -337,10 +333,12 @@ void cSC4MySimWinProc::WithAgent(void (*call)(IMySimAgentSimulator&)) {
     });
 }
 
-// Port: the current sim for a tool or a dialog, which are the main thread's, in a turn. What waits for the city comes first.
+// Port: the current sim for a tool or a dialog, which are the main thread's, in a turn. What waits for the city comes first, and may show
+// another one in its place: the click was for the one that was shown.
 cISC4MySim* cSC4MySimWinProc::SimInTurn() const {
+    const ShownSim clicked = sims_[currentSim_];
     platform::FinishToolEvents();
-    return sims_[currentSim_].Find();
+    return clicked.Find();
 }
 
 // ---- command handling ------------------------------------------------------------------------------------------------
@@ -789,6 +787,7 @@ void cSC4MySimWinProc::ShowChooseTransportDialog(bool pedestrian) {
 void cSC4MySimWinProc::SetCurrentSim(int index, bool showMode, bool addIfMissing) {
     if (static_cast<std::uint32_t>(index) >= 5) return;
     currentSim_ = static_cast<std::uint32_t>(index);
+    buttonsToken_.Cancel();   // port: what is on its way is of the one before
     if (showMode && sims_[index].here) {
         SetMySimModeWindow();
     } else if (addIfMissing && !sims_[index].here) {
@@ -927,7 +926,7 @@ void cSC4MySimWinProc::ShowSims(bool agent, const std::vector<ShownSim>& sims) {
         if (grew) SetCurrentSim(static_cast<int>(currentSim_), true, false);
     } else if (shown_) {
         // with the thread several changes may be read as one: another sim in the slot
-        const bool other = cShownAdvice::Used() && old.here && now.here && !old.Same(now);
+        const bool other = cShownAdvice::Used() && old.here && now.here && old.resident != now.resident;
         if (grew || other) SetCurrentSim(static_cast<int>(currentSim_), true, false);
         if (!sims_[currentSim_].here) SetMySimMainWindow();
     }
@@ -1089,6 +1088,7 @@ void cSC4MySimWinProc::Hide() {
         agent.CancelMoveIn();   // 0x50
     });
     simsToken_.Cancel();
+    buttonsToken_.Cancel();
     chosen_ = mainPage_ = shown_ = false;
 }
 

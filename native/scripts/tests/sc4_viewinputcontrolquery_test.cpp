@@ -2896,6 +2896,18 @@ int main() {
             platform::ToolReplyQueue().Run();
             CHECK(box.refs == 0 && wait([] { return gone != 0; }) && gone == 2);
         }
+        // the same by calls made ahead of a save: the callout waits for them all, and the tool for the callout
+        gone = 0;
+        box.refs = 1;
+        box.win = new cGZWin(&host.mgr);
+        auto* saved = new Tool;
+        saved->AddRef();
+        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [saved] {
+            if (saved->Init() && saved->Shutdown()) saved->Release();
+        }});
+        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&box] { CHECK(gone == 0 && box.refs == 1 && !box.win->GetParentWin()); }});
+        platform::FinishCityCalls();
+        CHECK(gone == 1 && box.refs == 0);
         platform::CityShutdownRelease();
     }
 

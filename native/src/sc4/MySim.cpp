@@ -1285,6 +1285,7 @@ void cSC4MySim::UpdateJobTitle() {
 // ---------------------------------------------------------------------------------------------------------------
 void cSC4MySim::MoveIn(std::uint8_t slot, cRZString& name, bool male, std::uint8_t zodiac, cRZString& bio,
                        std::uint32_t bitmapId, cRZString& bitmapFile) {
+    resident_ = ++residents_;
     slot_ = slot;
     cSC4Advisor::GetPersonalName().Copy(name);                           // +0x60
     male_ = male ? 1 : 0;
@@ -1777,6 +1778,7 @@ void cSC4MySim::DoScriptCommand(int command) {
 // 0x1007a9480 Spawn(): starts the next generation of the sim (a new age, the job quit, the ghost effect).
 void cSC4MySim::Spawn() {
     if (state_ == 0) return;
+    resident_ = ++residents_;
     retired_ = false;
     ++generation_;
     generationName_ = nullptr;                                           // the cached name is rebuilt on demand

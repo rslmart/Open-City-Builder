@@ -31,6 +31,7 @@
 #include "sc4/MySimBalloonAdvice.h"
 #include "sc4/MySimBalloonWinProc.h"
 #include "sc4/MySimWinProc.h"
+#include "sc4/SLBuffer.h"
 
 // The interface doubles below override whole recovered interfaces; the parameters they ignore are intentional.
 #pragma clang diagnostic ignored "-Wunused-parameter"
@@ -421,6 +422,9 @@ struct FakeMySim final : cISC4MySim {
     bool CanUDriveIt() override { return {}; }
     bool ExitUDriveIt() override { return {}; }
     bool ActivateLuaContext() override { return {}; }
+    static inline std::uint32_t count = 0;
+    std::uint32_t resident = ++count;
+    std::uint32_t Resident() const override { return resident; }
 };
 
 struct FakeMessageServer final : cIGZMessageServer2 {
@@ -824,7 +828,23 @@ struct SimHooks final : platform::CityWorkerHooks {
     bool CanTick() override { return false; }
     double MsUntilTick() override { return 1.0; }
     std::uint32_t Tick(std::uint32_t) override { return 1; }
-    void HandleToolEvents() override { if (!busy) platform::ToolEventQueue().DrainCalls(); }
+    void HandleToolEvents() override {
+        if (busy) return;
+        if (platform::OnMainThread()) platform::ToolReplyQueue().Run();   // as native::HandleToolEvents
+        platform::ToolEventQueue().DrainCalls();
+    }
+};
+// The transport button pictures asked for; there are none.
+struct Pictures final : ISLBufferHost {
+    std::vector<std::uint32_t> asked;
+    bool GetBufferResource(const cGZPersistResourceKey& key, std::int32_t, bool, cIGZBuffer**) override {
+        if (key.group == kMySimIconImageGroup) asked.push_back(key.instance);
+        return false;
+    }
+    bool HasResource(const cGZPersistResourceKey&) override { return false; }
+    bool PreferOpaque() override { return false; }
+    bool LoadBufferFromFile(const std::string&, std::int32_t, cIGZBuffer**) override { return false; }
+    cIGZBuffer* CreateBuffer() override { return nullptr; }
 };
 int g_taken = 0;   // the times this thread got the city
 
@@ -856,7 +876,15 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
         proc->DoMessage(&message);
     };
     const int bootedBefore = carol.deleted;
-    FakeMySim bob, dave;
+    int bootedWhenShown = -1;
+    FakeMySim bob, dave, twin, eve;
+    twin.slot = 2;
+    twin.advisor.personalName = cRZString("Carol");
+    eve.slot = 1;
+    eve.advisor.personalName = cRZString("Eve");
+    alice.pedestrianBitmap = 0xa11ce;
+    Pictures pictures;
+    SetSLBufferHost(&pictures);
     bob.slot = 1;
     bob.advisor.personalName = cRZString("Bob");
     dave.slot = 2;
@@ -924,6 +952,23 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
         hear(kMessageMySimsChanged);
         Settle();
         CHECK(Caption(controls, kMySimNameCaption) == "Carol" && host.agent.activePanel.back() == 2);
+        // nor to one of the same name, for the same advisor; and the panel sees that it is another one
+        platform::CityCall([&] { host.agent.sims = {&alice, &bob, &twin}; });
+        proc->BootSim();
+        Settle();
+        CHECK(carol.deleted == bootedBefore && twin.deleted == 0);
+        const std::size_t chosen = host.agent.activePanel.size();
+        platform::CityCall([&] { host.agent.sims = {&alice, &bob, &carol}; });
+        hear(kMessageMySimsChanged);
+        Settle();
+        CHECK(host.agent.activePanel.size() == chosen + 1);
+        // the buttons' pictures are the chosen one's, not those of the one before, whose answer was on its way
+        pictures.asked.clear();
+        proc->SetCurrentSim(0, false, false);
+        Reached();
+        proc->SetCurrentSim(2, false, false);
+        Settle();
+        CHECK((pictures.asked == std::vector<std::uint32_t>{carol.pedestrianBitmap, carol.carBitmap}));
         // the last one goes: the main page
         platform::CityCall([&] { host.agent.sims = {&alice}; });
         proc->SetMySimStatWindow();
@@ -933,6 +978,9 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
 
         // shown when it is filled; hidden before that it stays hidden, and tracks nobody
         platform::CityCall([&] { host.agent.sims = {&alice, &carol}; });
+        pictures.asked.clear();
+        proc->SetCurrentSim(0, false, false);
+        Reached();
         proc->Hide();
         proc->Show();
         CHECK(!proc->Shown() && !visible(kMySimPanelWindow));
@@ -940,19 +988,22 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
         const int tracks = host.agent.tracks;
         Settle();
         CHECK(!proc->Shown() && !visible(kMySimPanelWindow) && host.agent.tracks == tracks);
+        CHECK(pictures.asked.empty());
+        proc->SetCurrentSim(2, false, false);
         proc->Show();
         Settle();
         CHECK(proc->Shown() && visible(kMySimPanelWindow) && proc->SimCount() == 2 && host.agent.tracks == tracks + 2);
 
-        // a click that waits when the city is saved
+        // a click that waits when the city is saved: made before it, and what the calls want of the windows after them all
         sim.busy = true;
+        platform::CityCall([&] { platform::ToolReplyQueue().Make([&] { bootedWhenShown = carol.deleted; }); });
         proc->BootSim();
         CHECK(g_taken == 0);
         copy = nullptr;
     }
     CHECK(carol.deleted == bootedBefore);
     platform::FinishCityCalls();
-    CHECK(carol.deleted == bootedBefore + 1);
+    CHECK(carol.deleted == bootedBefore + 1 && bootedWhenShown == bootedBefore + 1);
     sim.busy = false;
 
     // one that moved in unseen is not replaced
@@ -967,6 +1018,16 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
     house.param2 = 0x2bbaaa79;
     proc->DoWinProcMessage(proc->Panel()->AsIGZWin(), house);
     CHECK(host.houseTools == 1);
+    {   // an answer on its way puts another one in the slot: the click was for the one it showed, the next is for the new one
+        const platform::CityReleaseWindow window;
+        platform::CityCall([&] { host.agent.sims = {&alice, &eve, &carol}; });
+        proc->GetCurrentSims();
+        Reached();
+    }
+    proc->DoWinProcMessage(proc->Panel()->AsIGZWin(), house);
+    CHECK(host.houseTools == 1 && Caption(controls, kMySimNameTexts[1]) == "Eve");
+    proc->DoWinProcMessage(proc->Panel()->AsIGZWin(), house);
+    CHECK(host.houseTools == 2);
     {
         const platform::CityReleaseWindow window;
         sim.busy = true;
@@ -974,7 +1035,8 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
     }
     sim.busy = false;
     proc->DoWinProcMessage(proc->Panel()->AsIGZWin(), house);
-    CHECK(host.houseTools == 1);
+    CHECK(host.houseTools == 2);
+    SetSLBufferHost(nullptr);
     {
         const platform::CityReleaseWindow window;
         proc->GetCurrentSims();

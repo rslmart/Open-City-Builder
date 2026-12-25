@@ -998,8 +998,9 @@ struct FakeBalloonHost final : IMySimBalloonHost {
     cIGZMessageServer2* Messages() override { return server.get(); }
     cIGZBuffer* icon = nullptr;
     int loads = 0;
+    bool ticksHere = false;
     cIGZBuffer* LoadIcon(std::uint32_t id) override {   // the main thread's own picture of it, without the city
-        CHECK(platform::OnMainThread() && !platform::OwnsCityLock() && id == 7);
+        CHECK(platform::OnMainThread() && (ticksHere || !platform::OwnsCityLock()) && id == 7);
         ++loads;
         icon->AddRef();
         return icon;
@@ -1186,7 +1187,10 @@ int main() {
     {
         sim->SetStateForTest(2);
         cRZString name("Alice"), bio("bio text"), file("mysim.png");
+        const std::uint32_t before = sim->Resident();
         sim->MoveIn(3, name, false, 5, bio, 0, file);
+        const cRZAutoRefCount<cSC4MySim> other(new cSC4MySim);
+        CHECK(before != 0 && sim->Resident() != before && other->Resident() != sim->Resident() && other->Resident() != before);
     }
     CHECK(sim->GetSlot() == 3);
     CHECK(std::strcmp(sim->GetPersonalName().ToChar(), "Alice") == 0);
@@ -1338,6 +1342,18 @@ int main() {
                 step(-5);                                                // it goes, and the balloon ends before the window hears of it
                 CHECK(balloon->State() == 2 && window->IsVisible() == threaded);
                 CHECK(taken == 0);
+            }
+            if (threaded) {   // a dialog's loop ticks on this thread, with the city: the window still gets no picture of the city's
+                balloonHost.ticksHere = true;
+                sim->BalloonQueue().push_back(0);                        // behind the one that was shown
+                for (int i = 0; i < 10 && balloon->State() != 1; ++i) {
+                    g_ticks += 3;
+                    server->OnTick(0);
+                }
+                CHECK(balloon->State() == 1 && balloon->IconCount() == 1 && balloonHost.loads == 2);
+                CHECK(icon.AddRef() == 2 && icon.Release() == 1);
+                sim->BalloonQueue().clear();
+                sim->push_balloon_queue(2, 0);
             }
             balloon->Shutdown();
             platform::ToolReplyQueue().Run();
@@ -1695,7 +1711,9 @@ int main() {
         sim->DoScriptCommand(static_cast<int>(kScriptMySimRetire));
         CHECK(sim->Retired());
         CHECK(sim->State() == 2);
+        const std::uint32_t parent = sim->Resident();
         sim->DoScriptCommand(static_cast<int>(kScriptMySimSpawn));
+        CHECK(sim->Resident() != parent);                                // the heir is another one
         CHECK(!sim->Retired());
         CHECK(sim->GetAge() == 25);                                      // host's ResidentialAgeForWealth
         CHECK(host.effect != nullptr);

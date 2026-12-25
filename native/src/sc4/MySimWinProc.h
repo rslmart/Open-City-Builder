@@ -253,18 +253,17 @@ public:
         return Need::Now;   // a dialog
     }
     // Port: a slot's sim as the panel has it. Without the thread it holds the city's sim, counted, as the original does. With the thread it
-    // holds what the sim said when it was last read, and a call for the city finds the sim again by that; not one that is gone, nor one that
-    // has taken its slot since.
+    // holds what the sim said when it was last read, and a call for the city finds the sim again by its number; not one that is gone, nor one
+    // that has taken its slot since, whatever its name.
     struct ShownSim {
         cRZAutoRefCount<cISC4MySim> live;
         bool here = false, active = false;
         std::uint8_t slot = 0;
         int advisor = 0;
-        std::uint32_t bitmapId = 0;
+        std::uint32_t bitmapId = 0, resident = 0;
         cRZString bitmapFile, name;
         ShownSim() = default;
         explicit ShownSim(cISC4MySim* sim);   // with the city
-        bool Same(const ShownSim& other) const;
         cISC4MySim* Find() const;             // with the city
         ShownSim Now() const { return live ? ShownSim(live) : *this; }
         bool Active() const { return live ? live->IsActive() : active; }

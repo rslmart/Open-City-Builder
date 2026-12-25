@@ -229,7 +229,8 @@ bool cSC4MySimBalloonWinProc::set_new_balloon() {
         bool any = false;
         for (int i = 0; i < count; ++i) {
             if (cIGZBuffer* icon = advice->GetIconBalloon(i)) {            // 0x20
-                if (platform::OnSimThread()) icons[static_cast<std::size_t>(i)].second = advice->GetIconBalloonID(i);
+                // the city's own picture never goes to the window, also when this thread ticks (a dialog's loop, a save)
+                if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) icons[static_cast<std::size_t>(i)].second = advice->GetIconBalloonID(i);
                 else icons[static_cast<std::size_t>(i)].first = icon;
                 any = true;
             }
