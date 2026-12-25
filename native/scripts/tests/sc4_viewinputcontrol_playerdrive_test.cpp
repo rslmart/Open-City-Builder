@@ -40,7 +40,6 @@
 #include "app/NativeCity.h"
 #include "app/NativeCityView.h"
 #include "app/NativeMiniMap.h"
-#include "app/NativeZoneTool.h"
 #include "app/ShownCity.h"
 #include "gz/WinKeyAccelerator.h"
 #include "sc4/Render3D.h"
@@ -172,6 +171,8 @@ struct Formatter final : ILanguageFormatter {
 // A script-built generic window: takes the dashboard's window procedure.
 struct FakeGenWindow final : cGZWin, gz::cIGZWinGen {
     explicit FakeGenWindow(cIGZWinMgr* mgr) : cGZWin(mgr) {}
+    ~FakeGenWindow() override { if (shutsDown) ChildDeleteAbsolute(shutsDown); }
+    cIGZWin* shutsDown = nullptr;   // the child whose own end is made too, as the game's window manager does it and the fake one does not
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid == gz::kGZIID_cIGZWinGen || iid == 0x5386d516) {
             *out = static_cast<gz::cIGZWinGen*>(this);
@@ -413,6 +414,7 @@ void DriveInRealView(Host& host, IAutomatonHost& automata, Hooks& hooks) {
         map->SetID(0x0bc3b559);
         map->SetArea(0, 0, 64, 64);
         window->ChildAdd(map);   // makes its picture ready
+        window->shutsDown = map;
     };
     host.pick = drive.car;
     hooks.view = view;
@@ -435,7 +437,7 @@ void DriveInRealView(Host& host, IAutomatonHost& automata, Hooks& hooks) {
         CHECK(!drive.tool->DashboardWindow() && !drive.tool->DashboardHelpWindow());
         CHECK(Within([] { return platform::ToolEventQueue().Empty(); }));
     }
-    native::PumpStepTicks(1000);   // nothing of the map that has gone is left there
+    CHECK(!map->OccupantMessagesHooked());   // (the animation ticks still have the window)
     CHECK(!view->GetCurrentViewInputControl() && !drive.tool->DrivenAutomaton() && view->GetChildCount() == 0);
     hooks.view = nullptr;
     host.script = nullptr;
