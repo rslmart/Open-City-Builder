@@ -31,8 +31,6 @@ void FlushInputMessageQueue();
 std::uint16_t InputMods();
 std::uint32_t InputButtons(const std::uint32_t& now);
 
-inline bool FreeOfCity() { return platform::CityLockData().turns && !platform::OwnsCityLock(); }   // between two frames that go by turns
-
 inline std::string g_heldFor;    // why the oldest event that is held waits (native::WhyHeld)
 inline std::string g_moveHeld;   // ... in this frame, for the perf log
 

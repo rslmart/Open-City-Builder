@@ -46,6 +46,7 @@
 #include "sc4/View3DWin.h"
 #include "sc4/WinMiniMap.h"
 #include "sc4/cSTETerrain.h"
+#include "city_owner.h"
 
 // The train junction view is linked but never draws in this test.
 void SC4DrawContext::ResetModelViewTransform() {}
@@ -426,7 +427,7 @@ void DriveInRealView(Host& host, IAutomatonHost& automata, Hooks& hooks) {
     hooks.view = view;
     cityReads = 0;
     {
-        const platform::CityReleaseWindow free;
+        const WithoutCity free;
         platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::DownL, .x = 5, .y = 5});
         CHECK(Within([] { return platform::ToolEventQueue().Empty(); }) && !drive.tool->DashboardWindow());
         platform::ToolReplyQueue().Run();
@@ -435,7 +436,7 @@ void DriveInRealView(Host& host, IAutomatonHost& automata, Hooks& hooks) {
     }
     CHECK(map->OccupantMessagesHooked());   // the city's part of the map, by the simulation thread
     {
-        const platform::CityReleaseWindow free;
+        const WithoutCity free;
         const int ended = host.view.ended;
         platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::KeyDown, .id = 0x1b});
         CHECK(Within([&] { return view->GetKeyAccelerator() == &host.viewKeys && host.view.ended == ended + 1; }));   // main looks shortcuts up
@@ -461,7 +462,6 @@ void DriveOnSimThread(Host& host, IAutomatonHost& automata) {
     platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
     platform::ToolReplies& replies = platform::ToolReplyQueue();
     platform::ToolEvents& events = platform::ToolEventQueue();
-    const auto steps = [&](bool on) { platform::CityLockData().stepsAlone = on; };
 
     // 200 ticks with the main thread stopped: the drive and its sound go on, and what changed waits for the windows, once each time. They show it
     // without the city.
@@ -479,9 +479,8 @@ void DriveOnSimThread(Host& host, IAutomatonHost& automata) {
         host.clock = {true, 300, i < 200 ? 120 : 90};
         if (i == 100) one.State()->history[8] = 1.0f, one.State()->cursor = 2;   // the tank's button
     };
-    steps(true);
     {
-        const platform::CityReleaseWindow free;
+        const WithoutCity free;
         CHECK(Within([&] { return hooks.ticks >= 220; }) && host.missionUpdates == 0 && one.speed->GetValue() == 0.0f && !cursor.calls);
         replies.Run();
         CHECK(!platform::OwnsCityLock() && host.missionUpdates == 11 && one.speed->GetValue() == 0.5f && host.clockShown.remaining == 90);
@@ -493,7 +492,7 @@ void DriveOnSimThread(Host& host, IAutomatonHost& automata) {
     // The dashboard's buttons need no city: the key help comes at once, a zoom goes on as a command, a lamp shows the vehicle's state again.
     host.commands.clear();
     {
-        const platform::CityReleaseWindow free;
+        const WithoutCity free;
         const auto click = [&](std::uint32_t button) {
             cGZMessage m{3, 0x287259f6, button, 0};
             auto* proc = one.dash->GetWinProc();
@@ -518,7 +517,6 @@ void DriveOnSimThread(Host& host, IAutomatonHost& automata) {
         replies.Run();
         CHECK(!one.tool->DashboardWindow() && one.view.GetChildCount() == 0);
     }
-    steps(false);
     hooks.tool = nullptr;
     one.End();
 
@@ -538,8 +536,7 @@ void DriveOnSimThread(Host& host, IAutomatonHost& automata) {
         two.tool->DoMessage(&crash);
     };
     const auto more = [&] {
-        steps(true);
-        const platform::CityReleaseWindow free;
+        const WithoutCity free;
         return Within([&, from = hooks.ticks.load()] { return hooks.ticks >= from + 60; });
     };
     CHECK(more() && two.tool->CrashTimerRunning() && host.view.ended == 1);
@@ -550,7 +547,6 @@ void DriveOnSimThread(Host& host, IAutomatonHost& automata) {
     CHECK(more() && host.view.ended == 1 && !two.tool->DrivenAutomaton());
     host.view.covered = false;
     CHECK(more() && host.view.ended == 2);
-    steps(false);
     replies.Run();
     CHECK(!two.tool->DashboardWindow() && two.view.GetChildCount() == 0);
     hooks.before = nullptr;
@@ -565,7 +561,6 @@ void DriveOnSimThread(Host& host, IAutomatonHost& automata) {
     three.State()->value3c = 0.7f;
     hooks.tool = three.tool;
     CHECK(more());
-    steps(false);
     three.End();
     host.viewWin = &four.view;
     four.Start(four.car);
@@ -575,7 +570,7 @@ void DriveOnSimThread(Host& host, IAutomatonHost& automata) {
     // The city is left with the dashboard open: the drive ended, the replies that say so are dropped with the view, and what was sent before finds nothing.
     hooks.tool = four.tool;
     {
-        const platform::CityReleaseWindow free;
+        const WithoutCity free;
         events.Push({.kind = platform::ToolEventKind::KeyDown, .id = 0x1b});
         CHECK(Within([&] { return host.view.ended == 3; }));
     }
@@ -594,7 +589,7 @@ void DriveOnSimThread(Host& host, IAutomatonHost& automata) {
     five.MakeWindows();
     std::atomic<bool> entered{false};
     {
-        const platform::CityReleaseWindow free;
+        const WithoutCity free;
         platform::CityCall([&] { five.Enter(five.car); entered = platform::OnSimThread(); });
         CHECK(Within([&] { return entered.load(); }) && !five.tool->DashboardWindow());
         replies.Run();

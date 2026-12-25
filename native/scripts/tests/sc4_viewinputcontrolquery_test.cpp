@@ -3015,7 +3015,7 @@ int main() {
         const auto done = [] { return platform::ToolEventQueue().Empty(); };
         platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
         const auto hand = [&](std::uint32_t id) {   // handled when this thread has the city again
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Command, .id = id});
             CHECK(wait(done));
         };
@@ -3024,7 +3024,7 @@ int main() {
         CHECK(!hooks.tool->CalloutBox() && hooks.tool->TipTimer().IsRunning() && g_timers.back().side == cRZCallbackTimer::kCity);
         hand(3);
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             platform::ToolReplyQueue().Run();
             CHECK(!hooks.tool->TipEnabled());   // turned off on the city's side meanwhile: making the callout leaves it
             CHECK(hooks.tool->CalloutBox() == &box && hooks.tool->TipTimer().IsRunning() && box.win->GetParentWin() == viewWin);
@@ -3038,7 +3038,7 @@ int main() {
         hand(2);
         CHECK(gone == 0 && hooks.tool->CalloutBox() == &box);
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             platform::ToolReplyQueue().Run();
             CHECK(box.refs == 0 && wait([] { return gone != 0; }) && gone == 2);
         }
@@ -3063,7 +3063,7 @@ int main() {
             return parent;
         };
         const auto answers = [] {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             platform::ToolReplyQueue().Run();
         };
         start();
@@ -3106,7 +3106,7 @@ int main() {
             hand(5);
             CHECK(paths.shown == 0);
             const auto settle = [&](auto&& work) {
-                const platform::CityReleaseWindow free;
+                const WithoutCity free;
                 work();
                 CHECK(wait(done));
             };

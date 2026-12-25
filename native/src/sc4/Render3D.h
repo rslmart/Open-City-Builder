@@ -132,7 +132,6 @@
 #include "gz/cIGZMessage2.h"
 #include "platform/MainSide.h"
 #include "platform/PictureCount.h"
-#include "platform/TurnCause.h"
 #include "gz/cIGZSerializable.h"
 #include "gz/cIGZString.h"
 #include "render/gd/IBackingStore.h"
@@ -601,21 +600,19 @@ public:
     // ---- the per-frame draw pass (the 13 functions of RENDER3D-1) --------------------------------
     void DrawStaticView();                                          // @ 0x100764c54
     void DrawDynamicView();                                         // @ 0x100764240
-    bool DrawMovingView(bool settlesShake = false);                 // port: it and the view objects before and after it; true: the city is let go
+    bool DrawMovingView(bool settlesShake = false);                 // port: it and the view objects before and after it
     bool DrawKept();                                                // port: the last picture again, without the city
-    // Port (built-in mod "simthread"), with the city. PictureCauses: what the next picture needs the city on the main thread for
-    // (platform::TurnCause; 0, and DrawingCauses too: DrawKept will do). StepContext: the view as the last turn drew it, for a picture
+    // Port (built-in mod "simthread"), with the city. StepContext: the view as the last picture with the city drew it, for a picture
     // that the simulation thread makes; null: none is wanted. It makes the ground's packet first, then PublishPicture the static view's
     // and the moving view's: once that last one is there, all are. A part that is not whole makes no picture: it is told again with a next step.
-    std::uint32_t PictureCauses() const;
     SC4DrawContext* StepContext();
     void PublishPicture();
     void SetStepCameraView(SC4DrawContext& context, bool flat);   // Set2DCameraView (flat) and Set3DCameraView for a view object in that picture
-    // A turn writes the moving view down: what an object sets goes on the tape, with a copy of the camera. The renderer's cameras and
+    // A picture with the city writes the moving view down: what an object sets goes on the tape, with a copy of the camera. The renderer's cameras and
     // cameraView_ and viewState_, which tell what the driver has, stay.
     bool RecordsView() const { return recordContext_ && drawContext_ == recordContext_.get(); }
-    // The main thread, with or without the city, while its frames go by turns: what its own state needs a turn for.
-    std::uint32_t DrawingCauses() const;
+    // The main thread, with or without the city: DrawKept will do for the next picture.
+    bool PictureKept() const;
     // ... without the city, before it draws: true: a step's picture is there, and the next DrawKept takes it. The ground's packet is
     // taken by the caller, before, and only then.
     bool TakesStep();
@@ -646,7 +643,7 @@ public:
     // ---- the model change queue and the quad grid (RENDER3D-2) ----------------------------------
     void ProcessModelChangeQueue();                                 // @ 0x100761896
     // Port (built-in mod "simthread"): works the queue off now, on the city's owner, where the steps keep the picture: what it takes out is in
-    // no pick from here on. Where turns draw the picture it stays, for them.
+    // no pick from here on. Else it stays, for the next picture with the city.
     void RemoveBeforePick() {
         if (StepsStatics() && !modelChanges_.empty()) ProcessModelChangeQueue();
     }
@@ -720,7 +717,7 @@ public:
     // thread while that has not the city: the picture and the windows over it go by it. It scrolls without the city. A zoom or a rotation
     // is asked for and made by the next step; the view that it had stays, with its picture, until that step's whole picture of the new
     // one is taken. Every other move is made in a turn or a step, and comes to it from there.
-    void LeaveView();                                   // with the city: the turn ends without a picture
+    void LeaveView();                                   // with the city: the main thread is about to give it back
     bool KeepsPictures() const;                         // that can be drawn again without the city; else (a debugging switch) each one has it
     // The end of a load, with the city: the next step makes the first picture, whole, as it does one of a view that was asked for, and until the
     // drawing takes that there is nothing to draw (AwaitsStep). False: no step can (a debugging switch, no lighting yet).
@@ -933,12 +930,11 @@ private:
     void RedrawWholeView(ViewUpdateReason reason);   // DoFullViewUpdate's work
     void ForgetMover(std::uint32_t mover);        // the model at that place leaves the scene
     void ForgetThing(std::uint32_t thing);        // the element with that number leaves the grid
-    // The static view without the city (port, built-in mod "simthread"): in Frame()'s own picture everything that needs the city is done
-    // first (LetCityGo): the drawing's copies are brought up to date and the moving view is copied out. Then the turn ends, and the
-    // redraws are made as ever, with a view of their own, since the simulation asks the renderer's. From then on the steps bring what
-    // changes (PublishPicture, TakeStep).
-    bool LetsCityGo() const;
-    void LetCityGo(std::optional<platform::CityFreePart>& part, const std::vector<cRZRect>& places, bool settlesShake);
+    // The static view from copies (port, built-in mod "simthread"): everything that needs the city is done first (TakeCopies): the drawing's
+    // copies are brought up to date and the moving view is copied out. Then the redraws are made as ever, with a view of their own, since the
+    // simulation asks the renderer's. From then on the steps bring what changes (PublishPicture, TakeStep).
+    bool DrawsFromCopies() const;
+    void TakeCopies(std::optional<platform::CityFreePart>& part, const std::vector<cRZRect>& places, bool settlesShake);
     void LoadCells(const std::vector<cRZRect>& places);
     std::uint32_t StaticNumber(s3d::cIS3DModelInstance* model);   // plus one; 0: it is not in the static view
     void TakeStep();

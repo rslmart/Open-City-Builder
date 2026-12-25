@@ -1,5 +1,7 @@
-// CityTurn: a frame that goes by turns and has the city, as the loop's first (a frame itself takes nothing).
-// LetTheOwner: waits, without the city, until its owner (the simulation thread, platform/CityLock.h) has done what the test names. False after 5 s.
+// WithoutCity: for its scope the city is its owner's, the simulation thread's (platform/CityLock.h), as between two frames; then this thread's again,
+// if it has not taken it meanwhile (a load, a leave).
+// Nothing where there is no such thread, or this one has not the city.
+// LetTheOwner: waits, without the city, until its owner has done what the test names. False after 5 s.
 #pragma once
 
 #include <chrono>
@@ -7,17 +9,24 @@
 
 #include "platform/CityLock.h"
 
-inline bool CityTurn() {
-    if (platform::CityLockState& s = platform::CityLockData(); !platform::OwnsCityLock()) {
-        const bool turns = std::exchange(s.turns, false);   // as CityExclusive: no picture waits for it (waits=)
-        platform::citylock::AcquireMain(s);
-        s.turns = turns;
+class WithoutCity {
+public:
+    WithoutCity() : open_(platform::CityRunsAlone() && platform::OwnsCityLock()) {
+        if (open_) platform::citylock::GiveMain(platform::CityLockData());
     }
-    return platform::CityBeginFrame(true);
-}
+    ~WithoutCity() {
+        if (open_ && !platform::OwnsCityLock()) platform::citylock::AcquireMain(platform::CityLockData());
+    }
+    bool Open() const { return open_; }
+    WithoutCity(const WithoutCity&) = delete;
+    WithoutCity& operator=(const WithoutCity&) = delete;
+
+private:
+    const bool open_;
+};
 
 template <class Done> bool LetTheOwner(Done done) {
-    platform::CityReleaseWindow window;
+    const WithoutCity window;
     for (int i = 0; i < 5000 && !done(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     return done();
 }

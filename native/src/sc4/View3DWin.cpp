@@ -16,7 +16,6 @@
 #include "platform/Unwired.h"
 #include "platform/Painting.h"
 #include "platform/PerfLog.h"
-#include "platform/TurnCause.h"
 
 #include <algorithm>
 #include <chrono>
@@ -4371,9 +4370,9 @@ void cSC4View3DWin::ScrollStep(float dt, bool turn) {
 }
 
 bool cSC4View3DWin::GZPaint() {                                             // 0x100781590
-    if (host_ && host_->PaintsFreely()) {   // port: a scroll that needs a turn gets this time in the turn's paint
+    if (host_ && host_->PaintsFreely()) {   // port: a scroll that needs the city gets this time in the paint that has it
         if (!paintEnabled_) return true;
-        if (!scrolling_ || host_->ScrollsWithoutTurn()) {
+        if (!scrolling_ || host_->ScrollsFreely()) {
             const float dt = std::min(static_cast<float>(static_cast<double>(static_cast<float>(frameTimer_.GetElapsedTimeU32())) * 1e-6), 0.5f);
             frameTimer_.Restart();
             UpdateCostIndicator(dt);   // a paid price rises and goes without a turn too
@@ -4425,7 +4424,7 @@ void cSC4View3DWin::Defer(cIGZMessage2* message) {
     for (const auto& queued : deferredMessages_)
         if (queued && queued->GetType() == message->GetType()) return;
     deferredMessages_.push_back(cRZAutoRefCount<cIGZMessage2>(message));
-    deferredAt_ = platform::PerfNowMs() + platform::kLaterMs;
+    deferredAt_ = platform::PerfNowMs() + platform::kAskAgainMs;
 }
 
 void cSC4View3DWin::PostDeferred() {

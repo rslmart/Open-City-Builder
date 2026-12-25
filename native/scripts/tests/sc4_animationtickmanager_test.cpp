@@ -303,13 +303,13 @@ int main() {
     const std::size_t turn = loop.find("bool FrameTurn("), end = loop.find("\n}\n", turn);
     const std::size_t messages = loop.find("gMessages2->OnTick(16)", turn), tick = loop.find("native::TickAnimation()", turn);
     CHECK(turn != std::string::npos && messages < tick && tick < end);
-    const std::size_t pump = loop.find("native::PumpToolTicks(16)", turn), without = loop.find("    if (!turn) {", end);   // and the budget window's, in a turn or not
+    const std::size_t pump = loop.find("native::PumpToolTicks(16)", turn), without = loop.find("    if (!has) {", end);   // and the budget window's, with the city or without
     CHECK(pump < end && without != std::string::npos && loop.find("native::PumpToolTicks(16)", without) < loop.find("\n    }\n", without));
-    // A city that the messages loaded is given away before the main thread ticks its animation, and one loaded elsewhere before a frame's turn.
+    // A city that the messages loaded is given away before the main thread ticks its animation, and one loaded elsewhere at the next frame's start.
     const std::size_t gives = loop.find("GiveLoadedCity()", messages), frame = loop.find("\nvoid Frame(bool ordinary) {");
-    CHECK(gives < tick && loop.find("GiveLoadedCity();", frame) < loop.find("CityBeginFrame(", frame));
+    CHECK(gives < tick && loop.find("GiveLoadedCity();", frame) < loop.find("FrameFree()", frame));
 
-    // The map view's host changes the priority on the thread that asks (the section with the simulation thread above): no turn. Its text too.
+    // The map view's host changes the priority on the thread that asks (the section with the simulation thread above). Its text too.
     std::ifstream host("src/app/NativeWinMapView.cpp");
     std::stringstream hostText;
     hostText << host.rdbuf();

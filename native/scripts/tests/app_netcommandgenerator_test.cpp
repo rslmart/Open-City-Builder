@@ -57,7 +57,7 @@ int main() {
     CityStartWorker(SimThreadMode::Normal, &idle);
     bool quiet = false, took = false;
     {
-        CityReleaseWindow window;
+        WithoutCity window;
         poll();
         quiet = !taken();
         sockaddr_in to{};

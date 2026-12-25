@@ -15,6 +15,7 @@
 #include "platform/CityLock.h"
 #include "platform/SimClock.h"
 #include "app/NativeCheetahSpeed.h"
+#include "city_owner.h"
 
 namespace SL { cIGZMessageServer2* spMS2 = nullptr; }
 using namespace sc4;
@@ -420,7 +421,7 @@ int main() {
         } ticks(away);
         platform::CityStartWorker(platform::SimThreadMode::Normal, &ticks);
         {
-            platform::CityReleaseWindow window;
+            WithoutCity window;
             for (int i = 0; i < 5000 && ticks.idleTicks < 5; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         platform::CityShutdownRelease();

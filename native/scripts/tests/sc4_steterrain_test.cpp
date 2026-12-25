@@ -777,7 +777,7 @@ void TestReadWhilePreparingAborts(const char* name, const std::function<void()>&
     const pid_t child = fork();
     if (child == 0) {
         dup2(fds[1], 2);
-        platform::CityFreePart part(false);
+        platform::CityFreePart part;
         read();
         _exit(0);
     }

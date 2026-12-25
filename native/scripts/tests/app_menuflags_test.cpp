@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include "app/MenuFlagsHost.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -48,7 +49,7 @@ int main() {
     g_city = {false, true, false, 1};   // the city since then
     CHECK(!flags.CitySituationIndicatorVisible() && flags.SignsAndLabelsVisible() && flags.VisualTimeMode() == 1 && !flags.CanInvokeZoningTool());
     {
-        const platform::CityReleaseWindow free;
+        const WithoutCity free;
         CHECK(flags.CitySituationIndicatorVisible() && !flags.SignsAndLabelsVisible() && flags.VisualTimeMode() == 2 && flags.CanInvokeZoningTool());
     }
     platform::CityShutdownRelease();

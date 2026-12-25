@@ -131,11 +131,8 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         RecordEffects();
         const double moved = platform::PerfNowMs();
         LoadWantedTextures();   // what the drawing asked for in vain
-        const bool held = NativeModelLoaderHoldsPicture();   // a load's first slice is half made: the picture from before stays
         g_modelsIn = NativeModelLoaderViewCovered();   // before the picture: who waits for both reads this with it (app/ScriptView.h)
-        if (!held) PublishStepPicture();
-        const sc4::cSC43DRender* render = CityRenderer();
-        platform::CityCauses() = (render ? render->PictureCauses() & ~(held ? platform::kLoadCauses : 0u) : 0);
+        if (!NativeModelLoaderHoldsPicture()) PublishStepPicture();   // a load's first slice is half made: the picture from before stays
         if (platform::PerfLogOn()) {
             CountSceneMemory();
             const auto slowest = LongestAnimationTick();
@@ -147,7 +144,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
     }
 
     std::uint32_t Tick(std::uint32_t number) override {
-        if (platform::CityLockData().stepsHere) Pump();   // the city hears of the tools' and the last tick's work before its next tick
+        if (platform::CityRunsAlone()) Pump();   // the city hears of the tools' and the last tick's work before its next tick
         sc4::cSC4Simulator* simulator = CitySimulatorObject();
         const std::uint32_t day = simulator ? simulator->GetSimDateNumber() : 0;
         if (simulator && platform::CitySimThreadMode() == platform::SimThreadMode::Normal) {

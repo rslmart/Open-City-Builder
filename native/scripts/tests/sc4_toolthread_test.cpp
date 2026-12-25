@@ -26,6 +26,7 @@
 #include "sc4/VisualEffect.h"
 #include "sc4/cSC4ZoneManager.h"
 #include "sc4/cSTETerrain.h"
+#include "city_owner.h"
 
 using namespace sc4;
 void sc4::cSC4Lot::GetBoundingRect(std::int32_t*) const {}   // the test's city has no lots
@@ -376,7 +377,7 @@ int main() {
         for (const ToolEvent& e : events) Hand(tool, e);
     };
     const auto threaded = [](cSC4ViewInputControl&, const std::vector<ToolEvent>& events) {
-        const platform::CityReleaseWindow free;
+        const WithoutCity free;
         for (const ToolEvent& e : events) platform::ToolEventQueue().Push(e);
         for (const double limit = platform::PerfNowMs() + 5000; !platform::ToolEventQueue().Empty() && platform::PerfNowMs() < limit;)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));

@@ -15,6 +15,7 @@
 #include "app/InputTimes.h"
 #include "platform/LeftAllowed.h"
 #include "platform/ToolEvents.h"
+#include "city_owner.h"
 
 using namespace platform;
 static int failures = 0;
@@ -83,7 +84,7 @@ int main() {
     Fake fake;
     CityStartWorker(SimThreadMode::Normal, &fake);
     {   // paused: the simulation thread wakes for them, no turn is asked for
-        const CityReleaseWindow window;
+        const WithoutCity window;
         for (int x = 1; x <= 50; ++x) Push(x);
         CHECK(Wait([&] { return fake.handled == 50; }) && fake.onWorker == 50 && fake.ticks == 0);
         // a tick that runs ends for one, and the next begins after it
@@ -123,7 +124,7 @@ int main() {
     // one that the simulation thread does not take waits for a turn, with those behind it, and cuts no tick
     fake.refuses = true;
     {
-        const CityReleaseWindow window;
+        const WithoutCity window;
         Push(60);
         CHECK(Wait([&] { return ToolEventQueue().WaitsForTurn(); }) && ToolEventQueue().Unfinished());   // also a move, once refused
         Push(61);
@@ -134,7 +135,7 @@ int main() {
 
     // a call (the speed, a pause) keeps its place between the events, also behind one that waits for a turn
     {
-        const CityReleaseWindow window;
+        const WithoutCity window;
         Push(70);
         CHECK(Wait([&] { return ToolEventQueue().WaitsForTurn(); }));
         ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [&] { fake.seen.push_back(-70); }});
@@ -146,7 +147,7 @@ int main() {
 
     // the take by name, at the frame's boundary: a queued answer, then the refused event and the two behind it
     {
-        const CityReleaseWindow window;
+        const WithoutCity window;
         Push(80);
         CHECK(Wait([&] { return ToolEventQueue().WaitsForTurn(); }));
         Push(81);
@@ -179,7 +180,7 @@ int main() {
     // waited for, and the next city's events do
     fake.refuses = false;
     {
-        const CityReleaseWindow window;
+        const WithoutCity window;
         ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [&] { ToolEventQueue().AwaitMain([&] { fake.seen.push_back(-94); }, "photo"); }});
         CHECK(Wait([&] { return ToolEventQueue().AwaitsMain(); }) && std::string(ToolEventQueue().AwaitsMain()) == "photo" && ToolEventQueue().Unfinished());
         ToolEventQueue().Push({.kind = ToolEventKind::KeyDown, .x = 93, .id = 0x51});
@@ -234,7 +235,7 @@ int main() {
         // one that the simulation thread does not take: it waited for what refused it
         fake.refuses = true;
         {
-            const CityReleaseWindow window;
+            const WithoutCity window;
             arrived = PerfNowMs();
             times.Taken(InputTimes::Click, "left up", arrived, arrived);
             ToolEventQueue().Push({ToolEventKind::UpL, 97, 0, 0});
@@ -270,7 +271,7 @@ int main() {
         std::vector<int> order;
         const auto note = [&order](int what) { return [&order, what] { order.push_back(what); }; };
         {
-            const CityReleaseWindow window;
+            const WithoutCity window;
             queue.Push({.kind = ToolEventKind::Call, .call = [&] { queue.AwaitMain(note(3), "photo"); }});
             CHECK(Wait([&] { return queue.AwaitsMain(); }));
         }
@@ -291,7 +292,7 @@ int main() {
     ToolEventQueue().pointerX = 300, ToolEventQueue().pointerY = 200;
     ToolEventQueue().Drop();
     CHECK(ToolEventQueue().pointerX == 0 && ToolEventQueue().pointerY == 0);   // nor where the mouse was over it
-    { const CityReleaseWindow window; Sleep(20); }
+    { const WithoutCity window; Sleep(20); }
     CHECK(fake.handled == 69 && !CityLockWanted() && ToolEventQueue().State() == ToolState{});
 
     CityShutdownRelease();

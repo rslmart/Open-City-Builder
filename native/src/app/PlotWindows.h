@@ -4,12 +4,11 @@
 #pragma once
 
 #include "platform/CityLock.h"
-#include "platform/TurnCause.h"
 #include "sc4/Render3D.h"
 
 namespace native {
 
-// current: the city's renderer. free: the city may be let go while it is drawn. take: what the picture brings up to date first.
+// current: the city's renderer. free: the picture may be drawn again (SetFreeDraw). take: what the picture brings up to date first.
 // The renderer with a picture of the city, else null: the mod off, no city, or one that went or came in the plot.
 template <class Current, class Take, class Plot>
 sc4::cSC43DRender* PlotWindows(Current&& current, bool free, Take&& take, Plot&& plot) {
@@ -29,13 +28,15 @@ sc4::cSC43DRender* PlotWindows(Current&& current, bool free, Take&& take, Plot&&
     return render;
 }
 
-// What the main thread does with the whole city, taken by name between two frames that go by turns, left no picture that can be drawn again (a save
-// draws the region's), or it was taken for one (causes): one is drawn before the city goes, as under a dialog, and the steps go on from it.
+// What the main thread did with the whole city left no picture that can be drawn again (a save draws the region's), or none of the steps' will do:
+// one is drawn with the city, taken by name, and the steps go on from it.
+inline bool WantsWhole(const sc4::cSC43DRender* render) {
+    return platform::CityRunsAlone() && render && render->Movers() && !render->AwaitsStep() && !render->PictureKept();
+}
 template <class Draw>
-void PlotWhole(const sc4::cSC43DRender* render, std::uint32_t causes, Draw&& draw) {
-    if (!platform::CityLockData().turnsAround || !render || render->AwaitsStep()) return;
-    if (((causes | render->DrawingCauses()) & platform::kPictureCauses & ~platform::Bit(platform::TurnCause::Input)) == 0) return;
-    const platform::CityExclusive picture("picture", true);
+void PlotWhole(const sc4::cSC43DRender* render, Draw&& draw) {
+    if (!WantsWhole(render)) return;
+    const platform::CityExclusive picture("picture");
     draw();
 }
 

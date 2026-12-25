@@ -226,8 +226,7 @@ public:
         constexpr std::uint32_t kRenderSnapshot = 28;   // a save's region picture: Update does nothing in it
         if (context.RenderBool(kRenderSnapshot)) return MoveEffects(context);
         if (!platform::OnMainThread() && platform::CitySimThreadMode() == platform::SimThreadMode::Normal) return g_records.DrawLater(context);
-        const bool steps = platform::CityLockData().stepsHere;
-        g_records.Draw(context, EffectsView(context), steps, MoveEffects);
+        g_records.Draw(context, EffectsView(context), platform::CityRunsAlone(), MoveEffects);
     }
 private:
     std::uint32_t refs_ = 1;

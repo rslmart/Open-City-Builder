@@ -13,6 +13,7 @@
 #include "platform/ToolEvents.h"
 #include "rz/cRZFile.h"
 #include "sc4/WinSnapshot.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -238,7 +239,7 @@ int main() {
         Sim sim;
         platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             taker->GZOnKeyDown(0x0d, 1);
             for (int picture = 0; picture < 4; ++picture) {
                 ++platform::g_windowsDrawn;

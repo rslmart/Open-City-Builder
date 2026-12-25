@@ -30,6 +30,7 @@
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZVariant.h"
 #include "sc4/AdvisorPopupTracker.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -1082,7 +1083,7 @@ void TestWithThread() {
     platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
     const auto send = [&](std::uint32_t type, Advice* object = nullptr) {   // as the city's step does
         std::atomic<bool> done{false};
-        const platform::CityReleaseWindow window;
+        const WithoutCity window;
         platform::CityCall([&] {
             CHECK(platform::OnSimThread());
             cRZAutoRefCount<cRZMessage2Standard> message(new cRZMessage2Standard);

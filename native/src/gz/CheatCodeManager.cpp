@@ -261,7 +261,7 @@ bool cGZCheatCodeManager::DoDefaultCheatCodeProcessing(const cIGZString& input, 
     const std::string line(typed.Data(), typed.Strlen());
     // The word that follows the command is what the original passes on as the password argument, but its
     // substr() call is fed the wrong position, so the argument is always empty.
-    auto handOver = [&](std::size_t wordLength, bool enable) {
+    auto giveOn = [&](std::size_t wordLength, bool enable) {
         const std::string rest = line.substr(wordLength);
         const std::string argument = rest.substr(line.size() - wordLength);
         cRZString password(argument.c_str());
@@ -270,8 +270,8 @@ bool cGZCheatCodeManager::DoDefaultCheatCodeProcessing(const cIGZString& input, 
         return true;
     };
     const std::string enable(enableWord_.Data(), enableWord_.Strlen()), disable(disableWord_.Data(), disableWord_.Strlen());
-    if (enable.empty() || line.rfind(enable, 0) == 0) return handOver(enable.size(), true);
-    if (disable.empty() || line.rfind(disable, 0) == 0) return handOver(disable.size(), false);
+    if (enable.empty() || line.rfind(enable, 0) == 0) return giveOn(enable.size(), true);
+    if (disable.empty() || line.rfind(disable, 0) == 0) return giveOn(disable.size(), false);
     return false;
 }
 

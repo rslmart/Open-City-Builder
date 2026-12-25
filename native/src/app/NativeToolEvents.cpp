@@ -19,11 +19,11 @@ namespace native {
 
 // Every caller has the city. With the simulation thread the view may have scrolled without it: the city's camera follows for the caller's own work,
 // and before each event, so that nothing picks with the old one (the main thread posts where it scrolled to before it queues a click behind it).
-// (Only turns scroll so, and only normal mode takes turns: in lockstep there is never any mail.)
+// (In lockstep there is never any mail.)
 void HandleToolEvents() {
     using enum platform::ToolEventKind;
     const bool threaded = platform::CityWorkerExists();   // else there is nothing to fetch and nobody to tell
-    if (platform::OnMainThread()) platform::ToolReplyQueue().Run();   // a turn: what the tools said before comes first
+    if (platform::OnMainThread()) platform::ToolReplyQueue().Run();   // what the tools said before comes first
     if (threaded) TakeCameraMail();
     const auto takes = [threaded](const platform::ToolEvent& event) {
         if (threaded) TakeCameraMail();   // it may have come with this event, since the last one
@@ -46,9 +46,8 @@ void HandleToolEvents() {
         message->Initialize(event.kind == Move ? kGZMsgMouseMove : event.kind == DownL ? kGZMsgMouseDownL : kGZMsgMouseUpL, cRZPoint{event.x, event.y}, event.mods, 0);
         if (SL::spMS2) SL::spMS2->MessageSend(message.get());
     });
-    // What a drag marks, or a key turns, is seen with the next step's picture: that step comes now if the last one is a picture's time ago.
-    platform::CityLockState& city = platform::CityLockData();
-    if (pressed && !platform::OnMainThread() && city.stepsAlone && platform::PerfNowMs() >= city.pace.stepAt + platform::kStepMs) city.stepAsked = true;
+    // What a drag marks, or a key turns, is seen with the next step's picture: that step comes a picture's time after the last one.
+    if (pressed && !platform::OnMainThread() && platform::CityStepsNow()) platform::CityLockData().pace.pressed = true;
     if (threaded) PublishToolState();   // an event may change what the tools take, and then it is finished (Unfinished)
 }
 

@@ -633,7 +633,7 @@ int main() {
         platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
         platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&] { CHECK(f.host.server.sent.size() == sent); }});
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             window->DoMessage(focus);
         }
         CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }) && f.host.server.sent.size() == sent + 1);
@@ -644,7 +644,7 @@ int main() {
         const std::size_t executed = f.host.executed.size();
         f.host.onCommand = [] { CHECK(platform::OwnsCityLock()); };
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             CHECK(window->DoMessage(unhandled));
         }
         CHECK(window->DoMessage(unhandled) && f.host.executed.size() == executed + 2);

@@ -95,7 +95,7 @@ int main() {
     platform::AskCity([&] { done += 'd'; });   // not from a paint, the city here: at once
     CHECK(done == "b-c-..d");
     {
-        platform::CityReleaseWindow window;   // ... without the city: its owner's
+        WithoutCity window;   // ... without the city: its owner's
         platform::AskCity([&] { note(), done += 'e'; });
         LetTheOwnerRun();
     }

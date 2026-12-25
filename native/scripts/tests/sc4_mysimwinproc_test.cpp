@@ -33,6 +33,7 @@
 #include "sc4/MySimBalloonWinProc.h"
 #include "sc4/MySimWinProc.h"
 #include "sc4/SLBuffer.h"
+#include "city_owner.h"
 
 // The interface doubles below override whole recovered interfaces; the parameters they ignore are intentional.
 #pragma clang diagnostic ignored "-Wunused-parameter"
@@ -901,7 +902,7 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
     CHECK(proc->Shown() && proc->SimCount() == 2 && proc->Sim(2) == nullptr);
     auto* body = static_cast<FakeAdviceWin*>(controls->GetChildWindowFromIDRecursive(kMySimBodyLarge));
     {
-        const platform::CityReleaseWindow window;
+        const WithoutCity window;
         g_taken = 0;
         // a sim moves in while the panel is open
         platform::CityCall([&] { host.agent.sims = {&alice, &bob, &carol}; });
@@ -1024,7 +1025,7 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
     host.agent.sims = {&alice, &carol};
     SetSLBufferHost(nullptr);
     {   // the buttons that open a dialog: heard without the city, which the dialog takes once, from its figures to its answer's work
-        const platform::CityReleaseWindow window;
+        const WithoutCity window;
         proc->GetCurrentSims();   // alice in slot 0, none in slot 1
         proc->SetCurrentSim(0, false, false);
         Settle();
@@ -1172,7 +1173,7 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
         Settle();
     }
     {
-        const platform::CityReleaseWindow window;
+        const WithoutCity window;
         platform::CityCall([&] { host.agent.sims = {&alice}; });
         proc->GetCurrentSims();
         proc->SetMySimStatWindow();

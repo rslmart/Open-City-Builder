@@ -40,6 +40,7 @@
 #include "sc4/View3DWin.h"
 #include "sc4/ViewInputControl.h"
 #include "sc4/SLString.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -1162,7 +1163,7 @@ static void BuildingTools(FakeBuilding* building, bool threaded) {   // threaded
         const cRZAutoRefCount<BuildingTool> tool(new BuildingTool);
         CHECK(tool->HoverOnSimThread() && tool->PressOnSimThread() && tool->StacksOnSimThread() && tool->KeysOnSimThread() && tool->TakesKeyOnSimThread(0x1b, 0) && !tool->TakesKeyOnSimThread(0x20, 0));
         {
-            const auto away = threaded ? std::make_unique<platform::CityReleaseWindow>() : nullptr;
+            const auto away = threaded ? std::make_unique<WithoutCity>() : nullptr;
             std::atomic<bool> done{false};
             platform::CityCall([&] {
                 tool->Begin(sim.get(), reinterpret_cast<cSC4MySimAgentSimulator*>(&city));
@@ -1383,7 +1384,7 @@ int main() {
             balloon->Init();
             cIGZWin* const window = balloon->Window()->AsIGZWin();
             {
-                const auto away = threaded ? std::make_unique<platform::CityReleaseWindow>() : nullptr;
+                const auto away = threaded ? std::make_unique<WithoutCity>() : nullptr;
                 taken = 0;
                 const auto step = [&](int walked = 0) {   // of the city, some time later; its thread touches no window
                     std::atomic<bool> done{false};
@@ -1552,7 +1553,7 @@ int main() {
                 CHECK(is());
             };
             {
-                const platform::CityReleaseWindow away;
+                const WithoutCity away;
                 taken = 0;
                 int inStep = 0, behind = 0;
                 std::function<void()> step = [&] {

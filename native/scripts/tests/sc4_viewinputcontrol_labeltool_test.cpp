@@ -14,6 +14,7 @@
 #include "platform/ToolEvents.h"
 #include "sc4/TextDecalOccupant.h"
 #include "sc4/ViewInputControlLabelTool.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -145,7 +146,7 @@ void DialogOnSimThread() {
     const auto asked = [] { return platform::CityLockData().asking.load(); };
     const auto until = [](auto&& done) {   // the main thread's frames: free, then a turn
         for (const double limit = platform::PerfNowMs() + 5000; platform::PerfNowMs() < limit;) {
-            { const platform::CityReleaseWindow free; std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
+            { const WithoutCity free; std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
             if (done()) return true;
         }
         return false;
@@ -158,7 +159,7 @@ void DialogOnSimThread() {
         platform::ToolEventQueue().Push({DownL, 3, 1});
         CHECK(until(asked));
         const int ticks = g_hooks.ticks;
-        { const platform::CityReleaseWindow free; std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+        { const WithoutCity free; std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
         CHECK(g_log == "made/step down1-/step " && g_hooks.ticks == ticks);   // it stands, and the second click waits
         CHECK(!platform::ToolEventQueue().WaitsForTurn() && !platform::ToolEventQueue().AwaitsMain());   // the frame shows it, without a turn
         platform::ToolEventQueue().ShowAsked();

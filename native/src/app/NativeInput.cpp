@@ -150,7 +150,7 @@ void InputPump::Release() const {
         handle(held.event);
     });
     if (timed) timed(nullptr);
-    if (FreeOfCity() && HeldInput().Empty()) ActiveWinMgr()->PumpFree();   // what the last one posted
+    if (!platform::OwnsCityLock() && HeldInput().Empty()) ActiveWinMgr()->PumpFree();   // what the last one posted
 }
 
 void InputPump::Drain() const {
@@ -172,7 +172,7 @@ void InputPump::GiveUpClicks() const {
 
 void InputPump::Pump() const {
     if (InputHeld() && g_heldFor == kWaitsForView && ActiveWinMgr()->ModalWindow()) GiveUpClicks();
-    if (FreeOfCity()) {
+    if (!platform::OwnsCityLock()) {
         Poll(true);
         return Release();
     }

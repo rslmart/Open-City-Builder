@@ -32,6 +32,7 @@
 #include "gz/Buffer.h"
 #include "sc4/GrowthDeveloper.h"
 #include "sc4/cSC4SimGrid.h"
+#include "city_owner.h"
 
 using namespace sc4;
 
@@ -777,6 +778,7 @@ struct SimThread final : platform::CityWorkerHooks {
         platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
     }
     void Step() override {
+        if (!now) return;   // a test without the clock wants none
         *now += 500;
         native::PumpStepTicks(500);
         native::TickAnimation(&IsWindow);
@@ -784,10 +786,8 @@ struct SimThread final : platform::CityWorkerHooks {
     }
     // The main thread's frames beside so many steps. It never has the city.
     void Frames(int count, bool replies = true) {
-        auto& city = platform::CityLockData();
-        city.stepsHere = city.stepsAlone = true;
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             const double limit = platform::PerfNowMs() + 20000;
             for (const int until = steps + count; steps < until && platform::PerfNowMs() < limit;) {
                 native::TickWindows();
@@ -795,7 +795,6 @@ struct SimThread final : platform::CityWorkerHooks {
                 std::this_thread::yield();
             }
         }
-        city.stepsHere = city.stepsAlone = false;
         if (replies) platform::ToolReplyQueue().Run();
     }
 };
@@ -821,7 +820,7 @@ void TestViewSwitchOnSimThread() {
     tick.SetType(kWinMapMsgAnimationTick);
     // The calls are made on the simulation thread while the main thread, without the city, goes on with its frames' ticks.
     const auto onSim = [&](std::initializer_list<std::function<void()>> works) {
-        const platform::CityReleaseWindow free;
+        const WithoutCity free;
         for (const std::function<void()>& work : works) {
             platform::ToolEvent call{platform::ToolEventKind::Call};
             call.call = work;
@@ -862,14 +861,14 @@ void TestClicksWithoutCity() {
     f.child(kWinMapIdLegendPanel)->SetFlag(kWinVisible, true);
     SimThread hooks;
     platform::CityLockData().quit = false;   // the thread's end of before
-    platform::CityLockData().parkDepth = platform::CityLockData().nest = 0;
+    platform::CityLockData().parkDepth = 0;
     platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
     f.view->DoMessage(static_cast<cIGZMessage2*>(&activate));
     f.view->SetBaseView(0x18);
     const auto button = [](std::uint32_t id) { return cGZMessage{kGZMsgCommand, 0x287259f6, id, 0}; };
     CHECK(f.view->InputFree(button(0x500b)) && f.view->InputFree(button(0x8101)) && !f.view->InputFree(button(kWinMapIdRefresh)));   // the last ends the tool
     {
-        const platform::CityReleaseWindow free;
+        const WithoutCity free;
         std::atomic<bool> hold{true}, done{false};
         // `clicks` while the simulation thread is busy, then what they asked for made, and shown in the next frame
         const auto asked = [&](const std::function<void()>& clicks, const std::function<void()>& meanwhile) {
@@ -939,7 +938,6 @@ void TestViewInStep() {
         hooks.now = &f.host.now;
         platform::CityLockData().quit = false;   // the first thread's end
         platform::CityLockData().parkDepth = 0;
-        platform::CityLockData().nest = 0;
         platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
         f.view->DoMessage(static_cast<cIGZMessage2*>(&activate));
         const auto call = [](std::function<void()> work) { platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = std::move(work)}); };
@@ -1009,7 +1007,6 @@ void TestLateOverlay() {
     hooks.now = &f.host.now;
     platform::CityLockData().quit = false;   // the thread's end of before
     platform::CityLockData().parkDepth = 0;
-    platform::CityLockData().nest = 0;
     platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
     const auto send = [&](std::uint32_t type) {
         cRZMessage2Standard message;

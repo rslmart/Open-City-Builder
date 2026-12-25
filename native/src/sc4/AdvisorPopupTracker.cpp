@@ -8,7 +8,6 @@
 #include "gz/WinHTML.h"
 #include "gz/WinProc.h"
 #include "platform/ToolEvents.h"
-#include "platform/TurnCause.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZVariant.h"
 #include "sc4/WinLocationSaver.h"
@@ -205,7 +204,7 @@ bool cSC4AdvisorPopupTrackerInTurns::DoMessage(cIGZMessage2* message) {
         if (cIGZMessageServer2* messages = g_host ? g_host->Messages() : nullptr) messages->GeneralMessagePostToTarget(message, this);
         return true;
     }
-    askAt_ = now + platform::kLaterMs;
+    askAt_ = now + platform::kAskAgainMs;
     platform::AskInTurn([self = cRZAutoRefCount<cSC4AdvisorPopupTrackerInTurns>(this), tick = cRZAutoRefCount<cIGZMessage2>(message)] {
         return self->Initialized() && self->cSC4AdvisorPopupTracker::DoMessage(tick.get());
     }, [](bool) {});

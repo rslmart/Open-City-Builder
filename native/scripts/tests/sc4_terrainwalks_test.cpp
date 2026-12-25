@@ -11,6 +11,7 @@
 #include "sc4/GroundScene.h"
 #include "sc4/TerrainWalks.h"
 #include "sc4/cSTETerrainView3D.h"
+#include "city_owner.h"
 
 using namespace sc4;
 static int failures = 0;
@@ -39,7 +40,7 @@ struct NoHost : ITerrainViewHost {
 void Picture(cGroundScene& ground) {
     ground.Extract({}, {}, nullptr);
     CHECK(!ground.HasSurface());   // sent, but not prepared: the live terrain is asked
-    platform::CityFreePart part(false);
+    platform::CityFreePart part;
     ground.drawing.Prepare();   // a read of the city here aborts
 }
 
@@ -57,7 +58,7 @@ struct Extraction final : platform::CityWorkerHooks {
     }
     void Run() {
         wanted = true;
-        const platform::CityReleaseWindow window;
+        const WithoutCity window;
         for (int i = 0; i < 5000 && wanted; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         CHECK(!wanted);
     }

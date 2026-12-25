@@ -829,10 +829,10 @@ public:
     virtual bool PopupModalDialogsSafe() = 0;                         // SC4GetPopupModalDialogsSafe
     // Port: work on the city that a paint asks for: made at once, or (built-in mod "simthread") later (platform::AskCity).
     virtual void AskCity(std::function<void()> call) { call(); }
-    // Port (built-in mod "simthread"): this paint has no turn with the city, so nothing of the view may move in it but what ScrollView moves:
-    // the drawing's own view (cSC43DRender::ScrollView), while ScrollsWithoutTurn.
+    // Port (built-in mod "simthread"): this paint has not the city, so nothing of the view may move in it but what ScrollView moves: the
+    // drawing's own view (cSC43DRender::ScrollView), while ScrollsFreely.
     virtual bool PaintsFreely() { return false; }
-    virtual bool ScrollsWithoutTurn() { return false; }
+    virtual bool ScrollsFreely() { return false; }
     virtual bool ScrollView(float, float) { return false; }
     virtual int DrawnZoom() { return 0; }   // its zoom level, without the city
     virtual void BringClipboard() {}   // the main thread: the clipboard's text goes ahead of the key that pastes it
@@ -1119,8 +1119,6 @@ public:
     bool IsScrolling() const { return scrolling_; }
     bool IsScrollStopping() const { return scrollStopping_; }
     bool IsSimHiddenPaused() const { return simHiddenPaused_; }
-    // Port (built-in mod "simthread"): the next paint moves the view in a way that needs the city.
-    bool NeedsTurn() const { return scrolling_ && !(host_ && host_->ScrollsWithoutTurn()); }
     void DoTemporarySimHiddenResume();                             // @ 0x100781a20
     void ScrollStep(float dt, bool turn);                          // GZPaint's
     bool ProcessKeyDown(std::uint32_t key, std::uint32_t modifiers);   // @ 0x100782ba2

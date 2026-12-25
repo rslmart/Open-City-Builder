@@ -1,7 +1,7 @@
-// The city lock (platform/CityLock.h) with a fake simulator: release windows only at depth 0, rule H (a tick ends when the main
-// thread asks), the turnstile, park, the day wait, quit (worker asleep, after a cut tick, parked), lockstep (one tick per
-// request, the counted clock handed over, refused when parked), the one way to have the whole city with the simulation stopped
-// (CityExclusive), a test script's ways with the thread (app/ScriptView.h), the state without a city and a load's hand-over, the
+// The city lock (platform/CityLock.h) with a fake simulator: rule H (a tick ends when the main thread asks), the turnstile, the
+// steps and their pace, park, the day wait, quit (worker asleep, after a cut tick, parked, from a thread without the city), lockstep
+// (one tick per request, the counted clock handed over, refused when parked), the one way to have the whole city with the
+// simulation stopped (CityExclusive), a test script's ways with the thread (app/ScriptView.h), the state without a city and a load's hand-over, the
 // worker hidden for a tutorial city and the owner checks. A panel's calls to the city (platform/ToolEvents.h, CityCall and
 // CityRefresh): at once with the city, else made by the simulation thread and answered on the main one, in the order they were made,
 // and a token that is cancelled or gone.
@@ -18,7 +18,6 @@
 #include "platform/CityLock.h"
 #include "platform/CrtRand.h"
 #include "platform/ToolEvents.h"
-#include "platform/TurnCause.h"
 #include "city_owner.h"
 
 using namespace platform;
@@ -40,7 +39,8 @@ struct Fake final : CityWorkerHooks {
     std::atomic<int> drawn{-1};   // a random draw made in the tick (the shared rand state)
     bool CanTick() override { return can; }
     double MsUntilTick() override { return untilMs; }
-    std::atomic<int> steps{0}, ticksBeforeStep{-1};
+    std::atomic<int> steps{0}, ticksBeforeStep{-1}, stepsTickWindows{0};
+    std::atomic<double> stepMs{0.0};
     std::atomic<bool> pauses{false};
     std::atomic<bool> behind{false};
     bool Behind() override { return behind; }
@@ -65,8 +65,11 @@ struct Fake final : CityWorkerHooks {
     void EndTurn() override { if (OwnsCityLock()) ++turnsEnded; }
     void Step() override {
         if (OwnsCityLock()) ++steps;
+        if (TickHasCity()) ++stepsTickWindows;
         if (pauses) can = false;   // an effect that the step starts pauses the simulation
-        ticksBeforeStep = ticks.load();
+        int none = -1;
+        ticksBeforeStep.compare_exchange_strong(none, ticks);
+        if (stepMs > 0.0) Sleep(stepMs);
     }
     std::atomic<int> events{0};
     void HandleToolEvents() override {
@@ -97,10 +100,9 @@ void Reset() {   // after CityShutdownRelease: a fresh lock for the next mode
     CityLockState& s = CityLockData();
     s.quit = false;
     s.parkDepth = 0;
-    s.lockstepAsked = s.lockstepDone = s.days = 0;
+    s.lockstepRequests = s.lockstepDone = s.days = 0;
     s.mode = SimThreadMode::Off;
     s.hooks = nullptr;
-    s.handOver = false;
 }
 }  // namespace
 
@@ -116,18 +118,14 @@ int main() {
     CHECK(SimThreadModeFor(true, true, true, true) == SimThreadMode::Lockstep);
     CHECK(SimThreadModeFor(true, true, true, false) == SimThreadMode::Off);
 
-    // the pace, on a counted clock: ticks of 15 ms, steps and turns that cost what is given, a turn each `turnEvery` ms. While the simulation
-    // is behind, steps and turns get 30 % of the time, but there are 10 steps a second at least and 30 at most; when it is not, 30
-    const auto run = [](double step, double turn, double turnEvery, bool behind) {
+    // the pace, on a counted clock: ticks of 15 ms and steps that cost what is given. While the simulation is behind, the steps get 30 % of the
+    // time, but there are 10 a second at least and 30 at most; when it is not, 30
+    const auto run = [](double step, bool behind) {
         struct { double steps, ticks; } a{0, 0};
         CityPace pace;
-        double at = 0, nextTurn = 0;
+        double at = 0;
         while (at < 60000) {
-            if (at >= nextTurn) {   // it asks for no step of its own unless one is due
-                pace.TurnOver(at + turn, turn);
-                at += turn;
-                nextTurn += turnEvery;
-            } else if (at >= pace.Next()) {
+            if (at >= pace.Next()) {
                 pace.StepOver(at, at + step, behind);
                 at += step;
                 ++a.steps;
@@ -142,34 +140,29 @@ int main() {
         return a;
     };
     {
-        const auto cheap = run(3, 1, 100, true), middle = run(12, 3, 100, true), dear = run(25, 3, 100, true), dearest = run(60, 10, 100, true),
-                   idle = run(25, 3, 100, false), scrolls = run(25, 5, 1000.0 / 60, true);
+        const auto cheap = run(3, true), middle = run(12, true), dear = run(25, true), dearest = run(60, true), idle = run(25, false);
         CHECK(cheap.steps > 28 && cheap.steps < 30.5 && cheap.ticks > 0.85);
-        CHECK(middle.steps > 18 && middle.steps < 23 && middle.ticks > 0.68 && middle.ticks < 0.76);
-        CHECK(dear.steps > 9.8 && dear.steps < 11.5 && dear.ticks > 0.68);
+        CHECK(middle.steps > 22 && middle.steps < 26 && middle.ticks > 0.68 && middle.ticks < 0.76);
+        CHECK(dear.steps > 11 && dear.steps < 12.5 && dear.ticks > 0.68);
         CHECK(dearest.steps > 9.5 && dearest.steps < 10.5);   // never fewer, whatever it costs
         CHECK(idle.steps > 28 && idle.steps < 30.5);
-        CHECK(scrolls.steps > 9.5 && scrolls.steps < 10.5 && scrolls.ticks > 0.4);
     }
-    {   // a turn for the interval alone keeps away for the turn before and a step, twice; not at all once the simulation has caught up
+    {   // a press brings the next step at the shortest, once; and so it is for all once the simulation has caught up
         CityPace pace;
-        CHECK(pace.StepDue(0));
-        pace.TurnOver(10, 10);
-        CHECK(pace.Left(10) <= 0 && pace.StepDue(10));
-        pace.StepOver(10, 35, true);
-        CHECK(pace.Left(35) <= 0 && !pace.StepDue(80) && pace.StepDue(106) && pace.Next() == 110);
-        pace.TurnOver(70, 10);
-        CHECK(pace.Left(70) == 60);
-        pace.TurnOver(170, 100);
-        CHECK(pace.Left(170) == kStepMaxMs);
-        pace.SetBehind(false);
-        CHECK(pace.Left(170) <= 0 && pace.StepDue(20) && pace.Next() == 10 + kStepMs);
+        pace.StepOver(10, 40, true);
+        CHECK(pace.Next() == 110);
+        pace.pressed = true;
+        CHECK(pace.Next() == 10 + kStepMs);
+        pace.StepOver(50, 80, true);
+        CHECK(!pace.pressed && pace.Next() > 140);
+        pace.behind = false;
+        CHECK(pace.Next() < 50 + kStepMs + 0.01);
     }
 
     // no worker: windows do nothing, the main thread owns the city, nothing is wanted
     {
-        CityReleaseWindow window;
-        CHECK(!window.Open() && OwnsCityLock() && !CityLockWanted());
+        WithoutCity window;
+        CHECK(!window.Open() && OwnsCityLock() && !CityLockWanted() && TickHasCity() && !CityRunsAlone());
     }
     CityShutdownRelease();   // no worker: nothing
     CHECK(!CityLockstepTick(1, true));
@@ -201,60 +194,28 @@ int main() {
     CityStartWorker(SimThreadMode::Normal, &fake);
     CHECK(CityWorkerExists() && OwnsCityLock());
     // a gate closed: released, the worker only looks and sleeps
-    { CityReleaseWindow window; CHECK(window.Open() && !OwnsCityLock()); Sleep(20); }
+    { WithoutCity window; CHECK(window.Open() && !OwnsCityLock()); Sleep(20); }
     CHECK(fake.ticks == 0 && OwnsCityLock());
     fake.can = true;
-    // nesting: no window inside Frame()/a handler/a modal loop, so no tick
+    CHECK(CityRunsAlone() && CityStepsNow() && !TickHasCity());   // whoever has it: a window's tick leaves the city to the steps
+    // park: a worker that gets the lock while parked makes no tick and no step
     {
-        NestScope nest;
-        CityReleaseWindow window;
-        CHECK(!window.Open());
-        Sleep(20);
+        const ParkScope park;
+        const int steps = fake.steps;
+        CHECK(CityRunsAlone() && !CityStepsNow());
+        Sleep(50);   // a step is due
+        { WithoutCity window; CHECK(window.Open()); Sleep(60); }
+        CHECK(fake.ticks == 0 && fake.steps == steps);
     }
-    CHECK(fake.ticks == 0);
-    // the frame's free part: the worker ticks inside Frame() (depth 1), but not in a frame in a handler, in a park scope or held on purpose
-    {
-        NestScope frame;
-        {
-            NestScope inner;
-            CityFreePart part(true);
-            CHECK(!part.Open());
-        }
-        {
-            ParkScope park;
-            CityFreePart part(true);
-            CHECK(!part.Open());
-        }
-        { CityFreePart part(false); CHECK(!part.Open() && OwnsCityLock()); }
-        const double limit = Now() + 5000;
-        {
-            CityFreePart part(true);
-            CHECK(part.Open() && !OwnsCityLock());
-            while (fake.ticks == 0 && Now() < limit) Sleep(0.5);
-        }
-        CHECK(fake.ticks > 0 && OwnsCityLock());
-    }
-    fake.ticks = 0;
-    fake.ownedInTick = 0;
-    // park: no window inside a park scope; and a worker that gets the lock while parked does not tick
-    {
-        ParkScope park;
-        CityReleaseWindow window;
-        CHECK(!window.Open());
-    }
-    ++s.parkDepth;
-    { CityReleaseWindow window; CHECK(window.Open()); Sleep(20); }
-    --s.parkDepth;
-    CHECK(fake.ticks == 0);
-    // released at depth 0: the worker ticks, owning the lock; back-to-back while work is due
+    // else the worker ticks, owning the lock; back-to-back while work is due
     fake.tickMs = 2.0;
-    { CityReleaseWindow window; Sleep(30); }
+    { WithoutCity window; Sleep(30); }
     CHECK(fake.ticks >= 2 && fake.ownedInTick == fake.ticks);
-    // rule H: closing the window cuts a long tick at its next check; the main thread waits for that, not for the tick's budget
+    // rule H: taking the city back cuts a long tick at its next check; the main thread waits for that, not for the tick's budget
     fake.tickMs = 400.0;
     fake.cutByWanted = 0;
     s.mainWaitMs = 0;
-    { CityReleaseWindow window; Sleep(20); }
+    { WithoutCity window; Sleep(20); }
     CHECK(fake.cutByWanted >= 1 && s.mainWaitMs < 300.0);
     // the turnstile: over many windows, at most one tick starts while the main thread is already waiting (one that took the
     // lock in the gap before the main thread reached the turnstile); a tick never runs to its budget against a waiting main thread
@@ -264,7 +225,7 @@ int main() {
     int crowded = 0;
     for (int i = 0; i < windows; ++i) {
         const int before = fake.startedWanted;
-        { CityReleaseWindow window; Sleep(1); }
+        { WithoutCity window; Sleep(1); }
         crowded += fake.startedWanted > before + 1;
     }
     CHECK(crowded <= windows / 5);
@@ -272,19 +233,18 @@ int main() {
     fake.tickMs = 1.0;
     fake.days = 1;
     {
-        CityReleaseWindow window;
+        WithoutCity window;
         const double began = Now();
-        window.WaitForDay(5000);
+        CityWaitForDay(CityDays(), 5000);
         CHECK(Now() - began < 2500);
     }
     // a day the worker passes right after the release, before the wait starts, still ends the wait at once
     {
-        const auto daysPassed = [&s] { std::lock_guard lock(s.wakeMutex); return s.days; };
-        const std::uint64_t daysBefore = daysPassed();
+        const std::uint64_t daysBefore = CityDays();
         fake.once = true;                           // one tick, one day, then no more
         fake.tickMs = 200.0;
         const int ticks0 = fake.ticks;
-        CityReleaseWindow window;
+        WithoutCity window;
         const double limit = Now() + 5000;
         {   // the count is held up: the worker keeps the city lock until its day is counted, or the day would fall to a later window
             std::unique_lock lock(s.wakeMutex);
@@ -298,10 +258,10 @@ int main() {
             if (free) s.city.unlock();
             CHECK(!free && s.days == daysBefore);
         }
-        while (daysPassed() == daysBefore && Now() < limit) Sleep(0.5);
-        CHECK(daysPassed() == daysBefore + 1);
+        while (CityDays() == daysBefore && Now() < limit) Sleep(0.5);
+        CHECK(CityDays() == daysBefore + 1);
         const double began = Now();
-        window.WaitForDay(3000);
+        CityWaitForDay(daysBefore, 3000);
         CHECK(Now() - began < 1500);
     }
     fake.once = false;
@@ -310,7 +270,7 @@ int main() {
     // the cadence: a positive wait makes the worker sleep (a wake re-reads the gates)
     fake.untilMs = 1e6;
     const int before = fake.ticks;
-    { CityReleaseWindow window; Sleep(20); }
+    { WithoutCity window; Sleep(20); }
     CHECK(fake.ticks == before);
     fake.untilMs = 0.0;
     CHECK(TakeCityFrameStats().ticks > 0 && TakeCityFrameStats().ticks == 0);
@@ -319,147 +279,60 @@ int main() {
         const double began = Now();
         TakeCityFrameStats();
         Sleep(20);
-        { CityReleaseWindow window; Sleep(5); }
+        { WithoutCity window; Sleep(5); }
         Sleep(5);
         const CityFrameStats frame = TakeCityFrameStats();
         CHECK(frame.heldParts == 2 && frame.holdMs >= 5.0 && frame.heldMs >= frame.holdMs + 20.0);
-        CHECK(frame.heldMs + frame.releasedMs + frame.waitMs <= Now() - began + 0.01);
+        CHECK(frame.heldMs + frame.waitMs <= Now() - began + 0.01);
     }
-    // turns: the loop's frames never wait for the simulation, whose ticks run their length whatever the frames do; what needs the city takes
-    // it by name at the tick's next check, and the ticks go on right after it
+    // what needs the city takes it by name at the tick's next check, however long the tick would be, and the ticks go on right after it
     {
         fake.tickMs = 400.0;
         fake.cutByWanted = 0;
-        {
-            const CityLoop loop;
-            const auto frame = [&] {
-                const NestScope nest;
-                const bool turn = CityBeginFrame(true);
-                CHECK(turn == OwnsCityLock());
-                CityEndFrame();
-                CHECK(!OwnsCityLock());
-                return turn;
-            };
-            CHECK(frame());   // the first has the city still
-            const auto ticking = [&](int more) {
-                const int from = fake.ticks;
-                const double limit = Now() + 5000;
-                while (fake.ticks < from + more && Now() < limit) Sleep(0.5);
-                return fake.ticks >= from + more;
-            };
-            CHECK(ticking(1));
-            const int before = fake.ticks;
-            int turns = 0;
-            for (int i = 0; i < 100; ++i) turns += frame();
-            CHECK(turns == 0 && !CityLockWanted() && fake.cutByWanted == 0 && fake.ticks <= before + 1 && s.waits == 0 && s.pictures == 101 && s.turnsTaken == 1);
-            double longest = 0;
-            for (int i = 0; i < 10; ++i) {
-                CHECK(ticking(1));   // a tick of 400 ms runs again after every take
-                const double began = Now();
-                { const CityExclusive named("cause:store"); }
-                longest = std::max(longest, Now() - began);
-                CHECK(!frame());
-            }
-            CHECK(fake.cutByWanted >= 10 && longest < 100.0 && s.waits == 0);
-            fake.tickMs = 5.0;
-            // a turn: the free part ends it, a park scope and a window in it do not
-            const auto freePart = [&] {
-                { const ParkScope park; const CityReleaseWindow window; CHECK(!window.Open()); }
-                CHECK(OwnsCityLock());
-                { const CityFreePart part(true); CHECK(part.Open()); }
-                CHECK(!OwnsCityLock());
-            };
-            {
-                const NestScope nest;
-                CHECK(CityTurn());
-                freePart();
-                CityEndFrame();
-            }
-            // a picture that needs the city waits, and is counted; so is a frame that cannot go by turns
-            {
-                const NestScope nest;
-                CHECK(!CityBeginFrame(true));
-                CityNeed(CityNeedReason::Store);
-                CHECK(OwnsCityLock() && s.waits == 1 && s.needs[static_cast<int>(CityNeedReason::Store)] == 1);
-                CityEndFrame();
-            }
-            {
-                const NestScope nest;
-                CHECK(CityBeginFrame(false) && OwnsCityLock() && s.waits == 2 && s.needs[static_cast<int>(CityNeedReason::Frame)] == 1);
-                CityEndFrame();
-                CHECK(OwnsCityLock());   // kept, as outside the loop
-            }
-            frame();
+        const WithoutCity free;
+        double longest = 0;
+        for (int i = 0; i < 10; ++i) {
+            const int from = fake.ticks;
+            for (const double limit = Now() + 5000; fake.ticks == from && Now() < limit;) Sleep(0.5);
+            CHECK(fake.ticks > from && !CityLockWanted());   // a tick of 400 ms runs again after every take
+            const double began = Now();
+            { const CityExclusive named("cheat"); }
+            longest = std::max(longest, Now() - began);
         }
-        CHECK(OwnsCityLock() && !s.turns && !s.loop);
+        CHECK(fake.cutByWanted >= 10 && longest < 100.0);
     }
-    // the city's step: once for each turn that asks, before the next tick, also while the simulation is paused; not in a park, nor when
-    // the frame runs inside something else or has no city view (the main thread makes it then)
+    // the city's steps come by themselves, at their own pace, also while the simulation is paused; one that is due goes before the next tick
     {
         fake.tickMs = 1.0;
-        const auto window = [](double ms) { CityReleaseWindow open; Sleep(ms); };
-        CHECK(!CityHandStep(true) && !s.stepsHere);   // not from a frame
-        const auto ask = [](bool view) { const NestScope frame; return CityHandStep(view); };
-        CHECK(!ask(false));
-        const auto unended = [&] { return fake.ticks + fake.steps - fake.turnsEnded; };
-        const int unendedBefore = unended();
+        const auto window = [](double ms) { WithoutCity open; Sleep(ms); };
+        fake.can = false;
         window(10);
-        CHECK(fake.steps == 0);
+        fake.ticks = fake.steps = fake.stepsTickWindows = fake.turnsEnded = 0;
+        window(400);
+        CHECK(fake.steps >= 4 && fake.steps <= 14 && fake.ticks == 0 && fake.stepsTickWindows == fake.steps);
+        Sleep(100);
         const int before = fake.ticks;
-        CHECK(ask(true) && s.stepsHere);
-        { const ParkScope park; Sleep(5); }
-        CHECK(fake.steps == 0);
-        window(20);
-        CHECK(fake.steps == 1 && fake.ticksBeforeStep == before && fake.ticks > before && !s.stepAsked);
-        fake.can = false;
-        window(10);
-        const int paused = fake.ticks;
-        CHECK(ask(true));
-        window(20);
-        CHECK(fake.steps == 2 && fake.ticks == paused);
-        fake.can = fake.pauses = true;   // a pause from inside the step: no tick after it, and the next step comes all the same
-        CHECK(ask(true));
-        window(20);
-        const int stopped = fake.ticks;
-        CHECK(ask(true));
-        window(20);
-        CHECK(fake.steps == 4 && fake.ticks == stopped);
-        fake.pauses = false;
+        fake.ticksBeforeStep = -1;
         fake.can = true;
-        CHECK(ask(true) && !ask(false) && !s.stepsHere);   // the view goes: what it asked for is not made
-        window(10);
-        CHECK(fake.steps == 4);
-        // behind: after the step the simulation has its share, in which a turn asks for no other; and gives it up once it has caught up
-        fake.behind = true;
-        CHECK(ask(true));
-        Sleep(60);
         window(20);
-        CHECK(fake.steps == 5 && s.pace.behind && s.pace.every == kStepMaxMs);   // a turn of 60 ms
-        CHECK(ask(true) && !s.stepAsked);
+        CHECK(fake.ticksBeforeStep == before && fake.ticks > before);
+        Sleep(100);
+        fake.can = fake.pauses = true;   // a pause from inside the step: no tick after it, and the next step comes all the same
+        window(20);
+        const int stopped = fake.ticks, steps = fake.steps;
+        window(100);
+        CHECK(fake.steps > steps && fake.ticks == stopped);
+        fake.pauses = false;
+        // behind, with dear steps: the simulation has its share between two; and gives it up once it has caught up
+        fake.behind = true;
+        fake.stepMs = 40.0;
+        window(60);
+        CHECK(s.pace.behind && s.pace.every == kStepMaxMs);
         fake.behind = false;
-        window(10);
-        CHECK(fake.steps == 5 && ask(true) && s.stepAsked);
-        window(10);
-        CHECK(fake.steps == 6 && unended() == unendedBefore);   // each tick and each step ended once
-    }
-    // while the frames go by turns the steps come without one, also while the simulation is paused, at their own pace; none once the frames stop going by turns
-    {
-        fake.steps = 0;
-        fake.can = false;
-        {
-            const CityLoop loop;
-            {
-                const NestScope frame;
-                CHECK(CityBeginFrame(true) && CityHandStep(true));
-                CityEndFrame();
-            }
-            const std::uint64_t turns = s.turnsTaken;
-            Sleep(400);
-            CHECK(fake.steps >= 4 && fake.steps <= 14 && s.turnsTaken == turns && !CityLockWanted());
-        }
-        const int steps = fake.steps;
-        { CityReleaseWindow open; Sleep(80); }
-        CHECK(fake.steps == steps);
+        fake.stepMs = 0.0;
+        window(150);
+        CHECK(!s.pace.behind);
+        CHECK(fake.ticks + fake.steps == fake.turnsEnded);   // each tick and each step ended once
         fake.can = true;
     }
     // a panel's calls to the city. Without it: `work` on the simulation thread with the city, also while it does not tick (a hidden pause),
@@ -486,17 +359,17 @@ int main() {
         // the window closes once `n` calls are made: this thread has the city again, so the drain that made them is over
         const auto made = [&](int n) {
             {
-                const CityReleaseWindow window;
+                const WithoutCity window;
                 const double limit = Now() + 5000;
                 while (works < n && Now() < limit) Sleep(0.5);
             }
             CHECK(works == n);
         };
         const auto answers = [] {
-            const CityReleaseWindow window;
+            const WithoutCity window;
             ToolReplyQueue().Run();
         };
-        // a turn: this thread has the city, so both at once
+        // this thread has the city: both at once
         const int ticks = fake.ticks;
         Panel panel;
         CityCall(panel.token, [] { return 5; }, [&](int n) { panel.last = n; });
@@ -509,7 +382,7 @@ int main() {
         std::atomic<int> changes{0};
         ++s.parkDepth;   // the simulation thread takes nothing yet
         {
-            const CityReleaseWindow window;
+            const WithoutCity window;
             CityCall(panel.token, work, [&](int) { second.reset(); ++panel.shown; });
             CityCall(second->token, work, show(second.get()));
             CityCall(gone->token, [&] { ++changes; return ++works; }, show(gone.get()));
@@ -527,24 +400,24 @@ int main() {
         const auto refresh = [&] { CityRefresh(panel.token, work, show(&panel)); };
         ++s.parkDepth;
         {
-            const CityReleaseWindow window;
+            const WithoutCity window;
             refresh();
             refresh();
             CityRefresh(panel.token, work, [&](int n) { ++panel.shown; panel.last = 10 * n; });
         }
         --s.parkDepth;
         made(1);
-        { const CityReleaseWindow window; Sleep(10); }
+        { const WithoutCity window; Sleep(10); }
         CHECK(works == 1);
         answers();
         made(2);
         answers();
-        { const CityReleaseWindow window; Sleep(10); }
+        { const WithoutCity window; Sleep(10); }
         CHECK(works == 2 && panel.shown == 2 && panel.last == 20);   // as it was wanted last
         // another choice: what is under way is not shown, and the next is asked at once
         ++s.parkDepth;
         {
-            const CityReleaseWindow window;
+            const WithoutCity window;
             refresh();
             panel.token.Cancel();
             refresh();
@@ -552,22 +425,22 @@ int main() {
         --s.parkDepth;
         made(4);
         answers();
-        { const CityReleaseWindow window; Sleep(10); }
+        { const WithoutCity window; Sleep(10); }
         CHECK(works == 4 && panel.shown == 3 && panel.last == 4);
         CHECK(wrong == 0 && fake.ticks == ticks);
-        // with the city and nothing waiting a call is made at once. While a change waits (A), a change and a read made with the city, as in a
-        // turn, wait behind it
+        // with the city and nothing waiting a call is made at once. While a change waits (A), a change and a read made with the city
+        // wait behind it
         std::string city, read;
         ++s.parkDepth;
         {
-            const CityReleaseWindow window;
+            const WithoutCity window;
             CityCall(panel.token, [&] { return city += 'A', 0; }, [](int) {});
         }
         CHECK(!CityCallsAtOnce());
         CityCall(panel.token, [&] { return city += 'B', 0; }, [](int) {});
         CityCall(panel.token, [&] { return city; }, [&](const std::string& now) { read = now; });
         CHECK(city.empty() && read.empty());
-        fake.HandleToolEvents();   // the turn's
+        fake.HandleToolEvents();   // whoever has the city makes them all
         --s.parkDepth;
         CHECK(city == "AB" && read == "AB" && CityCallsAtOnce());
         // a call made while an event is handled on this thread, nothing else waiting, is made after that event
@@ -587,7 +460,7 @@ int main() {
         const auto ask = [&] { CityRefresh(panel.token, work, held); };
         ++s.parkDepth;
         {
-            const CityReleaseWindow window;
+            const WithoutCity window;
             CityRefresh(panel.token, work, [&](int n) {
                 held(n);
                 if (panel.shown == 1) ask();
@@ -597,13 +470,13 @@ int main() {
         --s.parkDepth;
         made(1);
         ToolReplyQueue().Run();
-        { const CityReleaseWindow window; Sleep(10); }
+        { const WithoutCity window; Sleep(10); }
         CHECK(works == 2 && panel.shown == 2 && panel.last == 2);
         // ... and a refresh made at once is newer than the answer that is still on its way, which is not shown after it
         panel.shown = works = 0;
         ++s.parkDepth;
         {
-            const CityReleaseWindow window;
+            const WithoutCity window;
             ask();
         }
         --s.parkDepth;
@@ -615,7 +488,7 @@ int main() {
         panel.shown = works = 0;
         ++s.parkDepth;
         {
-            const CityReleaseWindow window;
+            const WithoutCity window;
             CityRefresh(panel.token, work, [&](int) { refresh(); });
             CityRefresh(panel.token, work, [&](int) { panel.shown += 100; });
         }
@@ -624,21 +497,21 @@ int main() {
         answers();
         made(2);
         answers();
-        { const CityReleaseWindow window; Sleep(10); }
+        { const WithoutCity window; Sleep(10); }
         CHECK(works == 2 && panel.shown == 1);
         // an answer that ends its panel: what was wanted meanwhile is not asked
         auto last = std::make_unique<Panel>();
         works = 0;
         ++s.parkDepth;
         {
-            const CityReleaseWindow window;
+            const WithoutCity window;
             CityRefresh(last->token, work, [&](int) { last.reset(); });
             CityRefresh(last->token, work, [](int) {});
         }
         --s.parkDepth;
         made(1);
         answers();
-        { const CityReleaseWindow window; Sleep(10); }
+        { const WithoutCity window; Sleep(10); }
         CHECK(works == 1 && !last);
         // what a call holds is let go with the city, never by the thread that asked: no copy of the call is left there
         struct Thing {
@@ -646,7 +519,7 @@ int main() {
             void Release() { without += !OwnsCityLock(), ++gone; }
         } thing;
         {
-            const CityReleaseWindow window;
+            const WithoutCity window;
             for (int i = 0; i < 20000; ++i) LetGoWithCity(&thing);
             const double limit = Now() + 5000;
             while (thing.gone < 20000 && Now() < limit) Sleep(0.5);
@@ -671,7 +544,7 @@ int main() {
             const auto returns = [&] { std::thread([&] { queue.Return([&] { ++back; }); }).join(); };
             const auto none = [](const ToolEvent&) {};
             queue.Push({.kind = ToolEventKind::Move});
-            queue.Drain([&](const ToolEvent&) { returns(); return false; }, none);   // refused: it waits for a turn
+            queue.Drain([&](const ToolEvent&) { returns(); return false; }, none);   // refused: it waits for the main thread
             CHECK(back == 0 && s.toolEvents);
             queue.Drain([](const ToolEvent&) { return true; }, none);
             CHECK(back == 1 && !s.toolEvents && queue.Empty());
@@ -702,26 +575,24 @@ int main() {
         CityCallsWaited() = {};
         fake.can = true;
     }
-    // work that was left in pieces runs ahead of the ticks, the main thread gets between two pieces, and no step of its own comes while
-    // the work holds it
+    // work that was left in pieces runs ahead of the ticks, the main thread gets between two pieces, and no step comes while the
+    // work holds them
     {
         fake.tickMs = 1.0;
         fake.can = false;
-        { CityReleaseWindow window; Sleep(5); }
+        { WithoutCity window; Sleep(5); }
         fake.ticks = fake.steps = fake.works = fake.worksAfterTick = 0;
         fake.work = 1000;
         fake.holds = true;
+        fake.can = true;
+        { const WithoutCity window; Sleep(120); }
+        CHECK(fake.works >= 10 && fake.works < 1000 && fake.ticks == 0 && fake.steps == 0);
+        s.pace.pressed = true;   // but the one that shows a press
+        { const WithoutCity window; Sleep(80); }
+        CHECK(fake.steps == 1 && !s.pace.pressed);
         {
-            const CityLoop loop;
-            {
-                const NestScope frame;
-                CHECK(CityBeginFrame(true) && CityHandStep(true));
-                fake.can = true;
-                CityEndFrame();
-            }
-            Sleep(120);
-            const int steps = fake.steps;   // the one the turn asked for
-            CHECK(fake.works >= 10 && fake.works < 1000 && fake.ticks == 0 && steps <= 1);
+            const WithoutCity window;
+            const int steps = fake.steps;
             double longest = 0;
             for (int i = 0; i < 5; ++i) {
                 const double began = Now();
@@ -737,31 +608,13 @@ int main() {
         }
         fake.work = 0;
     }
-    // when a turn is wanted: never without a cause; a click at once; the rest at the interval and after the simulation's share, what
-    // only waits to be heard less often
-    {
-        constexpr std::uint32_t held = Bit(TurnCause::Held), later = Bit(TurnCause::Later), input = Bit(TurnCause::Input);
-        CHECK(!TurnWanted(0, false, 1e9, 33, 0) && TurnWanted(input, true, 0, 33, 100));
-        CHECK(!TurnWanted(input, false, 20, 33, 0) && TurnWanted(input, false, 33, 33, 0) && !TurnWanted(input, false, 33, 33, 20));
-        CHECK(!TurnWanted(held, false, 60, 33, 0) && TurnWanted(held, false, 100, 33, 0) && TurnWanted(held | input, false, 60, 33, 0));
-        CHECK(!TurnWanted(later, false, 200, 33, 0) && TurnWanted(later, false, 250, 33, 0) && TurnWanted(later | held, false, 100, 33, 0));
-        CHECK(!(kPictureCauses & (held | later)) && (kPictureCauses & Bit(TurnCause::Store)));
-        CHECK(TurnCauseNames(held | input | Bit(TurnCause::Shake)) == "input+held+shake" && TurnCauseNames(0) == "-");
-    }
-    // CityExclusive: between two pictures that go by turns it takes the city and gives it back, also nested in another and when left early;
-    // in a turn it keeps the turn's end from letting the simulation in; what the mouse sends meanwhile is handled after it
+    // CityExclusive: it takes the city and gives it back, also nested in another and when left early; what the mouse sends meanwhile is
+    // handled after it
     {
         fake.tickMs = 1.0;
         fake.can = true;
         fake.days = 0;
-        const CityLoop loop;
-        const auto frame = [] {
-            const NestScope nest;
-            CityBeginFrame(true);
-            CityEndFrame();
-        };
-        frame();   // the first has the city still
-        CHECK(!OwnsCityLock());
+        const WithoutCity free;
         const auto ticking = [&] {
             const int from = fake.ticks;
             const double limit = Now() + 5000;
@@ -769,21 +622,20 @@ int main() {
             return fake.ticks >= from + 3;
         };
         CHECK(ticking());
-        const std::uint64_t waits = s.waits;
         {
             const CityExclusive save("save");
-            CHECK(OwnsCityLock());
-            const int ticks = fake.ticks, events = fake.events;
+            CHECK(OwnsCityLock() && save.Gives());
+            const int ticks = fake.ticks, events = fake.events, steps = fake.steps;
             ToolEventQueue().Push({});
             {
                 const CityExclusive inner("cheat");
-                CHECK(OwnsCityLock());
+                CHECK(OwnsCityLock() && !inner.Gives());
             }
             CHECK(OwnsCityLock());
-            Sleep(30);
-            CHECK(fake.ticks == ticks && fake.events == events);
+            Sleep(60);
+            CHECK(fake.ticks == ticks && fake.events == events && fake.steps == steps);
         }
-        CHECK(!OwnsCityLock() && s.turns && s.parkDepth == 0 && s.nest == 0 && s.waits == waits);
+        CHECK(!OwnsCityLock() && s.parkDepth == 0);
         CHECK(ticking() && fake.events == 1);
         [] {
             const CityExclusive load("load");
@@ -792,99 +644,68 @@ int main() {
             ++failures;
         }();
         CHECK(!OwnsCityLock() && s.parkDepth == 0);
-        {   // inside a turn: the picture's free part and the frame's end leave the city where it is
-            const NestScope nest;
-            CHECK(CityTurn());
-            {
-                const CityExclusive dialog("dialog");
-                { const CityFreePart part(true); CHECK(!part.Open()); }
-                CHECK(OwnsCityLock());
-            }
-            CHECK(OwnsCityLock());   // the turn's, not the scope's to give
-            CityEndFrame();
-            CHECK(!OwnsCityLock());
+        // a dialog: what was sent before it is made first
+        fake.tickMs = 20.0;
+        fake.busy.store(false, std::memory_order_relaxed);
+        for (const double limit = Now() + 5000; !fake.busy.load(std::memory_order_relaxed) && Now() < limit;) Sleep(0.5);
+        bool made = false;
+        ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [&] { made = OnMainThread(); }});   // a tick runs: this thread is next
+        {
+            const CityDialog dialog("taxes");
+            CHECK(OwnsCityLock() && s.parkDepth == 1 && made);
         }
-        {   // the steps come without a turn: the scope takes that away once it has the city, which the simulation thread reads it with
-            fake.tickMs = 20.0;
-            {
-                const NestScope nest;
-                CHECK(CityTurn());
-                CityHandStep(true);
-                CityEndFrame();
-            }
-            static bool before;
-            before = false;
-            s.beforeHook = [] { before = CityLockData().stepsAlone; };   // the thread is about to go for the city
-            fake.busy.store(false, std::memory_order_relaxed);
-            for (const double limit = Now() + 5000; !fake.busy.load(std::memory_order_relaxed) && Now() < limit;) Sleep(0.5);
-            CHECK(fake.busy.load(std::memory_order_relaxed));
-            {
-                const CityExclusive save("busy");
-                CHECK(before && !s.stepsAlone);
-            }
-            CHECK(s.stepsAlone);
-            s.beforeHook = nullptr;
-            // a dialog: its pictures are kept as a turn's are, nothing counts as a wait, and what was sent before it is made first
-            fake.busy.store(false, std::memory_order_relaxed);
-            for (const double limit = Now() + 5000; !fake.busy.load(std::memory_order_relaxed) && Now() < limit;) Sleep(0.5);
-            const std::uint64_t waited = s.waits;
-            bool made = false;
-            ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = [&] { made = OnMainThread(); }});   // a tick runs: this thread is next
-            {
-                const CityDialog dialog("taxes");
-                CHECK(OwnsCityLock() && !s.turns && s.parkDepth == 1 && made);
-                { const CityExclusive inner("dialog", true); CHECK(s.turns); { const CityExclusive second("dialog", true); } CHECK(s.turns); }
-                CHECK(!s.turns);
-                {
-                    const NestScope frame;
-                    CityEndFrame();   // no frame of the dialog's lets the city go
-                    CHECK(OwnsCityLock());
-                }
-            }
-            CHECK(!OwnsCityLock() && s.turns && s.stepsAlone && s.waits == waited);
-            {   // the question of a save or a leave, whoever took the city
-                const CityExclusive leave("leave");
-                { const CityExclusive inner("dialog", true); CHECK(s.turns); }
-                CHECK(!s.turns);
-            }
-            CHECK(!OwnsCityLock() && s.turns);
-        }
+        CHECK(!OwnsCityLock());
     }
-    // a test script's ways (app/ScriptView.h): its moves and its input come between two pictures, while the city is free; where the view
-    // cannot be moved so, the city is taken for the move
+    // a test script's ways (app/ScriptView.h): between its frames it has the city by its name. Its moves, its input and its waits play frames in
+    // which the city is free from the first on, as in the game's own loop: none is counted, and none takes the city by no name
     {
-        int moved = 0, held = 0, pressed = 0, waited = 2;
-        bool free = true;
-        const native::ScriptView view{[] {
-                                          Sleep(1);   // the display
-                                          const NestScope nest;
-                                          CityBeginFrame(true);
-                                          CityEndFrame();
-                                      },
-                                      [&] { return free; },
-                                      [&] { CHECK(!OwnsCityLock()); ++moved; },
-                                      [&] { CHECK(OwnsCityLock()); ++held; },
-                                      [] { return false; }};
-        CHECK(native::MoveScriptView(view, 3) && moved == 3 && held == 0);
-        CHECK(OwnsCityLock() && !s.loop);
-        free = false;
-        CHECK(native::MoveScriptView(view) && moved == 3 && held == 1);
-        native::PlayScriptInput(view.frame, [&] { return waited-- > 0; }, [&] { CHECK(!OwnsCityLock()); ++pressed; });
-        CHECK(pressed == 1 && waited < 0 && OwnsCityLock() && !s.loop);
-    }
-    {   // a script's wait for the view's models: the game's own loop, so the city is free between its frames, and the loader is asked with the
-        // city only; after the wait one more frame, which has it
-        native::g_modelsIn = false;
-        int frames = 0, asked = 0;
+        const WithoutCity outside;
+        const std::uint64_t unnamed = s.unnamedTakes, counted = s.unnamedFrames;
+        static int left;
+        left = 0;
+        native::g_scriptLeaves = [] { CHECK(OwnsCityLock()); ++left; };
+        int frames = 0;
         const auto frame = [&] {
-            const NestScope nest;
-            CityBeginFrame(true);
-            CityEndFrame();
+            const CityFrameCheck check(true);
+            CHECK(!OwnsCityLock());
+            Sleep(1);   // the display
+            check.Ends();
             if (++frames == 3) native::g_modelsIn = true;
         };
-        CHECK(native::WaitForModels(frame, [&] { CHECK(OwnsCityLock()); ++asked; return false; }, 10) == 3);
-        CHECK(frames == 4 && asked == 1 && OwnsCityLock() && !CityLockData().loop);
-        native::g_modelsIn = true;
+        {
+            const native::ScriptRuns script;
+            CHECK(OwnsCityLock() && s.exclusive == 1);
+            int moved = 0, held = 0, pressed = 0, waited = 2;
+            bool free = true;
+            const native::ScriptView view{frame, [&] { return free; }, [&] { CHECK(!OwnsCityLock()); ++moved; }, [&] { CHECK(OwnsCityLock()); ++held; }, [] { return false; }};
+            CHECK(native::MoveScriptView(view, 3) && moved == 3 && held == 0 && left == 1);
+            CHECK(OwnsCityLock() && s.exclusive == 1);
+            // input: it comes while the city is free, a call on the city gives it back, and the end waits for what it did
+            native::PlayScriptInput(view.frame, [&] { return waited-- > 0; }, [&] {
+                CHECK(!OwnsCityLock());
+                { const CityExclusive whole("script"); CHECK(OwnsCityLock()); }
+                CHECK(!OwnsCityLock());
+                ++pressed;
+            });
+            CHECK(pressed == 1 && waited < 0 && OwnsCityLock() && left == 2);
+            // the wait for the view's models, and one frame more; the loader is not asked, as the city is not here
+            native::g_modelsIn = false;
+            frames = 0;
+            CHECK(native::WaitForModels(frame, [] { CHECK(false); return false; }, 10) == 3 && frames == 4 && OwnsCityLock());
+            CHECK(s.unnamedFrames == counted);
+            // where the view cannot be moved without the city it is taken for the move
+            free = false;
+            CHECK(native::MoveScriptView(view) && moved == 3 && held == 1);
+            {   // one in another's frames gives and takes nothing
+                const native::ScriptFrames outer;
+                CHECK(outer.Open() && !OwnsCityLock());
+                { const native::ScriptFrames inner; CHECK(!inner.Open()); }
+                CHECK(!OwnsCityLock());
+            }
+            CHECK(OwnsCityLock());
+        }
+        CHECK(!OwnsCityLock() && s.unnamedTakes == unnamed && s.exclusive == 0);
+        native::g_scriptLeaves = [] {};
     }
     {   // inputburst's round: every press has its release, the arrow changes side each round, and the zoning drag is undone by Escape
         // while the button is still down
@@ -902,10 +723,10 @@ int main() {
     }
     // quit after a cut tick: the main thread got the lock back mid-tick, then quits; the worker exits and is joined
     fake.tickMs = 400.0;
-    { CityReleaseWindow window; Sleep(10); }
+    { WithoutCity window; Sleep(10); }
     CityShutdownRelease();
     CHECK(!CityWorkerExists() && OwnsCityLock());
-    { CityReleaseWindow window; CHECK(!window.Open()); }   // quit is final: no window after it
+    { WithoutCity window; CHECK(!window.Open()); }   // quit is final
     CityShutdownRelease();                                   // a second call does nothing
 
     // quit with the worker asleep (no deadline)
@@ -913,7 +734,7 @@ int main() {
     Fake sleeper;
     sleeper.can = false;
     CityStartWorker(SimThreadMode::Normal, &sleeper);
-    { CityReleaseWindow window; Sleep(10); }
+    { WithoutCity window; Sleep(10); }
     CityShutdownRelease();
     CHECK(!CityWorkerExists() && sleeper.ticks == 0);
 
@@ -925,7 +746,7 @@ int main() {
     timed.dueAt = due;
     CityStartWorker(SimThreadMode::Normal, &timed);
     {
-        CityReleaseWindow window;
+        WithoutCity window;
         while (timed.works == 0 && Now() < due + 3000.0) Sleep(0.5);
         CHECK(timed.works == 1 && Now() >= due);
     }
@@ -941,145 +762,70 @@ int main() {
     }
     CHECK(!CityWorkerExists() && parked.ticks == 0);
 
-    // nocity and the hand-over, with a paused city: the region screen has the city, lets no release window open and takes no turns or
-    // steps; a load that failed keeps it, over an open city too; a load gives it back at the next boundary of the loop's frame, whatever
-    // else would let it go before that, and the worker makes the first picture; a leave keeps it
+    // nocity and the hand-over, with a paused city: the region screen has the city and there are no steps; a load that failed keeps it, over
+    // an open city too; a load gives it back at the next boundary of a frame, and the worker makes the first picture; a leave keeps it
     Reset();
     Fake loads;
     loads.can = false;
     CityStartWorker(SimThreadMode::Normal, &loads, false);
     {
-        const auto present = [] { const CityReleaseWindow window; return window.Open(); };   // as Present and the nap
-        const auto frame = [](bool byTurns, const auto& in) {
-            const NestScope nest;
-            CityHandOver([] {});
-            CityBeginFrame(byTurns);
-            in();
-            CityEndFrame();
-        };
+        const auto gives = [] { return CityHandOver([] {}); };
         const auto load = [](bool good) {   // as cSC4App::LoadCity: what was open goes first
             const CityExclusive whole("load");
             SetCityUp(false);
             if (good) SetCityUp(true);
         };
+        const auto here = [&] { return s.owner.load() == std::this_thread::get_id(); };
+        const auto stepped = [&](int from) {
+            for (const double limit = Now() + 5000; loads.steps == from && Now() < limit;) Sleep(0.5);
+            return loads.steps > from;
+        };
+        CHECK(NoCity() && !gives() && here() && TickHasCity());
+        load(false);
+        CHECK(NoCity() && !gives() && here());
         {
-            const CityLoop loop;
-            const std::uint64_t pictures = s.pictures;
-            CHECK(NoCity());
-            frame(false, [] {});
-            CHECK(!present());
-            frame(false, [&] { load(false); });
-            { const NestScope nest; CHECK(!CityHandOver([] {}) && OwnsCityLock()); }
-            Sleep(50);
-            CHECK(NoCity() && !present() && s.owner.load() == std::this_thread::get_id() && loads.steps == 0 && s.pictures == pictures);
-            frame(false, [&] {
-                { const NestScope handler; load(true); CHECK(!CityHandOver([] { CHECK(false); })); }   // not under the feet of what loaded it
-                bool ready = false;
-                CHECK(CityHandOver([&] { ready = OwnsCityLock() && !s.turns; }) && ready && s.turns && !CityHandOver([] {}));
-            });
-            CHECK(!NoCity() && !OwnsCityLock());
-            const double limit = Now() + 5000;
-            while (loads.steps == 0 && Now() < limit) Sleep(0.5);
-            CHECK(loads.steps > 0 && loads.ticks == 0);
-            present();
-            CHECK(!OwnsCityLock() && s.owner.load() != std::this_thread::get_id());   // presenting takes nothing back
-            frame(false, [] {});   // a frame that cannot go by turns yet has the city again
-            CHECK(OwnsCityLock());
-            frame(true, [] {});
-            CHECK(!OwnsCityLock());
-            load(true);   // another city, from the city: kept until the next frame
-            CHECK(OwnsCityLock() && !NoCity() && !s.turns);
-            frame(true, [&] { CHECK(s.turns); });
-            CHECK(!OwnsCityLock());
-            {   // a load in a frame that went by turns: an early end of the turn and the picture's free part that follow leave the lock here
-                const NestScope nest;
-                CHECK(CityTurn());
-                load(true);
-                CityEndFrame();
-                { const CityFreePart part(true); }
-                CHECK(s.owner.load() == std::this_thread::get_id());
-                CHECK(CityHandOver([] {}) && !OwnsCityLock());
-            }
-            { const CityExclusive dialog("dialog"); load(true); }   // ... inside another exclusive use, whose end does not give it back
-            CHECK(OwnsCityLock() && !s.turns);
-            frame(true, [] {});
-            CHECK(!OwnsCityLock());
-            load(false);   // back to the region screen
-            CHECK(!present() && s.owner.load() == std::this_thread::get_id() && NoCity() && !s.turns && !s.stepsAlone);
-            {   // a load that fails over an open city, whose view still stands: no turn, no step for it, no window
-                load(true);
-                frame(true, [] {});
-                load(false);
-                const int steps = loads.steps;
-                frame(true, [] { CHECK(!CityHandStep(true)); });
-                CHECK(OwnsCityLock() && !s.turns && !present());
-                Sleep(50);
-                CHECK(loads.steps == steps);
-            }
+            const CityExclusive outer("dialog");   // not under the feet of what loaded it
             load(true);
-            for (const bool byTurns : {true, false}) {   // neither what a frame asks for nor the wait after it lets the worker in before that
-                const int steps = loads.steps, worked = loads.ticks;
-                loads.can = true;
-                {
-                    const NestScope nest;
-                    CHECK(CityBeginFrame(byTurns) && !CityHandStep(true));
-                    CityEndFrame();
-                }
-                { const CityReleaseWindow window; Sleep(30); }
-                CHECK(OwnsCityLock() && loads.steps == steps && loads.ticks == worked && !NoCity());
-                loads.can = false;
-            }
-            frame(true, [] {});
-            CHECK(!OwnsCityLock());
-            {   // a leave inside a turn: the frame's end leaves the city with the main thread
-                const NestScope nest;
-                CHECK(CityTurn());
-                { const CityExclusive leave("leave"); SetCityUp(false); }
-                CityEndFrame();
-                CHECK(OwnsCityLock());
-            }
+            CHECK(!CityHandOver([] { CHECK(false); }));
         }
-        {   // a tutorial city, the region screen, a plain city (as cSC4App::LoadCity and the screens do it): while the worker is hidden a
-            // load hands nothing over; shown again on the region screen it leaves the city with this thread; the plain city's load hands over
-            const CityLoop loop;
-            const auto screen = [](bool tutorial) {
-                const CityExclusive whole("load");
-                SetCityUp(false);
-                CityHideWorker(tutorial);
-                SetCityUp(true);
-            };
-            frame(false, [&] { screen(true); CHECK(!CityHandOver([] {})); });
-            CHECK(s.owner.load() == std::this_thread::get_id() && !s.turns && CityWorkerHidden());
-            frame(false, [] {
-                { const CityExclusive leave("leave"); SetCityUp(false); }
-                CityHideWorker(false);
-            });
-            CHECK(s.owner.load() == std::this_thread::get_id() && !s.turns && NoCity() && CityWorkerExists());
-            const int steps = loads.steps;
-            frame(false, [&] { screen(false); CHECK(CityHandOver([] {})); });
-            CHECK(!OwnsCityLock());
-            const double limit = Now() + 5000;
-            while (loads.steps == steps && Now() < limit) Sleep(0.5);
-            CHECK(loads.steps > steps);
-        }
+        CHECK(here() && !NoCity());   // ... nor by the end of what it was loaded in
+        bool ready = false;
+        CHECK(CityHandOver([&] { ready = OwnsCityLock(); }) && ready && !OwnsCityLock() && !gives());
+        CHECK(stepped(0) && loads.ticks == 0);
+        load(true);   // another city, from the city: kept until the next frame
+        CHECK(here() && !NoCity() && gives() && !OwnsCityLock());
+        load(false);   // back to the region screen, or a load that fails over an open city: no step
+        const int steps = loads.steps;
+        CHECK(here() && NoCity() && !gives());
+        Sleep(50);
+        CHECK(loads.steps == steps);
         load(true);
-        {
-            const NestScope nest;
-            CHECK(!CityHandOver([] {}) && OwnsCityLock());   // outside the loop (a script's frames): kept, as ever
-        }
-        // a verb that is played (app/ScriptView.h): from its start to its end its frames are the loop's, so its input comes while the
-        // city is free; its call on the city is one exclusive use that gives it back; its end waits for what it did
-        int waiting = 2;
-        {
-            const native::PlayedInput played([&] { frame(true, [] {}); }, [&] { return waiting-- > 0; });
-            CHECK(!OwnsCityLock());
-            { const CityExclusive whole("script"); CHECK(OwnsCityLock()); }
-            CHECK(!OwnsCityLock());
-        }
-        CHECK(waiting < 0 && OwnsCityLock() && !s.loop);
+        CHECK(gives());
+        { const CityExclusive leave("leave"); SetCityUp(false); }
+        CHECK(here() && !gives());
+        // a tutorial city, the region screen, a plain city (as cSC4App::LoadCity and the screens do it): while the worker is hidden a
+        // load hands nothing over; shown again on the region screen it leaves the city with this thread; the plain city's load hands over
+        const auto screen = [](bool tutorial) {
+            const CityExclusive whole("load");
+            SetCityUp(false);
+            CityHideWorker(tutorial);
+            SetCityUp(true);
+        };
+        screen(true);
+        CHECK(!gives() && here() && CityWorkerHidden());
+        { const CityExclusive leave("leave"); SetCityUp(false); }
+        CityHideWorker(false);
+        CHECK(!gives() && here() && NoCity() && CityWorkerExists());
+        const int before = loads.steps;
+        screen(false);
+        CHECK(gives() && stepped(before));
     }
+    // quit from a frame that has not the city: taken by that name
+    const std::uint64_t unnamed = s.unnamedTakes;
+    CHECK(!OwnsCityLock());
     CityShutdownRelease();
-    CHECK(!CityWorkerExists());
+    CHECK(!CityWorkerExists() && OwnsCityLock() && s.unnamedTakes == unnamed);
+    s.ends = false;
 
     // ---- a tutorial city: the worker hidden ----
     Reset();
@@ -1088,42 +834,23 @@ int main() {
     CityHideWorker(true);   // without a thread: nothing
     CHECK(!CityWorkerHidden());
     CityStartWorker(SimThreadMode::Normal, &tutorial);
-    const auto released = [](double ms) { CityReleaseWindow window; Sleep(ms); return window.Open(); };
+    const auto released = [](double ms) { WithoutCity window; Sleep(ms); return window.Open(); };
     {
         std::atomic<bool> done{false};
         std::thread other([&] {   // a job's or the sound's thread asks while the switches are made (for SAN=thread)
             [[maybe_unused]] volatile bool active = false;   // the answer is kept, or the compiler drops the read
             while (!done) { CHECK(!OwnsCityLock()); active = SimThreadActive(); Sleep(0.1); }
         });
-        const CityLoop loop;
-        released(20);   // the worker sleeps with no deadline
-        {   // switched in a frame that goes by turns, with what turns leave behind
-            const NestScope frame;
-            CHECK(CityBeginFrame(true) && CityHandStep(true));
-            s.toolEvents = true;
-            CityHideWorker(true);
-            CHECK(!CityWorkerExists() && CityWorkerHidden() && !SimThreadActive() && OwnsCityLock() && !CityLockWanted());
-            CHECK(!s.turns && !s.stepsAlone && !s.stepsHere && !s.stepAsked);
-            CityEndFrame();
-            CHECK(s.owner.load() == std::this_thread::get_id());   // the city stays
-        }
+        released(20);   // the worker sleeps
+        const int steps = tutorial.steps;
+        s.toolEvents = true;   // what an event left behind
+        CityHideWorker(true);
+        CHECK(!CityWorkerExists() && CityWorkerHidden() && !SimThreadActive() && OwnsCityLock() && !CityLockWanted());
+        CHECK(!CityRunsAlone() && TickHasCity());   // the main thread makes the steps
         tutorial.can = true;
-        {
-            const NestScope frame;
-            CHECK(!CityHandStep(true));   // the main thread makes the steps
-        }
         CityHideWorker(true);   // a second tutorial city
-        CHECK(!released(30) && tutorial.ticks == 0 && tutorial.steps == 0);
-        {   // a turn decision made before the switch: no turn, and nothing lets the city go
-            const NestScope frame;
-            CHECK(CityBeginFrame(true) && !s.turns);
-            CityEndFrame();
-            CHECK(s.owner.load() == std::this_thread::get_id());
-            s.turns = true;   // ... nor does the frame's end, whatever was left
-            CityEndFrame();
-            CHECK(s.owner.load() == std::this_thread::get_id());
-            s.turns = false;
-            // a window's or a panel's call: at once, from a paint too
+        CHECK(!released(60) && !CityHandOver([] {}) && tutorial.ticks == 0 && tutorial.steps == steps);
+        {   // a window's or a panel's call: at once, from a paint too
             const PaintScope paint(true);
             bool asked = false, answered = false;
             platform::AskCity([&] { asked = true; });
@@ -1133,27 +860,22 @@ int main() {
         CityHideWorker(false);
         CHECK(CityWorkerExists() && !CityWorkerHidden() && CitySimThreadMode() == SimThreadMode::Normal && OwnsCityLock());
         const double limit = Now() + 5000;
-        {   // the first release wakes it
-            CityReleaseWindow window;
+        {   // let go, it wakes
+            WithoutCity window;
             while (tutorial.ticks == 0 && Now() < limit) Sleep(0.5);
         }
         CHECK(tutorial.ticks > 0);
         done = true;
         other.join();
-        // CityExclusive across a switch: the city stays with the main thread, and what the scope saved of the turns is dropped
+        // CityExclusive across a switch: the city stays with the main thread
         for (const bool again : {false, true}) {   // hidden in the scope; hidden and shown again in it
-            {
-                const NestScope frame;
-                CHECK(CityTurn());
-                CityEndFrame();
-            }
-            CHECK(s.turns && !OwnsCityLock());   // between two frames that go by turns
+            CHECK(CityHandOver([] {}) && !OwnsCityLock());
             {
                 const CityExclusive whole("load");
                 CityHideWorker(true);
                 if (again) CityHideWorker(false);
             }
-            CHECK(s.owner.load() == std::this_thread::get_id() && !s.turns && !s.stepsAlone);
+            CHECK(s.owner.load() == std::this_thread::get_id());
             CityHideWorker(false);
         }
     }
@@ -1166,10 +888,9 @@ int main() {
     Reset();
     Fake step;
     CityStartWorker(SimThreadMode::Lockstep, &step);
-    { CityReleaseWindow window; CHECK(!window.Open()); }   // lockstep has no release windows
+    { WithoutCity window; CHECK(!window.Open()); }
     {
-        NestScope frame;   // the hand-off runs inside Frame()
-        { CityFreePart part(true); CHECK(!part.Open()); }
+        CHECK(!CityRunsAlone() && TickHasCity() && !CityHandOver([] {}));   // the city is the main thread's, between two ticks
         CHECK(CityLockstepTick(7, true) && step.ticks == 1 && step.lastNumber == 7);
         CHECK(CityLockstepTick(8, true) && CityLockstepTick(9, true) && step.ticks == 3 && step.lastNumber == 9);
         CHECK(step.clockInTick == 3 && step.ownedInTick == 3 && OwnsCityLock());

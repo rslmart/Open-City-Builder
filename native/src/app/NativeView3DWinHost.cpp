@@ -850,7 +850,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
     }
     void AskCity(std::function<void()> call) override { platform::AskCity(std::move(call)); }
     bool PaintsFreely() override { return platform::PaintsFreely(); }
-    bool ScrollsWithoutTurn() override {
+    bool ScrollsFreely() override {
         const sc4::cSC43DRender* render = native::CityRenderer();
         return render && render->ScrollsFreely();
     }
@@ -975,7 +975,6 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         platform::ToolReplyQueue().Drop();
         sc4::ClosePlayerDriveDashboard();
         simulator_.Forget();
-        platform::CityHandStep(false);
         if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropFree();
         SL::OnView3DShutdown();
     }

@@ -215,7 +215,7 @@ int main() {
         platform::CityLockData().beforeHook = [] { g_takes += platform::OnMainThread(); };
         g_ticksNS += 361ull * 1'000'000'000;   // six minutes without input: the announcement and the collection are due
         {
-            platform::CityReleaseWindow scrolling;
+            WithoutCity scrolling;
             CHECK(app->IdleWorkDue());
             app->OnIdle(0);
             for (int i = 0; i < 2000 && !platform::ToolEventQueue().Empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -225,12 +225,12 @@ int main() {
         CHECK(!cache->HasCachedResource(unused));
         platform::ToolReplyQueue().Run();
         const auto save = [](double now) {
-            platform::CityReleaseWindow scrolling;
+            WithoutCity scrolling;
             native::TickAutoSave(now, false, [] { g_pictures += platform::OwnsCityLock(); });
             CHECK(!platform::OwnsCityLock());
         };
         const auto call = [](std::function<void()> work) {   // a panel's, that the thread has not come to yet
-            const platform::CityReleaseWindow scrolling;
+            const WithoutCity scrolling;
             platform::CityCall(std::move(work));
         };
         // A due save comes behind earlier input: held for the city (a click on a panel, which is in the file then), or a tool's dialog that waits
@@ -267,7 +267,7 @@ int main() {
             simulation.messages = messages;
             g_ticksNS += 35ull * 1'000'000'000;   // the announcement is due again, the collection is not
             {
-                platform::CityReleaseWindow scrolling;
+                WithoutCity scrolling;
                 app->OnIdle(0);
             }
             CHECK(LetTheOwner([&] { return platform::ToolEventQueue().Empty(); }));
@@ -447,7 +447,7 @@ int main() {
         const auto change = [&](int to) {
             ++platform::CityLockData().parkDepth;   // the thread takes nothing yet
             {
-                const platform::CityReleaseWindow window;
+                const WithoutCity window;
                 platform::CityCall(panel, [&funding, to] { return funding = to; }, [](int) {});
             }
             --platform::CityLockData().parkDepth;
@@ -467,7 +467,7 @@ int main() {
         // a save that an event being handled asks for: the change that waits is in it, the click before the change is not made inside it
         ++platform::CityLockData().parkDepth;
         {
-            const platform::CityReleaseWindow window;
+            const WithoutCity window;
             platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&] {
                 app->RequestSaveCity(false, false);
                 CHECK(sim.clicks == 0);
@@ -492,7 +492,7 @@ int main() {
             };
             ++platform::CityLockData().parkDepth;
             {
-                const platform::CityReleaseWindow window;
+                const WithoutCity window;
                 platform::CityCall(link);
             }
             app->RequestSaveCity(false, false);
@@ -511,14 +511,14 @@ int main() {
         change(4);   // to the region without saving: dropped, and the thread finds nothing to do on the city that went
         ++platform::CityLockData().parkDepth;
         {
-            const platform::CityReleaseWindow window;
+            const WithoutCity window;
             shown = nullptr;   // the window's copy goes: its advice is let go by a call that waits, and that call is dropped too
         }
         --platform::CityLockData().parkDepth;
         CHECK(advice.held == 1);
         CHECK(app->RequestGoToRegionView(false) && app->GetCity() == nullptr && platform::ToolEventQueue().Empty());
         {
-            const platform::CityReleaseWindow window;
+            const WithoutCity window;
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
         CHECK(funding == 3 && advice.held == 0);

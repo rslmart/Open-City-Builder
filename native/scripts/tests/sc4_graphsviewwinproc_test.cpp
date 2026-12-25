@@ -23,6 +23,7 @@
 #include "sc4/Exemplar.h"
 #include "sc4/GraphsViewWinProc.h"
 #include "sc4/SCProperty.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -379,7 +380,7 @@ void TestWithoutCity(cSC4GraphsViewWinProc* proc, Host& host, Tree& tree) {
         platform::ToolReplyQueue().Run();
     };
     {
-        const platform::CityReleaseWindow window;
+        const WithoutCity window;
         g_taken = 0;
         platform::CityCall([&] { host.simDay = day + 400; });
         CHECK(proc->Needs(&month) == Need::Free && proc->DoMessage(&month));

@@ -1394,7 +1394,7 @@ void ExtractGroundScene(sc4::cSC43DRender& render) {
 }
 void PublishStepPicture() {
     sc4::cSC43DRender* render = CityRenderer();
-    if (!platform::CityLockData().stepsAlone || !render || !g_groundScene || Terrain() != &g_groundScene->Terrain()) return;
+    if (!platform::CityStepsNow() || !render || !g_groundScene || Terrain() != &g_groundScene->Terrain()) return;
     if (!render->StepContext()) return;
     ExtractGround(*render, {});   // the rows are the drawing's: FollowDrawnView
     render->PublishPicture();
