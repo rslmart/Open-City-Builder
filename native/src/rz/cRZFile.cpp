@@ -12,6 +12,7 @@
 #include <ctime>
 #include <filesystem>
 #if defined(_WIN32)
+#include <io.h>
 #include "ocb_windows.h"
 #endif
 
@@ -166,7 +167,9 @@ bool cRZFile::Close() {
     FlushWriteBuffer();
     readWindowOffset_ = readWindowCount_ = 0;
     writeFileOffset_ = 0;
-    if (::close(fd_) == -1) {
+    if (shared_) {
+        shared_.reset();
+    } else if (::close(fd_) == -1) {
         NoteErrno();
         if (access_ & 2) writeFailed_ = true;   // a deferred write error can surface only here (NFS, some FUSE file systems)
     }
@@ -174,6 +177,39 @@ bool cRZFile::Close() {
     fd_ = -1;
     access_ = creation_ = shareFlags_ = 0;
     open_ = false;
+    return true;
+}
+
+std::shared_ptr<const int> cRZFile::ShareDescriptor() {
+    if (open_ && !shared_)
+        shared_ = std::shared_ptr<const int>(new int(fd_), [](const int* fd) {
+            ::close(*fd);
+            delete fd;
+        });
+    return shared_;
+}
+
+bool cRZFile::ReadAt(int descriptor, std::uint32_t offset, void* destination, std::uint32_t& count) {
+    auto* out = static_cast<std::uint8_t*>(destination);
+    const std::uint32_t want = count;
+    count = 0;
+    while (count < want) {
+#if defined(_WIN32)
+        const std::uint64_t place = std::uint64_t{offset} + count;
+        OVERLAPPED at{};
+        at.Offset = static_cast<DWORD>(place);
+        at.OffsetHigh = static_cast<DWORD>(place >> 32);
+        DWORD n = 0;
+        if (!::ReadFile(reinterpret_cast<HANDLE>(::_get_osfhandle(descriptor)), out + count, want - count, &n, &at) && ::GetLastError() != ERROR_HANDLE_EOF)
+            return false;
+#else
+        const ssize_t n = ::pread(descriptor, out + count, want - count, static_cast<off_t>(offset) + count);
+        if (n == -1 && errno == EINTR) continue;
+        if (n == -1) return false;
+#endif
+        if (n == 0) break;
+        count += static_cast<std::uint32_t>(n);
+    }
     return true;
 }
 

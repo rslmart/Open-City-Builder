@@ -14,6 +14,7 @@
 #include "gz/cGZPersistResourceKeyList.h"
 #include "gz/cGZPersistResourceManager.h"
 #include "city_owner.h"
+#include "held_read.h"
 #include "platform/ToolEvents.h"
 #include "render/scene/SceneLink.h"
 #include "rz/cRZString.h"
@@ -195,6 +196,105 @@ static void LoadsSideBySide(const std::string& path, const std::string& log, con
     mgr->Shutdown();
     seg->Close();
     seg->Release();
+    factory->Release();
+    mgr->Release();
+    CHECK(WaitingBlob::alive == 0);
+}
+
+// Asked for `waits` it answers only when the test says so.
+struct StuckSegment final : cIGZPersistDBSegmentStub {
+    static inline std::atomic<int> alive{0};
+    std::atomic<int> asked{0};
+    std::atomic<bool> go{false}, late{false};
+    std::uint32_t refs = 0;
+    std::mutex refsLock;
+    StuckSegment() { ++alive; }
+    ~StuckSegment() { --alive; }
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { const std::lock_guard lock(refsLock); return ++refs; }
+    std::uint32_t Release() override {
+        std::uint32_t left;
+        { const std::lock_guard lock(refsLock); left = --refs; }
+        if (left == 0) delete this;
+        return left;
+    }
+    bool TestForRecord(const cGZPersistResourceKey&) override {
+        if (asked++ == 0 && !WaitUntil([&] { return go.load(); })) late = true;
+        return false;
+    }
+};
+
+// The list of segments is held for a copy of it (OCB-P5 L5): it changes and is asked while one thread asks a segment or reads in it.
+static void SegmentsComeAndGo(const std::filesystem::path& dir) {
+    const cGZPersistResourceKey read{kWaitingType, 2, 1}, other{kWaitingType, 2, 2}, both{kWaitingType, 2, 3};
+    const auto package = [&](const char* name, std::uint32_t id) {
+        auto* seg = OpenSegment((dir / name).string(), true, id);
+        std::uint8_t byte = 1;
+        for (const auto& key : {read, other, both}) CHECK((id == 2 && !(key == both)) || seg->WriteRecord(key, &byte, 1));
+        CHECK(seg->Close() && seg->Open(true, false));
+        return seg;
+    };
+    auto* one = package("one.dat", 1);
+    auto* two = package("two.dat", 2);
+    auto* mgr = new cGZPersistResourceManager();
+    mgr->AddRef();
+    auto* factory = new WaitingFactory();
+    factory->AddRef();
+    mgr->RegisterObjectFactory(0x4321, kWaitingType, factory);
+    const auto owner = [&](const cGZPersistResourceKey& key) {
+        cIGZPersistDBSegment* seg = nullptr;
+        const std::uint32_t id = mgr->FindDBSegment(key, &seg) ? seg->GetSegmentID() : 0;
+        if (seg) seg->Release();
+        return id;
+    };
+    mgr->RegisterDBSegment(*one);
+    CHECK(owner(both) == 1);   // each change is seen by the next look-up, and the front shadows the back
+    mgr->RegisterDBSegmentBack(*two);
+    CHECK(owner(both) == 1);
+    mgr->RegisterDBSegment(*two);
+    CHECK(owner(both) == 2 && owner(read) == 1 && mgr->GetSegmentCount() == 2);
+
+    for (const bool test : {true, false}) {
+        auto* stuck = new StuckSegment();
+        mgr->RegisterDBSegment(*stuck);
+        mgr->RegisterDBSegmentBack(*two);   // the stuck one, `one`, `two`
+        std::uint32_t theirs = 0;
+        std::thread asker([&] { theirs = test ? mgr->TestForKey(const_cast<cGZPersistResourceKey&>(both)) : owner(both); });
+        CHECK(WaitUntil([&] { return stuck->asked > 0; }));
+        CHECK(owner(both) == 1 && mgr->TestForKey(const_cast<cGZPersistResourceKey&>(read)));
+        mgr->RegisterDBSegment(*two);
+        CHECK(owner(both) == 2);
+        CHECK(!stuck->late);
+        stuck->AddRef();
+        CHECK(mgr->UnregisterDBSegment(*stuck));
+        stuck->go = true;
+        stuck->Release();   // the asker's list has the last one
+        asker.join();
+        CHECK(theirs == 1 && StuckSegment::alive == 0);   // the list as it was when it asked
+    }
+
+    // a segment leaves the list, and is closed, while a load reads a record of it
+    cIGZUnknown* theirs = nullptr;
+    {
+        HeldRead held;
+        std::thread loader([&] { theirs = Load(mgr, read); });
+        CHECK(held.Reading());
+        cIGZUnknown* mine = Load(mgr, other);
+        CHECK(mine);
+        if (mine) mine->Release();
+        CHECK(mgr->UnregisterDBSegment(*one) && mgr->UnregisterDBSegment(*two) && one->Close());
+        one->Shutdown();
+        one->Release();
+        CHECK(owner(other) == 0);
+        CHECK(held.Go());
+        loader.join();
+    }
+    CHECK(theirs);
+    if (theirs) theirs->Release();
+    mgr->Shutdown();
+    two->Close();
+    two->Shutdown();
+    two->Release();
     factory->Release();
     mgr->Release();
     CHECK(WaitingBlob::alive == 0);
@@ -422,6 +522,7 @@ int main() {
         std::thread::id diedOn;
         CHECK(cache->CacheResource(keyA, *new Probe(&diedOn)));
         CHECK(cache->ForceGarbageCollection() && diedOn == std::this_thread::get_id());   // the mod off: at once
+        SegmentsComeAndGo(dir);
         LoadsSideBySide((dir / "c.dat").string(), log, [&] { platform::CityStartWorker(platform::SimThreadMode::Normal, &owner); });
         diedOn = {};
         CHECK(cache->CacheResource(keyA, *new Probe(&diedOn)));

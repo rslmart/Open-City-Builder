@@ -17,10 +17,14 @@
 //  * records above 512 bytes are read lazily from the file, smaller ones are copied to RAM;
 //  * a record open for write cannot be opened again (read or write); several readers may share one;
 //  * ReallocateSpace is unimplemented (returns false).
+//
+// Port: of a package open for reading only the segment's lock guards the look-ups alone: a record is read from the file and unpacked without
+// it (Stored), by several threads side by side. A package open for writing reads with the lock.
 #pragma once
 #include <atomic>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -62,6 +66,8 @@ public:
     std::uint32_t GetRecordCount(cIGZPersistResourceKeyFilter* filter) override;
     std::uint32_t GetResourceKeyList(cIGZPersistResourceKeyList* list, cIGZPersistResourceKeyFilter* filter) override;
     using cGZPersistDBSegment::GetResourceKeyList;
+    bool OpenRecord(const cGZPersistResourceKey& key, cIGZPersistDBRecord** record, std::uint32_t flags) override;
+    std::uint32_t ReadRecord(const cGZPersistResourceKey& key, void* buffer, std::uint32_t& size) override;
 
     // --- configuration / metadata ---
     std::uint32_t GetFileStartingOffset() const { return fileStartingOffset_; }
@@ -166,6 +172,13 @@ private:
     bool VerifyIndexRecordIntegrity();
     bool VerifyHoleRecordIntegrity();
     bool WriteRecordInternal(cGZPersistDBSerialRecord* record, const cGZPersistResourceKey& key);
+    struct Stored {   // where a record of a package open for reading only lies: good without the lock, and after a Close
+        std::shared_ptr<const int> file;
+        std::uint32_t at = 0, size = 0;
+        bool packed = false;
+    };
+    bool FindStored(const cGZPersistResourceKey& key, Stored& out);   // with the lock
+    bool ReadStored(const Stored& stored, std::vector<std::uint8_t>& plain);   // without
     bool DecompressRecord(std::uint32_t offset, std::uint32_t storedSize, std::vector<std::uint8_t>& out);
     bool DecompressRecord(const cGZPersistResourceKey& key, std::vector<std::uint8_t>& out);
     bool ShouldRecordBeCompressed(const cGZPersistResourceKey& key, std::uint32_t size);
