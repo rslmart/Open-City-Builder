@@ -293,6 +293,7 @@ public:
     std::uint32_t order = 0;
     std::uint32_t mover = 0;   // port (built-in mod "simthread"): the model's place in the renderer's cMoverScene, plus one
     std::uint32_t thing = 0;   // port (the same mod): its number in the renderer's cStaticScene, plus one
+    bool followsView = false;  // port: the model's BoundsFollowView
     cS3DBoundingBox Box() const { return {{boundsMinX, boundsMinY, boundsMinZ}, {boundsMaxX, boundsMaxY, boundsMaxZ}}; }
 };
 
@@ -660,6 +661,7 @@ public:
     // WorldToContainerRect).
     void RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, int newRotation);   // @ 0x100765592
     void ReplaceQuadGrid(int rotation);   // RebuildQuadGrid's body: every element placed again in a fresh grid
+    void ReorderQuadGrid(int rotation);   // port (built-in mod "simthread"): the same grid, made in place from the one there is
     // Port (built-in mod "moderncamera"): fits a status icon's rotation to the pitch; true when it was written.
     bool OrientIcon(s3d::cIS3DModelInstance* model, int rotation);
     // port (512x512 tiles): a city larger than 4096 m gets a container (grid and fixed-view offsets) that many times
