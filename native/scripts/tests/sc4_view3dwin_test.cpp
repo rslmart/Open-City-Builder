@@ -1881,7 +1881,7 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
         pump();
         CHECK(native::g_heldFor == "tool:drive" && !queue.State().noHover);
         native::DropHeldInput();
-        // a tutorial that a cheat started: all input has the city, also what a window alone would hear, for a palette tells the tutorial that it opens
+        // a tutorial, were one to run here (cSC4TutorialSystem::DoMessage starts none): all input has the city, also what a window alone would hear, for a palette tells the tutorial that it opens
         const auto tutorial = [&](bool on) {
             const platform::CityExclusive own("test");
             host.router.active = on;
@@ -1890,7 +1890,7 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
         tutorial(true);
         Move(700);
         pump();
-        CHECK(native::g_heldFor == "tutorial" && platform::LeftAllowed(native::g_heldFor) && heard.empty());
+        CHECK(native::g_heldFor == "tutorial" && !platform::LeftAllowed(native::g_heldFor) && heard.empty());
         tutorial(false);
         CHECK(frames(done) && took(heard) == "app:move/0 ");
         // a command that a window posted needs the city: the key behind it waits for it, also where both go with the city

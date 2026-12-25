@@ -19,6 +19,8 @@
 
 #include "gz/cIGZString.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/CityLock.h"
+#include "platform/MainThread.h"
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZOStream.h"
 #include "rz/cRZString.h"
@@ -753,6 +755,29 @@ int main() {
         CHECK(host.resetCity.size() == 1 && host.resetCity[0] == 11);
         CHECK(system->GetTutorialGUID() == 11);
         CHECK(system->GetTutorialTaskNumber() == 100);
+    }
+    // port: a city that runs with the simulation thread begins none by a cheat; one opened as a tutorial, whose thread is hidden, does
+    {
+        struct Hooks final : platform::CityWorkerHooks {
+            bool CanTick() override { return false; }
+            double MsUntilTick() override { return 1.0; }
+            std::uint32_t Tick(std::uint32_t) override { return 1; }
+        } hooks;
+        platform::MarkMainThread();
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+        const auto begun = [&](const char* line) {
+            cRZString text(line);
+            cGZMessage cheat = CheatMessage(text);
+            host.resetCity.clear();
+            host.saveRequests = 0;
+            CHECK(system->DoMessage(cheat));
+            return host.resetCity.size() + host.saveRequests;
+        };
+        CHECK(begun("Tutorial reset 11") == 0 && begun("tutorial RESET") == 0 && begun("Tutorial save 11") == 0);
+        platform::CityHideWorker(true);
+        CHECK(begun("Tutorial reset 11") == 1 && begun("Tutorial reset") == 1);
+        platform::CityHideWorker(false);
+        platform::CityShutdownRelease();
     }
     // an unknown verb or a wrong argument count is ignored
     {
