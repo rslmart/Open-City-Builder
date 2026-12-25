@@ -40,6 +40,7 @@
 #include "app/NativeCity.h"
 #include "app/NativeCityView.h"
 #include "app/NativeMiniMap.h"
+#include "app/NativeZoneTool.h"
 #include "app/ShownCity.h"
 #include "gz/WinKeyAccelerator.h"
 #include "sc4/Render3D.h"
@@ -418,16 +419,23 @@ void DriveInRealView(Host& host, IAutomatonHost& automata, Hooks& hooks) {
     cityReads = 0;
     {
         const platform::CityReleaseWindow free;
-        const int ended = host.view.ended;
         platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::DownL, .x = 5, .y = 5});
         CHECK(Within([] { return platform::ToolEventQueue().Empty(); }) && !drive.tool->DashboardWindow());
         platform::ToolReplyQueue().Run();
-        CHECK(!platform::OwnsCityLock() && drive.tool->DashboardWindow() && map && map->CityCellsX() == 128 && cityReads == 0);
+        CHECK(!platform::OwnsCityLock() && drive.tool->DashboardWindow() && map && map->CitySizeX() == 2048.0f && cityReads == 0);
+        CHECK(Within([] { return platform::ToolEventQueue().Empty(); }));
+    }
+    CHECK(map->OccupantMessagesHooked());   // the city's part of the map, by the simulation thread
+    {
+        const platform::CityReleaseWindow free;
+        const int ended = host.view.ended;
         platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::KeyDown, .id = 0x1b});
         CHECK(Within([&] { return view->GetKeyAccelerator() == &host.viewKeys && host.view.ended == ended + 1; }));   // main looks shortcuts up
         platform::ToolReplyQueue().Run();
         CHECK(!drive.tool->DashboardWindow() && !drive.tool->DashboardHelpWindow());
+        CHECK(Within([] { return platform::ToolEventQueue().Empty(); }));
     }
+    native::PumpStepTicks(1000);   // nothing of the map that has gone is left there
     CHECK(!view->GetCurrentViewInputControl() && !drive.tool->DrivenAutomaton() && view->GetChildCount() == 0);
     hooks.view = nullptr;
     host.script = nullptr;
