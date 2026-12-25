@@ -188,9 +188,10 @@ int main() {
 
         // recreate: a new object under the same point, started
         const int alive = Effect::alive;
+        const std::size_t askedBefore = host.asked.size();
         effects.RecreateNamed(cRZString("ROTOR"), 0, false);
-        Effect* rotor2 = host.Last("ROTOR");
-        CHECK(rotor2 && rotor2 != rotor && rotor2->started && Effect::alive == alive);
+        Effect* rotor2 = host.Last("ROTOR");   // it may have the old one's address
+        CHECK(rotor2 && host.asked.size() == askedBefore + 1 && rotor2->started && Effect::alive == alive);
         CHECK(effects.FindRegEffect(cRZString("fx_00_rotor")) == static_cast<IRegEffect*>(rotor2));
         CHECK(effects.Effects().at("fx_00_rotor").effectName == "rotor");   // the entry keeps its name
         host.unknown = "rotor";
