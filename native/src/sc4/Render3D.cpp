@@ -715,6 +715,7 @@ void cSC43DRender::TakeCameraMail() {
         const std::lock_guard lock(mailMutex_);
         target = std::exchange(mailed_, std::nullopt);
         heardScroll_ = scrolls_;
+        if (cityMove_ && !cityMove_->Follows()) target.reset();   // scrolled before the drawing has seen the jump: it goes on from there
     }
     if (!target || !cameraControl_ || CityJumped()) return;   // (the drawing comes to where that went, and scrolls on from there)
     cameraControl_->SetViewTargetPosition(*target);
