@@ -21,6 +21,7 @@
 #include <thread>
 
 #include "gz/cGZMessageServer2.h"
+#include "gz/GZFramework.h"
 #include "input_pump_fake.h"
 #include "sc4/ViewInputControlCityScroll.h"
 #include "platform/LeftAllowed.h"
@@ -29,6 +30,8 @@
 #include "city_owner.h"
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeBoot.h"
+#include "app/NativeCity.h"
+#include "app/NativeGamePause.h"
 #include "app/NativeInput.h"
 #include "app/NativeSimThread.h"
 #include "app/ToolDialog.h"
@@ -45,6 +48,7 @@
 #include "sc4/WinCatalogView.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AnimationTickManager.h"
+#include "sc4/AutoHelpers.h"
 #include "sc4/WinAuraAlert.h"
 #include "sc4/SC4UI.h"
 #include "sc4/ModernCamera.h"
@@ -1409,6 +1413,11 @@ struct FakeTextControl final : cGZWin, gz::cIGZWinText {
 
 }  // namespace
 cGZFramework* native::BootFramework() { return nullptr; }
+// ... and app/NativeGamePause.cpp: the simulator is all that pauses here.
+static cSC4Simulator* g_simulator = nullptr;
+cSC4Simulator* native::CitySimulatorObject() { return g_simulator; }
+cSC4City* native::HostCity() { return nullptr; }
+bool cGZFramework::GetSystemService(std::uint32_t, std::uint32_t, void**) { return false; }   // there is none
 // What app/NativeToolEvents.cpp asks of the app. The renderer is not linked: its camera mail is these two (cSC43DRender::TakeCameraMail).
 namespace native {
 void TakeCameraMail();
@@ -2184,13 +2193,42 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
         Move(700); pump();
         CHECK(native::g_heldFor == "window:2988bc85" && frames(done) && takes == 1);
         took(heard);
-        // the focus of the game's window: only one that pauses the game waits for the city, by its name
+        // the focus of the game's window: one that pauses the game does so in its place in the line, and nobody takes the city for that
         fakeinput::Focus(false);
         pump();
         CHECK(!native::InputHeld());
-        fakeinput::Focus(true);
-        pump();
-        CHECK(native::g_heldFor == "focus" && platform::LeftAllowed("focus") && frames(done));
+        cSC4Simulator simulator;
+        g_simulator = &simulator;
+        native::InstallGamePauseServices();
+        fakeinput::pause = [] { SC4GamePause(true, true, true, true, true); };
+        const auto resumed = [&] {   // with the city: at once
+            const platform::CityExclusive own("test");
+            const bool paused = simulator.IsHiddenPaused() && native::GraphicsDrawPaused();
+            SC4GamePause(false, true, true, true, true);
+            return paused && !simulator.IsHiddenPaused() && !native::GraphicsDrawPaused();
+        };
+        const auto drained = [&] { return queue.Empty(); };
+        stalls();
+        Left(true, 20); pump();   // a press that is not finished: the focus waits for it
+        fakeinput::Focus(true); pump();
+        CHECK(native::g_heldFor == native::kWaitsForEarlier && !native::GraphicsDrawPaused());
+        CHECK(goesOn() && frames(drained) && resumed());
+        bool before = true, behind = false;
+        const auto look = [&](bool& paused) { queue.Push({.kind = platform::ToolEventKind::Call, .call = [&] { paused = simulator.IsHiddenPaused(); }}); };
+        stalls();
+        takes = 0;
+        look(before);
+        fakeinput::Focus(true); pump();
+        look(behind);
+        CHECK(!native::InputHeld() && native::GraphicsDrawPaused());
+        stall = false;
+        CHECK(frames(drained) && takes == 0 && resumed() && !before && behind);
+        fakeinput::pause = nullptr;
+        GetGamePauseServices() = {};
+        g_simulator = nullptr;
+        Left(false, 20);
+        CHECK(frames(done));
+        took(log.heard);
         // the right click that centres the view, with a key held too: no turn, and the main thread takes no city
         const auto rightUp = [&](std::uint32_t flags) { return native::WhyHeld(mgr, city, cGZMessage{kGZMsgMouseUpR, 20, 10, std::uint64_t{flags} << 16}); };
         takes = 0;

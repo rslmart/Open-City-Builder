@@ -85,19 +85,18 @@ std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& mes
         return mgr.InputMayGo(move) ? "" : kWaitsForEarlier;
     }
     if (!message.type) return {};   // a middle button: only noted (NoteButtons), in its place
-    if (message.type == sc4::kWinSC4AppMsgFocusChange) return "focus";   // one that pauses the game
-    if (!view) return "event";
     const platform::ToolState tools = platform::ToolEventQueue().State();
     if (tools.tutorial) return "tutorial";
     const bool pumped = mgr.PumpFree();
     if (!mgr.InputMayGo(move)) return kWaitsForEarlier;   // for a posted one
+    if (pumped && message.type == sc4::kWinSC4AppMsgFocusChange) return {};   // one that pauses the game: by calls (app/NativeGamePause.cpp)
     const cGZMessage* before = pumped ? nullptr : mgr.PostedInput();   // a posted one before it that wants the city, by whom that is for
     const cGZMessage& m = before ? *before : message;
     const bool key = m.type == kGZMsgKeyDown || m.type == kGZMsgKeyUp || m.type == kGZMsgCharacter;
     const cIGZWin* window = !pumped && !before ? mgr.PostedNeedsCity() : key ? mgr.KeyNeedsCity(m) : mgr.NeedsCity(m);
     if (key && !window && m.param3) window = mgr.KeyNeedsCity({kGZMsgCharacter, m.param3, 0, 0});   // sent behind it
     if (!window) return pumped ? "" : kWaitsForEarlier;
-    if (window != view->AsIGZWin()) return windowName(window);
+    if (!view || window != view->AsIGZWin()) return windowName(window);
     if (!pumped && !before) return "tools";
     if (key) return named(tools.noKeys, "tools");
     if (m.type == kGZMsgMouseWheel) return "view";
