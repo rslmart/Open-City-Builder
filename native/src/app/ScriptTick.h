@@ -10,29 +10,26 @@
 namespace native {
 
 // `work` with the city, taken by name and in no turn. Ahead of it, as in a turn: events (what the main thread queued for the city) and what
-// `messages` holds for a turn (the camera's moves), then what that left for the city. over: the last of it with the city; true if the city's view
-// went, and then this thread keeps the city, as after such a turn (platform::CityKeepTurn), and the answer is false. Where this thread has the city
-// already it is the same work, and nothing is over.
+// `messages` holds for a turn (the camera's moves), then what that left for the city. over: the last of it with the city. If the city went in it,
+// or another was loaded, this thread keeps it (platform::SetCityUp). Where this thread has the city already it is the same work, and nothing is over.
 template <class Events, class Work, class Over>
-bool TakeCityFor(const char* name, Events&& events, cGZMessageServer2* messages, Work&& work, Over&& over) {
+void TakeCityFor(const char* name, Events&& events, cGZMessageServer2* messages, Work&& work, Over&& over) {
     const bool had = platform::OwnsCityLock();
-    platform::CityExclusive city(name);
+    const platform::CityExclusive city(name);
     events();
     if (messages) messages->SendHeld();
     events();
     work();
-    if (had || !over()) return true;
-    city.Keep();   // decided in here: the simulation thread does not have it in between
-    return false;
+    if (!had) over();
 }
 
 // waits: a script waits to go on. held: input still waits, and is handled first. wanted: the frame asked for the city in vain; the take clears that
-// ask, so it is made again.
+// ask, so it is made again, unless this thread has kept the city.
 template <class Waits, class Events, class Tick, class Over>
 void TickScriptsWithoutTurn(bool wanted, bool held, Waits&& waits, Events&& events, cGZMessageServer2* messages, Tick&& tick, Over&& over) {
     if (!waits() || held) return;
-    const auto work = [&] { if (!platform::CityLockData().asking) tick(); };   // a question that came just now comes first: the next frame shows it
-    if (TakeCityFor("script", events, messages, work, over) && wanted) platform::CityAskTurn();
+    TakeCityFor("script", events, messages, [&] { if (!platform::CityLockData().asking) tick(); }, over);   // a question that came just now comes first: the next frame shows it
+    if (wanted && !platform::OwnsCityLock()) platform::CityAskTurn();
 }
 
 }  // namespace native

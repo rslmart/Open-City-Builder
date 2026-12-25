@@ -347,6 +347,7 @@ bool cSC4App::NewCity() {
     RunMessageServer2Pump(100, 500, 5000);
     Release();
     if (SL::spRM) SL::spRM->ForceGarbageCollection();
+    platform::SetCityUp(true);
     return true;
 }
 
@@ -479,6 +480,7 @@ bool cSC4App::LoadCity(const cRZString& path, cRZAutoRefCount<cISC4RegionalCity>
         platform::PerfScope lapCollect("city: load: resource garbage collection");
         if (SL::spRM) SL::spRM->ForceGarbageCollection();
     }
+    if (result) platform::SetCityUp(true);
     return result;
 }
 
@@ -503,6 +505,7 @@ bool cSC4App::PartialCloseCity() {
         PostCityMessage(city_, 0x26d31ec3, 0, 0, true);
         city_->Release();
         city_ = nullptr;
+        platform::SetCityUp(false);
         UnregisterCityDBSegment();
         result = true;
     }

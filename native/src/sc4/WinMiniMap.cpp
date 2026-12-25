@@ -625,6 +625,7 @@ platform::TurnNeeds::Need cSC4WinMiniMap::Needs(cIGZMessage2* message) const {
         case kMiniMapMsgTerrainChanged1: case kMiniMapMsgTerrainChanged2: case kMiniMapMsgTerrainChanged3: case kMiniMapMsgRectInvalid:
         case kMiniMapMsgCameraZoomRotationDone:   // the frame of the view
             return Need::Later;
+        case kMiniMapMsgCameraTargetDone: return Need::Free;   // a paint, of the drawing's own view
         default: return Need::Now;
     }
 }

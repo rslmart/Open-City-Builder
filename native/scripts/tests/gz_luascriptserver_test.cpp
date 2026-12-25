@@ -578,11 +578,15 @@ int main() {
             platform::CityEndFrame();
             bool open = false;   // a dialog's answer has not reached the city yet
             const auto events = [] { platform::ToolEventQueue().Drain([](const auto&) { return true; }, [](const auto& event) { event.call(); }); };
-            const auto dialogs = [&](bool leaves) { return native::ShowAskedDialogs(events, g_messages, [leaves] { return leaves; }); };
+            const auto over = [](bool leaves) { if (leaves) platform::SetCityUp(false); };   // what the main thread did left the city
+            const auto dialogs = [&](bool leaves) { return native::ShowAskedDialogs(events, g_messages, [&] { over(leaves); }); };
             const auto frame = [&](bool wanted = false, bool held = false, bool leaves = false, bool shows = true) {
                 CHECK(!platform::CityBeginFrame(true, false));
                 if (shows) dialogs(false);
-                native::TickScriptsWithoutTurn(wanted, held, [&] { return server->HasScriptToGoOn(); }, events, g_messages, [&] { CHECK(!open); server->OnTick(16); }, [&] { return hooks.runs = leaves; });
+                native::TickScriptsWithoutTurn(wanted, held, [&] { return server->HasScriptToGoOn(); }, events, g_messages, [&] { CHECK(!open); server->OnTick(16); }, [&] {
+                    hooks.runs = leaves;
+                    over(leaves);
+                });
                 CHECK(platform::OwnsCityLock() == leaves);
                 platform::CityEndFrame();
             };
@@ -660,8 +664,9 @@ int main() {
             CHECK(g_order == "cd" && g_takes == 11 && platform::OwnsCityLock());
             events();
             CHECK(g_order == "cd7" && !platform::CityLockWanted());
+            platform::SetCityUp(true);   // another city: its first frame hands it over
             CHECK(platform::CityBeginFrame(true, false));
-            platform::CityEndFrame();
+            platform::CityHandOver();
             frame(true, false, true);   // two more waits, then the end; it leaves the city, which stays here: no tick, no ask
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             CHECK(g_takes == 12 && !server->HasScriptToGoOn() && platform::OwnsCityLock() && hooks.ticks == 0 && !platform::CityLockWanted());

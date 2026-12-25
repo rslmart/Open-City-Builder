@@ -852,8 +852,8 @@ int main() {
         camera.SetVoid2(nullptr);
         camera.SetType(kMiniMapMsgCameraTargetDone);
         CHECK(f.window->DoMessage(&camera));
-        using Need = platform::TurnNeeds::Need;   // the frame moves with the camera; the ground waits for the tick of the second
-        CHECK(f.window->Needs(&camera) == Need::Now && f.window->Needs(&rectMessage) == Need::Later);
+        using Need = platform::TurnNeeds::Need;   // the frame moves with the camera, without a turn; the ground waits for the tick of the second
+        CHECK(f.window->Needs(&camera) == Need::Free && f.window->Needs(&rectMessage) == Need::Later);
         cRZMessage2Standard reload;
         reload.SetType(kMiniMapMsgReloadTunables);
         reload.SetData1(0x65706069);

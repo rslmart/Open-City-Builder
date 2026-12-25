@@ -404,8 +404,6 @@ struct FakeHost final : IRender3DHost {
         return lighting;
     }
     std::function<void()> ready;
-    bool placesNeedCity = false;
-    bool PlacesNeedCity() override { return placesNeedCity; }
     bool terrainReady = true;   // false: a turn's picture keeps the city
     bool ReadyTerrainForPicture(cSC43DRender&) override { if (ready) std::exchange(ready, nullptr)(); return terrainReady; }
     std::function<void()> finishViews;
@@ -630,6 +628,7 @@ struct PictureDriver final : sc4test::FakeGDriver {
 // takes that step it shows the scene before, whole, and then the new one, whole: as the original's own draw shows them. step: runs its
 // argument on the simulation thread; none: that original, the mod off. Returns the pictures: the scene before, after, three of a
 // shake that ends, and at another zoom; then in each of kAskedViews, which the steps bring while the simulation thread has the city.
+std::function<void()> g_besideStep;   // the main thread, again and again while a step runs
 constexpr sc4::CameraZoomRotation kAskedViews[] = {{2, 0}, {2, 1}, {5, 1}, {4, 1}, {0, 3}, {1, 0}};   // 5 is 4, magnified
 std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withStore, const std::function<void(std::function<void()>)>& step) {
     scene::GroundDrawing ground(1u << 20);
@@ -773,6 +772,22 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         bool PickTerrain(const cS3DVector3&, const cS3DVector3&, cS3DVector3&) override { return false; }
     } viewHost;
     viewHost.render = render;
+    const auto magnify = [&](float tilted, float notches) {   // a middle-button drag and the wheel, as the window has them in a turn
+        sc4::moderncamera::AddPitch(control->PitchAngle(), tilted);
+        const sc4::moderncamera::ZoomTarget to = sc4::moderncamera::ZoomInView(control->Zoom(), control->GetCustomMagnification(), notches, 0, 5);
+        control->SetZoom(static_cast<float>(to.zoom));
+        control->SetCustomMagnification(to.magnification);
+        control->SettleModernCamera();
+    };
+    const auto tilt = [&](bool on) {   // the mod "moderncamera" goes on and the player tilts the view to a steep pitch; and it goes off
+        cRZMessage2Standard ready;   // the city's size, by which a steep grid is laid out
+        ready.SetType(0x26d31ec1);
+        render->DoMessage(&ready);
+        sc4::moderncamera::SetOn(on);
+        if (on) sc4::moderncamera::AddPitch(control->PitchAngle(), 0.8f);
+        control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+        control->UpdateCameraPosition(sc4::kCameraUpdateTarget);
+    };
     sc4::ICameraControlHost* const hostBefore = sc4::CameraControlHost();
     std::vector<std::vector<std::string>> pictures;
     std::uint32_t shaking = 0;
@@ -822,6 +837,16 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             turnGround();
             pictures.push_back(frame(false));
         }
+        for (const bool on : {true, false}) {
+            tilt(on);
+            turnGround();
+            pictures.push_back(frame(false));
+            if (!on) break;
+            magnify(-0.3f, 24.0f);
+            turnGround();
+            pictures.push_back(frame(false));
+            control->SetZoomAndRotation(1, 0);
+        }
     } else {
         const auto takes = [&] { return render->TakesStep() && (ground.Prepare(), true); };   // PlotFrame
         const auto publish = [&] {
@@ -868,6 +893,17 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(fixed.draws == written + 1);
         }
         CHECK(takes() && frame(false) == pictures[1]);
+        {   // a place whose look the ground's packet changed (the pipes) is drawn again without a turn, in the frame that takes the packet
+            const unsigned drawn = render->Statics()->stepped;
+            const int age = std::exchange(host.settings.dirtyMaxAge, 4);   // the game's
+            step([&] { render->RedrawPlace({{2030.0f, 0.0f, 2040.0f}, {2060.0f, 8.0f, 2060.0f}}); publish(); });
+            CHECK(takes());
+            frame(false);
+            CHECK(render->Statics()->stepped == drawn + 1 && render->DrawingCauses() == 0);
+            host.settings.dirtyMaxAge = age;
+            step(redraws);
+            CHECK(takes() && frame(false) == pictures[1]);
+        }
         // the screen shakes: each step's picture has its own shake, and the last stands still again
         for (int i = 0; i < 3; ++i) {
             step([&] { shake(i); publish(); CHECK(render->PictureCauses() == 0); });
@@ -895,7 +931,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         const auto needed = lock.needs[static_cast<int>(platform::CityNeedReason::Store)];
         const auto ask = [&](const sc4::CameraZoomRotation& view, const std::function<void()>& meanwhile = {}) {
             const std::vector<std::string> old = frame(false);
-            CHECK(render->ZoomsFreely());
+            CHECK(render->AsksFreely());
             int heading = -1;   // the compass's: what a query without the city finds when it is told of another view
             host.viewChanged = [&] { heading = render->GetCameraControl()->Rotation(); };
             render->AskView(view);
@@ -917,6 +953,55 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             return now;
         };
         for (const sc4::CameraZoomRotation& view : kAskedViews) pictures.push_back(ask(view));
+        for (const bool on : {true, false}) {   // another pitch is another view: the old picture until the step's whole one of it
+            const std::vector<std::string> old = frame(false);
+            const float offset = render->FixedViewToContainerY(0);
+            // The step makes the grid of what stands still anew while the main thread draws the picture before it (for SAN=thread).
+            std::atomic<bool> tilted{false};
+            std::atomic<int> beside{0};
+            g_besideStep = [&] {
+                if (!tilted) return;
+                CHECK(frame(false) == old);
+                beside.fetch_add(1, std::memory_order_relaxed);
+            };
+            step([&] {
+                tilt(on);
+                const bool alone = std::exchange(platform::CityLockData().stepsAlone, false);   // where no step brings it, a turn takes it up
+                CHECK((render->PictureCauses() & platform::Bit(platform::TurnCause::View)) != 0);
+                platform::CityLockData().stepsAlone = alone;
+                tilted = true;
+                render->TakeViewMail();
+                const int drawn = beside.load(std::memory_order_relaxed);
+                for (int i = 0; i < 5000 && beside.load(std::memory_order_relaxed) < drawn + 2; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                tilted = false;
+                CHECK(render->FixedViewToContainerY(0) != offset);
+                publish();
+                CHECK(render->PictureCauses() == 0);
+            });
+            g_besideStep = nullptr;
+            CHECK(beside >= 2);
+            render->GetCameraControl()->UpdateCameraPosition(sc4::kCameraUpdateTweak);   // worked out again meanwhile, it keeps its own pitch
+            CHECK(render->GetCameraControl()->PitchAngle() != control->PitchAngle() && render->DrawingCauses() == 0);
+            CHECK(frame(false) == old && takes());
+            pictures.push_back(frame(false));
+            CHECK(render->GetCameraControl()->PitchAngle() == control->PitchAngle() && render->DrawingCauses() == 0 && frame(false) == pictures.back());
+            if (!on) break;
+            // the player tilts and zooms on without a turn: what was asked for by the next step adds up, across a zoom stage too
+            render->AskCamera({.tilt = -0.1f, .notches = 11.0f});
+            render->AskCamera({.tilt = -0.2f, .notches = 13.0f});
+            CHECK(render->ViewWaits(false) && render->AsksFreely() && frame(false) == pictures.back());
+            step([&] { render->TakeViewMail(); publish(); CHECK(render->PictureCauses() == 0 && render->AsksFreely()); });
+            CHECK(control->Zoom() == 2 && control->GetCustomMagnification() > 1.2f && control->GetCustomMagnification() < 1.4f && render->DrawingCauses() == 0);
+            CHECK(frame(false) == pictures.back() && takes());
+            pictures.push_back(frame(false));
+            CHECK(!render->ViewWaits(false) && render->AskedView().zoom == control->GetVirtualZoom());
+            render->AskCamera({.notches = 2.0f});   // before a key for a shipped zoom level: that has the last word
+            render->AskCamera({.level = true});
+            step([&] { render->TakeViewMail(); CHECK(control->GetCustomMagnification() == 1.0f && control->Zoom() == 2); });
+            render->AskView({1, 0});
+            step([&] { render->TakeViewMail(); publish(); });
+            CHECK(takes() && !frame(false).empty());
+        }
         // The view scrolls while the other one is on its way: that one shows the place where the scroll has come to, and so does the city.
         cS3DVector3 target;
         ask({2, 0}, [&] {
@@ -936,7 +1021,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         frame(false);
         // the simulation thread asks for one itself (a key that came with the tools' events)
         step([&] {
-            CHECK(render->StepZooms());
+            CHECK(render->AsksFreely());
             render->AskView({3, 1});
             CHECK(render->AskedView().zoom == 3 && render->AskedView().rotation == 1);
             render->TakeViewMail();
@@ -3210,13 +3295,46 @@ int main() {
                         tick.work = std::move(work);
                         tick.done = false;
                         platform::citylock::Wake(platform::CityLockData());
-                        for (int i = 0; i < 5000 && !tick.done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        for (int i = 0; i < 5000 && !tick.done; ++i) {
+                            if (g_besideStep) g_besideStep();
+                            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        }
                         CHECK(tick.done);
                         std::this_thread::sleep_for(std::chrono::milliseconds(20));
                     };
                     if (ownLight) {   // the simulation thread goes by the light that was sent, not by the one that the drawing has
                         host.lighting->revision = ground.sentLight = 7;
                         render->SetSceneLight(&ground);
+                    }
+                    // A load: its last frame has the city and makes the picture that the frames by turns start from, so the first one after
+                    // the hand-over waits for no step, and the view scrolls on from it.
+                    for (const bool keeps : {false, true}) {   // (or without one, where the drawing of what moves is switched off: none is kept)
+                        host.settings.dynamicView = keeps;
+                        tick.work = [] {};
+                        platform::SetCityUp(false);
+                        platform::SetCityUp(true);
+                        std::string loaded;
+                        {
+                            const platform::NestScope nest;
+                            CHECK(platform::CityBeginFrame(true, true) && platform::OwnsCityLock());
+                            render->SetFreeDraw(true);
+                            log.log.clear();
+                            render->Draw();
+                            render->SetFreeDraw(false);
+                            CHECK(platform::OwnsCityLock());
+                            loaded = shown();
+                            platform::CityEndFrame();
+                            platform::CityHandOver(render->MayHandOver());
+                        }
+                        if (!keeps) {
+                            CHECK(!platform::OwnsCityLock());
+                            platform::CityNeed(platform::CityNeedReason::Frame);
+                            continue;
+                        }
+                        CHECK(!platform::OwnsCityLock() && !loaded.empty());
+                        const std::uint64_t waits = platform::CityLockData().waits;
+                        CHECK(!frame(false) && shown() == loaded && platform::CityLockData().waits == waits);
+                        CHECK(render->ScrollsFreely() == ownLight);
                     }
                     // A kept picture names its textures by number, and the queue frees none that it may name (platform/PictureCount.h):
                     // the renderer says which picture is kept. The app begins one where it copies the ground.
@@ -3676,11 +3794,6 @@ int main() {
                     CHECK(render->Statics()->missing == 0 && render->Statics()->stepped >= 4);
                     CHECK(platform::CityLockData().needs[static_cast<int>(platform::CityNeedReason::Store)] == neededBefore);
                     std::printf("static view by steps: %u pictures, %llu waits\n", render->Statics()->stepped, static_cast<unsigned long long>(platform::CityLockData().waits - waitsBefore));
-                    // where the city is needed at every place the steps bring nothing, and a turn is asked for
-                    host.placesNeedCity = true;
-                    step([&] { build(11); publish(); causes = render->PictureCauses(); });
-                    CHECK(causes == platform::Bit(platform::TurnCause::Static));
-                    host.placesNeedCity = false;
                     platform::CityNeed(platform::CityNeedReason::Frame);
                     for (FakeModel& m : built)
                         if (m.customData) CHECK(render->RemoveModel(&m));
@@ -3701,7 +3814,7 @@ int main() {
                     platform::CityLockData().stepsAlone = true;
                     for (const bool withStore : {true, false}) {
                         const auto original = KeptPictures(store, withStore, nullptr), shown = KeptPictures(store, withStore, step);
-                        const char* const names[] = {"before", "after", "shaken", "shaken on", "after the shake", "zoomed", "2/0", "2/1", "5/1", "4/1", "0/3", "1/0"};
+                        const char* const names[] = {"before", "after", "shaken", "shaken on", "after the shake", "zoomed", "2/0", "2/1", "5/1", "4/1", "0/3", "1/0", "tilted", "tilted and magnified", "level again"};
                         CHECK(original.size() == std::size(names) && shown.size() == std::size(names));
                         for (std::size_t i = 0; i < std::size(names); ++i) {
                             CHECK(original[i].size() >= 5 && (i == 0 || original[i] != original[i - 1]));

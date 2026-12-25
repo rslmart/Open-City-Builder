@@ -30,6 +30,7 @@
 #include "app/NativeInput.h"
 #include "app/NativeSimThread.h"
 #include "app/NativeWinMgr.h"
+#include "app/SimulatorView.h"
 #include "app/NativeZoneTool.h"
 #include "app/ScriptTick.h"
 #include "app/ScriptView.h"
@@ -1150,6 +1151,10 @@ struct FakeHost final : IView3DWinHost {
         return freeView.has_value();
     }
     void AskView(int zoom, int rotation) override { freeView = {zoom, rotation}; }
+    bool modernCamera = false;
+    moderncamera::Ask freeCamera;
+    bool ModernCameraOn() override { return modernCamera; }
+    bool AskCamera(const moderncamera::Ask& ask) override { return freeView && (freeCamera.Add(ask), true); }
     bool withoutTurn = false, freeScroll = false;
     std::vector<float> freeScrolls;
     bool PaintsWithoutTurn() override { return withoutTurn; }
@@ -1328,8 +1333,8 @@ struct FakeTextControl final : cGZWin, gz::cIGZWinText {
 cGZFramework* native::BootFramework() { return nullptr; }
 // What app/NativeToolEvents.cpp asks of the app. The renderer is not linked: its camera mail is these two (cSC43DRender::TakeCameraMail).
 namespace native {
-cSC4View3DWin* CityView3DWin();   // app/NativeCitySystems.h and NativeCityView.h
 void TakeCameraMail();
+ShownCity g_shownCity([](CityFigures&) {});
 }
 cSC4View3DWin* g_toolView = nullptr;
 float g_camera = 0, g_mailed = 0;   // the city's camera, and where the drawing's has scrolled to meanwhile (0: nowhere)
@@ -1561,10 +1566,11 @@ void TestLineOfInput(ToolThread& hooks) {
         const platform::NestScope nest;
         if (native::FreeOfCity() && (native::HeldWantsCity() || queue.AwaitsMain()))
             native::TakeCityFor("left:keys", &native::HandleToolEvents, nullptr, [] { fakeinput::Release(); native::ActiveWinMgr()->Pump(); },
-                                [] { native::PublishToolState(); return !native::CityView3DWin(); });
+                                &native::PublishToolState);
         if (platform::CityBeginFrame(true, false)) native::HandleToolEvents(), fakeinput::Drain();   // the first frame has the city still
         else platform::ToolReplyQueue().Run();
         platform::CityEndFrame();
+        platform::CityHandOver();
     };
     const auto frames = [&](auto&& until) {
         const double limit = platform::PerfNowMs() + 5000;
@@ -1585,7 +1591,6 @@ void TestLineOfInput(ToolThread& hooks) {
         frame();   // from here on the city is free between frames
         CHECK(native::FreeOfCity());
         auto& lock = platform::CityLockData();
-        const bool cityUp = std::exchange(lock.cityUp, true);
         const std::uint64_t unnamed = lock.unnamedTakes;
         // a tool that does not take the press gives its name
         Left(true, 20);
@@ -1642,6 +1647,15 @@ void TestLineOfInput(ToolThread& hooks) {
         heard.clear();
         CHECK(goesOn() && took(heard) == "app:move/0 ");
         CHECK(took(log.heard).starts_with("s:move/4.1 s:move/0.1 s:up/0.0 "));   // and that the mouse left, if that has come
+        // the first click after a load: this thread has the city until the frame's end hands it over, and the click's other half is of after that
+        { const platform::CityExclusive load("load"); platform::SetCityUp(true); }
+        Left(true, 20);
+        pump();
+        CHECK(!native::FreeOfCity() && !native::InputPending());
+        frame();
+        CHECK(native::FreeOfCity());
+        Left(false, 20);
+        CHECK(frames(done) && !mgr.GZGetCapture() && took(log.heard) == "m:down/0.1 s:up/0.0 ");
         // a posted press is one more in the line
         stalls();
         mgr.GZWinMsgPost_Mouse(kGZMsgMouseDownL, 20, 10, 0x10);
@@ -1692,7 +1706,6 @@ void TestLineOfInput(ToolThread& hooks) {
         CHECK(frames([&] { return heard.find("app:up") != std::string::npos && done(); }));
         CHECK(took(heard) == "app:down82/4 dialog:65/8 dialog:97/8 closed/4 app:up81/1 " && took(log.heard) == "s:key/4.0 s:keyup/1.0 ");
         CHECK(lock.unnamedTakes == unnamed);   // no click and no key of all these took the city but by a name
-        lock.cityUp = cityUp;
     }
     // a script's steps of a drag (the verb viewdrag), each in its place behind what still waits
     queue.Push({.kind = platform::ToolEventKind::Call, .call = [] { std::this_thread::sleep_for(std::chrono::milliseconds(20)); }});
@@ -1731,6 +1744,124 @@ void TestLineOfInput(ToolThread& hooks) {
     platform::ToolReplyQueue().Drop();
     tool->Release();
 }
+// The end of the view's hidden pause with the game's own simulator and its seam (app/SimulatorView.h): a paint asks the simulation thread for it
+// and no turn is taken. While a dialog is up it waits: behind a parked one until that is gone, behind a tool's one until its answer is in.
+void TestHiddenPauseEnds(cSC4View3DWin& view, ToolThread& hooks, FakeHost& host) {
+    view.DoTemporarySimHiddenResume();   // of before
+    cSC4Simulator simulator;   // never started: paused by nobody
+    static cSC4Simulator* city;
+    city = &simulator;
+    native::SimulatorView sink([] { return city; });
+    ISimulatorPauseSink* const before = std::exchange(View3DWinTestAccess::PauseSink(view), &sink);
+    const bool painted = std::exchange(View3DWinTestAccess::PaintEnabled(view), true), without = host.withoutTurn;
+    g_toolView = &view;
+    hooks.app = true;
+    platform::ToolEvents& queue = platform::ToolEventQueue();
+    static int takes;
+    platform::CityLockData().beforeHook = [] { takes += platform::OnMainThread(); };
+    const auto held = [&] {
+        view.DoTemporarySimHiddenPause();
+        g_ticks += 2100;
+        CHECK(simulator.IsHiddenPaused());
+    };
+    const auto paint = [&] {
+        const platform::PaintScope scope(true);
+        host.withoutTurn = native::PaintsWithoutTurn();
+        CHECK(view.GZPaint() && !View3DWinTestAccess::SimHidden(view));
+    };
+    const auto done = [&] { return LetTheOwner([&] { return queue.Empty(); }); };
+    held();
+    {
+        const platform::CityReleaseWindow free;
+        takes = 0;
+        paint();
+        CHECK(!queue.WaitsForTurn() && !view.NeedsTurn() && takes == 0);
+    }
+    CHECK(done() && !simulator.IsHiddenPaused());
+    held();
+    {
+        const platform::CityExclusive dialog("dialog");
+        paint();
+        CHECK(!queue.Empty() && simulator.IsHiddenPaused());
+    }
+    CHECK(done() && !simulator.IsHiddenPaused());
+    held();
+    bool heldAtAnswer = false;
+    queue.Push({.kind = platform::ToolEventKind::Call, .call = [&] { platform::AskInTurn([] { return true; }, [&](bool) { heldAtAnswer = simulator.IsHiddenPaused(); }); }});
+    CHECK(LetTheOwner([] { return platform::CityLockData().asking.load(); }));
+    {
+        const platform::CityReleaseWindow free;
+        paint();
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        CHECK(!queue.Empty());
+    }
+    CHECK(simulator.IsHiddenPaused());
+    queue.ShowAsked();
+    CHECK(done() && heldAtAnswer && !simulator.IsHiddenPaused());
+    platform::CityLockData().beforeHook = nullptr;
+    hooks.app = false;
+    g_toolView = nullptr;
+    host.withoutTurn = without;
+    View3DWinTestAccess::PaintEnabled(view) = painted;
+    View3DWinTestAccess::PauseSink(view) = before;
+}
+// The camera moves on in the city's step while the mouse rests: the tools hear of the mouse from the simulation thread and no turn is asked for.
+// One that needs a turn has it as before: the view's message waits for the patient one, and nothing in the tools' queue waits behind it.
+void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks) {
+    ControlLog log;
+    log.presses = true;
+    auto* const tool = new TestControl(log);
+    tool->AddRef();
+    view.SetCurrentViewInputControl(tool, 2);
+    auto* const server = new cGZMessageServer2();
+    server->AddRef();
+    server->HoldForWindows(&native::IsMainSide);
+    server->AddNotification(&view, 0xa6b79612);
+    SL::spMS2 = server;
+    g_toolView = &view;
+    hooks.app = true;
+    platform::ToolEvents& queue = platform::ToolEventQueue();
+    const std::uint8_t focus = std::exchange(View3DWinTestAccess::FocusState(view), 1);
+    const auto references = [&] { view.AddRef(); return view.Release(); };
+    for (const bool hovers : {true, false}) {
+        log.hovers = hovers;
+        log.heard.clear();
+        queue.Publish(view.ToolsNow());
+        const std::uint32_t before = references();
+        queue.Push({.kind = platform::ToolEventKind::Call, .call = [&] {   // a step's send, and its end
+            cRZMessage2Standard moved;
+            moved.SetVoid1(&log);   // as the camera sends it (cSC4CameraControl)
+            moved.SetType(0xa6b79612);
+            server->MessageSend(&moved);
+            server->ReleaseFree();
+        }});
+        CHECK(LetTheOwner([&] { return queue.Empty(); }) && server->HeldCount() == 0);
+        {
+            const platform::CityReleaseWindow free;
+            server->SendFree();
+        }
+        CHECK(LetTheOwner([&] { return queue.Empty(); }) && !queue.WaitsForTurn() && references() == before);   // the count is no atomic one
+        CHECK(log.heard == (hovers ? "s:move " : "") && server->HeldCount() == (hovers ? 0u : 1u) && server->HoldsNow() == !hovers && !server->HoldsCall());
+        server->SendHeld();
+        CHECK(log.heard == (hovers ? "s:move " : "m:move "));
+        if (!hovers) continue;
+        log.heard.clear();   // several while the city is busy, in a drag: the tools hear the last, and the next click waits for none of them then
+        queue.Push({.kind = platform::ToolEventKind::Call, .call = [] {}});
+        for (int x = 0; x < 3; ++x) queue.Push({.x = x, .mods = 0x10, .resting = true});
+        CHECK(LetTheOwner([&] { return !queue.Unfinished(); }) && log.heard == "s:move " && log.lastX == 2);
+    }
+    view.DoTemporarySimHiddenResume();
+    View3DWinTestAccess::FocusState(view) = focus;
+    hooks.app = false;
+    g_toolView = nullptr;
+    SL::spMS2 = nullptr;
+    server->RemoveNotification(&view, 0xa6b79612);
+    server->Release();
+    CHECK(view.RemoveCurrentViewInputControl(false));
+    tool->Release();
+    platform::ToolReplyQueue().Run();
+    queue.Publish(view.ToolsNow());
+}
 void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, ControlLog& log) {
     const auto wait = [](auto&& until) {
         for (const double limit = platform::PerfNowMs() + 5000; !until() && platform::PerfNowMs() < limit;) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -1761,6 +1892,21 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         CHECK(takes(kGZMsgMouseExit, 0) && takes(kGZMsgMouseMove, 0x10) && !takes(kGZMsgMouseMove, 0x20) && !takes(kGZMsgMouseWheel, 0) && !takes(kGZMsgMouseDownR, 0));
         host.freeView = {2, 0};   // a step can make the view: the wheel needs no turn
         CHECK(takes(kGZMsgMouseWheel, 0));
+        {   // so do the tilt and the wheel of the mod "moderncamera": they are asked for, and the city's camera is not touched
+            CHECK(!takes(kGZMsgMouseMove, 0x40));
+            moderncamera::SetOn(true);
+            CHECK(takes(kGZMsgMouseMove, 0x40) && !takes(kGZMsgMouseMove, 0x20));
+            const float pitch = moderncamera::g_state.pitch;
+            {
+                const platform::CityReleaseWindow free;
+                CHECK(view.GZOnMouseMove(20, 20, 0x40) && view.GZOnMouseMove(20, 60, 0x40) && view.GZOnMouseWheel(20, 60, 0, 240));
+            }
+            CHECK(std::fabs(host.freeCamera.tilt - 40.0f * moderncamera::kMouseRotationSensitivity) < 1e-6f && host.freeCamera.notches == 2.0f);
+            CHECK(host.freeView == (std::pair<int, int>{2, 0}) && moderncamera::g_state.pitch == pitch && !host.freeCamera.level);
+            CHECK(!view.ProcessViewCommand(0x6a935cbf) && host.freeView == (std::pair<int, int>{1, 0}) && host.freeCamera.level && host.freeCamera.notches == 0.0f);
+            moderncamera::SetOn(false);
+            host.freeView = {2, 0};
+        }
         host.freeView.reset();
         const platform::CityReleaseWindow free;
         log.heard.clear();
@@ -2093,6 +2239,9 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         view.SetCurrentViewInputControl(tool, 2);
         platform::ToolEventQueue().Publish(view.ToolsNow());
         mgr.capture = nullptr;
+        // there is ground under every point: a miss is of the earlier view's picture alone, queued or in a turn
+        auto* const renderer = static_cast<FakeRenderer*>(view.GetRenderer());
+        const bool ground = std::exchange(renderer->pickTerrainResult, true);
         {
             const platform::CityReleaseWindow free;
             host.showsCityView = false;
@@ -2106,8 +2255,6 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         }
         CHECK(zoomLog.heard == "s:down s:up s:miss ");   // let go on the picture of the earlier view: nothing is there, the tool takes what it showed last
         zoomLog.heard.clear();
-        auto* const renderer = static_cast<FakeRenderer*>(view.GetRenderer());
-        const bool ground = std::exchange(renderer->pickTerrainResult, true);
         {
             const platform::CityReleaseWindow free;
             host.showsCityView = true;
@@ -2139,6 +2286,8 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     TestDragOverPanel(hooks, &host);
     TestLineOfInput(hooks);
     TestToolEventEntry(view, hooks);
+    TestHiddenPauseEnds(view, hooks, host);
+    TestViewMovesUnderMouse(view, hooks);
     TestToolTicks(view, hooks);
     {   // beside the simulation thread a scroll switches nothing off: its step draws with the render properties
         host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, true);
@@ -2631,7 +2780,7 @@ int main() {
         terrain[0] = terrain[1] = terrain[2] = 9.0f;
         CHECK(!view->PickTerrain(0, 0, terrain, true));
         CHECK(terrain[0] == 0.0f && terrain[1] == 0.0f && terrain[2] == 9.0f);
-        cISC4Occupant* occupantOut = reinterpret_cast<cISC4Occupant*>(0x1);
+        sc4::cISC4Occupant* occupantOut = reinterpret_cast<sc4::cISC4Occupant*>(0x1);
         CHECK(!view->PickOccupant(0, 0, occupantOut) && occupantOut == nullptr);
         View3DWinTestAccess::Renderer(*view) = &renderer;
         FakeOccupant occupant;
@@ -2639,7 +2788,7 @@ int main() {
         model.owner = &occupant;
         renderer.pickResult = &model;
         CHECK(view->PickOccupant(3, 4, occupantOut));
-        CHECK(occupantOut == reinterpret_cast<cISC4Occupant*>(&occupant));
+        CHECK(occupantOut == reinterpret_cast<sc4::cISC4Occupant*>(&occupant));
         CHECK(model.releases == 1 && renderer.lastPickX == 3 && renderer.lastPickY == 4);
         // A model without an occupant answers false and is still released.
         FakeModelInstance bareModel;
@@ -2873,15 +3022,16 @@ int main() {
         CHECK(View3DWinTestAccess::SimHidden(*view));
         CHECK(view->GZPaint());
         CHECK(View3DWinTestAccess::SimHidden(*view));
-        // port: held after a jump, the view asks for no turn; it does when the time is over, for the paint that ends the hold
+        // port: held after a jump, the view asks for no turn, also when the time is over: a paint without one ends the hold
         CHECK(!view->NeedsTurn());
         const int resumes = host.pauseSink.resumes;
+        host.withoutTurn = true;
         g_ticks += 1900;   // the timers' clock here
-        CHECK(!view->NeedsTurn());
+        CHECK(view->GZPaint() && View3DWinTestAccess::SimHidden(*view));
         g_ticks += 200;
-        CHECK(view->NeedsTurn() && View3DWinTestAccess::SimHidden(*view));
-        CHECK(view->GZPaint());
-        CHECK(!View3DWinTestAccess::SimHidden(*view) && host.pauseSink.resumes == resumes + 1 && !view->NeedsTurn());
+        CHECK(!view->NeedsTurn() && view->GZPaint());
+        CHECK(!View3DWinTestAccess::SimHidden(*view) && host.pauseSink.resumes == resumes + 1);
+        host.withoutTurn = false;
         View3DWinTestAccess::Scrolling(*view) = true;
         CHECK(view->NeedsTurn());
         View3DWinTestAccess::Scrolling(*view) = false;
@@ -3005,8 +3155,14 @@ int main() {
         CHECK(!view->NeedsTurn());   // that paint scrolled: the two seconds began again
         host.freeScroll = false;
         CHECK(view->NeedsTurn() && view->GZPaint() && host.freeScrolls.size() == 2);   // stays, for the turn
-        host.withoutTurn = host.holdCityWork = false;
         View3DWinTestAccess::Scrolling(*view) = false;
+        CHECK(view->GZPaint() && !view->NeedsTurn());
+        host.modernCamera = true;   // the Mods window: a paint without the city asks for the turn that turns the camera over
+        CHECK(view->GZPaint() && view->NeedsTurn() && !moderncamera::On());
+        host.withoutTurn = host.holdCityWork = false;
+        CHECK(view->GZPaint() && moderncamera::On() && !view->NeedsTurn());
+        host.modernCamera = false;
+        CHECK(view->GZPaint() && !moderncamera::On() && !view->NeedsTurn());
         View3DWinTestAccess::Stopping(*view) = false;
         View3DWinTestAccess::PaintEnabled(*view) = false;
         View3DWinTestAccess::SimHidden(*view) = false;              // do not carry it into Shutdown
@@ -3135,6 +3291,17 @@ int main() {
         CHECK(view->GZOnMouseUpR(9, 9, 0));
         CHECK(camera->ViewTarget().x == 0.0f && camera->ViewTarget().y == 0.0f);
         View3DWinTestAccess::DraggedPastDeadZone(*view) = false;
+        // Port: on a picture whose view the city has left, neither the click nor the command centres on what is elsewhere by now. The capture
+        // goes and the tools hear of the release all the same.
+        renderer.pickTerrainResult = true;
+        host.showsCityView = false;
+        mgr.capture = view->AsIGZWin();
+        const int ups = persistLog.upR;
+        CHECK(view->GZOnMouseUpR(1, 2, 0) && mgr.capture == nullptr && persistLog.upR == ups + 1 && camera->ViewTarget().x == 0.0f);
+        CHECK(!view->ProcessViewCommand(0x6a935ce5, false) && camera->ViewTarget().x == 0.0f);
+        host.showsCityView = true;
+        CHECK(!view->ProcessViewCommand(0x6a935ce5, false) && camera->ViewTarget().x == 1.5f);
+        renderer.pickTerrainResult = false;
 
         // GZOnMouseMove: dead zone, cursor text and the edge-scroll inputs. RecalcScrollVelocity clears the
         // two edge inputs when the preference at 0xf09 is set, so the direction is observed on the scroll.
@@ -4176,7 +4343,7 @@ int main() {
     CHECK(!orphan->SetZoom(1));
     CHECK(!orphan->RotateLeft() && !orphan->RotateRight() && !orphan->SetRotation(1));
     CHECK(!orphan->ZoomIn() && !orphan->ZoomOut() && !orphan->CanZoomIn() && !orphan->CanZoomOut());
-    cISC4Occupant* orphanOccupant = nullptr;
+    sc4::cISC4Occupant* orphanOccupant = nullptr;
     CHECK(!orphan->PickOccupant(0, 0, orphanOccupant) && orphanOccupant == nullptr);
     orphan->RecalcScrollVelocity();                                 // no inputs, no camera: no crash
     orphan->DoScrollBegin();

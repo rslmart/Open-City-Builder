@@ -39,13 +39,28 @@ inline bool MoveScriptView(const ScriptView& view, int times = 1) {
     return true;
 }
 
-// `input` pushes, pumps or commands between two of the loop's frames; `waits`: what it did is still to come (held input, a new view).
-// Without the simulation thread it is just `input`.
+// For its scope a verb's frames are the loop's and what it pushes, pumps or commands comes between two of them; the scope's end waits
+// while `waits`: what it did is still to come (held input, a new view). Without the simulation thread it does nothing.
+class PlayedInput {
+public:
+    PlayedInput(std::function<void()> frame, std::function<bool()> waits) : frame_(std::move(frame)), waits_(std::move(waits)) {
+        if (loop_.Open()) frame_();   // from here on the city is free between frames
+    }
+    ~PlayedInput() {
+        for (int i = 0; loop_.Open() && i < 2000 && waits_(); ++i) frame_();
+    }
+    PlayedInput(const PlayedInput&) = delete;
+    PlayedInput& operator=(const PlayedInput&) = delete;
+
+private:
+    const platform::CityLoop loop_;
+    std::function<void()> frame_;
+    std::function<bool()> waits_;
+};
+
 inline void PlayScriptInput(const std::function<void()>& frame, const std::function<bool()>& waits, const std::function<void()>& input) {
-    const platform::CityLoop loop;
-    if (loop.Open()) frame();   // from here on the city is free between frames
+    const PlayedInput played(frame, waits);
     input();
-    for (int i = 0; loop.Open() && i < 2000 && waits(); ++i) frame();
 }
 
 // The view has its models (app/NativeModelMaker.h), as the city's owner saw it with its last picture: what the script reads without the city.

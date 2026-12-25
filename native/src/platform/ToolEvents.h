@@ -42,6 +42,7 @@ struct ToolEvent {
     bool above = false;       // KeyUp: a window above the view has a command for it (platform::KeyCommands), asked at the send
     std::uint32_t item = 0;   // Command: 0, the view's command `id`; else the catalog item `id` of this type
     InputKeys keys = {};      // set by Push
+    bool resting = false;     // Move: the view moved under a mouse that rests (kMsgCameraTargetDone). It never waits here for a turn
     bool Mouse() const { return kind <= ToolEventKind::UpL; }
     bool Key() const { return kind >= ToolEventKind::KeyDown; }
     bool ModifierKey() const { return Key() && id - 0x10u < 3u; }   // Shift, Control, Alt: no shortcut is one alone
@@ -76,6 +77,11 @@ public:
         {
             const std::lock_guard lock(mutex_);
             if (seen && !seen()) return false;
+            // The view under a mouse that rests: the last says it all (the first may be in Drain's hands).
+            if (event.resting && waiting_.size() > 1 && waiting_.back().resting) {
+                open_.fetch_sub(waiting_.back().Weight(), std::memory_order_relaxed);
+                waiting_.pop_back();
+            }
             open_.fetch_add(event.Weight(), std::memory_order_relaxed);
             waiting_.push_back(std::move(event));
             if (WaitsForTurn()) return true;   // behind one that does

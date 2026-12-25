@@ -9,11 +9,11 @@
 namespace platform {
 
 enum class TurnCause : std::uint8_t {
-    Input, Scroll,              // events, the view scrolls or the simulation goes on after it (while it is only held for it: none): seen in the turn's own picture
+    Input, Scroll,              // events, the view scrolls in a way that needs the city: seen in the turn's own picture
     Asked,                      // what a paint or a frame's services asked for (a posted window message and the housekeeping too)
     Held, Later, Camera, Ticks, // the city's: messages for windows, those that ride along with another turn (platform/MainSide.h), what moves the camera (app/InTurn.h), what is animated or ticked in turns only (or a window's tick that needs the city)
     Store, View, Static, Redraw, Shake,   // the next picture's: no kept static view, a new view, changes of the static view and all of
-                                // it again where the steps do not bring them (the pipe view), a shake likewise
+                                // it again where the steps do not bring them, a shake likewise
     Count
 };
 constexpr std::uint32_t Bit(TurnCause cause) { return 1u << static_cast<unsigned>(cause); }

@@ -221,6 +221,7 @@ private:
         flags_.assign(heights_.size(), {});
         surfaceLayers_.assign(heights_.size(), {});
         colours_.assign(heights_.size(), {});
+        pipes_.assign(heights_.size(), {});
         stateHandle_ = {};
         levels_.clear();
         feed.Resize(vertsX, vertsZ);
@@ -285,6 +286,7 @@ private:
             if (parts & scene::kPartFlags)
                 SendTile(flags_, Kind::Flags, tile, [&](int x, int z) { return static_cast<std::uint16_t>(vertices[Index(x, z)].flags & scene::kDrawnFlags); });
             if (parts & scene::kPartLayers) SendTile(surfaceLayers_, Kind::Layers, tile, [&](int x, int z) { return Bytes<scene::SurfaceLayers>(vertices[Index(x, z)].surface + 6); });
+            if ((parts & scene::kPartPipes) && feed.pipes.size() == vertices.size()) SendTile(pipes_, Kind::Pipes, tile, [&](int x, int z) { return feed.pipes[Index(x, z)]; });
             if (parts & scene::kPartColours) SendTile(colours_, Kind::Colours, tile, [&](int x, int z) { return Bytes<scene::SurfaceColours>(vertices[Index(x, z)].surface); });
         }
         feed.any = false;
@@ -441,6 +443,7 @@ private:
             case Kind::Flags: delete static_cast<scene::FlagTile*>(resource); return;
             case Kind::Layers: delete static_cast<scene::LayerTile*>(resource); return;
             case Kind::Colours: delete static_cast<scene::ColourTile*>(resource); return;
+            case Kind::Pipes: delete static_cast<scene::PipeTile*>(resource); return;
             default: delete static_cast<scene::TileResource*>(resource); return;
             }
             auto* overlay = static_cast<scene::OverlayResource*>(resource);
@@ -487,6 +490,7 @@ private:
     std::vector<SentOf<std::uint16_t>> flags_;
     std::vector<SentOf<scene::SurfaceLayers>> surfaceLayers_;
     std::vector<SentOf<scene::SurfaceColours>> colours_;
+    std::vector<SentOf<std::uint8_t>> pipes_;
     scene::TerrainState state_;   // sent last
     scene::Handle stateHandle_;
     std::map<std::pair<int, int>, scene::Handle> levels_;

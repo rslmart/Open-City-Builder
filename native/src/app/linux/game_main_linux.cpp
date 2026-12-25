@@ -805,8 +805,10 @@ SweepState SweepStateOf(cIGZWin* root, std::vector<std::uint32_t>* buttons) {
     sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
     sc4::cSC4ViewInputControl* tool = view ? view->GetCurrentViewInputControl() : nullptr;
     s.tool = tool ? typeid(*tool).name() : "none";
-    if (sc4::cSC4CameraControl* camera = view ? view->CameraControl() : nullptr)
+    if (sc4::cSC4CameraControl* camera = view ? view->CameraControl() : nullptr) {
+        const platform::CityExclusive onCity("script");   // the city's camera: a sweep's verb runs while the city is free
         s.camera = "zoom " + std::to_string(camera->Zoom()) + " rot " + std::to_string(camera->Rotation());
+    }
     s.modal = gMgr->modalCount;
     return s;
 }
@@ -1210,6 +1212,7 @@ struct FrameLaps {
             scene += text;
         }
         if (!native::g_moveHeld.empty()) scene += " moveheld=" + std::exchange(native::g_moveHeld, {});
+        if (platform::CityWorkerExists() && platform::NoCity()) scene += " state=nocity";
         if (turn && platform::CityLockData().loop) scene += " turncause=" + platform::TurnCauseNames(gTurnCauses);
         const std::string waits = platform::CityWaitFields();   // last: the fields above take locks that are counted
         platform::PerfNote("frame %6.1f ms%s |%s draws %u%s rbutton %d%s%s%s%s", interval, interval > 25 ? " SLOW" : "", line.c_str(),
@@ -1254,7 +1257,7 @@ void RunUploads() { if (gDriver) gDriver->RunUploads(); }   // the simulation th
 
 // Turns (platform/CityLock.h): the frames of a city view come at the display's rate, and the interval above is the turns' instead:
 // one in it if something needs one (platform/TurnCause.h; none does: no turn), and one in each frame while a click, a key or the wheel
-// waits, the view scrolls or the simulation goes on after it. A mouse
+// waits, or the view scrolls in a way that needs the city. A mouse
 // that only moves does not count: it would take a turn from every frame. A turn is long where much moves (the animation of a large city
 // takes 30 ms): while the simulation is behind, the interval's turns also leave it as much time as the last one and a step took
 // (platform::CityPace), unless a drag waits (a mouse that moves with a button down).
@@ -1536,7 +1539,6 @@ void FrameTurn(bool byTurns) {
     gLaps.Lap("anim");
     gMgr->Pump();
     gLaps.Lap("pump");
-    if (!(gAppWindow && gAppWindow->View3D())) platform::CityKeepTurn();
     PrepareScene(!platform::CityLockData().turns);   // by turns the turn ends in the draw
     if (platform::CityWorkerExists()) gLaps.Lap("scene");
 }
@@ -1558,12 +1560,11 @@ struct LoopInput {
 };
 
 // What the main thread did with the city in no turn is over (app/ScriptTick.h): as at a turn's end, what the pictures and the free paths read is
-// published and the view is the copies' again. True: the city's view went in it.
-bool LeaveCity() {
+// published and the view is the copies' again.
+void LeaveCity() {
     native::g_shownCity.Publish();
     native::PublishToolState();
     if (sc4::cSC43DRender* render = native::CityRenderer()) render->LeaveView();
-    return !(gAppWindow && gAppWindow->View3D());
 }
 
 // The migration's leftover (platform/LeftAllowed.h): input that no free path takes, and what a key left for this thread, is handled at the
@@ -1581,7 +1582,7 @@ void TakeLeft() {
 void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a script's that stands for it (platform::CityFrameCheck)
     ordinary = ordinary || (gLoopInput && platform::CityLockData().nest == 0);
     platform::NestScope nest;   // nothing inside a frame opens a release window of the city lock
-    const platform::CityFrameCheck check(ordinary, gAppWindow && gAppWindow->View3D());
+    const platform::CityFrameCheck check(ordinary);
     bool byTurns = false, patient = false, wants = false;
     std::uint32_t causes = 0;   // before the input is handled
     const auto look = [&] {
@@ -1597,7 +1598,7 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
         look();   // the input may have left the city
     }
     const bool turn = platform::CityBeginFrame(byTurns, wants, patient);
-    gLaps.turn = turn;
+    gLaps.turn = turn && !platform::NoCity();   // a frame without a city has it, and is no turn
     if (turn) {
         gTurnCauses = causes | platform::CityCauses().exchange(0);
         native::HandleToolEvents();   // the mouse's events of before this turn
@@ -1645,6 +1646,11 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
     native::NoteTextureMemory();
     check.Ends();
     gLaps.End(gDriver ? gDriver->DrawCalls() : 0, gAppWindow ? gAppWindow->View3D() : nullptr, (gButtons & SDL_BUTTON_RMASK) != 0);
+    // Last: the frame that followed a load is done with the city. It keeps it until a city view on screen has a picture of its own,
+    // which the frames after it draw again while the simulation thread makes the next one: the first picture waits for no step. Where
+    // none can be kept there is nothing to wait for.
+    const sc4::cSC43DRender* render = gAppWindow && gAppWindow->View3D() ? native::CityRenderer() : nullptr;
+    platform::CityHandOver(!render || !render->Movers() || !SceneFree() || render->MayHandOver());
 }
 
 // The city lock's reacquire (simulation thread, platform/CityLock.h): the main thread has the city back. A tick never runs now
@@ -2362,15 +2368,19 @@ void DrainInput() { kInput.Drain(); }
 void PumpEvents() { kInput.Pump(); }
 
 // A script's input verbs with the simulation thread (app/ScriptView.h): what they push, pump or command arrives as a player's input does.
-void PlayInput(const std::function<void()>& input) {
-    const auto frame = [] { PumpEvents(); Frame(true); Nap(); };
-    const auto waits = [] {
-        sc4::cSC43DRender* render = native::CityRenderer();
-        // (keys, commands and catalog clicks reach the tools through their queue: the next verb comes after them)
-        return native::InputPending() || (render && !native::GraphicsDrawPaused() && render->ViewWaits(false));
-    };
+void PlayedFrame() { PumpEvents(); Frame(true); Nap(); }
+bool PlayedWaits() {
+    sc4::cSC43DRender* render = native::CityRenderer();
+    // (keys, commands and catalog clicks reach the tools through their queue: the next verb comes after them)
+    return native::InputPending() || (render && !native::GraphicsDrawPaused() && render->ViewWaits(false));
+}
+struct Played {   // for its scope a verb's frames are the ordinary loop's
     const LoopInput mark;
-    native::PlayScriptInput(frame, waits, input);
+    const native::PlayedInput input{PlayedFrame, PlayedWaits};
+};
+void PlayInput(const std::function<void()>& input) {
+    const LoopInput mark;
+    native::PlayScriptInput(PlayedFrame, PlayedWaits, input);
 }
 
 // The verb inputburst's event (app/ScriptView.h) as the window system would send it. A wheel is at the middle of the screen.
@@ -2429,7 +2439,7 @@ void RunInputScript(const std::string& all) {
             PlayInput([v, command = it->second.first, hold] {
                 const auto run = [v, command] { v->ProcessViewCommand(command); };
                 const sc4::cSC43DRender* render = native::CityRenderer();
-                if (!FreeOfCity() || (render && render->ZoomsFreely() && native::HeldInput().Empty() && platform::ToolEventQueue().State().depth == 0))
+                if (!FreeOfCity() || (render && render->AsksFreely() && native::HeldInput().Empty() && platform::ToolEventQueue().State().depth == 0))
                     run();
                 else {
                     const platform::CityExclusive city("script");
@@ -2441,9 +2451,16 @@ void RunInputScript(const std::string& all) {
             std::printf("input: %s for %d frames\n", name.c_str(), hold);
             continue;
         }
+        const Played played;
+        const auto command = [v](std::uint32_t id) {
+            const platform::CityExclusive onCity("script");
+            v->ProcessViewCommand(id);
+        };
         if (name.rfind("panel@", 0) == 0 && v) {   // panel@HEX: ShowPanel(index)
+            const platform::CityExclusive onCity("script");
             v->ShowMayorSubPanel(static_cast<std::uint32_t>(std::strtoul(name.c_str() + 6, nullptr, 16)));
         } else if (name.rfind("zone", 0) == 0 && name.size() > 4 && v) {   // zoneN: the zoning tool for zone type N
+            const platform::CityExclusive onCity("script");
             v->InvokeZoningTool(static_cast<std::uint32_t>(std::atoi(name.c_str() + 4)));
         } else if (name.rfind("drag@", 0) == 0) {   // drag@X1xY1xX2xY2: a left drag
             int a = 0, b = 0, c = 0, d = 0;
@@ -2488,9 +2505,9 @@ void RunInputScript(const std::string& all) {
         } else if (name == "wheel+" || name == "wheel-")
             gMgr->GZWinMsgPost_Mouse(kGZMsgMouseWheel, gW / 2, gH / 2, std::uint32_t(name == "wheel+" ? 120 : -120) << 16);
         else if (auto it = kCommands.find(name); it != kCommands.end() && v)
-            v->ProcessViewCommand(it->second.first);
+            command(it->second.first);
         for (int i = 0; i < hold; ++i) { Frame(); Nap(); }
-        if (auto it = kCommands.find(name); it != kCommands.end() && v && it->second.second) v->ProcessViewCommand(it->second.second);
+        if (auto it = kCommands.find(name); it != kCommands.end() && v && it->second.second) command(it->second.second);
         std::printf("input: %s for %d frames\n", name.c_str(), hold);
     }
 }
@@ -2626,11 +2643,11 @@ void ReportUnsupportedDriverCalls() {
 }
 
 // The script's camera verbs with the simulation thread (app/ScriptView.h): `move` on the drawing's camera, `held` on the city's where the
-// view cannot (zooms: the wheel's and the keys' way, else the scroll's). False: no simulation thread.
-bool MoveViewAsAPlayer(std::function<void()> move, std::function<void()> held, bool zooms = false, int times = 1) {
-    const auto free = [zooms] {
+// view cannot. False: no simulation thread.
+bool MoveViewAsAPlayer(std::function<void()> move, std::function<void()> held, int times = 1) {
+    const auto free = [] {
         const sc4::cSC43DRender* render = native::CityRenderer();
-        return gAppWindow && gAppWindow->View3D() && !native::GraphicsDrawPaused() && render && (zooms ? render->ZoomsFreely() : render->ScrollsFreely());
+        return gAppWindow && gAppWindow->View3D() && !native::GraphicsDrawPaused() && render && render->ScrollsFreely();
     };
     const auto waits = [] {
         sc4::cSC43DRender* render = native::CityRenderer();
@@ -2649,12 +2666,20 @@ bool ScriptCityVerb(const std::string& command) {
     static const std::set<std::string> kVerbs = {
         "accidentcheck", "adlink", "advisorpopups", "alua", "bridgechoose", "brushtool", "cheat", "citydetail", "cmdtext", "command", "dataview",
         "daynight", "defaultbrush", "demolish", "disaster", "disasterat", "dispatch", "dispatchat", "dispatchfigure", "establish", "floratool",
-        "funding", "globaleffect", "growtract", "hour", "ignite", "levelcells", "lua", "mysimchangehouse", "mysimmovein", "mysimpanel",
+        "funding", "globaleffect", "growtract", "hour", "hover", "ignite", "levelcells", "lua", "mysimchangehouse", "mysimmovein", "mysimpanel",
         "mysimtool", "netline", "netlotpothole", "netlotsverify", "netpreview", "open-city", "open-region", "pipeburst", "placelot",
         "plantwear", "polestyle", "powerfunding", "powerline", "puzzle", "querydump", "querymysim", "queryui", "redraw", "redrawcheck",
         "region-click", "regionview", "renderprop", "riot", "savecity", "simpause", "simresume", "simspeed", "situations", "slua", "snow",
         "taxes", "terrainedit", "terraingrid", "terraintool", "toxic", "tutorialcheat", "tutorialend", "udi", "viewcmd", "zonealpha",
         "zonerect"};
+    return kVerbs.count(command) != 0;
+}
+
+// The verbs that push input or press windows: each is played (app/ScriptView.h PlayedInput) from its start to its end. (The
+// `input` verb's words and the older SDL verbs do it themselves.)
+bool ScriptInputVerb(const std::string& command) {
+    static const std::set<std::string> kVerbs = {"basecheck", "click", "focus", "holdpause", "modalsweep", "move", "presssweep", "rdrag",
+                                                 "tap", "tapat", "tapid", "tapin", "tapvia", "type", "unwind"};
     return kVerbs.count(command) != 0;
 }
 
@@ -2678,6 +2703,8 @@ int RunScenario(const std::string& path) {
         platform::PerfNote("scenario %d: %s", number, line.c_str());
         std::optional<platform::CityExclusive> whole;
         if (ScriptCityVerb(command)) whole.emplace("script");
+        std::optional<Played> played;
+        if (ScriptInputVerb(command)) played.emplace();
         if (command == "frames") {
             int n = 0; words >> n;
             for (int i = 0; i < n; ++i) { Frame(); Nap(); }
@@ -3578,8 +3605,8 @@ int RunScenario(const std::string& path) {
                 const int wanted = rotation & 3, before = camera->Rotation();
                 const auto held = [camera, wanted] { camera->SetZoomAndRotation(camera->Zoom(), wanted); };
                 const auto asked = [wanted] { gAppWindow->View3D()->AskView({}, 0, (wanted - native::CityRenderer()->AskedView().rotation) & 3); };
-                const bool ok = MoveViewAsAPlayer(asked, held, true) ? before != wanted && camera->Rotation() == wanted
-                                                                     : camera->SetZoomAndRotation(camera->Zoom(), wanted);
+                const bool ok = MoveViewAsAPlayer(asked, held) ? before != wanted && camera->Rotation() == wanted
+                                                               : camera->SetZoomAndRotation(camera->Zoom(), wanted);
                 std::printf("rotate %d: %s\n", wanted, ok ? "set" : "refused");
                 WaitForViewModels();
             }
@@ -3592,8 +3619,8 @@ int RunScenario(const std::string& path) {
                 const auto held = [camera, zoom] { camera->SetZoomAndRotation(zoom, camera->Rotation()); };
                 const auto asked = [zoom] { gAppWindow->View3D()->AskView(zoom, 0, 0); };
                 // (the view clamps a level that it does not have; the camera refuses it)
-                const bool ok = zoom >= 0 && zoom <= 4 && MoveViewAsAPlayer(asked, held, true) ? before != zoom && camera->Zoom() == zoom
-                                                                                             : camera->SetZoomAndRotation(zoom, camera->Rotation());
+                const bool ok = zoom >= 0 && zoom <= 4 && MoveViewAsAPlayer(asked, held) ? before != zoom && camera->Zoom() == zoom
+                                                                                       : camera->SetZoomAndRotation(zoom, camera->Rotation());
                 std::printf("zoom %d: %s (now %d)\n", zoom, ok ? "ok" : "refused", camera->Zoom());
                 WaitForViewModels();
             }
@@ -3612,7 +3639,7 @@ int RunScenario(const std::string& path) {
             sc4::cSC4CameraControl* camera = gAppWindow && gAppWindow->View3D() ? gAppWindow->View3D()->CameraControl() : nullptr;
             const float angle = degrees * 3.14159265f / 180.0f;
             const auto held = [camera, angle, distance] { camera->ScrollByViewportAngle(angle, distance); };
-            if (camera && !MoveViewAsAPlayer([angle, distance] { native::CityRenderer()->ScrollView(angle, distance); }, held, false, count))
+            if (camera && !MoveViewAsAPlayer([angle, distance] { native::CityRenderer()->ScrollView(angle, distance); }, held, count))
                 for (int i = 0; i < count; ++i) { held(); Frame(); }
             if (camera) std::printf("camscroll: target %.0f,%.0f\n", camera->ViewTarget().x, camera->ViewTarget().z);
             if (camera && sc4::CameraControlHost()) {   // the city corners its scroll bounds are made from
@@ -3959,7 +3986,10 @@ int RunScenario(const std::string& path) {
                 left = SweepDiff(gSweepBase, SweepStateOf(gMgr->GetMainWindow(), nullptr), false);
             }
             if (!left.empty()) {   // a tool Escape did not end (the focus outside the city view): the view's escape command drops the tools
-                if (sc4::cSC4View3DWin* view = native::CityView3DWin()) view->ProcessViewCommand(0x6a935cf1u, false);
+                if (sc4::cSC4View3DWin* view = native::CityView3DWin()) {
+                    const platform::CityExclusive onCity("script");
+                    view->ProcessViewCommand(0x6a935cf1u, false);
+                }
                 for (int i = 0; i < 5; ++i) { PumpEvents(); Frame(); Nap(); }
                 left = SweepDiff(gSweepBase, SweepStateOf(gMgr->GetMainWindow(), nullptr), false);
             }
@@ -4014,7 +4044,10 @@ int RunScenario(const std::string& path) {
                 if (from >= int(m.buttons.size())) { std::printf("presssweep %08x: done\n", root); break; }
             }
         } else if (command == "holdpause") {   // holdpause: the simulation and clock held for the rest of the run (as a dialog holds them), then the queued popups shown
-            sc4::SC4GamePause(true, false, false, true, true);
+            {
+                const platform::CityExclusive onCity("script");
+                sc4::SC4GamePause(true, false, false, true, true);
+            }
             for (int quiet = 0, total = 0, seen = gMgr->modalCount; quiet < 600 && total < 6000; ++total) {
                 PumpEvents(); Frame(); Nap();
                 if (gMgr->modalCount != seen) { seen = gMgr->modalCount; quiet = 0; } else ++quiet;
@@ -4068,7 +4101,10 @@ int RunScenario(const std::string& path) {
             };
             // the simulation and the clock are held as a dialog holds them (a hidden pause the speed buttons do not lift), so
             // what changes is the press's doing and not an advisor popup or a news item of the running city
-            sc4::SC4GamePause(true, false, false, true, true);
+            {
+                const platform::CityExclusive onCity("script");
+                sc4::SC4GamePause(true, false, false, true, true);
+            }
             // the popups the city queued before the pause are shown (and cancelled) first: 600 quiet frames in a row
             for (int quiet = 0, total = 0, seen = gMgr->modalCount; quiet < 600 && total < 6000; ++total) {
                 PumpEvents(); Frame(); Nap();
@@ -4175,6 +4211,7 @@ int RunScenario(const std::string& path) {
                 if (!left.empty()) { std::printf("presssweep: stopped at %d (left:%s)\n", k, left.c_str()); stoppedAt = k; break; }
             }
             if (stoppedAt < 0) std::printf("presssweep %08x: done\n", rootId);
+            const platform::CityExclusive onCity("script");
             sc4::SC4GamePause(false, false, false, true, true);
         } else if (command == "mysimpanel") {   // mysimpanel: the MySim panel opened as its toolbar toggle does it (toggle 0x4988bc6a on, then DoPanelCommandGUI(0x6a935ca8))
             sc4::cSC4View3DWin* view = native::CityView3DWin();

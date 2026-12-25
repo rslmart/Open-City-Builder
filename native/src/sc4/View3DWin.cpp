@@ -444,12 +444,14 @@ void cSC4View3DWin::UpdateModernCamera() {
     }
     if (!modernCameraRefresh_) return;
     modernCameraRefresh_ = false;
-    // Refresh: the camera is worked out again without messages (the pitch is only read there) and the target is kept
-    // over the city. Then one target update tells the terrain view, the model maker and the renderer (its visible
-    // terrain) that the visible area changed, as a scroll does; the mod sends the camera-updated message for this.
-    cameraControl_->UpdateCameraPosition(kCameraUpdateCitySize);
-    cameraControl_->ClampTargetToScrollBounds();
-    cameraControl_->UpdateCameraPosition(kCameraUpdateTarget);
+    cameraControl_->SettleModernCamera();
+}
+
+// Port (built-in mod "simthread"): the next step tilts and zooms the view. False: not now, the caller does it.
+bool cSC4View3DWin::AskCamera(moderncamera::Ask ask) {
+    ask.zoomMin = zoomMin_;
+    ask.zoomMax = zoomMax_;
+    return host_ && host_->AskCamera(ask);
 }
 
 void cSC4View3DWin::SwitchModernCamera(bool on) {
@@ -468,14 +470,12 @@ void cSC4View3DWin::SwitchModernCamera(bool on) {
 // SC4CameraController::ZoomByNotches, the half that acts: the zoom stage first (the camera control's SetZoom puts the
 // magnification back to 1), then the magnification inside it.
 void cSC4View3DWin::ModernCameraZoom(float wheelNotches) {
+    if (AskCamera({.notches = wheelNotches})) return;
     if (!cameraControl_ || !renderer_) return;
     moderncamera::AddPitch(cameraControl_->PitchAngle(), 0.0f);   // SyncAngles: zooming keeps the pitch the view has
     const int zoom = cameraControl_->Zoom();
     const float magnification = cameraControl_->GetCustomMagnification();
-    const int minZoom = zoomMin_ > 0 ? zoomMin_ : 0, maxZoom = zoomMax_ < 4 ? zoomMax_ : 4;   // the real stages inside the view's limits
-    moderncamera::ZoomTarget target = moderncamera::ZoomByNotches(zoom, magnification, wheelNotches, minZoom, maxZoom);
-    // the view's upper limit is a virtual zoom (4 at the lowest texture quality): above 1.5 the top stage counts as the next
-    if (target.zoom >= zoomMax_ && target.magnification > 1.5f) target.magnification = 1.5f;
+    const moderncamera::ZoomTarget target = moderncamera::ZoomInView(zoom, magnification, wheelNotches, zoomMin_, zoomMax_);
     if (target.zoom == zoom && target.magnification == magnification) return;
     if (target.zoom != zoom) SetZoom(target.zoom);
     if (cameraControl_->Zoom() != target.zoom) return;
@@ -637,7 +637,7 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
         case 0x2a94850b: return stepScroll(1.5707964f);
         case 0x6a935ce5: {                                              // centre the view on the terrain under the cursor
             int x = 0, y = 0;
-            if (!host_ || !renderer_ || !cameraControl_) return false;
+            if (!host_ || !renderer_ || !cameraControl_ || !SeesCityView()) return false;
             host_->CursorOverView(this, x, y);                          // RZ::WM() vslot 0x110 (screen to window)
             cS3DVector3 target;                                         // nS3D::k_zero x3
             if (!renderer_->PickTerrain(x, y, &target.x, false, true)) return false;   // vslot 0x1e8
@@ -1198,7 +1198,11 @@ bool cSC4View3DWin::GZOnMouseWheel(int x, int y, std::uint32_t modifiers, int de
     lastMessageModifiers_ = modifiers;
     // Port (built-in mod "simthread"): without a turn (InputFree) the view is asked for at once. The tool stack is the simulation
     // thread's then, and no tool takes the wheel (none overrides OnMouseWheel).
-    if (WithoutTurn() && AskView({}, delta < 1 ? -1 : 1, 0)) return true;
+    // (What was sent to the tools before it is done, app/NativeWinMgr.h's InputMayGo: a key that zooms too has zoomed.)
+    if (WithoutTurn()) {
+        if (moderncamera::On() && AskCamera({.notches = static_cast<float>(delta) / 120.0f})) return true;
+        if (AskView({}, delta < 1 ? -1 : 1, 0)) return true;
+    }
     for (std::size_t i = tools_.size(); i-- > 0;) {
         cSC4ViewInputControl* control = tools_[i];
         if (control) control->AddRef();
@@ -1381,7 +1385,7 @@ void cSC4View3DWin::ToolsUpL(int x, int y, std::uint32_t modifiers, bool late) {
 bool cSC4View3DWin::GZOnMouseUpR(int x, int y, std::uint32_t modifiers) {   // 0x100783474
     lastMessageModifiers_ = modifiers;
     if (GZAmCapturing()) GZReleaseCapture();
-    if ((modifiers & 7) == 0 && !draggedPastDeadZone_) {
+    if ((modifiers & 7) == 0 && !draggedPastDeadZone_ && SeesCityView()) {
         cS3DVector3 terrainPoint;                       // nS3D::k_zero, k_zero, k_zero
         s3d::cIS3DModelInstance* model = nullptr;
         if (renderer_ && renderer_->Pick(x, y, nullptr, model)) {
@@ -1430,8 +1434,8 @@ bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 
         // word, Windows 0x0098b750) tilts the view. The frame applies the sum (UpdateModernCamera) and the move goes no
         // further, as in the mod.
         if ((modifiers & 0x40) != 0) {
-            if (modernCameraDragging_)
-                modernCameraTilt_ += static_cast<float>(y - modernCameraDragY_) * moderncamera::kMouseRotationSensitivity;
+            const float tilt = modernCameraDragging_ ? static_cast<float>(y - modernCameraDragY_) * moderncamera::kMouseRotationSensitivity : 0.0f;
+            if (tilt != 0.0f && !AskCamera({.tilt = tilt})) modernCameraTilt_ += tilt;
             modernCameraDragging_ = true;
             modernCameraDragY_ = y;
             return true;
@@ -1442,7 +1446,7 @@ bool cSC4View3DWin::GZOnMouseMove(int x, int y, std::uint32_t modifiers) {   // 
     if (WithoutTurn()) {
         WindowMove(x, y);
         EdgeScrollMove(x, y, true, platform::ToolEventQueue().State().selfScrolling);
-        if (!lost) platform::ToolEventQueue().Push({platform::ToolEventKind::Move, x, y, modifiers}, [this] { return SeesCityView(); });
+        if (!lost) platform::ToolEventQueue().Push({.x = x, .y = y, .mods = modifiers, .resting = restingMove_}, [this] { return SeesCityView(); });
         return true;
     }
     bool allowEdgeScroll = true;
@@ -1467,6 +1471,7 @@ bool cSC4View3DWin::AskView(std::optional<int> zoom, int zoomBy, int turnBy) {
     int asked = 0, rotation = 0;
     if (!host_ || !host_->AskedView(asked, rotation)) return false;
     host_->AskView(std::max(zoomMin_, std::min(zoom.value_or(asked) + zoomBy, zoomMax_)), (rotation + turnBy) & 3);
+    if (zoom && moderncamera::On()) AskCamera({.level = true});
     return true;
 }
 // Port (built-in mod "simthread"): from the moment the city has a zoomed or turned view until its picture is there, what the mouse points at on
@@ -1493,16 +1498,15 @@ bool cSC4View3DWin::InputFree(const cGZMessage& m) const {
     const platform::ToolState tools = platform::ToolEventQueue().State();
     const std::uint32_t buttons = static_cast<std::uint32_t>(m.param3 >> 16) & 0x70;
     const bool move = m.type == kGZMsgMouseMove, pressed = !move || buttons != 0;
+    int zoom = 0, rotation = 0;
     switch (m.type) {
         case kGZMsgMouseMove: case kGZMsgMouseDownL: case kGZMsgMouseUpL:
+            if (move && (buttons & 0x40) != 0 && moderncamera::On()) return host_ && host_->AskedView(zoom, rotation);   // it tilts the view
             if (move && !pressed && const_cast<cSC4View3DWin*>(this)->GZAmCapturing()) return false;
             return !(buttons & ~0x10u) && (pressed ? tools.press : tools.hover) && HoversFree(static_cast<int>(m.param1), static_cast<int>(m.param2));
         case kGZMsgMouseExit: case kGZMsgKillFocus: return tools.hover && !Scrolls();   // the tools hear that the mouse leaves
         case kGZMsgMouseEnter: case kGZMsgSetFocus: return true;
-        case kGZMsgMouseWheel: {
-            int zoom = 0, rotation = 0;
-            return host_ && host_->AskedView(zoom, rotation);
-        }
+        case kGZMsgMouseWheel: return host_ && host_->AskedView(zoom, rotation);
         default: return false;
     }
 }
@@ -3973,6 +3977,9 @@ bool cSC4View3DWin::GZPaint() {                                             // 0
             UpdateCostIndicator(dt);   // a paid price rises and goes without a turn too
             ScrollStep(dt, false);
         }
+        if (host_->ModernCameraOn() != moderncamera::On()) modernCameraRefresh_ = true;   // the Mods window: the turn that takes it up (NeedsTurn)
+        if (modernCameraTilt_ != 0.0f && AskCamera({.tilt = modernCameraTilt_})) modernCameraTilt_ = 0.0f;   // of a turn without a picture
+        if (SimHiddenOver()) DoTemporarySimHiddenResume();   // the hold's end needs no turn: the city is asked, as for its start
         if (renderer_) renderer_->Draw();
         return true;
     }
@@ -4199,6 +4206,8 @@ platform::TurnNeeds::Need cSC4View3DWin::Needs(cIGZMessage2* message) const {
         case 0x44778233u:                                       // the clock's light: the simulation thread sets it itself (TickLighting)
         case 0x4a7fb7e9u: case 0xaa7fb7e0u: case 0x4a7fb7e2u:   // the speed, a pause
             return Need::Free;   // the published figures, or the message's
+        case 0xa6b79612u:                                       // the view moved: the pause and the mouse's move go to the city by themselves
+            return static_cast<cIGZMessage2Standard*>(message)->GetData1() == 1 ? Need::Now : Need::Free;   // ... but for a tool that needs a turn (HandleToolEvents; the camera's own have a pointer there)
         case 0xa6b79602u: case 0xa6b79621u:                     // a step has zoomed or turned the view: the zoom buttons, the pause, what is under the mouse
             return Need::Later;
         case 0x06cdb65bu: return Need::No;   // the view's filter, switched on the simulation thread (SetCurrentViewFilterInfo)
@@ -4271,11 +4280,15 @@ bool cSC4View3DWin::DoMessage(cIGZMessage2* message) {
             int x = 0, y = 0;
             if (cIGZWinMgr* mgr = GetWindowManager()) mgr->GetMousePosition(x, y);
             refreshesView_ = (lastMessageModifiers_ & 0x10) == 0;   // port: for the picture to come; a drag keeps what the player sees (ToolsUpL)
+            restingMove_ = true;
             GZOnMouseMove(x, y, lastMessageModifiers_);
-            refreshesView_ = false;
+            refreshesView_ = restingMove_ = false;
             return true;
         }
-        case 0xa6b79621u: DoTemporarySimHiddenPause(); return true;
+        case 0xa6b79621u:
+            DoTemporarySimHiddenPause();
+            if (platform::CityLockData().turns && moderncamera::On()) UpdateZoomButtons();   // port: a step may have zoomed inside the stage (ModernCameraZoom)
+            return true;
         case 0xaa5cf1e3u: {                                             // the budget failed: a dialog now, or once dialogs are safe
             if (host_ && host_->PopupModalDialogsSafe()) {
                 DoBudgetFailure();

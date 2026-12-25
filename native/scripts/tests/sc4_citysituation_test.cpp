@@ -1573,7 +1573,7 @@ int main() {
     for (const auto& [leaves, fails] : {std::pair{false, false}, {false, true}, {true, false}}) {
         platform::MarkMainThread();
         platform::CityLockData().mode = platform::SimThreadMode::Normal;
-        platform::CityLockData().worker = true;
+        platform::CityLockData().worker = platform::CityLockData().cityUp = true;
         struct Panel final : cIGZMessageTarget2, platform::TurnNeeds {
             Need Needs(cIGZMessage2*) const override { return Need::Now; }
             bool QueryInterface(std::uint32_t, void**) override { return false; }
@@ -1632,7 +1632,7 @@ int main() {
         };
         const auto show = [&] {   // the main thread's frame, without a turn
             bool had = true;
-            native::ShowAskedDialogs([] {}, server, [&] { return had = false; });
+            native::ShowAskedDialogs([] {}, server, [&] { had = false; });
             CHECK(!had && !asked() && !platform::OwnsCityLock());
         };
         const auto status = [&](std::uint32_t event) {   // the automaton calls back on the simulation thread

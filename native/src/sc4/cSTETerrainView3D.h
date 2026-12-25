@@ -293,13 +293,12 @@ public:
         TerrainFeed* feed = nullptr;               // the city's scene is up
         int cityZoom = 5, cityRotation = 4;        // the view the surface was lit for
         scene::TerrainState city;                  // only what lighting it left: side, lightings, waterColours
+        PlumbingTuning pipes;                      // as CityState read it for this packet
         // ... and the drawing's
         scene::GroundDrawing* ground = nullptr;    // the copy it follows; null: the live terrain
         scene::TerrainState taken;                 // of the copy, as the arrays have it
         std::vector<std::vector<int>> drawnTextures;   // by texture, for drawnType and drawnZoom
         int drawnType = -1, drawnZoom = -1;
-        PlumbingTuning plumbing;                   // the view of the pipes for a picture without the city (TakePlumbing) ...
-        std::vector<std::uint8_t> plumbingCells;   // ... and its cells, where that picture draws them
         bool refill = false;                       // the arrays are to be filled from the live terrain again
     };
     static Shared& S();
@@ -311,7 +310,9 @@ public:
     // The drawing's half, under the city lock: draw from this copy from now on, or (null) from the live terrain.
     void Follow(scene::GroundDrawing* ground);
     void TakeGround();                             // without the lock: what came into the copy goes into the arrays
-    void TakePlumbing(const ITerrainDrawContext& dc);   // with it: while the pipes are shown, what they look like in the draw frustum
+    // With it, before a packet and after CityState: while the pipes are shown, what they look like in these cells and a few around them.
+    // It returns the cells, tile by tile, whose look has changed: they are to be drawn again.
+    std::vector<TerrainRect> TakePipes(TerrainRect view);
     static bool Follows() { return S().ground != nullptr; }
     static bool Flipped(const cSTETerrain* terrain, std::uint32_t x, std::uint32_t z);   // the cell's diagonal, for the drawing
     // SC4_SCENECHECK: vertices and cells that are not the live terrain's; the first of them.

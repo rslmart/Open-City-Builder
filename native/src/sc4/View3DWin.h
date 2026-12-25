@@ -123,6 +123,7 @@
 #include "rz/cRZTimer.h"
 #include "sc4/CameraControl.h"
 #include "sc4/ISC4WinCalloutBox.h"
+#include "sc4/ModernCamera.h"
 #include "sc4/RenderProperties.h"
 #include "sc4/ViewInputControl.h"
 
@@ -822,6 +823,7 @@ public:
     // Port: the built-in mod "moderncamera" is on: the wheel zooms smoothly and a middle-button drag tilts the view
     // (sc4/ModernCamera.h).
     virtual bool ModernCameraOn() { return false; }
+    virtual bool AskCamera(const sc4::moderncamera::Ask& ask) { (void)ask; return false; }   // with "simthread", as AskView: true: the next step does it
     // The city terrain's lowest and highest altitude (cSTETerrain +0x90 / +0x94); false without a terrain.
     virtual bool TerrainHeightRange(float& low, float& high) { (void)low; (void)high; return false; }
     virtual bool PopupModalDialogsEnabled() = 0;                      // SC4GetPopupModalDialogsEnabled
@@ -1039,15 +1041,15 @@ public:
     void UpdateModernCamera();
     bool AskView(std::optional<int> zoom, int zoomBy, int turnBy);   // port: false: not now, the caller does it
     void SwitchModernCamera(bool on);   // may change the zoom
+    bool AskCamera(moderncamera::Ask ask);
     void ModernCameraZoom(float wheelNotches);
     void DoTemporarySimHiddenPause();                              // @ 0x1007819e0
     // the frame log's view state (SC4_PERFLOG)
     bool IsScrolling() const { return scrolling_; }
     bool IsScrollStopping() const { return scrollStopping_; }
     bool IsSimHiddenPaused() const { return simHiddenPaused_; }
-    // Port (built-in mod "simthread"): the next paint moves the view, or lets the simulation go on again. While the simulation is only
-    // held the paints need no city.
-    bool NeedsTurn() const { return (scrolling_ && !(host_ && host_->ScrollsWithoutTurn())) || SimHiddenOver() || modernCameraRefresh_; }
+    // Port (built-in mod "simthread"): the next paint moves the view in a way that needs the city.
+    bool NeedsTurn() const { return (scrolling_ && !(host_ && host_->ScrollsWithoutTurn())) || modernCameraRefresh_; }
     void DoTemporarySimHiddenResume();                             // @ 0x100781a20
     void ScrollStep(float dt, bool turn);                          // GZPaint's
     bool ProcessKeyDown(std::uint32_t key, std::uint32_t modifiers);   // @ 0x100782ba2
@@ -1144,6 +1146,7 @@ protected:
     bool pressLost_ = false;                            // port: the left button's press was no tool's (SeesCityView), nor is its drag
     bool picksNothing_ = false;                         // port: the tools hear a release made on a picture of an earlier view, the city's owner
     bool refreshesView_ = false;                        // port: the move is the view's own, after it changed (DoMessage)
+    bool restingMove_ = false;                          // port: the same, in a drag too
     cRZPoint toolsPointer_{0, 0};                       // port: where the mouse was at the event they hear, the same
     void DropCapture();                                 // port: GZReleaseCapture; from the simulation thread unless a press came since
     void ShowToolCursor(cSC4ViewInputControl* control); // port: the tool's, null: the view's own
