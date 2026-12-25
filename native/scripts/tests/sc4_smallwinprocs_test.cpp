@@ -19,7 +19,7 @@ struct Sim final : platform::CityWorkerHooks {
     void HandleToolEvents() override { platform::ToolEventQueue().DrainCalls(); }
 };
 
-// Without the city (built-in mod "simthread") the options bar's five buttons take it themselves, each by its name.
+// Without the city (built-in mod "simthread") the options bar's buttons take it themselves, each by its name; the photo's opens a frame alone.
 void TestWithoutCity(const std::string& log) {
     platform::MarkMainThread();
     Sim sim;
@@ -34,12 +34,12 @@ void TestWithoutCity(const std::string& log) {
             CHECK(panel.HearsFree(m) && panel.DoWinProcMessage(nullptr, m) && !platform::OwnsCityLock());
         }
     }
-    CHECK(runs == 5 && with == 5);
+    CHECK(runs == 5 && with == 4);
     std::ifstream in(log);
     std::string names;
     for (std::string word; in >> word;)
         if (word.starts_with("excl=")) names += word + " ";
-    CHECK(names == "excl=save excl=quit excl=photo excl=photo excl=leave ");
+    CHECK(names == "excl=save excl=quit excl=photo excl=leave ");
     platform::CityShutdownRelease();
 }
 }  // namespace

@@ -559,20 +559,20 @@ const char* cSC4View3DWin::TakesCityAs(std::uint32_t command) {
     const auto in = [command](std::initializer_list<std::uint32_t> list) { return OneOf(command, list); };
     if (ChangesTools(command) || ZoomsOrTurns(command) || ForCitysOwner(command) || OpensDialog(command)) return nullptr;   // ProcessViewCommand sends them on
     // Without the city, as their buttons: scroll and stop, one step, pause and the speeds, the four panels, the selector's arrows, the tool tips, day and
-    // night, the toolbar, the animation, its recorder's window, the dashboard's. No command here (a tool's key, or its lot is never set): to turn or
+    // night, the toolbar, the animation, its recorder's window, the photo's frame, the dashboard's. No command here (a tool's key, or its lot is never set): to turn or
     // place a lot, the region's bitmap.
     if (in({0x6a935e1eu, 0x6a935e21u, 0x6a935e27u, 0x6a935e3fu, 0x6a9753eau, 0x6a9753edu, 0xcab22c64u, 0xac1f0449u, 0xcc1f0457u, 0xac1f045du,
             0x6a935cd8u, 0x6a935cddu, 0x6a935ce0u, 0x6a935ce2u, 0x2a94826bu, 0x2a94826eu, 0x2a948272u, 0x2a948275u, 0x2a9484dau, 0x2a9484f2u, 0x2a9484ffu,
             0x2a94850bu, 0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u, 0x6a935c34u, 0x6a935ca4u, 0x6a935ca8u, 0x6a935cabu, 0x0cbc4f01u, 0x0cbc4f02u,
-            0x6aa9fe51u, 0x6a935cd5u, 0x6a935cd1u, 0xec3e82f8u, 0x6a9757c2u})) return nullptr;
+            0x6aa9fe51u, 0x6a935cd5u, 0x6a935cd1u, 0xec3e82f8u, 0x6a935e4bu, 0x6a9757c2u})) return nullptr;
     if (in({0x6a935e36u, 0x6a935e37u})) return "save";
     if (command == 0x6a935e39u) return "leave";
     if (command == 0x6a935e3cu) return "quit";
     if (command == 0x2a9496c9u) return "cheat";
 #if defined(OCB_THREADCHECK)
-    if (platform::CityWorkerExists() && !in({0x6a935e45u, 0x6a935e4bu})) platform::ThreadCheckFail("a key's command that is not on cSC4View3DWin::TakesCityAs' list");
+    if (platform::CityWorkerExists() && command != 0x6a935e45u) platform::ThreadCheckFail("a key's command that is not on cSC4View3DWin::TakesCityAs' list");
 #endif
-    return "photo";   // what it saves is of one moment of the city
+    return "photo";   // the album: its folder is the city's
 }
 
 constexpr std::uint32_t kSignsToggle = 0xeb9541ebu;        // the signs palette's button

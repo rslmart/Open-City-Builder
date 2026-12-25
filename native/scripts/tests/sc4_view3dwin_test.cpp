@@ -2070,6 +2070,9 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
             for (const double limit = platform::PerfNowMs() + 5000; !queue.AwaitsMain() && platform::PerfNowMs() < limit;) std::this_thread::yield();
             CHECK(queue.AwaitsMain() && std::string(queue.AwaitsMain()) == "photo" && takes == 0);
             CHECK(frames(done) && takes == 1 && host.acceleratorCommands == 1);
+            host.accelerator.command = 0x6a935e4b;   // the photo's frame: windows only
+            Key(true, 0x43);
+            CHECK(frames(done) && takes == 1 && host.acceleratorCommands == 1 && !host.commands.empty() && host.commands.back() == 0x6a935e4bu);
             host.onCommand = nullptr;
             TestToolKeys(*city, *tool, log, host, app->command, takes, stalls, goesOn, frames);
             host.accelerator.found = false;

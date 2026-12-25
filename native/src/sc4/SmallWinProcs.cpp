@@ -42,17 +42,17 @@ bool cSC4PanelUIWinProc::DoWinProcMessage(cIGZWin*, cGZMessage& message) {
     PanelServices& services = GetPanelServices();
     if (!services.hasView3D || !services.hasView3D()) return false;
     std::uint32_t command;
-    const char* city;   // port (simthread): as cSC4View3DWin::TakesCityAs has it for the keys
+    const char* city = nullptr;   // port (simthread): as cSC4View3DWin::TakesCityAs has it for the keys
     switch (message.param2) {
         case 0x26c10a3d: command = 0x6a935e36; city = "save"; break;
         case 0x26c10a3e: command = 0x6a935e3c; city = "quit"; break;
-        case 0x8a1da655: command = 0x6a935e4b; city = "photo"; break;
+        case 0x8a1da655: command = 0x6a935e4b; break;   // the photo's frame takes it for the picture (cSC4WinSnapshotTaker)
         case 0xca1da670: command = 0x6a935e45; city = "photo"; break;
         case 0xc98f4f48: command = 0x6a935e39; city = "leave"; break;
         default: return false;
     }
     std::optional<platform::CityDialog> whole;
-    if (!platform::OwnsCityLock()) whole.emplace(city);
+    if (city && !platform::OwnsCityLock()) whole.emplace(city);
     if (services.executeCommand) services.executeCommand(command);
     return true;
 }
