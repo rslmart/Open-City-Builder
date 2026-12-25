@@ -12,6 +12,8 @@
 // - A packet for the camera alone (a scroll, a zoom, a turn: no animation tick since the last one): everything goes on as it was.
 // - A picture without a new packet: the main loop draws the view in every frame, and the fraction goes on with the clock. At 1 all stand, and the
 //   pictures are again what the packet has.
+// - A packet that comes late, when a car had arrived and waited for it: it goes on in the picture that takes the packet, as far as it would have come
+//   since the picture before (or since it arrived, if that was later). One that only starts now, and all after a gap over kAnew: from where they stand.
 // - A new automaton, one that was put somewhere else (MovingPlace::relocations), a way over kJump, a driven or followed one (kNow): there at once.
 // Known limit: a model that an automaton gets while it is just outside the view and moves (its headlights) has its light one picture later.
 #pragma once
@@ -20,6 +22,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "render/scene/MovingRow.h"
@@ -89,14 +92,16 @@ public:
     explicit MovingPlacesBy(Time time = {}) : time_(time) {}
 
     // A packet is taken. `ticks` is its count of animation ticks (MovingTicks): one with the count of the packet before is the same step seen by
-    // another view, so everything goes on as it was.
-    void Take(const std::vector<MovingPlace>& rows, double now, double stamp, std::uint32_t ticks) {
+    // another view, so everything goes on as it was. `before`: the time of the picture before (kNone: there is none).
+    static constexpr double kNone = std::numeric_limits<double>::infinity();
+    void Take(const std::vector<MovingPlace>& rows, double now, double stamp, std::uint32_t ticks, double before = kNone) {
         if (rows.empty()) return Clear();
         const bool step = !any_ || ticks != ticks_;
         const float fraction = time_.Fraction(now);   // the way so far
         any_ = true;
         ticks_ = ticks;
-        if (step) time_.Step(now, stamp);
+        const bool goesOn = step && now - stepped_ <= MovingTime::kAnew;
+        if (step) time_.Step(now, stamp), stepped_ = now;
         const double end = time_.End();
         before_.swap(things_);
         things_.clear();
@@ -116,6 +121,9 @@ public:
                     if (stays) thing = *was;
                 } else if (const Pose drawn = Between(*was, fraction); Near(drawn.place, row.place)) {
                     thing.from = drawn;
+                    thing.drives = !std::equal(row.place, row.place + 3, was->to.place);
+                    if (const double waited = now - std::max(before, was->end); goesOn && was->drives && waited > 0.0)
+                        thing.from = Between(thing, static_cast<float>(waited / (waited + end - now)));
                     if (was->end < end && std::equal(row.place, row.place + 3, was->to.place)) {   // it arrives when it would have, though it may turn on
                         if (now >= was->end) {
                             std::copy(row.place, row.place + 3, thing.from.place);
@@ -184,6 +192,7 @@ private:
         Pose from, to;
         double end = 0.0;     // when it is there: a step that did not move it changes nothing about that,
         float hurry = 1.0f;   // so of the way that is left it has done so many times the picture's fraction
+        bool drives = false;  // its last step moved it
     };
     static bool Same(const Pose& a, const Pose& b) { return std::equal(a.place, a.place + 3, b.place) && std::equal(a.heading, a.heading + 3, b.heading); }
     static float Dot(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
@@ -218,6 +227,7 @@ private:
     std::vector<Thing> things_, before_;
     std::vector<std::uint32_t> table_;   // by number: 1 + the place in things_
     std::uint32_t ticks_ = 0;
+    double stepped_ = 0.0;   // when the last step's packet was taken
     bool any_ = false;
 };
 using MovingPlaces = MovingPlacesBy<MovingTime>;

@@ -4305,13 +4305,15 @@ int main() {
                         const float from[2] = {edge(*car), edge(*walker)};
                         motion.Start(5, 1000);
                         step([&] { drive(8.0f), tickAndPublish(); });
-                        CHECK(render->TakesStep() && !frame(false) && edge(*car) == from[0] && edge(*walker) == from[1]);   // it goes on from where it is
+                        CHECK(render->TakesStep() && !frame(false));   // they had arrived and waited: they go on by the time since the picture before
+                        const float gone = edge(*car) - from[0];
+                        CHECK(gone > 0.1f && gone < 7.9f && std::fabs(edge(*walker) - from[1] - gone) < 1e-2f);
                         std::map<std::uint32_t, float> moves = DrawnMoves(motion);   // what the graphics card was handed
-                        CHECK(moves.size() > 2 && std::erase_if(moves, [&](const auto& m) { return std::fabs(m.second + 8.0f) < 1e-3f; }) == 2);
+                        CHECK(moves.size() > 2 && std::erase_if(moves, [&](const auto& m) { return std::fabs(m.second + 8.0f - gone) < 1e-2f; }) == 2);
                         CHECK(!moves.contains(static_cast<std::uint32_t>(car->id)) && !moves.contains(static_cast<std::uint32_t>(walker->id)));
                         motion.Stop();
                         std::set<std::string> on;
-                        float was = from[0];
+                        float was = edge(*car);
                         bool turned = false;
                         while (render->Movers()->drawing.fraction < 1.0f) {
                             std::this_thread::sleep_for(std::chrono::milliseconds(3));

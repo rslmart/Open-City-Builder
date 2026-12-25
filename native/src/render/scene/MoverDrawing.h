@@ -164,7 +164,7 @@ public:
         link.FinishPicture(picture_);
         if (!link.Acquire(++picture_)) return false;
         const MoverPicture& in = link.Current().body;
-        places.Take(in.places, now, in.ticks.at, in.ticks.count);
+        places.Take(in.places, now, in.ticks.at, in.ticks.count, at);
         return true;
     }
     static constexpr double kNewest = std::numeric_limits<double>::infinity();
