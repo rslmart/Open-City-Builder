@@ -2030,12 +2030,9 @@ bool cSC4MySim::DoMessage(cIGZMessage2* message) {
     IMySimHost* host = Host();
     const std::uint32_t type = message->GetType();
     // Port (built-in mod "simthread"): these change the view's tools. In the city's step they are heard behind it, in the line of the tools'
-    // events (as cSC4View3DWin::BehindStep); while a tool with a window of its own is up, that one is the main thread's to end.
+    // events (as cSC4View3DWin::BehindStep).
     if ((type == kMessageMySimInput || type == kMessageMySimInput2 || type == kMessageMySimToolMessage) && platform::OnSimThread() && !platform::ToolEventQueue().Handling()) {
-        platform::CityCall([hear = [self = cRZAutoRefCount<cSC4MySim>(this), kept = cRZAutoRefCount<cIGZMessage2>(message)] { self->DoMessage(kept.get()); }] {
-            if (platform::OnSimThread() && Host() && !Host()->ViewStacksOnSimThread()) platform::ToolEventQueue().AwaitMain(hear);
-            else hear();
-        }, true);
+        platform::CityCall([self = cRZAutoRefCount<cSC4MySim>(this), kept = cRZAutoRefCount<cIGZMessage2>(message)] { self->DoMessage(kept.get()); }, true);
         return true;
     }
     if (type == kMessageMySimSimulate) {                                 // 0x86ad10ee (balloon tick)

@@ -269,6 +269,7 @@ void cSC4ViewInputControlQuery::CreateLegendWindows() {
     cIGZWin* created = host->CreateWindowFromScript(kLegendInstance, viewWin, kLegendWindowId);
     if (!created) return;
     legendView_.tool = this;
+    legendView_.use = *legendUse_;
     auto* proc = new cSC4LegendDialogWinProc(&legendView_);
     proc->AddRef();
     cIGZWin* minimised = ChildAs<cIGZWin>(created, kLegendMinimizedChild, kGZIID_cIGZWin);
@@ -294,29 +295,27 @@ void cSC4ViewInputControlQuery::CreateLegendWindows() {
         legendExpanded_ = expanded;
     }
     viewWin->ChildDelete(created);   // view vslot 0x40: the emptied script window goes (the port used to add it back)
-    NoteLegend();
+    if (platform::CityHasSteps()) legendView_.UpdatePaths();   // port: a press may have come before it: its routes are drawn again
     proc->Release();
     created->Release();
 }
 
 // The legend's buttons: the reverse trips, then the travel types, each with its bits of the mask.
-static constexpr std::uint32_t kLegendReverse = 0xebb0f666;
-static constexpr std::pair<std::uint32_t, std::uint32_t> kLegendToggles[] = {{kLegendReverse, 0}, {0x2bb0f616, 0x1}, {0x4bb0f628, 0x2}, {0xebb0f630, 0x4},
+static constexpr std::pair<std::uint32_t, std::uint32_t> kLegendToggles[] = {{0xebb0f666, 0}, {0x2bb0f616, 0x1}, {0x4bb0f628, 0x2}, {0xebb0f630, 0x4},
                                                                              {0x4bb91326, 0x8}, {0x6bb91318, 0x10}, {0x2bb9131f, 0x20}, {0xabb0f639, 0xc0},
                                                                              {0x4c081783, 0x100}, {0x00000001, 0x80000000u}};
 
 void cSC4ViewInputControlQuery::NoteLegend() {
-    IQueryRoutes* routes = QueryHost()->Routes();
-    if (!routes || !platform::CityWorkerExists()) return;
+    IQueryRoutes* routes = platform::CityHasSteps() ? QueryHost()->Routes() : nullptr;
+    if (!routes) return;
     std::uint32_t on = 0;
     for (std::size_t i = 0; i < std::size(kLegendToggles); ++i) on |= std::uint32_t{routes->ButtonToggled(legendMinimized_, kLegendToggles[i].first)} << i;
     legendOn_ = on;
 }
 
-bool cSC4ViewInputControlQuery::LegendToggled(std::uint32_t button) {
-    if (!platform::OnSimThread()) return QueryHost()->Routes()->ButtonToggled(legendMinimized_, button);
-    const auto* at = std::find_if(std::begin(kLegendToggles), std::end(kLegendToggles), [button](const auto& toggle) { return toggle.first == button; });
-    return (legendOn_ >> (at - kLegendToggles) & 1) != 0;
+// `noted`: legendOn_, read once for one drawing.
+bool cSC4ViewInputControlQuery::LegendToggled(std::size_t at, std::uint32_t noted) {
+    return platform::OnSimThread() ? (noted >> at & 1) != 0 : QueryHost()->Routes()->ButtonToggled(legendMinimized_, kLegendToggles[at].first);
 }
 
 void cSC4ViewInputControlQuery::DeleteLegendWindows() {   // Shutdown's part
@@ -337,10 +336,11 @@ void cSC4ViewInputControlQuery::DeleteLegendWindows() {   // Shutdown's part
 
 cIGZWin* cSC4ViewInputControlQuery::LegendView::LegendPanel() { return tool ? tool->legendMinimized_ : nullptr; }
 cIGZWin* cSC4ViewInputControlQuery::LegendView::LegendMinimizedPanel() { return tool ? tool->legendExpanded_ : nullptr; }
+// Port: the routes are the city's owner's. The tool may have been put away before the call, or go before it: then its use is over.
 void cSC4ViewInputControlQuery::LegendView::UpdatePaths() {
     if (!tool) return;
     tool->NoteLegend();
-    tool->UpdatePaths();
+    platform::CityCall([tool = tool, asked = tool->legendUse_, use = use] { if (*asked == use) tool->UpdatePaths(); });
 }
 void cSC4ViewInputControlQuery::LegendView::SetLegendMinimized(bool minimized) { if (tool) tool->SetLegendMinimized(minimized); }
 void cSC4ViewInputControlQuery::LegendView::SetButtonToggleState(cIGZWin* dialog, std::uint32_t buttonId, bool on) {
@@ -687,10 +687,6 @@ void cSC4ViewInputControlQuery::HideTip() {   // what a press, the release and t
         if (IQueryView* view = host ? host->QueryView() : nullptr) view->ClearTip(kTipOwner);
         HideWindow(callout_ ? callout_->AsIGZWin() : nullptr);
     });
-}
-
-bool cSC4ViewInputControlQuery::TakesOnSimThread(const platform::ToolEvent& event) {
-    return event.kind != platform::ToolEventKind::DownL || (queryType_ != kQueryNetwork && (event.mods & 3) == 0);
 }
 
 // @ 0x1002d4342
@@ -3098,7 +3094,7 @@ void cSC4ViewInputControlQuery::GetBuildingOccupantTrafficInfo(cRZString& title,
     } else if (has(0x1003)) {
         routeMode_ = 3;
         icon = 0x14416209;
-        const bool reverse = LegendToggled(kLegendReverse);
+        const bool reverse = LegendToggled(0, legendOn_);
         if (has(0x1301) || has(0x1302) || has(0x1303) || has(0x1307) || has(0x1304)) {
             host->LoadString(kStringGroup, 0xabaab83b, title);
         } else if (has(0x1300)) {
@@ -3132,7 +3128,7 @@ void cSC4ViewInputControlQuery::GetNetworkOccupantTrafficInfo(cRZString& title, 
     IQueryRoutes* routes = host ? host->Routes() : nullptr;
     QueryRouteOccupant piece;
     if (!routes || !routes->Describe(occupant_, piece) || piece.kind != 2) return;
-    const bool reverse = LegendToggled(kLegendReverse);
+    const bool reverse = LegendToggled(0, legendOn_);
     struct Row { int travelType; std::uint32_t name; };
     static constexpr Row kRoad[] = {{0, 0x2b8b39fe}, {1, 0x2b8b3a10}, {2, 0x8b8b3a1a}, {4, 0x8b8b3ab4}, {7, 0x2bc7e0d2}, {8, 0xcc05a60f}};
     // NAM.dll's dual network transit (Windows hook 004d09d1) adds monorail to the rail rows.
@@ -4296,13 +4292,13 @@ void cSC4ViewInputControlQuery::ShowAllRoutesThatIntersectCityRect(const SC4Cell
     const int zoom = routes->Zoom();
     pathView_->SetThickness(kThicknessByZoom[zoom >= 0 && zoom < 6 ? zoom : 0]);
     // the legend child 0x0bb0f5e7 (i386 +0x48, the shown one) holds the toggles
-    const bool reverse = LegendToggled(kLegendReverse);
+    const std::uint32_t noted = legendOn_;
+    const bool reverse = LegendToggled(0, noted);
     std::uint32_t mask = 0xffffffffu;
-    for (const auto& [button, bits] : kLegendToggles) {
-        if (button == kLegendReverse) continue;   // read above
-        const bool on = LegendToggled(button);
-        if (!on) mask &= ~bits;
-        if (std::getenv("SC4_ROUTEDEBUG")) std::fprintf(stderr, "route query: legend %p toggle %08x %s\n", static_cast<void*>(legendMinimized_), button, on ? "on" : "off");
+    for (std::size_t i = 1; i < std::size(kLegendToggles); ++i) {
+        const bool on = LegendToggled(i, noted);
+        if (!on) mask &= ~kLegendToggles[i].second;
+        if (std::getenv("SC4_ROUTEDEBUG")) std::fprintf(stderr, "route query: toggle %08x %s\n", kLegendToggles[i].first, on ? "on" : "off");
     }
     std::vector<QueryRouteSource> lots, neighbors;
     routes->Sources(lots, neighbors);

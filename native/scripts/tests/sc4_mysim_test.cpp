@@ -830,8 +830,6 @@ struct FakeHost final : IMySimHost {
     cIGZUnknown* CreateChangeJobTool(cSC4MySim*) override { ++toolCreates; return MakeTool(); }
     void RegisterInputControlTarget(cIGZMessageTarget2*) override { ++atmRegisters; }
     void UnregisterInputControlTarget(cIGZMessageTarget2*) override { ++atmUnregisters; }
-    bool viewStacks = true;
-    bool ViewStacksOnSimThread() override { return viewStacks; }
     bool AddNotification(cIGZMessageTarget2* target, std::uint32_t type) override { return bus.AddNotification(target, type); }
     bool RemoveNotification(cIGZMessageTarget2* target, std::uint32_t type) override { return bus.RemoveNotification(target, type); }
     void AddToGameDataRegistry(cSC4MySim&) override { ++registryAdds; }
@@ -1542,8 +1540,7 @@ int main() {
         CHECK(sim->DoMessage(message));
         message->Release();
         CHECK(host.toolCreates == before + 1);
-        // port (mod "simthread"): from the city's step it is heard behind it, on its thread and without a turn; only under a tool that is the
-        // main thread's to end it waits for that thread
+        // port (mod "simthread"): from the city's step it is heard behind it, on its thread and without a turn
         {
             SimHooks simThread;
             static int taken;
@@ -1555,12 +1552,11 @@ int main() {
                 for (int i = 0; i < 25000 && !is(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
                 CHECK(is());
             };
-            auto away = std::make_unique<platform::CityReleaseWindow>();
-            taken = 0;
-            for (const bool stacks : {true, false}) {
+            {
+                const platform::CityReleaseWindow away;
+                taken = 0;
                 int inStep = 0, behind = 0;
                 std::function<void()> step = [&] {
-                    host.viewStacks = stacks;
                     cRZMessage2Standard* open = make(kMessageMySimToolMessage, 0, nullptr);
                     sim->DoMessage(open);
                     open->Release();
@@ -1569,21 +1565,12 @@ int main() {
                 simThread.step = &step;
                 platform::CityCall([] {});   // wakes it
                 until([&] { return !simThread.step.load(); });
-                if (stacks) {
-                    static std::atomic<bool> done;
-                    platform::CityCall([&] { behind = host.toolCreates; done = true; });
-                    until([] { return done.load(); });
-                    CHECK(inStep == before + 1 && behind == before + 2 && host.toolThread != std::this_thread::get_id());
-                    CHECK(!platform::ToolEventQueue().AwaitsMain() && taken == 0);
-                } else {
-                    until([] { return platform::ToolEventQueue().AwaitsMain(); });
-                    away = nullptr;
-                    CHECK(host.toolCreates == before + 2);
-                    platform::FinishToolEvents();
-                    CHECK(host.toolCreates == before + 3 && host.toolThread == std::this_thread::get_id());
-                }
+                std::atomic<bool> done{false};
+                platform::CityCall([&] { behind = host.toolCreates; done = true; });
+                until([&] { return done.load(); });
+                CHECK(inStep == before + 1 && behind == before + 2 && host.toolThread != std::this_thread::get_id());
+                CHECK(!platform::ToolEventQueue().AwaitsMain() && taken == 0);
             }
-            host.viewStacks = true;
             platform::SetCityReacquireHook(nullptr);
             platform::CityShutdownRelease();
         }
@@ -2209,6 +2196,8 @@ int main() {
             CHECK(street->CreateMyStreetSimTool());
             auto* tool = static_cast<cSC4MyStreetSimInputControl*>(toolHost.view.pushed);
             CHECK(tool && toolHost.view.pushOp == 2 && tool->GetID() == kMyStreetSimToolId && !tool->ShouldStack());
+            // with the mod "simthread" all of it is the simulation thread's: it is made there by its button, and Escape ends it there
+            CHECK(tool && tool->StacksOnSimThread() && tool->HoverOnSimThread() && tool->PressOnSimThread() && tool->KeysOnSimThread() && tool->TakesKeyOnSimThread(0x1b, 0));
             if (tool) {
                 // a bus under the pointer is marked; a flagged one (automata flag 1) is not
                 walker->group = 0x4200;

@@ -64,9 +64,10 @@ public:
     virtual void SetButtonToggleState(cIGZWin* dialog, std::uint32_t buttonId, bool on) = 0;   // nsGZWinUtils
 };
 
-class cSC4LegendDialogWinProc final : public gz::cIGZWinProc {
+class cSC4LegendDialogWinProc final : public gz::cIGZWinProc, public platform::HearsInput {
 public:
     explicit cSC4LegendDialogWinProc(ILegendView* view) : view_(view) {}
+    bool HearsFree(const cGZMessage&) const override { return true; }   // port: windows only; the routes are asked of the city (ILegendView::UpdatePaths)
     bool QueryInterface(std::uint32_t iid, void** out) override;
     std::uint32_t AddRef() override { return ++refCount_; }
     std::uint32_t Release() override;

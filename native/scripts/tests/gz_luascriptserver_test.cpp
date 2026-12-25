@@ -648,7 +648,7 @@ int main() {
             {   // A key's step on the main thread waits already when a question comes (a save made the call that asks): the question and its answer first.
                 const int before = g_takes;
                 g_order.clear();
-                platform::ToolEventQueue().AwaitMain([] { g_order += "k"; });
+                platform::ToolEventQueue().AwaitMain([] { g_order += "k"; }, "save");
                 ask(seven);
                 CHECK(!platform::CityBeginFrame(true, false) && dialogs(false) && g_order == "cd" && platform::ToolEventQueue().AwaitsMain());
                 platform::CityEndFrame();

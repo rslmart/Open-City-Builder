@@ -103,6 +103,7 @@ public:
     std::uint32_t AddRef() override { return cGZWin::AddRef(); }
     std::uint32_t Release() override { return cGZWin::Release(); }
     bool DoMessage(cGZMessage& message) override;
+    bool InputFree(const cGZMessage& m) const override { return !parent_ || TakesFree(parent_, m); }   // port: the parent has it all
     bool GZPaint() override;
     bool GZOnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;
     bool GZOnKeyUp(std::uint32_t key, std::uint32_t modifiers) override;

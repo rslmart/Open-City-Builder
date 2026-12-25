@@ -204,6 +204,7 @@ int main() {
     v->SetNotificationTarget(chooser);
     const cGZMessage up{kGZMsgMouseUpL, 5, 30, 0};
     v->GZOnMouseMove(5, 30, 0); CHECK(v->InputFree(up));    // item 101
+    CHECK(v->InputFree(cGZMessage{kCatalogMsgScroll, 1, 0, 0}) && v->InputFree(cGZMessage{kCatalogMsgFlashTick, 0, 0, 0}) && !v->InputFree(cGZMessage{0x77, 0, 0, 0}));   // what is posted to it
     v->GZOnMouseMove(5, 4, 0); CHECK(!v->InputFree(up));    // item 100
     v->GZOnMouseMove(5, 60, 0); CHECK(v->InputFree(up));    // item 102, disabled
     v->SetNotificationTarget(parent);

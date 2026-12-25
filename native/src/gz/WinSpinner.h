@@ -105,6 +105,7 @@ public:
     bool GZOnMouseUpL(int x, int y, std::uint32_t modifiers) override;
     bool GZOnMouseMove(int x, int y, std::uint32_t modifiers) override;
     bool GZOnCaptureChanged(cIGZWin* previous, cIGZWin* next) override;
+    bool InputFree(const cGZMessage& m) const override { return IsMouse(m) && SendsFree(notify_, cGZMessage{kGZMsgSpinnerChanged, GetID(), 0, 0}); }   // port
 
     cIGZWin* AsIGZWin() override { return this; }
     bool SetSpinnerType(tSpinnerType type) override;

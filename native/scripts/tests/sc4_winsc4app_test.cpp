@@ -638,7 +638,7 @@ int main() {
         }
         CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }) && f.host.server.sent.size() == sent + 1);
         // a key's command takes the city once, by name, where the key came without it; not where it has it (platform::ToolEvents::AwaitMain)
-        f.accelerator->RegisterAccelerator(0x43, 0x6a935e2a);   // the graphics options
+        f.accelerator->RegisterAccelerator(0x43, 0x6a935e45);   // the photo album
         keyDown = KeyMessage(kGZMsgKeyDown, 0x43, 0);
         unhandled.param2 = kGZMsgKeyDown;
         const std::size_t executed = f.host.executed.size();
@@ -651,7 +651,7 @@ int main() {
         f.host.onCommand = nullptr;
         std::ifstream in(log);
         int named = 0;
-        for (std::string line; std::getline(in, line);) named += line.find("excl=command") != std::string::npos;
+        for (std::string line; std::getline(in, line);) named += line.find("excl=photo") != std::string::npos;
         CHECK(named == 1);
         platform::CityShutdownRelease();
     }

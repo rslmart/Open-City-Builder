@@ -94,6 +94,10 @@ bool WinMgr::InputMayGo(bool move) {
     return !waits_;
 }
 
+bool WinMgr::MessagesWantCity() const {   // a tutorial city's all wait for its turn
+    return (platform::CityWorkerHidden() ? PostedMessageCount() != 0 : PostedNeedsCity() != nullptr) || (!postedMouse_.empty() && !waits_);
+}
+
 void WinMgr::DispatchPosted() {
     Posted posted = postedMouse_.front();
     postedMouse_.erase(postedMouse_.begin());

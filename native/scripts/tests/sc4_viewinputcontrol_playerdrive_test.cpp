@@ -369,12 +369,18 @@ struct Drive {   // a tool of its own, a vehicle and new windows
         host.viewWin = &view;
     }
     void Start(cSC4Automaton* vehicle) {
+        MakeWindows();
+        Enter(vehicle);
+    }
+    void MakeWindows() {
         dash = new FakeGenWindow(&host.mgr);
         help = new FakeGenWindow(&host.mgr);
         speed = new gz::cGZWinKnob(&host.mgr);
         speed->SetID(0x2bcb940b);   // the throttle's
         dash->ChildAdd(speed);
         host.scripts = {{0x4bcb938a, dash}, {0xec1a5cbf, help}};
+    }
+    void Enter(cSC4Automaton* vehicle) {   // cSC4AutomataManager::EnterPlayerDriveView
         tool = new cSC4ViewInputControlPlayerDrive();
         tool->AddRef();
         tool->Init();
@@ -497,6 +503,8 @@ void DriveOnSimThread(Host& host, IAutomatonHost& automata) {
         };
         click(0x2c16c9cb);
         CHECK(!one.dash->IsVisible() && one.help->IsVisible() && host.commands.empty());
+        // ... and by key, which sends the command
+        CHECK(ShowPlayerDrivePanel(0xac1f045d) && one.dash->IsVisible() && !one.help->IsVisible() && ShowPlayerDrivePanel(0xac1f0449) && one.help->IsVisible() && !ShowPlayerDrivePanel(0x6a935cb7));
         click(0x4c1a5cc9);
         click(0x4992046a);
         CHECK(one.dash->IsVisible() && !one.help->IsVisible() && host.commands == std::vector<std::uint32_t>{0x6a935cb7});
@@ -580,6 +588,21 @@ void DriveOnSimThread(Host& host, IAutomatonHost& automata) {
     hooks.tool = nullptr;
     four.End();
     DriveInRealView(host, automata, hooks);
+
+    // The simulation thread starts a drive (the My Sim panel's U-Drive button): the vehicle is driven at once, the windows come with the replies.
+    Drive five(host, automata);
+    five.MakeWindows();
+    std::atomic<bool> entered{false};
+    {
+        const platform::CityReleaseWindow free;
+        platform::CityCall([&] { five.Enter(five.car); entered = platform::OnSimThread(); });
+        CHECK(Within([&] { return entered.load(); }) && !five.tool->DashboardWindow());
+        replies.Run();
+        CHECK(!platform::OwnsCityLock() && five.tool->DashboardWindow() == five.dash && five.view.GetChildCount() == 2);
+    }
+    CHECK(five.tool->DrivenAutomaton() == five.car);
+    five.End();
+    CHECK(!five.tool && five.view.GetChildCount() == 0);
     CHECK(host.wrongSide == 0);
     platform::CityShutdownRelease();
 }

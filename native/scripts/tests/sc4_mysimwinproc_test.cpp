@@ -9,6 +9,7 @@
 // window manager, neither of which can be built headless; the parts before/after the script window are exercised through
 // the panel's command handler and SetCurrentSim) and the bitmap loads (cSLBuffer has no host, so every load answers null
 // and the SetBMP calls are skipped - the lookups and flags around them are asserted).
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -373,7 +374,7 @@ struct FakeMySim final : cISC4MySim {
         return pedestrian ? pedestrianBitmap : carBitmap;
     }
     bool DeleteFromGame() override { ++deleted; return true; }
-    bool EnterUDriveIt() override { ++dispatchTools; return true; }
+    bool EnterUDriveIt() override { ++dispatchTools; return true; }   // counted with the dispatch tool
     bool CreateDispatchTool() override { ++dispatchTools; return true; }
     void Find() override { ++found; }
     bool SetCar(cISCResExemplar*) override { ++cars; return true; }
@@ -670,6 +671,12 @@ struct HostImpl final : IMySimWinProcHost {
     int houseTools = 0, jobTools = 0;
     bool CreateChangeHouseTool(cISC4MySim*) override { ++houseTools; return true; }
     bool CreateChangeJobTool(cISC4MySim*) override { ++jobTools; return true; }
+    int toolChanges = 0;
+    void ChangeTools(std::function<void()>&& change) override {   // as cSC4View3DWin::ChangeTools
+        ++toolChanges;
+        if (platform::CityCallsAtOnce()) return change();
+        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Command, .call = std::move(change), .item = 1});
+    }
     bool MySimDirectory(cIGZString& out) override { out.AssignFromCString(cityName.c_str()); return true; }
     IPickSimWinProc* CreatePickSimWinProc(std::uint32_t index) override {
         picks.push_back(new FakePickSim(index));   // no reference yet; the panel takes one (and the double is leaked)
@@ -878,11 +885,9 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
     };
     const int bootedBefore = carol.deleted;
     int bootedWhenShown = -1;
-    FakeMySim bob, dave, twin, eve;
+    FakeMySim bob, dave, twin;
     twin.slot = 2;
     twin.advisor.personalName = cRZString("Carol");
-    eve.slot = 1;
-    eve.advisor.personalName = cRZString("Eve");
     alice.pedestrianBitmap = 0xa11ce;
     Pictures pictures;
     SetSLBufferHost(&pictures);
@@ -1012,31 +1017,11 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
     const std::size_t picks = host.picks.size();
     proc->SetCurrentSim(1, true, true);
     CHECK(host.picks.size() == picks && proc->SimCount() == 3 && host.agent.activePanel.back() == 1);
-    // a button whose tool is the main thread's: for the sim that is there once what waited is made
-    cGZMessage house;
-    house.type = kGZMsgCommand;
-    house.param1 = kMySimCommandSender;
-    house.param2 = 0x2bbaaa79;
+    // a tool's button with the city in hand: at once
+    cGZMessage house{kGZMsgCommand, kMySimCommandSender, 0x2bbaaa79, 0};
     proc->DoWinProcMessage(proc->Panel()->AsIGZWin(), house);
-    CHECK(host.houseTools == 1);
-    {   // an answer on its way puts another one in the slot: the click was for the one it showed, the next is for the new one
-        const platform::CityReleaseWindow window;
-        platform::CityCall([&] { host.agent.sims = {&alice, &eve, &carol}; });
-        proc->GetCurrentSims();
-        Reached();
-    }
-    proc->DoWinProcMessage(proc->Panel()->AsIGZWin(), house);
-    CHECK(host.houseTools == 1 && Caption(controls, kMySimNameTexts[1]) == "Eve");
-    proc->DoWinProcMessage(proc->Panel()->AsIGZWin(), house);
-    CHECK(host.houseTools == 2);
-    {
-        const platform::CityReleaseWindow window;
-        sim.busy = true;
-        platform::CityCall([&] { host.agent.sims = {&alice, &carol}; });
-    }
-    sim.busy = false;
-    proc->DoWinProcMessage(proc->Panel()->AsIGZWin(), house);
-    CHECK(host.houseTools == 2);
+    CHECK(host.houseTools == 1 && host.toolChanges == 1 && platform::ToolEventQueue().Empty());
+    host.agent.sims = {&alice, &carol};
     SetSLBufferHost(nullptr);
     {   // the buttons that open a dialog: heard without the city, which the dialog takes once, from its figures to its answer's work
         const platform::CityReleaseWindow window;
@@ -1045,7 +1030,7 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
         Settle();
         const auto command = [](std::uint32_t id) { return cGZMessage{kGZMsgCommand, kMySimCommandSender, id, 0}; };
         const auto free = [&](std::uint32_t id) { return proc->HearsFree(command(id)); };
-        CHECK(free(0x8a1f1dc3) && free(0x6a57da68) && !free(0x2bbaaa79) && !free(0x4bbaaa50));   // a sim that is there, a page; tools
+        CHECK(free(0x8a1f1dc3) && free(0x6a57da68));   // a sim that is there, a page
         int loops = 0;
         FakePickSim::inInit = host.mgr->inPopup = [&] {
             CHECK(platform::OwnsCityLock() && platform::CityLockData().parkDepth == 1);
@@ -1125,6 +1110,65 @@ void TestWithThread(cSC4MySimWinProc* proc, HostImpl& host, SimHooks& sim, FakeW
         click(0xaa1f1dd6);   // a sim on its way, and the page goes before: its name comes with the next one
         click(0xaa1f1e96);
         CHECK(visible(kMySimDialogMain) && Caption(controls, kMySimNameCaption) == "Carol" && g_taken == 0);
+        Settle();
+
+        // The sim's own buttons, while the city is busy: the click takes nothing, and is for the sim that was shown, though another one is chosen and
+        // the panel hidden by the time the city's owner has it.
+        const auto show = [&](FakeMySim& third) {
+            platform::CityCall([&] { host.agent.sims = {&alice, &bob, &third}; });
+            proc->GetCurrentSims();
+            Settle();
+            proc->SetCurrentSim(2, false, false);
+            proc->Show();
+            Settle();
+        };
+        const auto whileBusy = [&](auto&& clicks) {
+            sim.busy = true;
+            clicks();
+            CHECK(platform::ToolEventQueue().Empty() == false && g_taken == 0);
+            sim.busy = false;
+            Reached();
+        };
+        show(carol);
+        CHECK(free(0xca1f1e9b));
+        whileBusy([&] {
+            press(0xca1f1e9b);
+            press(0xca1f1e9b);
+            proc->SetCurrentSim(0, false, false);
+            proc->Hide();
+            CHECK(carol.found == 0);
+        });
+        CHECK(carol.found == 2 && alice.found == 0 && !proc->Shown());
+        show(carol);
+        whileBusy([&] {   // one that has gone since: nobody is found, not the one in its slot either
+            platform::CityCall([&] { host.agent.sims = {&alice, &bob, &twin}; });
+            press(0xca1f1e9b);
+        });
+        CHECK(carol.found == 2 && twin.found == 0);
+        // Those that make a tool: each click is a change of the tools that goes among the clicks (a save leaves it), a second one's behind the first's.
+        const auto tools = [&](FakeMySim& at) { return std::array{host.houseTools, host.jobTools, at.dispatchTools}; };
+        show(carol);
+        auto before = tools(carol);
+        const int changes = host.toolChanges;
+        whileBusy([&] {
+            for (const std::uint32_t id : {0x2bbaaa79u, 0x8bbaaa80u, 0x8bbaaa80u, 0x4bbaaa50u, 0x6bbaaa5du}) {
+                CHECK(free(id));
+                press(id);
+            }
+            CHECK(platform::ToolEventQueue().Unfinished() && tools(carol) == before);   // a press behind them waits: it is the new tool's
+            proc->SetCurrentSim(0, false, false);
+            proc->Hide();
+        });
+        CHECK(host.toolChanges == changes + 5 && (tools(carol) == std::array{before[0] + 1, before[1] + 2, before[2] + 2}) && alice.dispatchTools == 0);
+        show(carol);
+        before = tools(twin);
+        whileBusy([&] {
+            platform::CityCall([&] { host.agent.sims = {&alice, &bob, &twin}; });
+            for (const std::uint32_t id : {0x2bbaaa79u, 0x8bbaaa80u, 0x4bbaaa50u, 0x6bbaaa5du}) press(id);
+        });
+        CHECK(tools(twin) == before);
+        platform::CityCall([&] { host.agent.sims = {&alice, &carol}; });
+        proc->GetCurrentSims();
         Settle();
     }
     {

@@ -8,6 +8,7 @@
 // it leaves.
 #include "app/NativeGamePause.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 
@@ -15,6 +16,7 @@
 #include "app/NativeCity.h"
 #include "app/NativeInput.h"
 #include "gz/GZFramework.h"
+#include "platform/CityLock.h"
 #include "platform/ToolEvents.h"
 #include "sc4/AnimationTickManager.h"
 #include "sc4/AutoHelpers.h"
@@ -27,7 +29,7 @@ namespace native {
 namespace {
 using namespace sc4;
 
-int g_drawPauseCount = 0;   // cGZGraphicSystem +0x64
+std::atomic<int> g_drawPauseCount{0};   // cGZGraphicSystem +0x64
 
 bool Trace() {
     static const bool on = std::getenv("SC4_PAUSEDEBUG") != nullptr;
@@ -60,9 +62,13 @@ void Report(const char* what, bool pause) {
     cSC4Simulator* simulator = CitySimulatorObject();
     cSC424HourClock* clock = CityClock();
     std::printf("game pause: %s %s -> draw %d animation %s simulator hidden %s clock hidden %s\n", what, pause ? "pause" : "resume",
-                g_drawPauseCount, atm ? (atm->IsAnimationSystemPaused() ? "paused" : "running") : "none",
+                g_drawPauseCount.load(), atm ? (atm->IsAnimationSystemPaused() ? "paused" : "running") : "none",
                 simulator ? (simulator->IsHiddenPaused() ? "yes" : "no") : "none", clock ? (clock->IsHiddenPaused() ? "yes" : "no") : "none");
 }
+
+// Port (built-in mod "simthread"): all but the graphics is the city's. The window's focus comes without it: in the line then, behind the input before.
+template <class Call>
+void WithCity(Call&& call) { platform::OwnsCityLock() ? call() : platform::CityCall(call); }
 
 }  // namespace
 
@@ -73,19 +79,25 @@ void InstallGamePauseServices() {
     s.graphics = [](bool pause) {
         if (pause) ++g_drawPauseCount;
         else --g_drawPauseCount;
-        Report("graphics", pause);
+        WithCity([pause] { Report("graphics", pause); });
     };
     s.animation = [](bool pause) {
-        if (cSC4AnimationTickManager* atm = TickManagerService()) atm->PauseAnimationSystem(pause);
-        Report("animation", pause);
+        WithCity([pause] {
+            if (cSC4AnimationTickManager* atm = TickManagerService()) atm->PauseAnimationSystem(pause);
+            Report("animation", pause);
+        });
     };
     s.simulator = [](bool pause) {
-        if (cSC4Simulator* simulator = CitySimulatorObject()) pause ? simulator->HiddenPause() : simulator->HiddenResume();
-        Report("simulator", pause);
+        WithCity([pause] {
+            if (cSC4Simulator* simulator = CitySimulatorObject()) pause ? simulator->HiddenPause() : simulator->HiddenResume();
+            Report("simulator", pause);
+        });
     };
     s.clock = [](bool pause) {
-        if (cSC424HourClock* clock = CityClock()) clock->HiddenPause(pause);
-        Report("clock", pause);
+        WithCity([pause] {
+            if (cSC424HourClock* clock = CityClock()) clock->HiddenPause(pause);
+            Report("clock", pause);
+        });
     };
     s.flushInput = [] { platform::ToolReplyQueue().Make([] { FlushInputMessageQueue(); }); };
 }

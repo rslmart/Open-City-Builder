@@ -1390,7 +1390,7 @@ sc4::cSC43DRender* PlotWindows() {
             newer = true;
         }
         if (newer) RunUploads();   // the textures it is the first to use, before it is drawn
-    }, [] { gMgr->Plot(); });
+    }, [] { gMgr->Plot(), ++platform::g_windowsDrawn; });
 }
 void PlotFrame() {
     sc4::cSC43DRender* const render = PlotWindows();
@@ -1458,11 +1458,12 @@ void TickGlyphs() { native::TickGlyphTextures(static_cast<std::uint32_t>(SDL_Get
 void TickAutoSave() { native::TickAutoSave(ScriptNowMs(), (native::g_buttons & SDL_BUTTON_LMASK) != 0); }   // Play Options' Auto Save (native)
 
 // A frame that goes by turns: the services that need no city, in every one and before it says whether it wants a turn. (In other
-// frames FrameTurn does them, in the original's order.) The timers of the windows post to them; what else is posted waits for a turn.
+// frames FrameTurn does them, in the original's order.) The timers of the windows post to them; what else is posted waits for a turn if it needs the city.
 void FrameFree() {
     TickDrawSystem();
     if (gMessages2) gMessages2->SendFree();   // the figures that the windows show
     ReleaseHeld();
+    if (!platform::CityWorkerHidden()) gMgr->PumpFree();
     const bool posted = gMgr->MessagesWait();
     const bool queued = platform::CityWorkerHidden() && SL::spMS->GetMessageQueueSize() != 0;   // a tutorial city: left to the turn, as before
     PumpTimers(cRZCallbackTimer::kWindow);

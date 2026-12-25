@@ -205,10 +205,6 @@ sc4::cSC4ViewInputControl* NativeViewCurrentControl() {
     sc4::cISC4View3DWin* view = CityView3DWin();
     return view ? view->GetCurrentViewInputControl() : nullptr;
 }
-bool NativeViewStacksOnSimThread() {
-    const sc4::cSC4View3DWin* view = CityView3DWin();
-    return !view || view->StackOnSimThread();
-}
 void NativeViewSetControl(sc4::cSC4ViewInputControl* control, int operation) {
     if (sc4::cISC4View3DWin* view = CityView3DWin()) view->SetCurrentViewInputControl(control, operation);
 }
@@ -689,19 +685,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
     bool IsKeyDownNow(std::uint32_t key) override { return cRZKeyboard::IsKeyDownNowStatic(key); }
     // SL::spCommandServer vslot 0x98(command, 0, 0). The command server is not set up natively: a command goes to the city view, the
     // handler of every command its buttons send (ProcessCommand via its DoMessage in the original). COMMAND-1.
-    void ExecuteCommand(std::uint32_t command) override {
-        // the speed selector's arrows send our own commands, which the mod hears on the message server
-        if (command == native::kCommandCheetahFaster || command == native::kCommandCheetahSlower) {
-            if (platform::OwnsCityLock()) { native::ExecuteGameCommand(command); return; }
-            // port (built-in mod "simthread"): a click without a turn; the step is the simulation thread's, the mod shows what it hears of it
-            const int step = command == native::kCommandCheetahFaster ? 1 : -1;
-            platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [step] {
-                if (native::StepSelector(native::CitySimulatorObject(), step)) native::g_shownCity.Publish();
-            }});
-            return;
-        }
-        if (sc4::cSC4View3DWin* view = CityView3DWin()) view->ProcessViewCommand(command);
-    }
+    void ExecuteCommand(std::uint32_t command) override { native::ExecuteViewCommand(command); }
     void SetDayNightMode(int mode) override { native::SetCityDayNightMode(mode); }
     void ReconcileTerrainEdges() override {
         if (auto* terrain = CityComponentAs<cSTETerrain>(CityComponent::Terrain, kGZCLSID_cSTETerrain)) terrain->ReconcileEdgesWithNeighboringCities(true, true, true);
@@ -811,7 +795,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
     void ToggleSignsAndLabels() override {
         if (auto* props = CityComponentAs<cSC4PropDeveloper>(CityComponent::PropDeveloper, kGZCLSID_cSC4PropDeveloper)) props->ToggleSignsAndLabels();
     }
-    void PlayUISound(std::uint32_t sound) override { PostSoundSystemEvent(1, sound); }
+    void PlayUISound(std::uint32_t sound) override { native::PlayGameSound(sound); }
     void AlignWindowToWindow(std::uint32_t windowId, std::uint32_t childId, std::uint32_t alignId) override {
         nSC4UI::AlignWindowToWindow(windowId, childId, alignId, nullptr);
     }
@@ -1522,4 +1506,19 @@ void DropViewToolOfClass(std::uint32_t clsid) {
     sc4::cSC4ViewInputControl* tool = view ? view->GetCurrentViewInputControl() : nullptr;
     if (tool && tool->GetID() == clsid) view->RemoveCurrentViewInputControl(false);
 }
+void ExecuteViewCommand(std::uint32_t command) {
+    // the speed selector's arrows send our own commands, which the mod hears on the message server
+    if (command == native::kCommandCheetahFaster || command == native::kCommandCheetahSlower) {
+        if (platform::OwnsCityLock()) { native::ExecuteGameCommand(command); return; }
+        // port (built-in mod "simthread"): a click without a turn; the step is the simulation thread's, the mod shows what it hears of it
+        const int step = command == native::kCommandCheetahFaster ? 1 : -1;
+        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [step] {
+            if (native::StepSelector(native::CitySimulatorObject(), step)) native::g_shownCity.Publish();
+        }});
+        return;
+    }
+    if (!platform::OwnsCityLock() && sc4::ShowPlayerDrivePanel(command)) return;   // the windows' alone; else the driving tool hears it
+    if (sc4::cSC4View3DWin* view = CityView3DWin()) view->ProcessViewCommand(command);
+}
+
 }  // namespace native

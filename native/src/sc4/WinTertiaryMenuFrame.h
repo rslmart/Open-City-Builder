@@ -141,7 +141,7 @@ public:
     bool IsPointInWindowWindowCoordinates(int x, int y) const override;   // @ 0x1002fec82 (+ thunk 0x1002fecbe)
     bool IsPointInWindowScreenCoordinates(int x, int y) const override;   // @ 0x1002fecfa (+ thunk 0x1002fed44)
 
-    bool InputFree(const cGZMessage& m) const override { return IsMouse(m) && m.type != kGZMsgMouseDownL; }   // port: a press scrolls the menu by posted messages
+    bool InputFree(const cGZMessage& m) const override { return IsMouse(m); }   // port: a press posts to the list that it scrolls
     bool KeyFree(const cGZMessage&) const override { return true; }   // port: it has no handler for keys
     bool GZOnMouseMove(int x, int y, std::uint32_t flags) override;       // @ 0x1002fed94 (+ thunk 0x1002fee1c)
     bool GZOnMouseExit(cIGZWin* to) override;                             // @ 0x1002fee2e (+ thunk 0x1002fee5e)

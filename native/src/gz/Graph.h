@@ -208,6 +208,7 @@ public:
     bool GZOnMouseDownL(int x, int y, std::uint32_t flags) override;
     bool GZOnMouseUpL(int x, int y, std::uint32_t flags) override;
     bool GZOnMouseMove(int x, int y, std::uint32_t flags) override;
+    bool InputFree(const cGZMessage& m) const override { return IsMouse(m); }   // port: it only captures the mouse
 
     // cIGZGraph
     void SetBackgroundFill(bool fill) override { backgroundFill_ = fill; }

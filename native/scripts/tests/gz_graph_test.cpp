@@ -227,6 +227,7 @@ int main() {
 
     graph->SetGraphBackgroundPattern(canvas);
     graph->SetBackgroundPattern(canvas);
+    CHECK(graph->TakesFree(cGZMessage{kGZMsgMouseDownL, 0, 0, 0}));   // port: it only captures the mouse
     graph->Shutdown();
     CHECK(graph->Release() == 0);
     canvas->Release();

@@ -148,6 +148,8 @@ public:
     bool Init() override;                                          // @ 0x002b8d08
     bool Shutdown() override;                                      // @ 0x002b7e6a
     bool DoMessage(cGZMessage& message) override;                  // @ 0x002bea72
+    bool InputFree(const cGZMessage&) const override { return true; }   // port: the picture takes the city itself
+    bool KeyFree(const cGZMessage&) const override { return true; }     // port
     bool GZPaint() override;                                       // @ 0x002b8010
     bool GZOnKeyDown(std::uint32_t key, std::uint32_t flags) override;     // @ 0x002b857a
     bool GZOnCharacter(char c) override;                          // @ 0x002b7f2c
@@ -175,6 +177,7 @@ private:
     std::uint32_t quality_ = 80;        // +0xf4
     std::vector<cRZRect> sizes_;        // +0xf8 (cRZSize: width, height)
     std::string help_;                  // +0x108
+    std::uint64_t drawn_ = 0;           // port: platform::DrawnSince
 };
 
 // ---- the album -----------------------------------------------------------------------------------------------------

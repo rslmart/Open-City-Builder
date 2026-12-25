@@ -547,6 +547,9 @@ int main() {
         advice.AddRef();   // owned by the test
         const cRZString a("A"), b("B"), c("C"), d("D"), e("E");
         list->AddEntry(a, b, c, d, true, sc4::cShownAdvice::Of(&advice).get(), e, false, 0);
+        // the pointer and the page's link ask for no city; a key does
+        CHECK(list->TakesFree(cGZMessage{kGZMsgMouseMove, 5, 5, 0}) && list->TakesFree(cGZMessage{sc4::kAdviceListMsgLinkJump, 0, 0, 0}));
+        CHECK(!list->TakesFree(cGZMessage{kGZMsgCharacter, 'a', 0, 0}));
         std::atomic<int> followed{0};
         bool followedOnSim = false;
         const auto follow = [&](const std::string&) {

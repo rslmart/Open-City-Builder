@@ -48,7 +48,9 @@ struct Formatter final : IWinNumberFormatter {
 struct Target final : cGZWin {
     using cGZWin::cGZWin;
     std::vector<cGZMessage> got;
+    bool free = false;
     bool DoMessage(cGZMessage& m) override { got.push_back(m); return true; }
+    bool InputFree(const cGZMessage& m) const override { return free && m.type == kGZMsgSpinnerChanged; }
 };
 struct Spin final : cGZWinSpinner {
     using cGZWinSpinner::cGZWinSpinner;
@@ -111,6 +113,9 @@ int main() {
     s->SetValue(50);
     CHECK(s->GetValue() == 10 && parent->got.size() == 2 && parent->got[1].param2 == 10);
     s->SetValue(99);
+    CHECK(!s->TakesFree(cGZMessage{kGZMsgMouseMove, 0, 0, 0}));   // port: input without a turn, if the target hears of a value without one
+    parent->free = true;
+    CHECK(s->TakesFree(cGZMessage{kGZMsgMouseMove, 0, 0, 0}));
     CHECK(parent->got.size() == 2);                                                    // clamped to the same value: no message
 
     // keys
