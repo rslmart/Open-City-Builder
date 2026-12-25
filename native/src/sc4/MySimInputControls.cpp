@@ -4,6 +4,7 @@
 #include <cstdlib>
 
 #include "gz/StreamOps.h"
+#include "platform/ToolEvents.h"
 #include "sc4/BuildingOccupant.h"
 #include "sc4/Lot.h"
 #include "sc4/MySim.h"
@@ -58,15 +59,17 @@ bool cSC4MySimBuildingTool::Init() {
 bool cSC4MySimBuildingTool::Shutdown() {
     ClearTarget();
     agents_ = nullptr;
-    if (ui_) {
-        ui_->Destroy();
-        ui_ = nullptr;
-    }
+    ui_ = nullptr;
     return cSC4ViewInputControl::Shutdown();
 }
 
 void cSC4MySimBuildingTool::MakeUi(cSC4MySim* sim) {
-    if (!ui_ && g_host) ui_ = g_host->CreateToolUi(sim);   // only once (+0x3c == 0)
+    if (IMySimToolUi* ui = !ui_ && g_host ? g_host->CreateToolUi(sim) : nullptr) ui_.reset(ui, [](IMySimToolUi* gone) { gone->Destroy(); });   // only once (+0x3c == 0)
+}
+
+template <class Call>
+void cSC4MySimBuildingTool::TellUi(Call&& call) {
+    if (ui_) platform::ToolReplyQueue().Make([shown = std::weak_ptr(ui_), call = std::forward<Call>(call)] { if (const auto ui = shown.lock()) call(*ui); });
 }
 
 bool cSC4MySimBuildingTool::OnKeyDown(std::uint32_t key, std::uint32_t) {
@@ -75,7 +78,7 @@ bool cSC4MySimBuildingTool::OnKeyDown(std::uint32_t key, std::uint32_t) {
 }
 
 bool cSC4MySimBuildingTool::OnMouseExit() {
-    if (ui_) ui_->HidePortraits();   // the portrait windows' vslot 0x118 (hide)
+    TellUi([](IMySimToolUi& ui) { ui.HidePortraits(); });   // the portrait windows' vslot 0x118 (hide)
     return true;
 }
 
@@ -125,10 +128,10 @@ bool cSC4MySimBuildingTool::OnMouseMove(int x, int y, std::uint32_t) {
             std::uint32_t skin = 0;
             float meter = -1.0f;
             CalloutContent(target_.get(), wealth, skin, meter, text);
-            ui_->ShowTarget(name, text, skin, meter, x, y);
+            TellUi([name, text, skin, meter, x, y](IMySimToolUi& ui) { ui.ShowTarget(name, text, skin, meter, x, y); });
         }
     } else {
-        if (ui_) ui_->ShowNoTarget(x, y);
+        TellUi([x, y](IMySimToolUi& ui) { ui.ShowNoTarget(x, y); });
         ClearTarget();
     }
     if (picked) picked->Release();

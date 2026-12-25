@@ -34,6 +34,8 @@
 #include "sc4/MySimBalloonWinProc.h"
 #include "sc4/MySimDispatch.h"
 #include "sc4/MyStreetSim.h"
+#include "sc4/MySimAgentSimulator.h"
+#include "sc4/MySimInputControls.h"
 #include "sc4/AdvisorSystem.h"
 #include "sc4/View3DWin.h"
 #include "sc4/ViewInputControl.h"
@@ -1106,6 +1108,92 @@ struct ToolView final : cISC4View3DWin {
     float ground[3] = {0.0f, 0.0f, 0.0f};
 };
 
+sc4::cISC4MySim* sc4::cSC4MySimAgentSimulator::MySimLivesHere(cISC4BuildingOccupant*) { return nullptr; }   // the move-in tool's, which is not used here
+// The tools that choose a building, with the simulation thread: a move works there on the city, their windows hear of it in the main thread's next
+// frame, and not once the tool has let go of them.
+static void TestBuildingToolHover() {
+    static std::string heard;
+    struct Ui final : IMySimToolUi {
+        static void Say(const std::string& what) { heard += (platform::OnMainThread() ? "m:" : "s:") + what + ' '; }
+        void ShowTarget(const cIGZString& title, const cIGZString& text, std::uint32_t skin, float, int x, int) override {
+            Say(std::string(title.ToChar()) + '/' + text.ToChar() + '/' + std::to_string(skin) + '/' + std::to_string(x));
+        }
+        void ShowNoTarget(int x, int) override { Say("none/" + std::to_string(x)); }
+        void HidePortraits() override { Say("hide"); }
+        void HideWealthMarks(int) override {}
+        void Destroy() override { Say("gone"); delete this; }
+    };
+    struct ToolHost final : IMySimToolHost {
+        ToolView view;
+        cISC4View3DWin* View() override { return &view; }
+        cSC4MySimAgentSimulator* Agents() override { return nullptr; }
+        cSC4Lot* OccupantLot(sc4::cISC4Occupant*) override { return nullptr; }
+        cSC4Lot* LotAt(const cS3DVector3&) override { return nullptr; }
+        IMySimToolUi* CreateToolUi(cSC4MySim*) override { return new Ui; }
+        void Listen(cIGZMessageTarget2*, std::uint32_t, bool) override {}
+        cISC4PylonOccupant* PickPylon(int, int) override { return nullptr; }
+        bool PickTerrain(int, int, float*) override { return false; }
+        float GroundAltitude(float, float) override { return 0.0f; }
+        void ProjectToScreen(const float*, float&, float&) override {}
+        void ClearCursorText(std::uint32_t) override {}
+        void RemoveAllTools() override {}
+        void PostMessage(std::uint32_t, std::uint32_t, cIGZUnknown*) override {}
+    } toolHost;
+    struct Tool final : cSC4MySimBuildingTool {
+        explicit Tool(void* agents) { agents_ = static_cast<cSC4MySimAgentSimulator*>(agents); }   // asked by Accepts alone
+        bool Accepts(cISC4BuildingOccupant*, int&) override { return true; }
+        void CalloutContent(cISC4BuildingOccupant*, int, std::uint32_t& skin, float&, cRZString& text) override { skin = 7; text = cRZString("Home"); }
+        using cSC4MySimBuildingTool::MakeUi;
+    };
+    SetMySimToolHost(&toolHost);
+    ToolInputHost inputHost;
+    SetViewInputHost(&inputHost);
+    auto* const building = new FakeBuilding;
+    static_cast<cISC4BuildingOccupant*>(building)->AddRef();
+    for (const bool threaded : {false, true}) {
+        SimHooks simThread;
+        platform::MarkMainThread();
+        platform::CityLockData().quit = false;   // the balloon's thread's end
+        platform::CityLockData().parkDepth = 0;
+        if (threaded) platform::CityStartWorker(platform::SimThreadMode::Normal, &simThread);
+        auto* const tool = new Tool(&toolHost);
+        tool->AddRef();
+        CHECK(tool->Init() && tool->HoverOnSimThread());
+        tool->MakeUi(nullptr);
+        const auto move = [&](sc4::cISC4Occupant* under, int x) {
+            std::atomic<bool> done{false};
+            const auto away = threaded ? std::make_unique<platform::CityReleaseWindow>() : nullptr;
+            const auto call = [&] {
+                toolHost.view.picked = under;
+                if (under) static_cast<cISC4BuildingOccupant*>(building)->AddRef();   // the pick's
+                x < 0 ? tool->OnMouseExit() : tool->OnMouseMove(x, 5, 0);
+                done = true;
+            };
+            if (threaded) platform::CityCall(call);
+            else call();
+            for (int i = 0; i < 25000 && !done; ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
+            CHECK(done);
+        };
+        heard.clear();
+        move(building->AsOccupant(), 3);
+        move(nullptr, 4);
+        move(nullptr, -1);
+        CHECK(heard.empty() == threaded);
+        platform::ToolReplyQueue().Run();
+        CHECK(heard == "m:Fake Building/Home/7/3 m:none/4 m:hide ");
+        move(building->AsOccupant(), 5);
+        heard.clear();
+        tool->Shutdown();
+        platform::ToolReplyQueue().Run();
+        CHECK(heard == "m:gone " && building->refs == 1);
+        tool->Release();
+        if (threaded) platform::CityShutdownRelease();
+    }
+    static_cast<cISC4BuildingOccupant*>(building)->Release();
+    SetViewInputHost(nullptr);
+    SetMySimToolHost(nullptr);
+}
+
 int main() {
     SubjectHost subjectHost;
     SetAdviceSubjectHost(&subjectHost);
@@ -2135,6 +2223,7 @@ int main() {
         walker->Release();
         host.streetView = nullptr;
     }
+    TestBuildingToolHover();
 
     SetAdvisorHost(nullptr);
     SetMySimHost(nullptr);

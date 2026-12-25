@@ -62,6 +62,7 @@ struct View3DWinTestAccess {
     static std::uint32_t& CatalogSelected(cSC4View3DWin& v, int i) { return v.catalogStates_[i].selected; }
     static float& FrameTimeThreshold(cSC4View3DWin& v) { return v.frameTimeThreshold_; }
     static std::list<cRZAutoRefCount<cIGZMessage2>>& Deferred(cSC4View3DWin& v) { return v.deferredMessages_; }
+    static double& DeferredAt(cSC4View3DWin& v) { return v.deferredAt_; }
     static std::vector<cSC4ViewInputControl*>& Tools(cSC4View3DWin& v) { return v.tools_; }
     static std::vector<cSC4ViewInputControl*>& Persistent(cSC4View3DWin& v) { return v.persistentTools_; }
     static cSC4CameraControl*& Camera(cSC4View3DWin& v) { return v.cameraControl_; }
@@ -2165,7 +2166,7 @@ void TestHiddenPauseEnds(cSC4View3DWin& view, ToolThread& hooks, FakeHost& host)
     View3DWinTestAccess::PauseSink(view) = before;
 }
 // The camera moves on in the city's step while the mouse rests: the tools hear of the mouse from the simulation thread and no turn is asked for.
-// One that needs a turn has it as before: the view's message waits for the patient one, and nothing in the tools' queue waits behind it.
+// One that needs a turn has it by the event itself, as for the player's own moves; the message waits for nothing.
 void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks, std::uint32_t type) {
     ControlLog log;
     log.presses = true;
@@ -2199,11 +2200,13 @@ void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks, std::uint32
             const platform::CityReleaseWindow free;
             server->SendFree();
         }
-        CHECK(LetTheOwner([&] { return queue.Empty(); }) && !queue.WaitsForTurn() && references() == before);   // the count is no atomic one
-        CHECK(log.heard == (hovers ? "s:move " : "") && server->HeldCount() == (hovers ? 0u : 1u) && server->HoldsNow() == !hovers && !server->HoldsCall());
-        server->SendHeld();
-        CHECK(log.heard == (hovers ? "s:move " : "m:move "));
-        if (!hovers) continue;
+        CHECK(LetTheOwner([&] { return hovers ? queue.Empty() : queue.WaitsForTurn(); }) && queue.WaitsForTurn() == !hovers && references() == before);   // the count is no atomic one
+        CHECK(log.heard == (hovers ? "s:move " : "") && server->HeldCount() == 0 && !server->HoldsCall());
+        if (!hovers) {
+            hooks.HandleToolEvents();
+            CHECK(log.heard == "m:move " && queue.Empty());
+            continue;
+        }
         log.heard.clear();   // several while the city is busy, in a drag: the tools hear the last, and the next click waits for none of them then
         queue.Push({.kind = platform::ToolEventKind::Call, .call = [] {}});
         for (int x = 0; x < 3; ++x) queue.Push({.x = x, .mods = 0x10, .resting = true});
@@ -2220,6 +2223,56 @@ void TestViewMovesUnderMouse(cSC4View3DWin& view, ToolThread& hooks, std::uint32
     tool->Release();
     platform::ToolReplyQueue().Run();
     queue.Publish(view.ToolsNow());
+}
+// What is no figure of the simulation thread's: it hears the view's message at once and asks the main thread for the dialog, or for what a
+// script's command does. A failed budget that finds dialogs unsafe is posted again by a paint without a turn.
+void TestViewAsksMainThread(cSC4View3DWin& view, FakeHost& host) {
+    auto* const server = new cGZMessageServer2();
+    server->AddRef();
+    server->HoldForWindows(&native::IsMainSide);
+    platform::ToolEvents& queue = platform::ToolEventQueue();
+    const auto send = [&](cIGZMessage2* message) {
+        server->AddNotification(&view, message->GetType());
+        const int requests = host.regionRequests;
+        queue.Push({.kind = platform::ToolEventKind::Call, .call = [&] { server->MessageSend(message); }});
+        CHECK(LetTheOwner([&] { return queue.Asks(); }) && server->HeldCount() == 0 && host.regionRequests == requests);
+        queue.ShowAsked();
+        CHECK(LetTheOwner([&] { return queue.Empty(); }));
+        server->RemoveNotification(&view, message->GetType());
+        return host.regionRequests - requests;
+    };
+    const auto& deferred = View3DWinTestAccess::Deferred(view);
+    cRZMessage2Standard failed;
+    failed.AddRef();
+    failed.SetType(0xaa5cf1e3);
+    host.popupSafe = host.popupEnabled = true;
+    CHECK(send(&failed) == 1 && deferred.empty());
+    host.popupSafe = false;
+    CHECK(send(&failed) == 0 && deferred.size() == 1);
+    const bool painted = std::exchange(View3DWinTestAccess::PaintEnabled(view), true), without = std::exchange(host.withoutTurn, true);
+    host.server.posted.clear();
+    CHECK(view.GZPaint() && deferred.size() == 1 && host.server.posted.empty());   // not in every picture
+    View3DWinTestAccess::DeferredAt(view) = 0;
+    CHECK(view.GZPaint() && deferred.empty() && host.server.posted == std::vector<std::uint32_t>{0xaa5cf1e3});
+    host.withoutTurn = without;
+    View3DWinTestAccess::PaintEnabled(view) = painted;
+    host.popupEnabled = false;
+    struct Command final : cRZMessage2Standard {   // as the command dispatcher's (gz/CommandServer.h), without parameters
+        bool QueryInterface(std::uint32_t iid, void** out) override {
+            if (iid != 0x4b99446a) return cRZMessage2Standard::QueryInterface(iid, out);
+            *out = this;
+            return true;
+        }
+    } command;
+    command.AddRef();
+    command.SetType(0x6a935e39);   // to the region
+    CHECK(send(&command) == 1);
+    cRZMessage2Standard shown;
+    for (const std::uint32_t type : {0x0ab99380u, 0xca1b1e64u, 0xaa1b2002u}) {
+        shown.SetType(type);
+        CHECK(view.Needs(&shown) == platform::TurnNeeds::Need::Free);
+    }
+    server->Release();
 }
 // The global terrain tools and the edges' work: the click takes the city for them, behind what waits. The mission panel's Escape: a call.
 void TestPlayersWork(cSC4View3DWin& view, ToolThread& hooks, FakeHost& host) {
@@ -3346,6 +3399,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     TestHiddenPauseEnds(view, hooks, host);
     TestViewMovesUnderMouse(view, hooks, 0xa6b79612);
     TestViewMovesUnderMouse(view, hooks, 0xa6b79602);   // the city has zoomed or turned it
+    TestViewAsksMainThread(view, host);
     {   // what the zoom buttons show without the city is the newest zoom that was asked for; the city's own is not read
         const int low = View3DWinTestAccess::Camera(view)->GetVirtualZoom();
         host.freeView = {low + 1, 0};
@@ -4133,29 +4187,12 @@ int main() {
             CHECK(host.regionRequests == requests + 1);
             CHECK(View3DWinTestAccess::Deferred(*view).size() == 1);
             View3DWinTestAccess::Deferred(*view).clear();
-            {   // port: from a tick on the simulation thread it waits for the main thread's turn, whose dialog it opens
-                platform::MarkMainThread();
-                auto* server = new cGZMessageServer2();
-                server->AddRef();
-                server->HoldForWindows([](cIGZMessageTarget2*) { return true; });
-                server->AddNotification(static_cast<cIGZMessageTarget2*>(view), 0xaa5cf1e3);
-                host.popupSafe = true;
-                std::thread([&] {
-                    server->MessagePost(failed, false);
-                    server->OnTick(0);
-                }).join();
-                CHECK(host.regionRequests == requests + 1 && server->HeldCount() == 1);
-                server->SendHeld();
-                CHECK(host.regionRequests == requests + 2 && server->HeldCount() == 0);
-                host.popupSafe = false;
-                cRZMessage2Standard figure;   // the toolbar's figures need no turn, a dialog asks for one
+            {
+                cRZMessage2Standard figure;   // port: the toolbar's figures need no turn
                 for (std::uint32_t type : {0x0772fad4u, 0x08dac3e7u, 0x08dac3e8u, 0x44778231u, 0x44778233u, 0x66956814u, 0x66956816u, 0x4a7fb7e9u, 0xaa7fb7e0u, 0x4a7fb7e2u}) {
                     figure.SetType(type);
                     CHECK(view->Needs(&figure) == platform::TurnNeeds::Need::Free);
                 }
-                CHECK(view->Needs(failed) == platform::TurnNeeds::Need::Now);
-                server->RemoveNotification(static_cast<cIGZMessageTarget2*>(view), 0xaa5cf1e3);
-                server->Release();
             }
             failed->Release();
         }

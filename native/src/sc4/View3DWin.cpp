@@ -15,6 +15,7 @@
 #include "platform/Unwired.h"
 #include "platform/Painting.h"
 #include "platform/PerfLog.h"
+#include "platform/TurnCause.h"
 
 #include <algorithm>
 #include <chrono>
@@ -496,7 +497,8 @@ bool cSC4View3DWin::ProcessCommand(std::uint32_t command, cIGZCommandParameterSe
     const bool param0 = first && first->GetValBool();
     const bool param1 = second && second->GetValBool();
     const std::uint32_t item = first ? first->AsUint32() : 0;   // vslot 0x258: the stored word, no conversion
-    return ProcessViewCommand(command, param0, param1, item);
+    // port: a script's on the simulation thread (the Lua plug-in's command call) is asked of the main thread
+    return platform::AskInTurn([=, this] { return ProcessViewCommand(command, param0, param1, item); });
 }
 
 namespace {
@@ -4253,6 +4255,7 @@ bool cSC4View3DWin::GZPaint() {                                             // 0
         if (host_->ModernCameraOn() != moderncamera::On()) modernCameraRefresh_ = true;   // the Mods window: the turn that takes it up (NeedsTurn)
         if (modernCameraTilt_ != 0.0f && AskCamera({.tilt = modernCameraTilt_})) modernCameraTilt_ = 0.0f;   // of a turn without a picture
         if (SimHiddenOver()) DoTemporarySimHiddenResume();   // the hold's end needs no turn: the city is asked, as for its start
+        if (!deferredMessages_.empty() && platform::PerfNowMs() >= deferredAt_) PostDeferred();   // whether dialogs are safe is the city's: asked where it is heard
         if (renderer_) renderer_->Draw();
         return true;
     }
@@ -4282,16 +4285,15 @@ bool cSC4View3DWin::GZPaint() {                                             // 0
             }
         }
     }
-    if (!deferredMessages_.empty() && host_ && host_->PopupModalDialogsSafe()) {
-        cIGZMessage2* message = deferredMessages_.front().get();
-        if (message) message->AddRef();
-        deferredMessages_.pop_front();
-        if (host_->PopupModalDialogsEnabled())
-            if (cIGZMessageServer2* server = host_->MessageServer2())
-                host_->AskCity([server, held = cRZAutoRefCount<cIGZMessage2>(message)] { server->MessagePost(held.get(), false); });
-        if (message) message->Release();
-    }
+    if (!deferredMessages_.empty() && host_ && host_->PopupModalDialogsSafe()) PostDeferred();
     return true;
+}
+
+void cSC4View3DWin::PostDeferred() {
+    cRZAutoRefCount<cIGZMessage2> message = std::move(deferredMessages_.front());
+    deferredMessages_.pop_front();
+    cIGZMessageServer2* const server = host_->PopupModalDialogsEnabled() ? host_->MessageServer2() : nullptr;
+    if (server) host_->AskCity([server, held = std::move(message)] { server->MessagePost(held.get(), false); });   // port: with the reference, whose count is no atomic one
 }
 
 // ==================================================================================================== message routing
@@ -4490,11 +4492,11 @@ platform::TurnNeeds::Need cSC4View3DWin::Needs(cIGZMessage2* message) const {
         case 0xabbbca64u: case 0xac083d7du:                     // a mission begins, ends, moves on: its texts are asked by call
             return Need::Free;   // the published figures, or the message's
         case 0xa6b79612u:                                       // the view moved: the pause and the mouse's move go to the city by themselves
-            return static_cast<cIGZMessage2Standard*>(message)->GetData1() == 1 ? Need::Now : Need::Free;   // ... but for a tool that needs a turn (HandleToolEvents; the camera's own have a pointer there)
         case 0xa6b79602u: case 0xa6b79621u:                     // a step has zoomed or turned the view: the zoom buttons, the pause, what is under the mouse
+        case 0x0ab99380u: case 0xca1b1e64u: case 0xaa1b2002u:   // the city's name; a disaster begins, ends
             return Need::Free;
         case 0x06cdb65bu: return Need::No;   // the view's filter, switched on the simulation thread (SetCurrentViewFilterInfo)
-        default: return Need::Now;
+        default: return Need::City;   // heard on the thread that sends it, which asks the main one to do it: the budget has failed, a script's command
     }
 }
 
@@ -4507,7 +4509,11 @@ bool cSC4View3DWin::DoMessage(cIGZMessage2* message) {
         auto* in = static_cast<cIGZCommandParameterSet*>(standard->GetVoid1());
         auto* out = static_cast<cIGZCommandParameterSet*>(standard->GetVoid2());
         if (in && out) ProcessCommand(type, *in, *out);
-        else ProcessViewCommand(type);
+        else platform::AskInTurn([this, type] { return ProcessViewCommand(type); });
+        return true;
+    }
+    if (platform::OnSimThread()) {   // port: Needs' default
+        platform::AskInTurn([this, held = cRZAutoRefCount<cIGZMessage2>(message)] { return DoMessage(held.get()); });
         return true;
     }
     auto updateSpeedAndAlerts = [&]() {
@@ -4581,6 +4587,7 @@ bool cSC4View3DWin::DoMessage(cIGZMessage2* message) {
             for (const auto& queued : deferredMessages_)
                 if (queued && queued->GetType() == type) return true;
             deferredMessages_.push_back(cRZAutoRefCount<cIGZMessage2>(message));
+            deferredAt_ = platform::PerfNowMs() + platform::kLaterMs;
             return true;
         }
         case 0xaa7fb7e0u: updateSpeedAndAlerts(); return true;

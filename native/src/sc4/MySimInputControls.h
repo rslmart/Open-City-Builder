@@ -10,6 +10,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 
 #include "gz/cIGZMessage2.h"
 #include "gz/StreamOps.h"
@@ -90,6 +91,7 @@ public:
     bool OnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;   // Escape ends the tool
     bool OnMouseExit() override;                                           // hides the portraits
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;
+    bool HoverOnSimThread() override { return true; }                      // port: its windows hear of it by TellUi
     cISC4BuildingOccupant* Target() const { return target_.get(); }
 
 protected:
@@ -102,11 +104,12 @@ protected:
     // The callout over a target: its skin, the meter (below 0 for none) and the text (the title is the building's name).
     virtual void CalloutContent(cISC4BuildingOccupant* building, int wealth, std::uint32_t& skin, float& meter, cRZString& text);
     void MakeUi(cSC4MySim* sim);                                           // Init(cSC4MySim*)'s windows
+    template <class Call> void TellUi(Call&& call);                        // port: made on the main thread, if the windows are still there
 
     cRZAutoRefCount<cISC4BuildingOccupant> target_;   // +0x2c
     std::uint32_t savedHighlight_ = 0;                // +0x30
     cSC4MySimAgentSimulator* agents_ = nullptr;       // +0x34 (the city keeps it)
-    IMySimToolUi* ui_ = nullptr;                      // +0x38 / +0x3c / +0x40
+    std::shared_ptr<IMySimToolUi> ui_;                // +0x38 / +0x3c / +0x40; made and let go (Destroy) on the main thread
 };
 
 class cSC4MySimInputControlMoveIn final : public cSC4MySimBuildingTool {

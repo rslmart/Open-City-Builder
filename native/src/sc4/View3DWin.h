@@ -917,7 +917,7 @@ public:
     bool DoMessage(cGZMessage& message) override;                  // @ 0x100784ca4
     bool DoMessage(cIGZWin* window, cGZMessage& message) override; // @ 0x10078af10
     bool DoMessage(cIGZMessage2* message) override;                // @ 0x100785a5e (PARTIAL)
-    Need Needs(cIGZMessage2* message) const override;              // port: the toolbar's figures may come late
+    Need Needs(cIGZMessage2* message) const override;              // port: no turn for any
     bool Init() override;                                          // @ 0x10077fbe2
     bool Shutdown() override;                                      // @ 0x100780992
     bool GZPaint() override;                                       // @ 0x100781590
@@ -1153,6 +1153,7 @@ public:
     void DoLoad(cIGZPersistDBSegment* segment, cIGZVariant* version);   // @ 0x100787092 (PARTIAL: host)
     void DoSave(cIGZPersistDBSegment* segment);                    // @ 0x1007871e4 (PARTIAL: host)
     void DoBudgetFailure();                                        // @ 0x100788d0e
+    void PostDeferred();                                           // GZPaint's: the first of deferredMessages_ is posted again
     void Update24HourClock(std::uint32_t hour, std::uint32_t minute);   // @ 0x100788912 (PARTIAL: host)
     void UpdateAmbientLightLevel();                                // @ 0x100788bfc (PARTIAL: host)
     void UpdateMayorRatingBar();                                   // @ 0x100788084 (PARTIAL: host)
@@ -1216,6 +1217,7 @@ protected:
     std::vector<cSC4ViewInputControl*> tools_;           // +0x1e8 (each holds one reference)
     std::vector<cSC4ViewInputControl*> persistentTools_; // +0x200 (each holds one reference)
     std::list<cRZAutoRefCount<cIGZMessage2>> deferredMessages_;   // +0x218
+    double deferredAt_ = 0;                             // port: from then on a paint without a turn posts them again (PerfNowMs)
     cIGZUnknown* windowService_ = nullptr;              // +0x230 (referenced)
     ISimulatorPauseSink* simulatorToPause_ = nullptr;   // +0x238 (borrowed; vslots 0x50 / 0x68)
     cRZTimer simHiddenTimer_{cRZTimer::kMilliseconds};  // +0x248
