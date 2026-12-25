@@ -6,13 +6,19 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include <unistd.h>
+
+#include "sc4/SceneMemory.h"
 #include "sc4/StaticScene.h"
 
 static int failures = 0;
@@ -20,18 +26,21 @@ static int failures = 0;
 
 namespace {
 // A thing that draws its height: a ground texture's record or a plain model's.
-struct Look final : s3d::cS3DModelInstanceBasic {
+struct Look final : s3d::cS3DModelInstanceBasic, IKeptDraw {
     bool cell = false;
     float height = 0.0f;
     std::uint32_t changes = 0;
     void GetWorldBounds(cS3DBoundingBox& out) override { out = {}; }
     void GetTransform(cS3DTransform& out) override { out = {}; out.translation[1] = height; }
     void GetSortValue(std::uint32_t& out) const override { out = 0; }
+    bool kept = false;   // neither: its draw is written down
+    int Draw(SC4DrawContext*, bool) override { return 1; }
+    bool AddDrawState(const SC4DrawContext&, DrawState&) override { return true; }
 };
 struct Models final : IMoverModels {
     s3d::cS3DMeshAndMaterial records;   // all have the same: one shape
     int out = 0;
-    const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance*) override { return &records; }
+    const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance* model) override { return dynamic_cast<Look*>(model)->kept ? nullptr : &records; }
     scene::MoverResource* Take(s3d::cIS3DModelInstance*, const s3d::cS3DMeshAndMaterial&) override { ++out; return new scene::MoverResource; }
     void Free(scene::MoverResource* r) override { --out; delete r; }
     bool IsSprite(s3d::cIS3DModelInstance*) override { return false; }
@@ -238,14 +247,147 @@ void Replaced() {
     for (int i = 0; i < 2000; ++i) city.Add(i % 64, i / 64, 0);
     CHECK(scene.Extract(*city.grid, nullptr, false) && scene.drawing.Acquire());
     scene.FreeReplaced();
-    const std::size_t once = scene.KeptBytes();
+    const std::size_t once = scene.drawing.link.KeptBytes();
     for (SC43DGridElement* e : city.elements) city.Raise(*e);
     CHECK(scene.Extract(*city.grid, nullptr, false) && scene.drawing.Acquire());
-    CHECK(once > 200000 && scene.KeptBytes() > once * 3 / 2);
+    CHECK(once > 200000 && scene.drawing.link.KeptBytes() > once * 3 / 2);
     scene.FreeReplaced();
-    CHECK(scene.KeptBytes() == once && Same(Read(scene.drawing), city.Walk()) && wrongRecords == 0);
+    CHECK(scene.drawing.link.KeptBytes() == once && Same(Read(scene.drawing), city.Walk()) && wrongRecords == 0);
     owned.reset();
     CHECK(models.out == 0);
+    for (SC43DGridElement* e : city.elements) delete dynamic_cast<Look*>(e->model);
+}
+
+std::vector<std::string> Lines(const std::string& log) {
+    std::vector<std::string> lines;
+    std::ifstream in(log);
+    for (std::string line; std::getline(in, line);)
+        if (line.find("scene memory:") != std::string::npos) lines.push_back(line);
+    return lines;
+}
+template <class T>
+std::size_t Grown(std::size_t entries) {   // what a list of this many holds that grew one at a time
+    std::vector<T> list;
+    for (std::size_t i = 0; i < entries; ++i) list.push_back({});
+    return list.capacity() * sizeof(T);
+}
+// The line's `static` is what the resources hold, their lists' spare room too, counted here from the things there are.
+void Held(const std::string& log) {
+    auto owned = std::make_unique<cStaticScene>(models);
+    cStaticScene& scene = *owned;
+    cMoverScene movers(models);
+    City city(64, scene);
+    for (int i = 0; i < 100; ++i) city.Add(i % 64, i / 64, 0);
+    for (int i = 0; i < 100; ++i) {   // 60 ground textures, 40 kept draws
+        auto& look = *dynamic_cast<Look*>(city.elements[i]->model);
+        look.cell = i < 60;
+        look.kept = i >= 60;
+    }
+    SC4DrawContext recorder;
+    auto redraws = std::make_unique<scene::StaticRedraws>();
+    redraws->places.reserve(50);
+    redraws->places.resize(3);
+    CHECK(scene.Extract(*city.grid, nullptr, false, &recorder, false, std::move(redraws)) && scene.drawing.Acquire());
+    const std::size_t calls = 40 * (sizeof(scene::StaticCalls) + Grown<scene::DrawTape<SC4DrawContext>::Range>(1));
+    const std::size_t batch = sizeof(scene::StaticCells) + 100 * sizeof(std::pair<std::uint32_t, scene::GroundCell>);   // reserved for all that changed
+    const std::size_t held = 2 * sizeof(scene::StaticPage) + 100 * (sizeof(scene::StaticQuadrant) + sizeof(std::uint32_t)) + calls + batch +
+                             sizeof(scene::StaticRedraws) + 50 * sizeof(scene::StaticRedraw);
+    sc4::SceneMemory memory;
+    memory.CountCity(movers, scene, nullptr, 0);
+    memory.Note(movers, scene, nullptr);
+    const auto lines = Lines(log);
+    CHECK(!lines.empty() && lines.back().find(" static " + std::to_string(held) + " ") != std::string::npos);
+    owned.reset();
+    CHECK(models.out == 0);
+    for (SC43DGridElement* e : city.elements) delete dynamic_cast<Look*>(e->model);
+}
+
+// The tables by a thing's number grow a page at a time: an entry stays where it is, and the count is of whole pages.
+void Paged() {
+    constexpr std::size_t kPage = scene::PagedTable<std::uint64_t>::kPage;
+    scene::PagedTable<std::uint64_t> table;
+    table.grow(1);
+    const std::uint64_t* first = &table[0];
+    CHECK(table.size() == 1 && table[0] == 0);
+    table[0] = 5;
+    table.grow(3 * kPage + 1);
+    table.grow(2);   // never smaller
+    CHECK(table.size() == 3 * kPage + 1 && &table[0] == first && table[0] == 5 && table[3 * kPage] == 0);
+    CHECK(table.Bytes() >= 4 * kPage * 8 && table.Bytes() < 4 * kPage * 8 + 128);
+    table.clear();
+    CHECK(table.size() == 0 && table.Bytes() < kPage);
+    table.grow(1);
+    CHECK(table[0] == 0);
+
+    // The city's table of things and the drawing's of ground textures are such tables.
+    auto owned = std::make_unique<cStaticScene>(models);
+    cStaticScene& scene = *owned;
+    City city(64, scene);
+    const auto add = [&](int count) {
+        for (int i = 0; i < count; ++i) dynamic_cast<Look*>(city.Add(i % 64, i / 64 % 64, 0)->model)->cell = true;
+        CHECK(scene.Extract(*city.grid, nullptr, false) && scene.drawing.Acquire());
+        scene.FreeReplaced();
+    };
+    add(100);
+    const scene::GroundCell* cell = scene.drawing.Cell(0);
+    CHECK(cell && scene.TableBytes() >= kPage * 32 && scene.drawing.TableBytes() >= kPage * sizeof(scene::GroundCell));
+    add(3 * static_cast<int>(kPage));
+    CHECK(scene.drawing.Cell(0) == cell && scene.drawing.TableBytes() >= 4 * kPage * sizeof(scene::GroundCell));
+    CHECK(Same(Read(scene.drawing), city.Walk()) && wrongRecords == 0);
+    owned.reset();
+    for (SC43DGridElement* e : city.elements) {
+        CHECK(e->thing == 0);
+        delete dynamic_cast<Look*>(e->model);
+    }
+}
+
+// The performance log's line: each side's own figures, and one a second at most while the city goes on.
+void Memory(const std::string& log) {
+    auto owned = std::make_unique<cStaticScene>(models);
+    cStaticScene& scene = *owned;
+    cMoverScene movers(models);
+    City city(64, scene);
+    sc4::SceneMemory memory;
+    while (city.elements.size() < 1000) city.Step();
+    CHECK(scene.Extract(*city.grid, nullptr, false) && scene.drawing.Acquire());
+    const auto read = [&log] { return Lines(log); };
+    const double start = platform::PerfNowMs();
+    memory.CountCity(movers, scene, nullptr, 7);
+    memory.Note(movers, scene, nullptr);
+    char wanted[128];
+    std::snprintf(wanted, sizeof wanted, " static %zu statictables %zu things %zu ", scene.drawing.link.KeptBytes(), scene.TableBytes() + scene.drawing.TableBytes(), scene.Count());
+    CHECK(scene.drawing.link.KeptBytes() > 100000 && read().size() == 1 && read()[0].find(wanted) != std::string::npos && read()[0].ends_with(" effects 7"));
+    std::atomic<bool> stop{false};
+    std::thread reader([&] {
+        while (!stop) {
+            scene.drawing.Acquire();
+            memory.Note(movers, scene, nullptr);
+            std::this_thread::yield();
+        }
+    });
+    while (platform::PerfNowMs() - start < 1100.0) {
+        for (int n = 0; n < 20; ++n) city.Step();
+        scene.Extract(*city.grid, nullptr, false);
+        memory.CountCity(movers, scene, nullptr, 7);
+    }
+    stop = true;
+    reader.join();
+    CHECK(static_cast<double>(read().size()) <= 1.0 + (platform::PerfNowMs() - start) / 1000.0);
+    std::printf("%s\n", read().back().c_str());
+    // The allocator's numbers only when asked for.
+    CHECK(read().back().find(" heap") == std::string::npos);
+    setenv("SC4_PERFMEM", "1", 1);
+    sc4::SceneMemory asked, without;
+    asked.Note(movers, scene, nullptr);
+    CHECK(read().back().find(" heap ") != std::string::npos && read().back().find(" heapheld ") != std::string::npos);
+    without.NoteAllocator();   // the mod off: these numbers alone
+    CHECK(read().back().find("scene memory: heap ") != std::string::npos);
+    unsetenv("SC4_PERFMEM");
+    const std::size_t noted = read().size();
+    sc4::SceneMemory silent;
+    silent.NoteAllocator();   // and nothing unasked
+    CHECK(read().size() == noted);
+    owned.reset();
     for (SC43DGridElement* e : city.elements) delete dynamic_cast<Look*>(e->model);
 }
 
@@ -304,13 +446,20 @@ void Big() {
 }  // namespace
 
 int main(int argc, char** argv) {
+    const std::filesystem::path log = std::filesystem::temp_directory_path() / ("sc4_staticscene_" + std::to_string(getpid()) + ".log");
+    setenv("SC4_PERFLOG", log.c_str(), 1);
+    unsetenv("SC4_PERFMEM");
     platform::MarkMainThread();
     if (argc > 1 && std::strcmp(argv[1], "big") == 0) Big();
     else {
         Threads();
         ManyGo();
         Replaced();
+        Memory(log);
+        Held(log);
+        Paged();
     }
+    std::filesystem::remove(log);
     if (failures == 0) std::printf("sc4_staticscene: all checks passed\n");
     return failures == 0 ? 0 : 1;
 }

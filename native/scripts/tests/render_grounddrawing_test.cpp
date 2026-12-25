@@ -253,6 +253,36 @@ int main() {
     CHECK(drawing.Ready(city.serial) && Sum(drawing.shadows, drawing.decals) == city.sums.at(city.serial));
     CHECK(!drawing.HasSurface(city.serial));   // this city never sends the water: no picks on the copy
 
+    // Decals over a whole city need much room; it goes back after 120 builds in a row of views that need little of it.
+    city.Load(200);
+    for (std::uint32_t slot = 0; slot < 4; ++slot) {
+        auto& o = city.overlays[kLandLayer].emplace_back();
+        city.Fill(o, kLandLayer, slot);
+        o.value.flags = kEnabled | kDecal;
+        o.value.textureId = 1;
+        o.value.alpha = 1.0f;
+        o.value.rect = {0, 0, 199, 199};
+        city.SendOverlay(o);
+    }
+    city.Publish();
+    drawing.Prepare();
+    const std::size_t whole = drawing.ArrayBytes();
+    CHECK(whole >= 4 * 200 * 200 * 6 * sizeof(GroundVertex) && Sum(drawing.shadows, drawing.decals) == city.sums.at(city.serial));
+    int rows = 2;
+    const auto few = [&](int builds) {
+        for (int i = 0; i < builds; ++i) {
+            rows = 5 - rows;   // another view each time: 2 and 3 rows
+            const scene::ViewRows view{true, 0, rows, city.colStart.data(), city.colEnd.data()};
+            drawing.Build(&view);
+        }
+    };
+    few(100);
+    drawing.Build();   // the count starts again
+    few(120);
+    CHECK(drawing.ArrayBytes() == whole);
+    few(1);
+    CHECK(drawing.decals.vertices.size() == 4 * 3 * 200 * 6 && drawing.ArrayBytes() < whole / 8);
+
     drawing.Drop();
     city.Free();
     CHECK(city.made == city.freed);

@@ -175,7 +175,7 @@ public:
         if (decalsStale_ || !SameView(decalView, decalView_.view)) {
             decalView_.Set(decalView);
             decals.draws.clear();
-            decals.vertices.clear();
+            decalsRoom_.Empty(decals.vertices);
             decalsUsed.clear();
             Source source{*this, in, decalsUsed};
             BuildDecals(decalView_.view, source, decals.vertices, [this](const DecalDraw& draw) { decals.draws.push_back(draw); });
@@ -383,6 +383,7 @@ private:
 
     std::uint64_t picture_ = 0;
     bool ready_ = false, built_ = false, whole_ = false, shadowsStale_ = true, decalsStale_ = true;
+    SpareRoom decalsRoom_;   // of decals.vertices
     KeptView<ShadowView> shadowView_;   // what the arrays were built for
     KeptView<DecalView> decalView_;
     HillShade hill_;

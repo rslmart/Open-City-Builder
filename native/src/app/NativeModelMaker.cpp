@@ -63,6 +63,7 @@
 #include "sc4/CellTextureModel.h"
 #include "sc4/DrawContext.h"
 #include "sc4/RenderProperties.h"
+#include "sc4/SceneMemory.h"
 #include "sc4/LotBaseTextureOccupant.h"
 #include "sc4/ModelMaker.h"
 #include "sc4/ModelMakerUtility.h"
@@ -1393,6 +1394,16 @@ void PublishStepPicture() {
     if (!render->StepContext()) return;
     ExtractGround(*render, {});   // the rows are the drawing's: FollowDrawnView
     render->PublishPicture();
+}
+
+static sc4::SceneMemory g_sceneMemory;
+void CountSceneMemory() {
+    sc4::cSC43DRender* render = CityRenderer();
+    if (platform::PerfLogOn() && render && render->Movers()) g_sceneMemory.CountCity(*render->Movers(), *render->Statics(), g_groundScene, EffectsRecordBytes());
+}
+void NoteSceneMemory() {
+    if (sc4::cSC43DRender* render = CityRenderer(); render && render->Movers()) g_sceneMemory.Note(*render->Movers(), *render->Statics(), g_groundScene);
+    else g_sceneMemory.NoteAllocator();
 }
 
 std::optional<scene::GroundDrawing::Surface> PaintedGround() {

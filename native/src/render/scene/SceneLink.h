@@ -34,6 +34,8 @@ struct Handle {
 // A resource is derived from this: the link in the list that brings it back to the city.
 struct Returnable {
     Returnable* nextReturned = nullptr;
+    std::uint32_t linkBytes = 0;   // as it is held (KeptBytes)
+    std::uint32_t linkSpare = 0;   // the writer's, before it is sent: held beyond the bytes sent, the spare room of its lists
 };
 
 // Any thread pushes; whoever holds the city takes the whole list.
@@ -47,6 +49,25 @@ public:
 
 private:
     std::atomic<Returnable*> head_{nullptr};
+};
+
+// Storage that one large use made goes back only after 120 uses in a row that needed less than an eighth of it: while the player
+// zooms or turns, large and small follow each other, and tens of megabytes would be freed and made anew each time.
+class SpareRoom {
+public:
+    template <class T>
+    void Empty(std::vector<T>& list) {   // a use is over: the list holds what it needed
+        constexpr std::size_t kAlwaysKept = 4u << 20;
+        if (list.capacity() * sizeof(T) <= kAlwaysKept || list.size() >= list.capacity() / 8) small_ = 0;
+        else if (++small_ == 120) {
+            small_ = 0;
+            std::vector<T>().swap(list);
+        }
+        list.clear();
+    }
+
+private:
+    int small_ = 0;
 };
 
 // Three packets; one atomic byte holds the waiting slot and whether it is new, so the two are never seen apart.
@@ -65,10 +86,6 @@ public:
         return true;
     }
     Packet& Front() { return slots_[front_]; }
-    template <class Fn>
-    void Each(Fn&& fn) {   // neither side is at work
-        for (Packet& packet : slots_) fn(packet);
-    }
     const Packet& Next() const { return slots_[middle_.load(std::memory_order_acquire) & kIndex]; }
     bool Waiting() const { return (middle_.load(std::memory_order_acquire) & kNew) != 0; }   // the newest one was not taken yet
 
@@ -209,17 +226,15 @@ public:
     std::size_t WaitingBytes() const { return stream_.WaitingBytes(); }
     std::uint64_t Resets() const { return resets_; }
     std::uint64_t Skipped() const { return skipped_; }
-    // Every packet there is, drawn or not. For measuring: the caller holds the city lock and is the drawing side.
-    template <class Fn>
-    void EachBody(Fn&& fn) {
-        slots_.Each([&](Packet& packet) { fn(packet.body); });
-        fn(shown_.body);
-    }
+    // For measuring: the resources that are not freed yet (what the drawing has, what it has replaced, what waits), and this side's tables.
+    std::size_t KeptBytes() const { return kept_; }
+    std::size_t CityTableBytes() const { return (generations_.capacity() + free_.capacity()) * sizeof(std::uint32_t); }
     // Frees what the reader gave back.
     template <class Fn>
     void FreeReturned(Fn&& release) {
         for (Returnable* node = returned_.TakeAll(); node;) {
             Returnable* next = node->nextReturned;
+            kept_ -= node->linkBytes;
             release(static_cast<Resource*>(node));
             node = next;
         }
@@ -239,7 +254,7 @@ public:
         }
         HoldTo(packet.mark);
         for (const Message& message : held_) Apply(message, picture, changed);
-        held_.clear();
+        heldRoom_.Empty(held_);
         std::swap(shown_, packet);   // the writer gets the old one's memory back with the slot
         return true;
     }
@@ -257,6 +272,14 @@ public:
     void HoldNext() {
         if (slots_.Waiting()) HoldTo(slots_.Next().mark);
     }
+    std::size_t DrawingTableBytes() const {
+        return held_.capacity() * sizeof(Message) + proxies_.capacity() * sizeof(Proxy) + retired_.capacity() * sizeof(Retired);
+    }
+    template <class Fn>
+    void EachDrawn(Fn&& fn) {   // this side's two packets; the city's is PacketBody(), and one is between them
+        fn(slots_.Front().body);
+        fn(shown_.body);
+    }
     Packet& Current() { return shown_; }
     const Packet& Current() const { return shown_; }
     const Packet& Next() const { return slots_.Next(); }   // the one that waits. Only while the city's side publishes no other
@@ -272,7 +295,8 @@ public:
             if (r.picture <= picture) returned_.Push(r.resource);
             else retired_[kept++] = r;
         }
-        retired_.resize(kept);
+        if (kept == 0) retiredRoom_.Empty(retired_);
+        else retired_.resize(kept);
     }
 
     // The end (the caller holds the city and nothing draws): everything the link still has goes to the return list.
@@ -302,6 +326,10 @@ private:
     };
 
     void Send(const Message& message, std::size_t bytes) {
+        if (message.resource) {
+            message.resource->linkBytes = static_cast<std::uint32_t>(bytes) + message.resource->linkSpare;
+            kept_ += message.resource->linkBytes;
+        }
         if (inBaseline_) baselineBytes_ += bytes + 2 * sizeof(Message);
         else if (!lost_ && stream_.WaitingBytes() + bytes > byteLimit_ + (stream_.Read() < baselineMark_ ? baselineBytes_ : 0)) lost_ = true;
         if (!lost_) stream_.Append(message, bytes);
@@ -316,7 +344,7 @@ private:
     void ReturnHeld() {
         for (const Message& message : held_)
             if (message.resource) returned_.Push(message.resource);
-        held_.clear();
+        heldRoom_.Empty(held_);
     }
     static void Unheard(const Resource*, const Resource*) {}
     template <class Fn>
@@ -349,13 +377,14 @@ private:
     std::uint32_t epoch_ = 0;
     std::uint64_t resets_ = 0, skipped_ = 0, published_ = 0;
     std::uint64_t baselineMark_ = 0, epochMark_ = 0;   // the stream's length after the last baseline / the last epoch's reset
-    std::size_t baselineBytes_ = 0;
+    std::size_t baselineBytes_ = 0, kept_ = 0;
     bool lost_ = false, inBaseline_ = false;
     // the drawing thread's
     Packet shown_;                 // the picture it draws
     std::vector<Message> held_;    // read, but not applied: they come after the picture it still draws
     std::vector<Proxy> proxies_;
     std::vector<Retired> retired_;
+    SpareRoom heldRoom_, retiredRoom_;
 };
 
 }  // namespace scene

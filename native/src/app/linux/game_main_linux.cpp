@@ -1311,22 +1311,6 @@ bool SceneFree() {
     return release;
 }
 
-// What the drawing's copies take (built-in mod "simthread"), every ten seconds, in a turn. Bytes held, not only used.
-void NoteSceneMemory(sc4::cSC43DRender& render, const sc4::cGroundScene& ground) {
-    static double next = 0;
-    if (!platform::PerfLogOn() || platform::PerfNowMs() < next) return;
-    next = platform::PerfNowMs() + 10000.0;
-    std::size_t tapes = 0, movers = 0;
-    render.Movers()->drawing.link.EachBody([&](const scene::MoverPicture& picture) {
-        tapes += picture.tape.Held();
-        movers += picture.moving.capacity() * sizeof(scene::Moving) + picture.movers.capacity() * sizeof(scene::Mover) + picture.sprites.capacity() * sizeof(scene::Sprite);
-    });
-    const cStaticScene& statics = *render.Statics();
-    platform::PerfNote("scene memory: tapes %zu movers %zu static %zu statictables %zu things %zu groundarrays %zu overlays %zu waiting %zu", tapes, movers,
-                       statics.KeptBytes(), statics.TableBytes(), statics.Count(), ground.drawing.ArrayBytes(), ground.OverlayBytes(),
-                       render.Movers()->drawing.link.WaitingBytes() + statics.drawing.link.WaitingBytes() + ground.drawing.link.WaitingBytes());
-}
-
 // The next picture's decals and shadows (built-in mod "simthread"; render/scene/, sc4/GroundScene.h), after the last thing that
 // changes them and before the drawing. The city's part is copied out with the city lock held; the rest needs no city, so the
 // simulation thread may tick meanwhile (mayRelease: Frame() only). What moves is copied out by the renderer itself, inside the draw
@@ -1355,7 +1339,7 @@ void PrepareScene(bool mayRelease) {
     }
     render->TakeCityView();
     native::ExtractGroundScene(*render);
-    NoteSceneMemory(*render, *ground);
+    native::CountSceneMemory();
     const std::size_t groundBytes = ground->drawing.link.WaitingBytes();   // what this picture sent
     const double extracted = platform::PerfNowMs(), firstHold = extracted - platform::CityLockData().mainHoldSince;
     double prepared = 0;
@@ -1398,8 +1382,10 @@ void PlotFrame() {
     }
     if (newer) RunUploads();   // the textures it is the first to use, before it is drawn
     gMgr->Plot();
+    if (!movers) native::NoteSceneMemory();   // without the mod: the allocator's numbers, if SC4_PERFMEM asks
     if (render != native::CityRenderer() || !movers) return;
     render->SetFreeDraw(false);
+    native::NoteSceneMemory();
     if (!gLaps.on) return;
     static unsigned locked = 0;   // pictures drawn with the lock held
     const sc4::cSC43DRender::MovingStats& stats = render->movingStats;

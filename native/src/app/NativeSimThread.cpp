@@ -121,6 +121,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
                                  (AnimatesAny(&TicksInTurns) || ToolTicks() ? platform::Bit(platform::TurnCause::Ticks) : 0) |
                                  (render ? render->PictureCauses() & ~(held ? platform::kLoadCauses : 0u) : 0);
         if (platform::PerfLogOn()) {
+            CountSceneMemory();
             const auto slowest = LongestAnimationTick();
             const auto [loaderMs, loaderCells] = NativeModelLoaderTakePieceStats();
             platform::PerfNote("simthread step: light %.2f anim %.2f (%s %.2f of %u) sound %.2f pump %.2f effects %.2f publish %.2f wait %.2f held %zu%s loader %.2f of %u",

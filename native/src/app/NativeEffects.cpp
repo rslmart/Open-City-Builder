@@ -910,6 +910,7 @@ void RecordEffects() {
     g_records.Record(EffectsView(g_records.Context()), MoveEffects);
 }
 bool TakeEffectsRecord() { return g_records.Take(); }
+std::size_t EffectsRecordBytes() { return g_records.HeldBytes(); }
 
 sc4::ITerrainEffect* CreateTerrainEffect(std::uint32_t group, std::uint32_t type) {
     if (!g_manager) {

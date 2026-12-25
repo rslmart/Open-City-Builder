@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "render/scene/MoverDrawing.h"
+#include "render/scene/PagedTable.h"
 #include "render/scene/SceneLink.h"
 #include "s3d/S3DMath.h"
 
@@ -153,7 +154,7 @@ public:
     GroundCell* Cell(std::uint32_t thing) { return thing < cells_.size() && cells_[thing].present ? &cells_[thing] : nullptr; }
     std::size_t TableBytes() const {
         return pages_.capacity() * sizeof pages_[0] + quadrants_.capacity() * sizeof quadrants_[0] + models_.capacity() * sizeof models_[0] +
-               calls_.capacity() * sizeof calls_[0] + cells_.capacity() * sizeof cells_[0];
+               calls_.capacity() * sizeof calls_[0] + cells_.Bytes();
     }
     // Nothing is kept: everything goes to the return list (the caller holds the city).
     void Drop() {
@@ -187,7 +188,7 @@ private:
         }
         if (!now) return;
         for (const auto& [thing, cell] : static_cast<const StaticCells*>(now)->cells) {
-            if (thing >= cells_.size()) cells_.resize(thing + 1);
+            cells_.grow(thing + 1);
             GroundCell& own = cells_[thing];
             const GroundCell last = std::exchange(own, cell);
             own.KeepOf(last);
@@ -213,7 +214,7 @@ private:
     std::vector<const StaticQuadrant*> quadrants_;
     std::vector<const StaticModel*> models_;   // by thing
     std::vector<const StaticCalls*> calls_;    // by thing
-    std::vector<GroundCell> cells_;            // by thing
+    PagedTable<GroundCell> cells_;             // by thing; in pages, as it is the largest: a vector jumps by tens of megabytes
     std::uint64_t picture_ = 0;
 };
 
