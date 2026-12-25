@@ -54,6 +54,7 @@
 #include "gz/cIGZPersistDBSerialRecord.h"
 #include "render/gd/IGZGDriver.h"
 #include "render/gd/GLGDriver.h"
+#include "render/gd/TextureTable.h"
 #include "s3d/FSH.h"
 #include "sc4/CameraControl.h"
 #include "sc4/QuadGrid.h"
@@ -1470,66 +1471,74 @@ void HoldModelTexture(std::uint64_t binding, int by) {
     texture->hold.uses += by;
 }
 namespace {
-struct TexturePass {   // over the caches (app/TextureHold.h): the city's
-    bool models = false, lots = false;                   // what is still to go over
-    std::pair<std::uint32_t, std::uint32_t> model = {};  // where the next piece goes on
+struct CachePass : TexturePass {   // app/TextureHold.h; the city's
+    std::pair<std::uint32_t, std::uint32_t> model = {};  // where the next piece of the part goes on
+    std::size_t cell = 0;
     std::uint32_t lot = 0;
     std::size_t count = 0, bytes = 0;   // that went
-    double longest = 0.0;               // piece, ms
+    double longestPiece = 0.0, longestDeletes = 0.0;   // ms
 } g_texturePass;
 }  // namespace
 // Message 0xba44eb51, on the city's owner. With the simulation thread that is not the thread that draws: it only starts the pass.
 void AskTextureRelease() {
     platform::AssertCityOwner("AskTextureRelease");
-    if (!g_texturePass.models && !g_texturePass.lots) g_texturePass = {true, true};
+    if (g_texturePass.part != TexturePass::kParts) return;
+    g_texturePass = {};
+    g_texturePass.part = TexturePass::kRecords;
 }
 // In each turn of the main thread, which draws and owns the textures: a piece of the pass, before the turn's picture (a picture that
 // names a deleted texture is made anew in the same turn: cTextureQueue::Freed).
 void ReleaseUnusedTextures() {
     platform::AssertCityOwner("ReleaseUnusedTextures");
     platform::AssertMainSide("ReleaseUnusedTextures");
-    TexturePass& pass = g_texturePass;
-    if (!g_driver || (!pass.models && !pass.lots)) return;
+    CachePass& pass = g_texturePass;
+    if (!g_driver || pass.part == TexturePass::kParts) return;
     TexturePiece piece;
     const int zoom = TextureZoom();
     cStaticScene* statics = CityRenderer() ? CityRenderer()->Statics() : nullptr;
-    if (statics) statics->FreeReplaced();
+    const auto more = [&] { return !piece.Over(); };
+    double deletes = 0.0;
     const auto drop = [&](const std::uint32_t* ids, std::size_t count, std::size_t bytes) {
+        const double begin = piece.Ms();
         g_driver->DeleteTextures(static_cast<int>(count), ids);
+        deletes += piece.Ms() - begin;
         for (std::size_t i = 0; i < count; ++i) OCB_LIVE_DEC("gltex_cached");
         piece.Took(count);
         pass.count += count;
         pass.bytes += bytes;
     };
-    if (pass.models)
-        pass.models = !SweepTextures(g_textureRecords, pass.model, piece, [&](const auto&, TextureBinding& binding) {
+    pass.Go(TexturePass::kRecords, piece, [&] { return !statics || statics->FreeReplaced(more); });
+    pass.Go(TexturePass::kModels, piece, [&] {
+        return SweepTextures(g_textureRecords, pass.model, piece, [&](const auto&, TextureBinding& binding) {
             if (binding.id == 0 || !binding.hold.Gone(scene::TextureUses::Named(binding.id), zoom)) return false;   // a missing one costs nothing
             if (binding.lit) --binding.lit->hold.uses;
             drop(&binding.id, 1, binding.bytes);
             return true;
         });
-    std::set<std::uint32_t> drawn;   // by the drawing's own ground textures
-    bool asked = false;
-    if (!pass.models && pass.lots)
-        pass.lots = !SweepTextures(g_lotTextures, pass.lot, piece, [&](std::uint32_t instance, LotTexture& lot) {
-            const auto held = [&] {
-                return std::any_of(lot.ids.begin(), lot.ids.end(), [&](std::uint32_t id) { return scene::TextureUses::Named(id) || drawn.count(id) != 0; });
-            };
+    });
+    pass.Go(TexturePass::kCells, piece, [&] { return !statics || statics->drawing.KeepZoom(zoom, pass.cell, more); });
+    pass.Go(TexturePass::kLots, piece, [&] {
+        return SweepTextures(g_lotTextures, pass.lot, piece, [&](std::uint32_t instance, LotTexture& lot) {
             lot.hold.uses = lot.binding.uses;
-            bool goes = !lot.ids.empty() && lot.hold.Gone(held(), zoom);
-            if (goes && !std::exchange(asked, true) && statics) {   // the drawing may have changed since the last piece
-                statics->drawing.KeepZoom(zoom, [&](std::uint32_t id) { drawn.insert(id); });
-                goes = lot.hold.Gone(held(), zoom);
-            }
-            if (!goes) return false;
-            drop(lot.ids.data(), lot.ids.size(), lot.bytes);
+            const bool named = std::any_of(lot.ids.begin(), lot.ids.end(), [&](std::uint32_t id) {
+                return scene::TextureUses::Named(id) || (statics && statics->drawing.Names(id));
+            });
+            if (lot.ids.empty() || !lot.hold.Gone(named, zoom)) return false;
+            drop(lot.ids.data(), lot.ids.size(), lot.bytes);   // the game's have 8 frames at most
             if (lot.told) g_sceneTextures.Forget({kLotTextureGroup, instance});
             return true;
         });
-    pass.longest = std::max(pass.longest, piece.Ms());
-    if (!pass.models && !pass.lots && platform::PerfLogOn())
-        platform::PerfNote("textures released: %zu, %.1f MB; longest piece %.2f ms; kept %zu of models and networks, %zu of lots", pass.count,
-                           static_cast<double>(pass.bytes) / 1048576.0, pass.longest, g_textureRecords.size(), g_lotTextures.size());
+    });
+    pass.longestPiece = std::max(pass.longestPiece, piece.Ms());
+    pass.longestDeletes = std::max(pass.longestDeletes, deletes);
+    if (pass.part != TexturePass::kParts) return;
+    // Those that waited for a picture (TextureTable.h) since the last line, so the pass's last ones are in the next line.
+    pass.longestDeletes = std::max(pass.longestDeletes, std::exchange(gd::cTextureQueue::longestDeletes, 0.0));
+    if (platform::PerfLogOn())
+        platform::PerfNote("textures released: %zu, %.1f MB; longest piece %.2f ms (records %.2f, models %.2f, cells %.2f, lots %.2f), deletes %.2f ms; kept %zu of models and networks, %zu of lots",
+                           pass.count, static_cast<double>(pass.bytes) / 1048576.0, pass.longestPiece, pass.longest[TexturePass::kRecords],
+                           pass.longest[TexturePass::kModels], pass.longest[TexturePass::kCells], pass.longest[TexturePass::kLots], pass.longestDeletes,
+                           g_textureRecords.size(), g_lotTextures.size());
 }
 const scene::Texture* SceneTexture(const scene::TextureKey& wanted, scene::TextureKey& drawn, const scene::Handle& asker) {
     return g_sceneTextures.Ask(wanted, drawn, asker, [](const scene::TextureKey& key) {

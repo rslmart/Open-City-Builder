@@ -326,6 +326,29 @@ int main() {
         CHECK(small == 0 && drawFour(5) > 0);   // given back once; then an ordinary picture's own size stays
         std::printf("tapes: %zu bytes held after large pictures, %zu after ordinary ones\n", large, drawFour(5));
     }
+    // what was given back is freed in pieces: each call goes on where the last one stopped, and one without a limit frees all
+    {
+        Link link(~std::size_t{0});
+        City city(link);
+        std::vector<scene::Handle> handles;
+        for (int i = 0; i < 6; ++i) handles.push_back(link.Insert(city.Make(1), 100));
+        const auto giveBack = [&](int from, int to) {
+            for (int i = from; i < to; ++i) link.Remove(handles[i]);
+            link.Publish();
+            CHECK(link.Acquire(1));
+            link.FinishPicture(1);
+        };
+        const auto free = [&](int most) {
+            return link.FreeReturned([&](Thing* t) { ++city.freed; delete t; }, [&] { return most-- > 0; });
+        };
+        giveBack(0, 4);
+        CHECK(!free(3) && city.freed == 3 && link.KeptBytes() == 300);
+        giveBack(4, 6);   // more comes before the rest is gone
+        CHECK(!free(2) && city.freed == 5 && link.KeptBytes() == 100);
+        CHECK(!free(0) && city.freed == 5);
+        city.Free();
+        CHECK(city.freed == 6 && link.KeptBytes() == 0 && free(0));   // nothing is left: done, whatever the limit
+    }
     std::printf("%s\n", failures ? "FAILED" : "scene link: all checks passed");
     return failures ? 1 : 0;
 }

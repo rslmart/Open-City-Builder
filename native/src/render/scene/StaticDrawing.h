@@ -60,7 +60,7 @@ struct StaticCalls : StaticResource {
     std::uint64_t state = 0;                  // the city's: what they were written down with
 };
 // A ground texture (sc4::cSC4CellTextureModel). Its draw brings the last part up to date, as the original's does, so the drawing's copy
-// goes its own way; the ids are those of the lot textures, which go once no cell of this zoom has them (KeepZoom).
+// goes its own way; the ids are those of the lot textures, which go once no cell has them (StaticDrawing::Names).
 struct GroundCell {
     static constexpr std::uint8_t kNoView = 0xfe;   // no zoom or rotation: the next draw looks the texture up and lights the corners
     std::uint32_t specification[4] = {};            // sc4::LotBaseTextureSpecification
@@ -153,34 +153,49 @@ public:
     // The thing's record, if it has one.
     const StaticModel* Model(std::uint32_t thing) const { return thing < models_.size() ? models_[thing] : nullptr; }
     const StaticCalls* Calls(std::uint32_t thing) const { return thing < calls_.size() ? calls_[thing] : nullptr; }
-    GroundCell* Cell(std::uint32_t thing) { return thing < cells_.size() && cells_[thing].present ? &cells_[thing] : nullptr; }
+    const GroundCell* Cell(std::uint32_t thing) const { return thing < cells_.size() && cells_[thing].present ? &cells_[thing] : nullptr; }
+    // draw(cell), of a thing that has one: it may bring the cell's last part up to date.
+    template <class Fn>
+    auto DrawCell(std::uint32_t thing, Fn&& draw) {
+        GroundCell& cell = cells_[thing];
+        const std::uint32_t before = cell.texture;
+        const auto result = draw(cell);
+        if (cell.texture != before) Count(cell.texture, 1), Count(before, -1);
+        return result;
+    }
+    // A ground texture has this one, or it is ready for it: at any zoom, until KeepZoom comes by.
+    bool Names(std::uint32_t texture) const { return texture < names_.size() && names_[texture] != 0; }
     std::size_t TableBytes() const {
         return pages_.capacity() * sizeof pages_[0] + quadrants_.capacity() * sizeof quadrants_[0] + models_.capacity() * sizeof models_[0] +
-               calls_.capacity() * sizeof calls_[0] + cells_.Bytes();
+               calls_.capacity() * sizeof calls_[0] + cells_.Bytes() + names_.capacity() * sizeof names_[0];
     }
-    // named(texture) for each ground texture drawn at this zoom, or ready for it. The others forget theirs: their next draw looks it up
-    // anyway.
-    template <class Fn>
-    void KeepZoom(int zoom, Fn&& named) {
-        for (std::size_t at = 0; at < cells_.size(); ++at) {
+    // The ground textures from `at` on that were drawn at another zoom, or are ready for one, forget theirs: their next draw looks it up
+    // anyway. more() is asked now and then; false: it is over for now and `at` is where to go on. True: the end is reached. The count is
+    // right at any time, so whatever is drawn or comes between two calls does no harm.
+    template <class More>
+    bool KeepZoom(int zoom, std::size_t& at, More&& more) {
+        for (; at < cells_.size(); ++at) {
+            if (at % kCellsAtOnce == 0 && !more()) return false;
             GroundCell& cell = cells_[at];
-            if (static_cast<int>(cell.ready.zoom) != zoom) cell.ready.zoom = GroundCell::kNoView, cell.ready.texture = 0;
-            else if (cell.ready.texture != 0) named(cell.ready.texture);
-            if (cell.texture == 0) continue;
-            if (static_cast<int>(cell.zoom) == zoom) {
-                named(cell.texture);
-            } else {
-                cell.zoom = GroundCell::kNoView;
-                cell.texture = 0;
+            if (static_cast<int>(cell.ready.zoom) != zoom) {
+                Count(std::exchange(cell.ready.texture, 0), -1);
+                cell.ready.zoom = GroundCell::kNoView;
             }
+            if (cell.texture == 0 || static_cast<int>(cell.zoom) == zoom) continue;
+            Count(std::exchange(cell.texture, 0), -1);
+            cell.zoom = GroundCell::kNoView;
         }
+        at = 0;
+        return true;
     }
+    static constexpr std::size_t kCellsAtOnce = 4096;
     // Nothing is kept: everything goes to the return list (the caller holds the city).
     void Drop() {
         link.Drop();
         models_.clear();
         calls_.clear();
         cells_.clear();
+        names_.clear();
         pages_.clear();
         quadrants_.clear();
         redraws.clear();
@@ -211,11 +226,22 @@ private:
             GroundCell& own = cells_[thing];
             const GroundCell last = std::exchange(own, cell);
             own.KeepOf(last);
+            Count(own, 1);
+            Count(last, -1);
         }
+    }
+    void Count(std::uint32_t texture, int by) {   // 0: none
+        if (texture == 0) return;
+        if (texture >= names_.size()) names_.resize(texture + 1 + texture / 2);
+        names_[texture] += static_cast<std::uint32_t>(by);
+    }
+    void Count(const GroundCell& cell, int by) {
+        Count(cell.texture, by);
+        Count(cell.ready.texture, by);
     }
     void Take(const StaticRedraws& news) {
         for (const std::uint32_t thing : news.gone) {
-            if (thing < cells_.size()) cells_[thing] = {};   // it names no texture any more
+            if (thing < cells_.size()) Count(std::exchange(cells_[thing], {}), -1);   // it names no texture any more
             for (StaticRedraw& redraw : redraws)
                 if (redraw.thing == thing + 1) redraw.thing = 0;
         }
@@ -236,6 +262,7 @@ private:
     std::vector<const StaticModel*> models_;   // by thing
     std::vector<const StaticCalls*> calls_;    // by thing
     PagedTable<GroundCell> cells_;             // by thing; in pages, as it is the largest: a vector jumps by tens of megabytes
+    std::vector<std::uint32_t> names_;         // by texture: how often a cell has it. This side's own, no lock guards it
     std::uint64_t picture_ = 0;
 };
 

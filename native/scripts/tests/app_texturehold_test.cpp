@@ -1,9 +1,10 @@
 // When a cached texture of the models, networks and lots is deleted (app/TextureHold.h), and what the drawing's records name
 // (render/scene/TextureUses.h): tapes, their copies and moves, and the ground textures.
+#include <chrono>
 #include <cstdio>
 #include <map>
 #include <memory>
-#include <set>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -56,6 +57,28 @@ int main() {
         CHECK(!sweep(0.0, 100) && (seen.size() == 6) && at == 4);   // no time: one entry
         CHECK(sweep(0.0, 100) && seen.size() == 7 && at == 0);
     }
+    {   // a pass: one part after the other, and the longest piece of each
+        using Pass = native::TexturePass;
+        Pass pass;
+        int calls = 0;
+        const auto turn = [&](double ms, bool cellsDone) {
+            const native::TexturePiece piece;
+            for (const Pass::Part part : {Pass::kRecords, Pass::kModels, Pass::kCells, Pass::kLots})
+                pass.Go(part, piece, [&] {
+                    ++calls;
+                    if (part == Pass::kCells) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(ms));
+                    return part != Pass::kCells || cellsDone;
+                });
+        };
+        turn(0.0, true);
+        CHECK(calls == 0 && pass.part == Pass::kParts);   // none is under way
+        pass.part = Pass::kRecords;
+        turn(20.0, false);
+        CHECK(calls == 3 && pass.part == Pass::kCells);
+        turn(0.0, true);
+        CHECK(calls == 5 && pass.part == Pass::kParts);
+        CHECK(pass.longest[Pass::kCells] >= 20.0 && pass.longest[Pass::kRecords] < 20.0 && pass.longest[Pass::kModels] < 20.0 && pass.longest[Pass::kLots] < 20.0);
+    }
     using scene::TextureUses;
     {   // a tape names its textures until it is cleared; a copy names them too, a move does not count
         using Tape = scene::DrawTape<SC4DrawContext>;
@@ -76,7 +99,8 @@ int main() {
         }
         CHECK(!TextureUses::Named(5) && !TextureUses::Named(7) && !TextureUses::Named(900));
     }
-    {   // the ground textures: named on their way, then the drawing's own; those of another zoom are forgotten
+    static_assert(sizeof(scene::GroundCell) == 64);   // a large city has a million
+    {   // the ground textures: named on their way, then by the drawing; those of another zoom are forgotten
         scene::StaticDrawing drawing;
         drawing.link.BeginEpoch(1);
         auto* cells = new scene::StaticCells;
@@ -97,21 +121,63 @@ int main() {
         drawing.Finish();   // no further packet is needed
         freeReturned();
         CHECK(!TextureUses::Named(30));
-        std::multiset<std::uint32_t> named;
-        drawing.KeepZoom(4, [&](std::uint32_t id) { named.insert(id); });
-        CHECK((named == std::multiset<std::uint32_t>{30, 32, 40}));   // the one a step made ready for this zoom too
+        const auto named = [&] {
+            std::vector<std::uint32_t> ids;
+            for (std::uint32_t id = 0; id < 100; ++id)
+                if (drawing.Names(id)) ids.push_back(id);
+            return ids;
+        };
+        using Ids = std::vector<std::uint32_t>;
+        CHECK((named() == Ids{30, 31, 32, 40, 41, 42}) && !drawing.Names(1u << 20));
+        std::size_t at = 0;
+        CHECK(!drawing.KeepZoom(4, at, [] { return false; }) && at == 0 && named().size() == 6);   // no time
+        CHECK(drawing.KeepZoom(4, at, [] { return true; }) && at == 0);
+        CHECK((named() == Ids{30, 32, 40}));   // the one a step made ready for this zoom too
         CHECK(drawing.Cell(0)->ready.texture == 40 && drawing.Cell(1)->ready.texture == 0 && drawing.Cell(1)->ready.zoom == scene::GroundCell::kNoView);
         CHECK(drawing.Cell(1)->texture == 0 && drawing.Cell(1)->zoom == scene::GroundCell::kNoView && drawing.Cell(0)->texture == 30);
+        const auto draw = [&](std::uint32_t texture) {   // a draw at another zoom takes another one
+            return drawing.DrawCell(2, [&](scene::GroundCell& cell) { return cell.texture = texture; });
+        };
+        CHECK(draw(50) == 50 && (named() == Ids{30, 40, 50}));
+        CHECK(draw(30) == 30 && (named() == Ids{30, 40}));   // two have it
+        CHECK(draw(32) == 32 && (named() == Ids{30, 32, 40}));
         auto* news = new scene::StaticRedraws;
         news->gone = {0};   // bulldozed: nothing at this zoom names its textures
         drawing.link.Remove(drawing.link.Insert(news, 1));
         drawing.link.Publish();
         CHECK(drawing.Acquire());
-        named.clear();
-        drawing.KeepZoom(4, [&](std::uint32_t id) { named.insert(id); });
-        CHECK(!drawing.Cell(0) && named == std::multiset<std::uint32_t>{32});
+        CHECK(!drawing.Cell(0) && named() == Ids{32});
         drawing.Finish();
+        const auto send = [&](std::uint32_t from, std::uint32_t to, std::uint32_t texture, bool keeps) {
+            auto* next = new scene::StaticCells;
+            for (std::uint32_t thing = from; thing < to; ++thing) {
+                scene::GroundCell cell;
+                cell.present = true;
+                cell.zoom = 4;
+                cell.texture = texture;
+                cell.keeps = cell.keepsTexture = keeps;
+                next->cells.emplace_back(thing, cell);
+            }
+            drawing.link.Remove(drawing.link.Insert(next, 1));
+            drawing.link.Publish();
+            CHECK(drawing.Acquire());
+            drawing.Finish();
+        };
+        send(2, 3, 60, true);   // only its place changed: it keeps the one it was drawn with
+        CHECK(named() == Ids{32});
+        send(2, 3, 61, false);
+        CHECK(named() == Ids{61});
+        // The walk goes on where it stopped, and what comes behind it meanwhile stays named.
+        constexpr std::uint32_t kPart = scene::StaticDrawing::kCellsAtOnce;
+        send(0, 3 * kPart, 70, false);
+        int most = 1;
+        const auto more = [&] { return most-- > 0; };
+        CHECK(!drawing.KeepZoom(3, at, more) && at == kPart && !drawing.Cell(kPart - 1)->texture && drawing.Cell(kPart)->texture == 70);
+        send(1, 2, 71, false);
+        most = 2;
+        CHECK(drawing.KeepZoom(3, at, more) && at == 0 && named() == Ids{71});
         drawing.Drop();
+        CHECK(named().empty());
         drawing.link.FreeReturned([](scene::StaticResource* r) {
             if (r->kind == scene::StaticResource::Kind::Redraws) delete static_cast<scene::StaticRedraws*>(r);
             else delete static_cast<scene::StaticCells*>(r);

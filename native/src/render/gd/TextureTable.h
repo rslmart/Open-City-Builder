@@ -115,6 +115,8 @@ public:
     bool SetParam(std::uint32_t id, std::uint32_t param, std::uint32_t value);
     bool Empty() const;   // nothing waits for the next run
     std::uint64_t Freed() const { return freed_; }   // main thread: the textures that are gone, so far
+    static constexpr unsigned kDeletesPerPicture = 32;   // while one is kept: what more there is waits for later ones
+    static inline double longestDeletes = 0.0;   // main thread: ms that the deletes that had waited took in one run, for the perf log
 
 private:
     struct Command {
@@ -135,6 +137,8 @@ private:
     struct Waiting { std::uint32_t id; std::uint64_t picture; };
     std::vector<Waiting> freeLater_;   // main thread only: deletes that a run after this one makes (Delete)
     std::uint64_t freed_ = 0;          // main thread only
+    std::uint64_t deletesAt_ = 0;      // main thread only: the picture that was kept at the last delete, and the deletes since it was taken
+    unsigned deletes_ = 0;
 };
 
 // Decodes `pixels` (a source format of nSGLDX7::eSupportedSourceFormat) into BGRA8 at the precision of `internalFormat`
