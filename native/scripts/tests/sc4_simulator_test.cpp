@@ -15,6 +15,7 @@
 #include "platform/CityLock.h"
 #include "platform/SimClock.h"
 #include "app/NativeCheetahSpeed.h"
+#include "city_owner.h"
 
 namespace SL { cIGZMessageServer2* spMS2 = nullptr; }
 using namespace sc4;
@@ -387,7 +388,7 @@ int main() {
         CHECK(!paused.IsHiddenPaused());
         paused.Shutdown();
     }
-    {   // the main thread asks for a turn and does not come (a window dragged): the ask expires, the idle agents go on
+    {   // the tools are sent an event while a tick runs: that tick ends for it, no other, and the idle agents go on
         platform::CityLockState& lock = platform::CityLockData();
         lock.quit = false;
         lock.parkDepth = 0;
@@ -401,12 +402,15 @@ int main() {
         CHECK(away.AddAgent(&idle, kIntervalIdle, cRZString("idle"), 3));
         struct Ticks final : platform::CityWorkerHooks {
             cSC4Simulator& simulator;
-            std::atomic<int> askCut{0}, idleTicks{0};   // ended for the ask alone; ticks in which the agent was served
+            std::atomic<int> askCut{0}, idleTicks{0};   // ended for the event alone; ticks in which the agent was served
+            bool sent = false;
+            void HandleToolEvents() override { platform::CityLockData().toolEvents = false; }
             explicit Ticks(cSC4Simulator& s) : simulator(s) {}
             bool CanTick() override { return true; }
             double MsUntilTick() override { return 0.0; }
             std::uint32_t Tick(std::uint32_t) override {
                 const std::uint32_t before = simulator.IdleMessagesSent();
+                if (!std::exchange(sent, true)) platform::CityLockData().toolEvents = true;
                 simulator.OnTick(0);
                 // The closing window cuts ticks as well: the one it finds and each that starts before the main thread is in the queue for
                 // the lock. How many is the scheduler's choice, so they do not count; `wanted` stays set until the main thread has the lock.
@@ -416,13 +420,12 @@ int main() {
             }
         } ticks(away);
         platform::CityStartWorker(platform::SimThreadMode::Normal, &ticks);
-        platform::CityAskTurn();
         {
-            platform::CityReleaseWindow window;
+            WithoutCity window;
             for (int i = 0; i < 5000 && ticks.idleTicks < 5; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         platform::CityShutdownRelease();
-        CHECK(ticks.idleTicks >= 5 && ticks.askCut == 1);   // one tick, then the ask is over for good
+        CHECK(ticks.idleTicks >= 5 && ticks.askCut == 1);   // the first one
         away.Shutdown();
     }
     if (!failures) std::printf("sc4_simulator OK\n");

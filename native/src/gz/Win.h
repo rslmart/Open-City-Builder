@@ -18,6 +18,7 @@
 // keeps a closing fading window on screen) talks to the buffers and the draw system only through the small
 // IWinBuffer / IWinGraphics seams below.
 #pragma once
+#include <atomic>
 #include <list>
 #include <map>
 #include <typeinfo>
@@ -110,7 +111,7 @@ public:
     virtual ~cGZWin();
 
     bool QueryInterface(std::uint32_t iid, void** out) override;
-    std::uint32_t AddRef() override { return ++refCount_; }
+    std::uint32_t AddRef() override { return refCount_.fetch_add(1, std::memory_order_relaxed) + 1; }
     std::uint32_t Release() override;
 
     bool DoMessage(cGZMessage& message) override;
@@ -260,9 +261,9 @@ public:
     bool GZOnMouseEnter(cIGZWin*) override { return false; }
     bool GZOnMouseExit(cIGZWin*) override { return false; }
     // Port (built-in mod "simthread"): whether this window handles an input message without the city. A window that does not say so gets it in a
-    // turn. TakesFree: ... and so do its message filters.
-    virtual bool InputFree(const cGZMessage&) const { return false; }
-    // ... and a key or a character, the forms before and after it included. This class does nothing with one; a derived class speaks for itself.
+    // turn. TakesFree: ... and so do its message filters. This class does nothing with the mouse: the desktop, where a drag has left the screen.
+    virtual bool InputFree(const cGZMessage&) const;
+    // ... and a key or a character, the forms before and after it included; the same.
     virtual bool KeyFree(const cGZMessage&) const;
     bool TakesFree(const cGZMessage& message) const;
     static bool TakesFree(cIGZWin* window, const cGZMessage& message);
@@ -319,7 +320,15 @@ protected:
 
     cIGZWinMgr* mgr_;                  // +8
     cIGZKeyboard* keyboard_;           // +0x10
-    std::uint32_t refCount_ = 0;       // +0x18
+    // Port (OCB-P5 N17): the message server counts a window on both threads (Need::City on the simulation thread, Free on the main one).
+    std::atomic<std::uint32_t> refCount_{0};   // +0x18
+    // One reference less: how many are left. 0 for the last one (or none), and the count stays as it was, for the window's end.
+    std::uint32_t DropRef() {
+        const std::uint32_t had = refCount_.fetch_sub(1, std::memory_order_acq_rel);
+        if (had > 1) return had - 1;
+        refCount_.store(had, std::memory_order_relaxed);
+        return 0;
+    }
     std::uint32_t id_ = 0;             // +0x1c
     cRZRect absoluteArea_;             // +0x20
     cRZRect drawArea_;                 // +0x30

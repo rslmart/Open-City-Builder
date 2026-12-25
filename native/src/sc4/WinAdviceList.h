@@ -163,6 +163,8 @@ public:
     bool Shutdown() override;                                    // @ 0x1005c7b7a
     void SetArea(int left, int top, int right, int bottom) override;   // @ 0x1005c7b9a
     bool DoMessage(cGZMessage& message) override;                // @ 0x1005c7c48
+    // Port: all it hears is its page's link, and that needs no city: it goes by copies of the advices (sc4/ShownAdvice.h), and what it writes by call.
+    bool InputFree(const cGZMessage&) const override { return true; }
 
     // cIGZWinAdviceList
     cIGZWin* AsIGZWin() override;                                // @ 0x1005c88b2

@@ -48,6 +48,38 @@ void SC4QuadGrid::RemoveAllElements() {
         for (int z = 0; z < dimension_; ++z) grid_[x][z].RemoveAllElements();
 }
 
+void SC4QuadGrid::Refill(SC4GridElement* const* order, int count) {
+    std::vector<std::uint32_t> filled(static_cast<std::size_t>(dimension_) * static_cast<std::size_t>(dimension_));
+    const auto differs = [this](int x, int z) {
+        grid_[x][z].changed |= 1;
+        Note(x, z);
+    };
+    for (int i = 0; i < count; ++i) {
+        SC4GridElement* element = order[i];
+        int xMin, zMin, xMax, zMax;
+        if (!ClampedRange(element, xMin, zMin, xMax, zMax)) continue;
+        element->refCount = static_cast<std::int16_t>((xMax - xMin + 1) * (zMax - zMin + 1));   // one per quadrant holding it
+        for (int x = xMin; x <= xMax; ++x) {
+            for (int z = zMin; z <= zMax; ++z) {
+                std::vector<SC4GridElement*>& list = grid_[x][z].elements;
+                const std::uint32_t at = filled[static_cast<std::size_t>(x) * static_cast<std::size_t>(dimension_) + static_cast<std::size_t>(z)]++;
+                if (at < list.size() && list[at] == element) continue;
+                if (at < list.size()) list[at] = element;
+                else list.push_back(element);
+                differs(x, z);
+            }
+        }
+    }
+    for (int x = 0; x < dimension_; ++x) {
+        for (int z = 0; z < dimension_; ++z) {
+            const std::uint32_t size = filled[static_cast<std::size_t>(x) * static_cast<std::size_t>(dimension_) + static_cast<std::size_t>(z)];
+            if (grid_[x][z].elements.size() <= size) continue;
+            grid_[x][z].elements.resize(size);
+            differs(x, z);
+        }
+    }
+}
+
 int SC4QuadGrid::Cell(float value) const {
     float t = value * inverseCellSize_;
     t = t + -0.5f;

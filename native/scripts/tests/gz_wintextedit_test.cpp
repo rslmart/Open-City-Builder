@@ -120,7 +120,10 @@ struct Cursors final : cIGZCursorManager {
 struct Target final : cGZWin {
     explicit Target(cIGZWinMgr* mgr) : cGZWin(mgr) {}
     std::vector<cGZMessage> got;
+    bool free = false;
     bool DoMessage(cGZMessage& m) override { got.push_back(m); return true; }
+    bool InputFree(const cGZMessage& m) const override { return free && m.type >= kTextEditMsgKey && m.type <= kTextEditMsgSetFocus; }
+    bool KeyFree(const cGZMessage&) const override { return free; }
 };
 
 struct Edit final : cGZWinTextEdit {
@@ -293,6 +296,18 @@ int main() {
     cRZString caption("caption");
     edit->SetCaption(caption);
     CHECK(Text(*edit) == "caption" && std::string(edit->GetCaption().Data()) == "caption");
+
+    // Port (simulation thread): it is as free as what it tells the target of a press, the focus, a key and a text that changed; its timers are its own.
+    const auto free = [&](std::uint32_t type) { return edit->TakesFree(cGZMessage{type, 5, 5, 0}); };
+    for (const bool one : {false, true}) {
+        target.free = one;
+        edit->SetFlags(kTEWrap | kTEVScroll);
+        CHECK(free(kGZMsgMouseMove) && free(kGZMsgMouseWheel) && free(kGZMsgMouseEnter) && free(kGZMsgCommand));
+        for (const std::uint32_t type : {kGZMsgMouseDownL, kGZMsgMouseDownR, kGZMsgSetFocus, kGZMsgKillFocus}) CHECK(free(type) == one);
+        edit->SetFlags(kTEEditable | kTEWrap);
+        CHECK(free(kGZMsgMouseMove) && free(kGZMsgCommand) && free(kTextEditMsgCaretBlink) && free(kTextEditMsgScrollTick) && free(0x1b));
+        for (const std::uint32_t type : {kGZMsgMouseDownL, kGZMsgSetFocus, kGZMsgKeyDown, kGZMsgKeyUp, kGZMsgCharacter}) CHECK(free(type) == one);
+    }
 
     edit->Release();
     std::printf(failures ? "FAILED (%d)\n" : "OK\n", failures);

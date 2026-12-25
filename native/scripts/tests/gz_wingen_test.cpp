@@ -279,17 +279,16 @@ int main() {
     CHECK(gen->GZPaint());
     CHECK(!ctx.log.empty());
 
-    {   // port: Escape is not free where it closes the window, nor a key that its target refuses (a class that says nothing)
+    {   // port: the window closes without a turn, by its button and by Escape: the parent lets it go; no key is free that its target refuses (a class that says nothing)
         const cGZMessage escape{kGZMsgKeyDown, 0x1b, 0, 0}, other{kGZMsgKeyDown, 0x41, 0, 0};
         gen->SetWinGenFlag(kGenEscapeCloses, true);
         gen->SetNotificationTarget(nullptr);
-        CHECK(!gen->GenKeyFree(escape) && gen->GenKeyFree(other));
+        CHECK(gen->GenKeyFree(escape) && gen->GenKeyFree(other) && gen->GenInputFree(cGZMessage{kGZMsgCommand, kWinCommandSender, kWinGenCloseId, 0}));
         gen->SetWinGenFlag(kGenEscapeCloses, false);
-        CHECK(gen->GenKeyFree(escape));
         Target refuses(&mgr);
         refuses.AddRef();
         gen->SetNotificationTarget(&refuses);
-        CHECK(!gen->GenKeyFree(escape));
+        CHECK(!gen->GenKeyFree(escape) && refuses.TakesFree(cGZMessage{kGZMsgDeleteChild, 0, 0, 0}));
         gen->SetNotificationTarget(nullptr);
     }
 

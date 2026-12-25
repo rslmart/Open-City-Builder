@@ -6,6 +6,7 @@
 #include "fake_winmgr.h"
 #include "gz/Win.h"
 #include "sc4/BuildingSelectWinProc.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -17,9 +18,9 @@ struct Styles final : ITractStyles {
     std::atomic<bool> withoutCity{false};
     void Read() { if (!platform::OwnsCityLock()) withoutCity = true; }
     std::vector<std::uint32_t> GetActiveStyles() override { Read(); return active; }
-    void SetActiveStyles(const std::vector<std::uint32_t>& s) override { active = s; }
+    void SetActiveStyles(const std::vector<std::uint32_t>& s) override { Read(); active = s; }
     bool IsUsingAllStylesAtOnce() override { return all; }
-    void UseAllStylesAtOnce(bool a) override { all = a; }
+    void UseAllStylesAtOnce(bool a) override { Read(); all = a; }
     int GetYearsBetweenStyleChanges() override { return years; }
     void SetYearsBetweenStyleChanges(int y) override { Read(); years = y; }
 };
@@ -45,7 +46,7 @@ void TestWithoutCity(Styles& styles) {
     platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
     {
         cSC4BuildingSelectWinProc panel(window);
-        const platform::CityReleaseWindow free;
+        const WithoutCity free;
         const auto settle = [] {
             std::atomic<bool> done{false};
             platform::CityCall([&] { done = true; });
@@ -61,6 +62,12 @@ void TestWithoutCity(Styles& styles) {
         panel.DoWinProcMessage(window, spun);
         settle();
         CHECK(std::string(years->GetCaption().ToChar()) == "9");
+        // the style buttons, and the two ways to use them
+        for (const auto& [button, on] : {std::pair{0x2003u, 1u}, {0x2000u, 0u}, {0xebc61560u, 1u}}) {
+            cGZMessage click{kGZMsgCommand, 0x287259f6, button, on};
+            CHECK(panel.HearsFree(click));
+            panel.DoWinProcMessage(window, click);
+        }
         panel.HideWindow();
         panel.ShowWindow();
         panel.HideWindow();
@@ -68,7 +75,7 @@ void TestWithoutCity(Styles& styles) {
         CHECK(!panel.IsVisible() && !window->GetFlag(kWinVisible));
     }
     platform::CityShutdownRelease();
-    CHECK(styles.years == 9 && !styles.withoutCity);
+    CHECK(styles.years == 9 && styles.all && (styles.active == std::vector<std::uint32_t>{0x2001, 0x2003}) && !styles.withoutCity);
     window->Release();
     years->Release();
 }

@@ -230,6 +230,7 @@ public:
     // cSC4MySim::CreateChangeHouseTool @ 0x1007aaab4 and CreateChangeJobTool @ 0x1007aab9e.
     virtual bool CreateChangeHouseTool(cISC4MySim* sim) = 0;
     virtual bool CreateChangeJobTool(cISC4MySim* sim) = 0;
+    virtual void ChangeTools(std::function<void()>&& change) = 0;   // port: with the city: cSC4View3DWin::ChangeTools
     virtual void PostMessage2(std::uint32_t type, std::uint32_t data1, std::uint32_t data2, std::uint32_t data3,
                               std::uint32_t data4, cIGZUnknown* unknown) = 0;   // SC4PostMessage2 @ 0x10003a5ba
     virtual bool ExemplarString(cRZString& out, cISCPropertyHolder* holder, std::uint32_t property) = 0;
@@ -255,11 +256,12 @@ constexpr int MySimSlotOf(std::uint32_t command) {
     }
 }
 constexpr bool MySimTransportCommand(std::uint32_t command) { return command == 0x2bbaaa68 || command == 0xebbaaa70; }
-// Port: those that turn to another page of the panel, and the one that sends the sim away. The other commands start a tool.
+// Port: those that turn to another page of the panel, the one that sends the sim away and the one that finds it, those that start a tool or a drive.
 constexpr bool MySimPageCommand(std::uint32_t command) {
     switch (command) {
         case 0x2a1f1f24: case 0xaa1f1e85: case 0x4bba8aa1: case 0x6a57da68: case 0xaa1f2ea: case 0xaa1f2eb: case 0xea628abc: case 0x8a1f1e93:
-        case 0xaa90b2c9: case 0xaa1d9734: case 0xaa90b2ca: case 0xaa1f1e96: case 0xaa1f1ea3: case 0xea57da69: case 0xea628abd: case 0xea628abe: return true;
+        case 0xaa90b2c9: case 0xaa1d9734: case 0xaa90b2ca: case 0xaa1f1e96: case 0xaa1f1ea3: case 0xea57da69: case 0xea628abd: case 0xea628abe: case 0xca1f1e9b:
+        case 0x2bbaaa79: case 0x8bbaaa80: case 0x4bbaaa50: case 0x6bbaaa5d: return true;
         default: return false;
     }
 }
@@ -271,8 +273,7 @@ public:
         const bool news = type == kMySimMsgAdviceAdded || type == kMySimMsgAdviceChanged || type == kMySimMsgAdviceRemoved;
         // Hidden it shows none of it: Show reads the sims again, and a sim's page its advices.
         const bool heard = news || type == kMessageMySimsChanged;
-        if (heard) return shown_ || chosen_ ? Need::Free : Need::No;
-        return Need::Now;   // a dialog
+        return !heard || shown_ || chosen_ ? Need::Free : Need::No;   // (the rest opens a dialog, which takes the city by name)
     }
     // Port: a slot's sim as the panel has it. Without the thread it holds the city's sim, counted, as the original does. With the thread it
     // holds what the sim said when it was last read, and a call for the city finds the sim again by its number; not one that is gone, nor one
@@ -300,8 +301,8 @@ public:
 
     // gz::cIGZWinProc
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;   // @ 0x100316192
-    // port: the sims, the pages (the city's owner reads them; the old one stays until then), and the buttons that open a dialog, which takes the
-    // city itself (platform/CityDialog.h): the two vehicles, a slot without a sim. The tools' buttons need the city.
+    // port: the sims, the pages (the city's owner reads them; the old one stays until then), and the buttons that open a dialog, which has the
+    // city by its own name: the two vehicles (asked for as a tool's is), a slot without a sim (platform/CityDialog.h). The tools' go to the city as clicks do.
     bool HearsFree(const cGZMessage& message) const override {
         const auto command = static_cast<std::uint32_t>(message.param2);
         return gz::IsNoClick(message) || message.param1 != kMySimCommandSender || MySimSlotOf(command) >= 0 || MySimTransportCommand(command) || MySimPageCommand(command);
@@ -360,7 +361,8 @@ private:
     void ReadMessageList(std::function<void()> open = {});   // open: what the answer does first
     void ShowListPage(std::uint32_t page, std::uint32_t body, std::uint32_t large);
     void WithAgent(void (*call)(IMySimAgentSimulator&));
-    cISC4MySim* SimInTurn() const;
+    void WithSim(void (*call)(cISC4MySim&), bool tool = false) const;
+    void RunTransportDialog(cISC4MySim* sim, bool pedestrian);   // port: with the city, ShowChooseTransportDialog's
     gz::cIGZWinGen* panel_ = nullptr;         // +0x20 (referenced)
     cIGZUnknown* unknown28_ = nullptr;        // +0x28 (referenced; never used)
     IWinAdviceList* adviceList_ = nullptr;    // +0x30 (referenced)
@@ -378,7 +380,7 @@ private:
     bool mainPage_ = false;                   // port: the main page waits for its captions
     bool news_ = false;                       // port: heard of an advice since the list was asked for
     std::function<void()> head_;              // port: the name and the portrait over a page on its way: shown with it
-    platform::CityToken simsToken_, pageToken_, buttonsToken_;   // port: the five slots, the shown page, the transport buttons
+    platform::CityToken simsToken_, pageToken_, buttonsToken_, transportToken_;   // port: the five slots, the shown page, the transport buttons, their dialog
     std::uint32_t totalIcons_ = 0;            // +0xb4
     std::uint32_t iconsPerPage_ = kMySimIconsPerPageVehicles;   // +0xb8
     std::int32_t iconPage_ = 0;               // +0xbc

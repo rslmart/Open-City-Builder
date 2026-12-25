@@ -14,6 +14,8 @@
 #include "gz/WinListBox.h"
 #include "gz/WinText.h"
 #include "gz/WinTextEdit.h"
+#include "platform/CityDialog.h"
+#include "platform/PictureCount.h"
 #include "rz/PathUtils.h"
 #include "rz/TextEncoding.h"
 #include "rz/cRZDirectory.h"
@@ -330,7 +332,10 @@ bool cSC4WinSnapshotTaker::GZPaint() {
 
 bool cSC4WinSnapshotTaker::DoMessage(cGZMessage& message) {
     if (message.type != kSnapshotTakeMessage) return cGZWin::DoMessage(message);
-    if (message.param2 == 3) {
+    if (!platform::DrawnSince(drawn_)) {   // port
+        PostMsg(this, kSnapshotTakeMessage, message.param1, message.param2, 0);
+    } else if (message.param2 == 3) {
+        const platform::CityDialog city("photo");   // port: of one moment of the city, and the album is a dialog
         if (message.param1 == 0) {
             TakeSnapshot(false);
             ShowWindow();

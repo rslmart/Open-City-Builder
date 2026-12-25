@@ -45,6 +45,8 @@ struct Probe final : cGZWin {
     using cGZWin::cGZWin;
     std::vector<cGZMessage> got;
     bool DoMessage(cGZMessage& m) override { got.push_back(m); return true; }
+    bool free = false;
+    bool InputFree(const cGZMessage& m) const override { return free && m.type == kGZMsgCommand; }
 };
 struct Slider final : cGZWinSlider {
     using cGZWinSlider::cGZWinSlider;
@@ -90,6 +92,11 @@ int main() {
     CHECK(slider->ConvertCursorPositionToPercentage(fraction, 50, 5) && fraction == 0.5f);
     CHECK(slider->ConvertCursorPositionToPercentage(fraction, -20, 5) && fraction == 0.0f);
     CHECK(slider->ConvertCursorPositionToPercentage(fraction, 500, 5) && fraction == 1.0f);
+
+    // port: the mouse needs the city as long as the target does for the slider's commands
+    CHECK(!slider->TakesFree(cGZMessage{kGZMsgMouseMove, 5, 5, 0}));
+    parent->free = true;
+    CHECK(slider->TakesFree(cGZMessage{kGZMsgMouseMove, 5, 5, 0}));
 
     // mouse: down starts a drag, move follows, up reports
     parent->got.clear();

@@ -13,6 +13,7 @@
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/ObliterateCity.h"
 #include "vic_fakes.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -205,7 +206,7 @@ int main() {
         CHECK(third->HoverOnSimThread() && third->PressOnSimThread() && third->KeysOnSimThread() && third->StacksOnSimThread() && third->TakesKeyOnSimThread(0x1b, 0) && third->TakesKeyOnSimThread('A', 0));
         platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             platform::CityCall([&] { CHECK(third->Init() && host.saveDisabled == 1); });
             platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::KeyDown, .id = 'A'});
             platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::KeyDown, .id = 0x1b});

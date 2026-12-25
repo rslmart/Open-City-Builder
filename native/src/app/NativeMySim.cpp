@@ -52,7 +52,6 @@
 #include "gz/CommandParameterSet.h"
 #include "gz/cIGZVariant.h"
 #include "platform/Unwired.h"
-#include "gz/cGZMessageServer2.h"
 #include "sc4/CitySituationEntities.h"
 #include "sc4/AdvisorCitySituations.h"
 #include "rz/cRZMessage2Standard.h"
@@ -61,6 +60,7 @@
 #include "sc4/AdvisorSystem.h"
 #include "sc4/BuildingOccupant.h"
 #include "sc4/DBSegment.h"
+#include "sc4/FittedName.h"
 #include "sc4/GameDataRegistryHelpers.h"
 #include "sc4/Lot.h"
 #include "sc4/MySim.h"
@@ -639,19 +639,8 @@ public:
         unknown->Release();
         return regional != nullptr;
     }
-    // The job building's name ellipsized to the width in the system font 0x68963c4c (RZ::WCM() SystemFont, its line height,
-    // DefaultText(0x5377be31) as the ellipsis, FormatForEllipsis(text, ellipsis, {0, 0, width, height}, false)).
-    void FitTextToWidth(cIGZString& text, int width) override {
-        gz::cIGZWinCtrlMgr* controls = gz::WinCtrlMgr();
-        gz::IWinFont* font = controls ? controls->SystemFont(0x68963c4c) : nullptr;
-        if (!font) return;
-        const cRZRect area{0, 0, width, font->GlyphHeight()};
-        cRZString ellipsis;
-        if (const cIGZString* e = controls->DefaultText(0x5377be31)) ellipsis.Copy(*e);
-        cRZString fitted(text);
-        font->FormatForEllipsis(fitted, ellipsis, area, false);
-        text.Copy(fitted);
-    }
+    // The job building's name ellipsized to the width, as an adviser's name is (sc4/FittedName.h).
+    void FitTextToWidth(cIGZString& text, int width) override { sc4::FitName(text, width); }
     bool GamePaused() override { cSC4Simulator* s = Simulator(); return s && s->IsAnyPaused(); }
     // --- UI / effects ---
     bool CameraLookAt(const float pos[3], bool zoomIfFar) override { return NativeCameraLookAt(pos, zoomIfFar); }
@@ -684,9 +673,6 @@ public:
     void ProjectPointToScreen(float xyz[3]) override { float out[3]; if (NativeProjectToViewport(xyz, out)) { xyz[0] = out[0]; xyz[1] = out[1]; xyz[2] = out[2]; } }
     void ReportSimEvent(const cIGZString& text, const float*) override { std::fprintf(stderr, "mysim: event %s\n", text.ToChar()); }
     cIGZMessageServer2* Messages() override { return SL::spMS2; }
-    bool HoldForView(cIGZMessageTarget2* target, cIGZMessage2* message) override {
-        return SL::spMS2 && static_cast<cGZMessageServer2*>(SL::spMS2)->Hold(target, message, true);
-    }
     void PostMessage2(std::uint32_t type, std::uint32_t d1, std::uint32_t d2, std::uint32_t d3, std::uint32_t d4, cIGZUnknown* unknown) override {
         Post(type, d1, d2, d3, d4, unknown);
     }
@@ -1210,9 +1196,9 @@ public:
     // The portrait script {0, 0x96a006b0, 0x6a9455c9} as window 0x27df05be under the view (+0x3c), its height (+0x44) and half its
     // width (+0x48), flag 0x200000 on both portraits, the sibling 0x27df05bf (+0x40), and the sim's picture (its bitmap id, else
     // the file in the MySim folder at color type 8) in each portrait's picture control (0xea9457ba / 0xea9457bb, cIGZWinBMP).
-    static BuildingToolUi* Create(cSC4MySim* sim) {
+    static BuildingToolUi* Create(std::uint32_t bitmap, const cIGZString& file) {
         cIGZWin* viewWindow = CityView3DWindow();
-        if (!viewWindow || !sim) return nullptr;
+        if (!viewWindow) return nullptr;
         cIGZWin* portrait = CreateWindowFromScript(cGZPersistResourceKey{0, 0x96a006b0, 0x6a9455c9}, viewWindow, 0x27df05be);
         if (!portrait) return nullptr;
         auto* ui = new BuildingToolUi();
@@ -1228,7 +1214,6 @@ public:
             ui->other_->SetFlag(0x200000, true);
         }
         cIGZBuffer* picture = nullptr;
-        const std::uint32_t bitmap = sim->GetBitmapID();   // vslot 0xc8
         if (bitmap != 0) {
             cSLBuffer image(cGZPersistResourceKey{0x856ddbac, 0x46a006b0, bitmap}, 1, false);   // SetResKey(0, 0x46a006b0, id)
             picture = image.GetBuffer();
@@ -1236,7 +1221,7 @@ public:
         } else if (cSC4App* app = BootApplication()) {
             cRZString path;
             app->GetMySimDirectory(path);                   // cISC4App vslot 0xec
-            path.AppendString(sim->GetBitmapFile());        // vslot 0xcc
+            path.AppendString(file);                        // vslot 0xcc
             cSLBuffer image(path, 8, false);
             picture = image.GetBuffer();
             if (picture) picture->AddRef();
@@ -1368,7 +1353,7 @@ public:
     void ClearCursorText(std::uint32_t id) override { NativeViewClearCursorText(id); }
     void RemoveAllTools() override { NativeViewRemoveAllControls(); }
     void PostMessage(std::uint32_t type, std::uint32_t data1, cIGZUnknown* object) override { Post(type, data1, 0, 0, 0, object); }
-    sc4::IMySimToolUi* CreateToolUi(cSC4MySim* sim) override { return BuildingToolUi::Create(sim); }
+    sc4::IMySimToolUi* CreateToolUi(std::uint32_t bitmap, const cIGZString& file) override { return BuildingToolUi::Create(bitmap, file); }
     void LoadString(std::uint32_t group, std::uint32_t instance, cIGZString& out) override {
         cRZString text;
         if (LoadLocalizedString(group, instance, text)) out.Copy(text); else out.AssignFromCString("");

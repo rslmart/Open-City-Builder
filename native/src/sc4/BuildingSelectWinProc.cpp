@@ -128,11 +128,11 @@ bool cSC4BuildingSelectWinProc::DoWinProcMessage(cIGZWin*, cGZMessage& message) 
             } else if (id == kButtonExpand || id == kButtonExpandAlt) {
                 SetExpanded(!expanded_);
             } else if (id == kButtonOneAtATime) {
-                g_styles->UseAllStylesAtOnce(false);
+                platform::CityCall([] { g_styles->UseAllStylesAtOnce(false); });
                 nsGZWinUtils::SetButtonToggleState(window_, kButtonOneAtATime, true);
                 nsGZWinUtils::SetButtonToggleState(window_, kButtonAllAtOnce, false);
             } else if (id == kButtonAllAtOnce) {
-                g_styles->UseAllStylesAtOnce(true);
+                platform::CityCall([] { g_styles->UseAllStylesAtOnce(true); });
                 nsGZWinUtils::SetButtonToggleState(window_, kButtonAllAtOnce, true);
                 nsGZWinUtils::SetButtonToggleState(window_, kButtonOneAtATime, false);
             } else if (id == kButtonCollapse) {
@@ -161,20 +161,24 @@ void cSC4BuildingSelectWinProc::SetExpanded(bool expanded) {
 }
 
 void cSC4BuildingSelectWinProc::AddActiveStyle(std::uint32_t style) {
-    std::vector<std::uint32_t> styles = g_styles->GetActiveStyles();
-    if (std::find(styles.begin(), styles.end(), style) == styles.end()) {
-        styles.push_back(style);
-        g_styles->SetActiveStyles(styles);
-    }
+    platform::CityCall([style] {   // port
+        std::vector<std::uint32_t> styles = g_styles->GetActiveStyles();
+        if (std::find(styles.begin(), styles.end(), style) == styles.end()) {
+            styles.push_back(style);
+            g_styles->SetActiveStyles(styles);
+        }
+    });
 }
 
 void cSC4BuildingSelectWinProc::RemoveActiveStyle(std::uint32_t style) {
-    std::vector<std::uint32_t> styles = g_styles->GetActiveStyles();
-    auto it = std::find(styles.begin(), styles.end(), style);
-    if (it != styles.end()) {
-        styles.erase(it);
-        g_styles->SetActiveStyles(styles);
-    }
+    platform::CityCall([style] {   // port
+        std::vector<std::uint32_t> styles = g_styles->GetActiveStyles();
+        auto it = std::find(styles.begin(), styles.end(), style);
+        if (it != styles.end()) {
+            styles.erase(it);
+            g_styles->SetActiveStyles(styles);
+        }
+    });
 }
 
 bool cSC4BuildingSelectWinProc::IsStyleActive(std::uint32_t style) {

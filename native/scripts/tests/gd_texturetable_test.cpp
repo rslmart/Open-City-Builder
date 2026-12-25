@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "platform/CityLock.h"
+#include "city_owner.h"
 #include "platform/PictureCount.h"
 #include "render/gd/TextureTable.h"
 #include "app/FshTexture.h"
@@ -193,12 +194,9 @@ void TestCityFreeDuringUpload(Recorder& rec, cTextureQueue& queue, UploadTick& t
     };
     int stepped = 0;
     {
-        const platform::CityLoop loop;
-        const platform::NestScope nest;
-        CHECK(platform::CityBeginFrame(true, false));   // it has the city still
         const int before = tick.ticks;
         tick.done = false;
-        platform::CityEndFrame();
+        std::optional<WithoutCity> free(std::in_place);
         CHECK(waitTicks(before + 1) && rec.events.empty());
         rec.working = [&] {
             if (rec.events.size() > 2) return;   // the create, the load
@@ -207,12 +205,11 @@ void TestCityFreeDuringUpload(Recorder& rec, cTextureQueue& queue, UploadTick& t
             platform::citylock::Wake(platform::CityLockData());
             stepped += waitTicks(now + 1);
         };
-        while (!platform::CityBeginFrame(true, true)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        free.reset();
         rec.working = nullptr;
         CHECK(stepped == 2);
         const std::string x = std::to_string(tick.x);
         CHECK((rec.events == std::vector<std::string>{"create " + x, "load " + x + " 170", "destroy " + std::to_string(tick.y)}));
-        platform::CityEndFrame();
     }
     platform::SetCityReacquireHook(nullptr);
 }
@@ -235,8 +232,9 @@ void TestUploadOrder() {
     platform::SetCityReacquireHook(&RunQueue);
     platform::CityStartWorker(platform::SimThreadMode::Normal, &tick);
     {
-        platform::CityReleaseWindow window;   // the worker ticks while the main thread is released
-        window.WaitForDay(5000);
+        const std::uint64_t days = platform::CityDays();
+        WithoutCity window;   // the worker ticks while the main thread is released
+        platform::CityWaitForDay(days, 5000);
         CHECK(tick.done && rec.events.empty());   // nothing reached the backend from the worker
     }
     // the main thread has the lock back: the queue ran first
@@ -254,8 +252,9 @@ void TestUploadOrder() {
     tick.y = reused;
     for (const bool released : {true, false}) {
         tick.done = false;
-        platform::CityReleaseWindow window;
-        window.WaitForDay(5000);
+        const std::uint64_t days = platform::CityDays();
+        WithoutCity window;
+        platform::CityWaitForDay(days, 5000);
         CHECK(tick.done);
         if (released) CHECK(queue.Run() == 0 && queue.Empty() && !rec.events.empty());
         tick.y = tick.other;
@@ -271,8 +270,9 @@ void TestUploadOrder() {
     rec.events.clear();
     tick.done = false;
     {
-        platform::CityReleaseWindow window;
-        window.WaitForDay(5000);
+        const std::uint64_t days = platform::CityDays();
+        WithoutCity window;
+        platform::CityWaitForDay(days, 5000);
         const platform::PaintScope paint(true);
         own = queue.NewTexture();
         CHECK(tick.done && queue.CreateTexture(own, 0, kFmtARGB8888, 1, 1, 1, false) && rec.events.back() == "create " + std::to_string(own));
@@ -321,10 +321,10 @@ void TestUnlockedMutationAborts(bool freePartWithLock) {
         idle.done = true;   // CanTick false: the worker only sleeps
         platform::CityStartWorker(platform::SimThreadMode::Normal, &idle);
         if (freePartWithLock) {
-            platform::CityFreePart part(false);   // lockstep: the lock is held, but the work must not need it
+            platform::CityFreePart part;   // lockstep: the lock is held, but the work must not need it
             queue.NewTexture();
         }
-        platform::CityReleaseWindow window;
+        WithoutCity window;
         queue.NewTexture();   // cGLGDriver::GenTextures' call, without the lock
         _exit(0);
     }

@@ -58,15 +58,17 @@ bool cSC4MySimBuildingTool::Init() {
 bool cSC4MySimBuildingTool::Shutdown() {
     ClearTarget();
     agents_ = nullptr;
-    if (ui_) {
-        ui_->Destroy();
-        ui_ = nullptr;
-    }
+    OnUi([](IMySimToolUi& ui) { ui.Destroy(); });
+    ui_ = nullptr;
     return cSC4ViewInputControl::Shutdown();
 }
 
 void cSC4MySimBuildingTool::MakeUi(cSC4MySim* sim) {
-    if (!ui_ && g_host) ui_ = g_host->CreateToolUi(sim);   // only once (+0x3c == 0)
+    if (ui_ || !g_host || !sim) return;   // only once (+0x3c == 0)
+    ui_ = std::make_shared<IMySimToolUi*>(nullptr);
+    const std::uint32_t bitmap = sim->GetBitmapID();   // vslot 0xc8
+    platform::ToolReplyQueue().Make([ui = ui_, bitmap, file = cRZString(bitmap ? "" : sim->GetBitmapFile().ToChar())] { *ui = g_host ? g_host->CreateToolUi(bitmap, file) : nullptr; });
+    if (!platform::ToolReplies::Wait() && !*ui_) ui_ = nullptr;
 }
 
 bool cSC4MySimBuildingTool::OnKeyDown(std::uint32_t key, std::uint32_t) {
@@ -75,7 +77,7 @@ bool cSC4MySimBuildingTool::OnKeyDown(std::uint32_t key, std::uint32_t) {
 }
 
 bool cSC4MySimBuildingTool::OnMouseExit() {
-    if (ui_) ui_->HidePortraits();   // the portrait windows' vslot 0x118 (hide)
+    OnUi([](IMySimToolUi& ui) { ui.HidePortraits(); });   // the portrait windows' vslot 0x118 (hide)
     return true;
 }
 
@@ -125,10 +127,10 @@ bool cSC4MySimBuildingTool::OnMouseMove(int x, int y, std::uint32_t) {
             std::uint32_t skin = 0;
             float meter = -1.0f;
             CalloutContent(target_.get(), wealth, skin, meter, text);
-            ui_->ShowTarget(name, text, skin, meter, x, y);
+            OnUi([=](IMySimToolUi& ui) { ui.ShowTarget(name, text, skin, meter, x, y); });
         }
     } else {
-        if (ui_) ui_->ShowNoTarget(x, y);
+        OnUi([=](IMySimToolUi& ui) { ui.ShowNoTarget(x, y); });
         ClearTarget();
     }
     if (picked) picked->Release();
@@ -202,7 +204,7 @@ bool cSC4MySimInputControlChangeHouse::Init(cSC4MySim* sim) {
     sim_ = sim;
     agents_ = g_host ? g_host->Agents() : nullptr;
     MakeUi(sim);
-    if (ui_ && sim) ui_->HideWealthMarks(sim->GetWealth());   // Windows 0x00438390 (Mac 0x00484198), vslot 0xb8 GetWealth
+    if (sim) OnUi([wealth = sim->GetWealth()](IMySimToolUi& ui) { ui.HideWealthMarks(wealth); });   // Windows 0x00438390 (Mac 0x00484198), vslot 0xb8 GetWealth
     return true;
 }
 

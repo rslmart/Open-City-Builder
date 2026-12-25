@@ -64,7 +64,7 @@ bool cGZWin::QueryInterface(std::uint32_t iid, void** out) {
 }
 
 std::uint32_t cGZWin::Release() {
-    if (refCount_ > 1) return --refCount_;
+    if (const std::uint32_t left = DropRef()) return left;
     delete this;
     return 0;
 }
@@ -731,9 +731,10 @@ bool cGZWin::TakesFree(const cGZMessage& message) const {
         const auto* hears = dynamic_cast<const platform::HearsInput*>(filter);
         if (!hears || !(IsKey(message) ? hears->HearsKeysFree(message) : hears->HearsFree(message))) return false;
     }
-    return IsKey(message) ? !accelerator_ && KeyFree(message) : InputFree(message);
+    return IsKey(message) ? !accelerator_ && KeyFree(message) : message.type == kGZMsgDeleteChild || InputFree(message);   // a child that closes: windows only
 }
 
+bool cGZWin::InputFree(const cGZMessage& m) const { return typeid(*this) == typeid(cGZWin) && IsMouse(m); }
 bool cGZWin::KeyFree(const cGZMessage&) const { return typeid(*this) == typeid(cGZWin); }
 
 bool cGZWin::IsKey(const cGZMessage& m) {

@@ -10,6 +10,8 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
+#include <utility>
 
 #include "gz/cIGZMessage2.h"
 #include "gz/StreamOps.h"
@@ -17,7 +19,7 @@
 #include "rz/cRZString.h"
 #include "rz/cRZTimer.h"
 #include "sc4/ViewInputControl.h"
-#include "platform/MainSide.h"
+#include "platform/ToolEvents.h"
 
 namespace sc4 {
 
@@ -63,7 +65,8 @@ public:
     // The tool's windows (Init(cSC4MySim*)): the two portraits of the MySim from script {0, 0x96a006b0, 0x6a9455c9} under the
     // view (0x27df05be and its sibling 0x27df05bf, both with the sim's picture), the callout made on first use. Null when the
     // script does not load: the tool then works without them.
-    virtual IMySimToolUi* CreateToolUi(cSC4MySim* sim) { (void)sim; return nullptr; }
+    // Port: the picture as its bitmap id, else its file in the MySim folder; the main thread calls it, which may not have the city.
+    virtual IMySimToolUi* CreateToolUi(std::uint32_t bitmap, const cIGZString& file) { (void)bitmap; (void)file; return nullptr; }
     // The callout's facts: the localized string, and the education and health quality of the building's cell for the wealth
     // (spCity 0x17c PositionToCell, spResidentialSim 0x94 GetCellEQByWealth / 0x98 GetCellHQByWealth).
     virtual void LoadString(std::uint32_t group, std::uint32_t instance, cIGZString& out) { (void)group; (void)instance; out.AssignFromCString(""); }
@@ -92,6 +95,12 @@ public:
     bool OnMouseExit() override;                                           // hides the portraits
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;
     cISC4BuildingOccupant* Target() const { return target_.get(); }
+    // Port (built-in mod "simthread"): the tool works on the city; its windows are the main thread's, told by replies in their order (OnUi).
+    bool HoverOnSimThread() override { return true; }
+    bool PressOnSimThread() override { return true; }
+    bool KeysOnSimThread() override { return true; }
+    bool StacksOnSimThread() override { return true; }
+    bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) override { return key == 0x1b; }
 
 protected:
     bool IsCurrentControl();                                               // spView3D vslot 0x60 == this
@@ -107,7 +116,11 @@ protected:
     cRZAutoRefCount<cISC4BuildingOccupant> target_;   // +0x2c
     std::uint32_t savedHighlight_ = 0;                // +0x30
     cSC4MySimAgentSimulator* agents_ = nullptr;       // +0x34 (the city keeps it)
-    IMySimToolUi* ui_ = nullptr;                      // +0x38 / +0x3c / +0x40
+    std::shared_ptr<IMySimToolUi*> ui_;               // +0x38 / +0x3c / +0x40 (port: what is in it is the main thread's)
+    template <class Call>
+    void OnUi(Call call) {
+        if (ui_) platform::ToolReplyQueue().Make([ui = ui_, call = std::move(call)] { if (*ui) call(**ui); });
+    }
 };
 
 class cSC4MySimInputControlMoveIn final : public cSC4MySimBuildingTool {
@@ -153,7 +166,7 @@ private:
 // dragged and, as a double click (within 500 ms), sends message 0x8bbbd22a(1) for the MySim. Dragging places the box on the
 // ground where the MySim may go (DispatchToolCanDispatch); a click on the ground puts the MySim's box there. Escape and the
 // other keys pass to the view.
-class cSC4MySimInputControlDispatch final : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::HeardInTurn {
+class cSC4MySimInputControlDispatch final : public cSC4ViewInputControl, public cIGZMessageTarget2 {
 public:
     explicit cSC4MySimInputControlDispatch(cSC4MySim* sim);                // i386 0x00486278
     ~cSC4MySimInputControlDispatch() override;

@@ -54,7 +54,7 @@ cGZMessage Message(const SDL_Event& e) {
 }
 void Handle(const SDL_Event& e) {
     native::WinMgr& mgr = *native::ActiveWinMgr();
-    if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) return;
+    if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) return e.window.data1 && fakeinput::pause ? fakeinput::pause() : void();
     if (IsMouse(e)) {
         native::NoteButtons(e);
         if (Type(e)) mgr.ProcessInputMouse(Type(e), X(e), 10, Flags(e));
@@ -131,6 +131,5 @@ void Live(std::uint16_t mods) { liveMods = mods; }
 void Later(int ms) { now += SDL_MS_TO_NS(ms); }
 void Reset() { events.clear(), liveMods = 0, liveButtons = 0; }
 void Pump() { kInput.Pump(); }
-void Drain() { kInput.Drain(); }
 void Release() { kInput.Release(); }
 }  // namespace fakeinput

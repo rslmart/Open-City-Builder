@@ -1,17 +1,51 @@
-// A test script's verbs with the simulation thread (built-in mod "simthread", port) go the way a player's input goes, in the game's own
-// loop and while the city is free, so that a scripted play measures what a player gets. MoveScriptView: the camera verbs camscroll, zoom,
-// rotate and look, on the main thread's camera. PlayScriptInput: the verbs that push input or run what a key runs. WaitForModels: the wait
-// after a view change. BurstRound: what the verb inputburst presses.
+// A test script and the simulation thread (built-in mod "simthread", port). Between its frames the script has the city, by the name "script"
+// (HoldForScript); while it plays frames the city is free as in the game's own loop (ScriptFrames). So its verbs go the way a player's input
+// goes, and a scripted play measures what a player gets. MoveScriptView: the camera verbs camscroll, zoom, rotate and look, on the main
+// thread's camera. PlayScriptInput: the verbs that push input or run what a key runs. WaitForModels: the wait after a view change. BurstRound:
+// what the verb inputburst presses.
 #pragma once
 
 #include <atomic>
 #include <functional>
+#include <optional>
+#include <utility>
 #include <vector>
 
 #include "platform/CityLock.h"
 #include "platform/ToolEvents.h"
 
 namespace native {
+
+// A script runs and plays no frames: it holds the city, where the simulation thread runs.
+inline bool g_scriptHolds = false;
+inline std::optional<platform::CityExclusive> g_scriptHold;
+inline void HoldForScript() { if (g_scriptHolds && platform::CityHasSteps() && !g_scriptHold) g_scriptHold.emplace("script"); }
+// The last that is done with the city before the hold gives it back: as at any end of the main thread's work on it (LeaveCity).
+inline void (*g_scriptLeaves)() = [] {};
+
+struct ScriptRuns {   // for its scope
+    ScriptRuns() { g_scriptHolds = true, HoldForScript(); }
+    ~ScriptRuns() { g_scriptHolds = false, g_scriptHold.reset(); }
+};
+
+// For its scope the script's frames are the game's own; then it holds the city again. Open: with the simulation thread, and not inside another one.
+class ScriptFrames {
+public:
+    ScriptFrames() : outer_(std::exchange(g_scriptHolds, false)), open_(outer_ && platform::CityHasSteps()) {
+        if (g_scriptHold && g_scriptHold->Gives()) g_scriptLeaves();
+        g_scriptHold.reset();
+    }
+    ~ScriptFrames() {
+        g_scriptHolds = outer_;
+        HoldForScript();
+    }
+    bool Open() const { return open_; }
+    ScriptFrames(const ScriptFrames&) = delete;
+    ScriptFrames& operator=(const ScriptFrames&) = delete;
+
+private:
+    const bool outer_, open_;
+};
 
 struct ScriptView {
     std::function<void()> frame;   // one of the loop's
@@ -23,10 +57,9 @@ struct ScriptView {
 
 // `times` moves, a frame after each. False: no simulation thread (the mod off, lockstep), nothing is done: the caller moves as ever.
 inline bool MoveScriptView(const ScriptView& view, int times = 1) {
-    const platform::CityLoop loop;
-    if (!loop.Open()) return false;
-    view.frame();   // from here on the city is free between frames
-    for (int i = 0; i < 30 && !view.free(); ++i) view.frame();   // the loop's first pictures
+    const ScriptFrames free;
+    if (!free.Open()) return false;
+    for (int i = 0; i < 30 && !view.free(); ++i) view.frame();   // the first pictures of a city that was loaded
     for (int i = 0; i < times; ++i) {
         if (view.free()) view.move();
         else {
@@ -43,17 +76,15 @@ inline bool MoveScriptView(const ScriptView& view, int times = 1) {
 // while `waits`: what it did is still to come (held input, a new view). Without the simulation thread it does nothing.
 class PlayedInput {
 public:
-    PlayedInput(std::function<void()> frame, std::function<bool()> waits) : frame_(std::move(frame)), waits_(std::move(waits)) {
-        if (loop_.Open()) frame_();   // from here on the city is free between frames
-    }
+    PlayedInput(std::function<void()> frame, std::function<bool()> waits) : frame_(std::move(frame)), waits_(std::move(waits)) {}
     ~PlayedInput() {
-        for (int i = 0; loop_.Open() && i < 2000 && waits_(); ++i) frame_();
+        for (int i = 0; free_.Open() && i < 2000 && waits_(); ++i) frame_();
     }
     PlayedInput(const PlayedInput&) = delete;
     PlayedInput& operator=(const PlayedInput&) = delete;
 
 private:
-    const platform::CityLoop loop_;
+    const ScriptFrames free_;
     std::function<void()> frame_;
     std::function<bool()> waits_;
 };
@@ -68,14 +99,10 @@ inline std::atomic<bool> g_modelsIn{true};
 
 // The script's wait for them, in the game's own loop. `now` asks the loader: with the city only. Returns the frames waited, at most `most`.
 inline int WaitForModels(const std::function<void()>& frame, const std::function<bool()>& now, int most) {
+    const ScriptFrames free;
     int frames = 0;
-    bool turns = false;
-    {
-        const platform::CityLoop loop;
-        turns = loop.Open();
-        for (; frames < most && !(platform::OwnsCityLock() ? now() : g_modelsIn.load(std::memory_order_acquire)); ++frames) frame();
-    }
-    if (turns && frames) frame();   // with the city again: the script's picture has them
+    for (; frames < most && !(platform::OwnsCityLock() ? now() : g_modelsIn.load(std::memory_order_acquire)); ++frames) frame();
+    if (free.Open() && frames) frame();   // the step's picture that has them is taken
     return frames;
 }
 

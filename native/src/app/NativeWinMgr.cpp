@@ -17,6 +17,12 @@ void SetActiveWinMgr(WinMgr* manager) { g_active = manager; }
 WinMgr::WinMgr() : gz::cGZWinMgrBase(this) {}
 WinMgr::~WinMgr() = default;
 
+void WinMgr::GetCursorScreenPosition(int& x, int& y) {
+    if (!platform::OnSimThread()) return gz::cGZWinMgrBase::GetCursorScreenPosition(x, y);
+    x = platform::ToolEventQueue().pointerX;
+    y = platform::ToolEventQueue().pointerY;
+}
+
 void WinMgr::PostWinMessage(std::uint32_t type, std::uint64_t p1, std::uint64_t p2, std::uint64_t p3) {
     cGZMessage message;
     message.type = type;
@@ -94,6 +100,10 @@ bool WinMgr::InputMayGo(bool move) {
     return !waits_;
 }
 
+bool WinMgr::MessagesWantCity() const {
+    return PostedNeedsCity() != nullptr || (!postedMouse_.empty() && !waits_);
+}
+
 void WinMgr::DispatchPosted() {
     Posted posted = postedMouse_.front();
     postedMouse_.erase(postedMouse_.begin());
@@ -106,9 +116,8 @@ void WinMgr::DispatchPosted() {
 std::uint64_t WinMgr::RunModalLoop(cIGZWin* window, cIGZFrameWork*, std::uint32_t noResult, std::uint32_t abortCode) {
     platform::AssertMainSide("WinMgr::RunModalLoop");
     if (!modalPump) return abortCode;   // nothing can end the dialog
-    // No tick under a dialog (the original holds a game pause around every one), and its pump naps and presents without releasing
-    // the city lock.
-    const platform::CityExclusive whole("dialog", true);
+    // No tick under a dialog (the original holds a game pause around every one), and its pump keeps the city.
+    const platform::CityExclusive whole("dialog");
     const platform::PaintScope live(false);   // the dialog's frames are not part of a paint or a handler that opened it
     const platform::ShowScope turns(false);
     ++modalCount;

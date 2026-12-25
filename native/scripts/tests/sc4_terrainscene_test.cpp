@@ -9,6 +9,7 @@
 #include "platform/CityLock.h"
 #include "sc4/GroundScene.h"
 #include "sc4/cSTETerrainView3D.h"
+#include "city_owner.h"
 
 using namespace sc4;
 static int failures = 0;
@@ -248,16 +249,33 @@ int main() {
         auto* ground = new cGroundScene(terrain, none);
         cSTETerrainView3D::SetFeed(&ground->feed);
         int zoom = 0, rotation = 0;
+        {   // A load: the view draws from the copy from its end on, before anything is in that; until then what else asks it is told by the
+            // terrain. The first packet has it all.
+            view.Follow(&ground->drawing);
+            bool same = true;
+            for (std::uint32_t z = 0; z < 8; ++z)
+                for (std::uint32_t x = 0; x < 8; ++x) same &= cSTETerrainView3D::Flipped(&terrain, x, z) == terrain.IsTriangulationFlipped(x, z);
+            CHECK(same && !ground->drawing.HasTerrain());
+            ground->Extract({}, {}, nullptr, view.CityState(zoom, rotation));
+            ground->drawing.Prepare();
+            view.TakeGround();
+            const char* what = "";
+            int x = 0, z = 0;
+            CHECK(ground->drawing.HasTerrain() && view.DifferencesFromTerrain(what, x, z) == 0);
+            const std::uint64_t first = Draw(zoom, rotation, false);
+            view.Follow(nullptr);
+            CHECK(Draw(zoom, rotation, false) == first);
+        }
         for (int picture = 0; picture < 220; ++picture) {
             if (random(12) == 0) zoom = random(5);
             if (random(12) == 0) rotation = random(4);
             if (random(20) == 0) host.late = random(3);
-            const platform::NestScope frame;   // the free part opens in Frame() only
             const scene::TerrainState state = view.CityState(zoom, rotation);
             ground->Extract({}, {}, nullptr, state);
             {
-                platform::CityFreePart part(true);
-                free += part.Open();
+                const WithoutCity away;
+                const platform::CityFreePart part;
+                free += away.Open();
                 ground->drawing.Prepare();
                 view.TakeGround();
                 if (random(4) == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -291,7 +309,6 @@ int main() {
         host.pipes = true;
         int changed = 0;
         for (int picture = 0; picture < 40; ++picture) {
-            const platform::NestScope frame;
             zoom = picture / 4 % 5;
             const bool part = picture % 2 == 0;
             ++host.laid;
@@ -305,7 +322,8 @@ int main() {
             const std::uint64_t locked = Draw(zoom, rotation, part);
             const std::uint32_t laid = host.laid;
             {
-                platform::CityFreePart open(true);
+                const WithoutCity away;
+                const platform::CityFreePart open;
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 CHECK(Draw(zoom, rotation, part) == locked);
             }
@@ -313,7 +331,6 @@ int main() {
         }
         {   // Paused, all are taken and then all change. Only the cells in view and a few around them are asked for; a view that has jumped shows
             // what changed there with the next packet, and hears which places that is.
-            const platform::NestScope frame;
             const auto packet = [&](const TerrainRect& seen) {
                 const scene::TerrainState state = view.CityState(zoom, rotation);
                 const std::vector<TerrainRect> places = view.TakePipes(seen);
@@ -322,7 +339,7 @@ int main() {
                 view.TakeGround();
                 return places;
             };
-            const auto copied = [&] { const platform::CityFreePart part(false); return Draw(zoom, rotation, true); };   // rows 12 to 44, from column 19
+            const auto copied = [&] { const platform::CityFreePart part; return Draw(zoom, rotation, true); };   // rows 12 to 44, from column 19
             packet(all);
             view.Follow(&ground->drawing);
             const std::uint64_t old = copied();

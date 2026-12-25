@@ -42,6 +42,9 @@ public:
     bool SetSize(float size, float cellSize);       // @ 0x100366ed8
 
     void RemoveAllElements();                       // @ 0x100366fd4
+    // port: every list as a grid of this size would have it that the elements, all of this one's, were added to in `order` with the
+    // cells they have now; in place. A quadrant whose list is another one then is marked and reported (`changes`). Flags stay.
+    void Refill(SC4GridElement* const* order, int count);
     void Trade(SC4QuadGrid& other) { std::swap(count_, other.count_); grid_.swap(other.grid_); }   // port: the elements, with a grid of this size
     bool AddElement(SC4GridElement* element, std::uint32_t flags);    // @ 0x100367038
     bool RemoveElement(SC4GridElement* element);                      // @ 0x100367146

@@ -30,6 +30,7 @@
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZVariant.h"
 #include "sc4/AdvisorPopupTracker.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -1082,7 +1083,7 @@ void TestWithThread() {
     platform::CityStartWorker(platform::SimThreadMode::Normal, &sim);
     const auto send = [&](std::uint32_t type, Advice* object = nullptr) {   // as the city's step does
         std::atomic<bool> done{false};
-        const platform::CityReleaseWindow window;
+        const WithoutCity window;
         platform::CityCall([&] {
             CHECK(platform::OnSimThread());
             cRZAutoRefCount<cRZMessage2Standard> message(new cRZMessage2Standard);
@@ -1107,8 +1108,12 @@ void TestWithThread() {
     send(kAdvisorPopupMessageShow);
     CHECK(tracker->HasPending() && posts() == 1 && !asked());
     host.simulatorPaused = false;
-    host.safe = false;   // the mouse is down: only the main thread knows
+    host.safe = false;   // the mouse is down: the main thread is not asked for what cannot open
     send(kAdvisorPopupMessageShow);
+    CHECK(tracker->HasPending() && posts() == 1 && !asked());
+    host.safe = true;
+    send(kAdvisorPopupMessageShow);
+    host.safe = false;   // it went down since
     CHECK(host.keys.empty() && posts() == 0 && asked());
     if (asked()) answer();
     CHECK(host.keys.empty() && tracker->HasPending() && posts() == 1);

@@ -63,8 +63,13 @@ public:
     bool ShouldStack() override { return false; }                 // i386 0x004895de
     bool OnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;   // i386 0x004895e6
     bool OnMouseExit() override { return true; }                  // i386 0x00489608
+    bool HoverOnSimThread() override { return true; }             // port: it marks an automaton and sets the cursor
     bool OnMouseDownL(int x, int y, std::uint32_t modifiers) override;     // i386 0x00489612
     bool OnMouseMove(int x, int y, std::uint32_t modifiers) override;      // i386 0x0048968a
+    bool PressOnSimThread() override { return true; }
+    bool KeysOnSimThread() override { return true; }
+    bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) override { return key == 0x1b; }
+    bool StacksOnSimThread() override { return true; }
     IMySimDispatchAutomaton* Hovered() const { return hovered_.get(); }    // harness view
 
 private:

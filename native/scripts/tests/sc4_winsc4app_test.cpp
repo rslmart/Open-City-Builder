@@ -633,25 +633,25 @@ int main() {
         platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
         platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&] { CHECK(f.host.server.sent.size() == sent); }});
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             window->DoMessage(focus);
         }
         CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }) && f.host.server.sent.size() == sent + 1);
         // a key's command takes the city once, by name, where the key came without it; not where it has it (platform::ToolEvents::AwaitMain)
-        f.accelerator->RegisterAccelerator(0x43, 0x6a935e2a);   // the graphics options
+        f.accelerator->RegisterAccelerator(0x43, 0x6a935e45);   // the photo album
         keyDown = KeyMessage(kGZMsgKeyDown, 0x43, 0);
         unhandled.param2 = kGZMsgKeyDown;
         const std::size_t executed = f.host.executed.size();
         f.host.onCommand = [] { CHECK(platform::OwnsCityLock()); };
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             CHECK(window->DoMessage(unhandled));
         }
         CHECK(window->DoMessage(unhandled) && f.host.executed.size() == executed + 2);
         f.host.onCommand = nullptr;
         std::ifstream in(log);
         int named = 0;
-        for (std::string line; std::getline(in, line);) named += line.find("excl=command") != std::string::npos;
+        for (std::string line; std::getline(in, line);) named += line.find("excl=photo") != std::string::npos;
         CHECK(named == 1);
         platform::CityShutdownRelease();
     }

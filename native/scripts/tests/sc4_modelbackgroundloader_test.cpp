@@ -1,6 +1,6 @@
 // cSC4ModelBackgroundLoader: the scheduling of a load (Windows 0x0048dae0 start, 0x0048e460 the thread's pass, 0x0048dcd0 its
 // work on a task, 0x0048e170 / 0x0048d800 the main thread's side), with the defaults ReadTunableValues sets when the
-// exemplar is missing (0x0048cf10) and a city without occupants: every cell is an empty cell.
+// exemplar is missing (0x0048cf10), in a city without occupants (every cell is an empty cell) and, last, one with a few.
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -10,14 +10,28 @@
 #include <vector>
 
 #include "sc4/ModelBackgroundLoader.h"
+#include "sc4/PlaceableObject.h"
 #include "sc4/SCPropertyHelp.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
 namespace sc4 {
-// The model maker's own load of an occupant is not reached (no occupants); the loader's link needs the name.
-void cSC4ModelMaker::LoadOccupantModelsForZoomAndRotation(cISC4Occupant*, int, int) {}
+// The model maker: a city's occupant manager, and a load of an occupant that notes it and marks its models made.
+cISC4OccupantManager* g_city = nullptr;
+std::vector<cISC4Occupant*> g_asked;
+cSC4ModelMaker::cSC4ModelMaker() { occupantManager_ = g_city; }
+cSC4ModelMaker::~cSC4ModelMaker() = default;
+DeferredOccupantOperation::~DeferredOccupantOperation() = default;
+bool cSC4ModelMaker::QueryInterface(std::uint32_t, void**) { return false; }
+bool cSC4ModelMaker::DoMessage(cIGZMessage2*) { return false; }
+bool cSC4ModelMaker::Write(cIGZOStream&) const { return false; }
+bool cSC4ModelMaker::Read(cIGZIStream&) { return false; }
+void cSC4ModelMaker::LoadOccupantModelsForZoomAndRotation(cISC4Occupant* occupant, int zoom, int rotation) {
+    g_asked.push_back(occupant);
+    occupant->GetPlaceableObject()->SetZoomLevelsCreatedFor(1u << zoom);
+    occupant->GetPlaceableObject()->SetRotationsCreatedFor(1u << rotation);
+}
 std::uint32_t cSC4ModelMaker::AddRef() { return 1; }
 std::uint32_t cSC4ModelMaker::Release() { return 1; }
 }  // namespace sc4
@@ -29,6 +43,7 @@ struct Host final : sc4::IModelBackgroundLoaderHost {
     std::uint32_t available = 0;
     bool view = true;
     sc4::cISCPropertyHolder* exemplar = nullptr;
+    std::vector<sc4::cISC4Occupant*> preloaded;
     int HardwareLevel() override { return level; }
     sc4::cISCPropertyHolder* TunablesExemplar(int) override { if (exemplar) exemplar->AddRef(); return exemplar; }   // one reference, as the game host
     bool PhysicalMemoryMegabytes(std::uint32_t& total, std::uint32_t& free) override { total = 4096; free = available; return true; }
@@ -37,7 +52,7 @@ struct Host final : sc4::IModelBackgroundLoaderHost {
     void CitySize(int& x, int& z) override { x = 64; z = 64; }
     void SimulatorHiddenPause() override { ++pauses; }
     void SimulatorHiddenResume() override { ++resumes; }
-    void PreloadOccupantModels(sc4::cISC4Occupant*, int, int) override {}
+    void PreloadOccupantModels(sc4::cISC4Occupant* occupant, int, int) override { preloaded.push_back(occupant); }
     void ReleasePreloadedModels() override { ++released; }
     std::uint64_t NowMicroseconds() override { clock += step; return clock; }
     // for the slices in pieces: `objects` occupants in every cell, `longObjects` in the cell `longCell`; making one's models
@@ -49,16 +64,30 @@ struct Host final : sc4::IModelBackgroundLoaderHost {
     std::vector<std::uint32_t> made;   // cell * 16 + object, in the order the models were made
     std::uint64_t PieceMicroseconds() override { return piece; }
     bool InputWaiting() override { return input; }
-    void CellOccupants(sc4::cSC4ModelMaker*, const int* cell, sc4::cISC4OccupantFilter*, std::list<sc4::cISC4Occupant*>& out) override {
+    // (with a city, the last case's, the model maker's side is the game's own)
+    void CellOccupants(sc4::cSC4ModelMaker* maker, const int* cell, sc4::cISC4OccupantFilter* filter, std::list<sc4::cISC4Occupant*>& out) override {
+        if (sc4::g_city) return IModelBackgroundLoaderHost::CellOccupants(maker, cell, filter, out);
         const std::uint32_t number = static_cast<std::uint32_t>(cell[0] * 100 + cell[1]);
         for (std::uint32_t i = 0; i < (number == longCell && longObjects ? longObjects : objects); ++i)
             out.push_back(reinterpret_cast<sc4::cISC4Occupant*>(static_cast<std::uintptr_t>(number * 16 + i + 16)));
     }
-    void ReleaseCellOccupants(sc4::cSC4ModelMaker*, std::list<sc4::cISC4Occupant*>& list) override { list.clear(); }
-    void LoadOccupantModels(sc4::cSC4ModelMaker*, sc4::cISC4Occupant* occupant, int, int) override {
+    void ReleaseCellOccupants(sc4::cSC4ModelMaker* maker, std::list<sc4::cISC4Occupant*>& list) override {
+        if (sc4::g_city) return IModelBackgroundLoaderHost::ReleaseCellOccupants(maker, list);
+        list.clear();
+    }
+    void LoadOccupantModels(sc4::cSC4ModelMaker* maker, sc4::cISC4Occupant* occupant, int zoom, int rotation) override {
+        if (sc4::g_city) return IModelBackgroundLoaderHost::LoadOccupantModels(maker, occupant, zoom, rotation);
         clock += cost;
         made.push_back(static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(occupant)) - 16);
     }
+};
+// An occupant over x0..x1 metres of the 16 m cells in row 5.
+struct Box final : sc4::cSC4Occupant {
+    float x0, x1;
+    mutable int asked = 0;
+    sc4::cISC43DPlaceableObject* GetPlaceableObject() const override { ++asked; return sc4::cSC4Occupant::GetPlaceableObject(); }
+    Box(float from, float to) : x0(from), x1(to) { SetPlaceableObject(new sc4::cSC43DPlaceableObject()); }
+    void GetBoundingBox(float* lo, float* hi) override { lo[0] = x0; lo[1] = 0; lo[2] = 81; hi[0] = x1; hi[1] = 1; hi[2] = 95; }
 };
 
 // A 20 x 20 load with 2 ms a cell, a call a step (the thread's sleep over) unless a slice in pieces waits, as the game runs it.
@@ -422,6 +451,44 @@ int main() {
         loader->StartLoadingForZoomAndRotation(0, 0, SC4RectT<int>{0, 0, 9, 9}, Point{5, 5});
         CHECK(loader->Tasks().empty());
         loader->Release();
+    }
+
+    {   // the loader's filter (made at 0x0048e910, set per load at 0x0048dc24): occupants with models for the view are left out
+        host = Host();
+        auto* city = new sc4::cSC4OccupantManager();
+        city->AddRef();
+        CHECK(city->SetCitySize(1024, 1024) && city->Init());
+        Box *a = new Box(81, 95), *done = new Box(81, 95), *b = new Box(81, 95), *wide = new Box(81, 111);   // wide: cells 5 and 6
+        for (Box* box : {a, done, b, wide}) { box->AddRef(); CHECK(city->InsertOccupant(box, 0)); }
+        done->GetPlaceableObject()->SetZoomLevelsCreatedFor(1u << 4);
+        done->GetPlaceableObject()->SetRotationsCreatedFor(1u << 1);
+        b->GetPlaceableObject()->SetZoomLevelsCreatedFor(1u << 4);   // the zoom alone is not enough
+        sc4::g_city = city;
+        sc4::cSC4ModelMaker maker;
+        auto* loader = new cSC4ModelBackgroundLoader();
+        loader->AddRef();
+        loader->Init(&maker);
+        using List = std::vector<sc4::cISC4Occupant*>;
+        const auto load = [&](int rotation) {   // one whole load: who the main thread asked for models
+            sc4::g_asked.clear();
+            host.preloaded.clear();
+            loader->StartLoadingForZoomAndRotation(4, rotation, SC4RectT<int>{0, 0, 9, 9}, Point{5, 5});
+            loader->ProcessBackgroundThreadToMainThreadCommunications();
+            CHECK(loader->Idle());
+            return sc4::g_asked;
+        };
+        CHECK((load(1) == List{a, b, wide}));                  // wide is made in its first cell and not asked for in the next
+        CHECK((host.preloaded == List{a, b, wide, wide}));     // the listing pass runs before any model is made
+        done->asked = 0;
+        CHECK(load(1).empty() && host.preloaded.empty());      // the same view again
+        CHECK(done->asked == 2);   // once in each pass: the other cells of its 64 m have not asked it (AskAfterBox)
+        b->GetPlaceableObject()->RemoveAll();
+        CHECK((load(1) == List{b}));                           // models dropped in between: asked again
+        CHECK((load(2) == List{a, done, b, wide}));            // another view: the filter is set for each load
+        loader->Release();
+        city->Shutdown();
+        city->Release();
+        for (Box* box : {a, done, b, wide}) box->Release();
     }
 
     if (failures == 0) std::printf("sc4_modelbackgroundloader: all checks passed\n");

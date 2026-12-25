@@ -2,7 +2,10 @@
 // Ghidra decompilation of 0x10005f0d4..0x100060145; see the header for the layout, the message routes and the quirks.
 #include "sc4/TutorialSystem.h"
 
+#include <cstdio>
+
 #include "gz/cIGZString.h"
+#include "platform/CityLock.h"
 #include "rz/RZConvert.h"
 #include "rz/cRZCmdLine.h"
 #include "rz/cRZString.h"
@@ -177,6 +180,16 @@ bool cSC4TutorialSystem::DoMessage(cGZMessage& message) {
     cRZCmdLine cmdLine(text ? text->ToChar() : "");
     if (message.param1 != kTutorialCheatId) return true;
     const int argc = cmdLine.argc();
+    // Port (built-in mod "simthread"): a tutorial needs a city that was opened as one, whose thread is hidden from the start (platform::CityHideWorker).
+    // In any other city what would begin one is refused.
+    if (platform::CityHasSteps() && !platform::NoCity() && argc > 1) {
+        cRZString verb(cmdLine[1]);
+        verb.MakeLower();
+        if (verb.str() == kTutorialCheatReset || (argc == 3 && verb.str() == kTutorialCheatSave)) {
+            std::printf("tutorial: not in a city that runs with the simulation thread: open the tutorial from the region, or turn the mod off\n");
+            return true;
+        }
+    }
     if (argc == 3) {
         cRZString verb(cmdLine[1]);
         verb.MakeLower();

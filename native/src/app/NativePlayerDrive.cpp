@@ -76,6 +76,7 @@ bool NativeDriveViewCanZoom(bool in);
 void NativeDriveViewClearCursorText(std::uint32_t id);
 void NativeDriveViewCommand(std::uint32_t command);
 void NativeDriveViewMissionPanel(int op, std::uint32_t id);
+bool NativeDriveViewHasMissionPanel();
 sc4::PlayerDriveRecord::MissionClock NativeDriveMissionClock();
 void NativeDriveViewShowMissionClock(const sc4::PlayerDriveRecord::MissionClock& clock);
 cIGZWin* NativeDriveViewWindow();
@@ -200,6 +201,7 @@ public:
     void ShowMissionStatusPanel(std::uint32_t id) override { NativeDriveViewMissionPanel(1, id); }
     void HideMissionStatusPanel() override { NativeDriveViewMissionPanel(0, 0); }
     void UpdateMissionStatusPanel(const PlayerDriveRecord::MissionClock& clock) override { NativeDriveViewShowMissionClock(clock); }
+    bool HasMissionPanel() override { return NativeDriveViewHasMissionPanel(); }
     PlayerDriveRecord::MissionClock MissionClock() override { return NativeDriveMissionClock(); }
     void HideDriveWindow() override { NativeDriveViewHideWindow(0x43); }
     void InstallKeyAccelerator(bool install) override {

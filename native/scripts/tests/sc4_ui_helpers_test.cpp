@@ -28,6 +28,7 @@
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/WinCatalogView.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -792,7 +793,7 @@ static void TestTickerCopies() {
                 sc4::CopyAdviceForWindows(message, *copy);
             }
             CHECK(proc->Needs(copy.get()) == Need::Free);
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             proc->DoMessage(copy.get());
             copy = nullptr;
         };
@@ -809,7 +810,7 @@ static void TestTickerCopies() {
         CHECK(!tree.body->entries.empty() && tree.body->entries.front().fourth.find("New<") != std::string::npos &&
               tree.body->entries.front().fourth.find("Newest") == std::string::npos);
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             tree.flipper->entries.clear();
             proc->DoFlipperMessage();
             CHECK(!tree.flipper->entries.empty() && tree.flipper->entries[0].third.find("Newest") != std::string::npos);
@@ -832,7 +833,7 @@ static void TestTickerCopies() {
         gone.SetData1(static_cast<std::uint64_t>(advice.advisorId));
         CHECK(proc->Needs(&gone) == Need::Free);
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             proc->DoMessage(&gone);
         }
         CHECK(proc->Messages().empty());

@@ -309,7 +309,7 @@ struct Label final : sc4::IOverlayStringTexture {
 
 // As PrepareScene does it: marked as preparing a picture, so any read of the city aborts.
 void PrepareGround(sc4::cGroundScene& ground) {
-    platform::CityFreePart part(false);
+    platform::CityFreePart part;
     ground.drawing.Prepare();
 }
 

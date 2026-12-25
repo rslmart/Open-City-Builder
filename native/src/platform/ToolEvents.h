@@ -40,7 +40,7 @@ struct ToolEvent {
     std::uint32_t press = 0;  // DownL: its number (ToolEvents::NextPress)
     std::uint32_t id = 0;     // Command: which; the key; the character
     double at = 0;            // when it was sent
-    std::function<void()> call = {};   // Call: made with the city, by whoever has it next
+    std::function<void()> call = {};   // Call: made with the city, by whoever has it next. Command: what makes the tool, if a panel does (item is set)
     bool late = false;        // UpL: made on a picture of a view that the city has left (cSC4View3DWin::PickTerrain)
     bool stays = false;       // Call: a save leaves it waiting, being a paint's (CityCall's `later`) or a read that keeps its place behind the clicks
     std::uint32_t above = 0;  // a key's: the command that a window above the view has for it (platform::KeyCommands), asked at the send. 0: none
@@ -48,7 +48,7 @@ struct ToolEvent {
     InputKeys keys = {};      // set by Push
     std::int64_t view = -1;   // a mouse event's: the view that it was made on, and where that was (cSC43DRender::ViewPlace); -1: not noted
     float viewX = 0, viewY = 0;
-    bool resting = false;     // Move: the view moved under a mouse that rests (kMsgCameraTargetDone). It never waits here for a turn
+    bool resting = false;     // Move: the view moved under a mouse that rests (kMsgCameraTargetDone)
     bool Mouse() const { return kind <= ToolEventKind::Centre; }
     bool Key() const { return kind >= ToolEventKind::KeyDown; }
     bool ModifierKey() const { return Key() && id - 0x10u < 3u; }   // Shift, Control, Alt: no shortcut is one alone
@@ -191,6 +191,8 @@ public:
             CityLockData().asking = true;
         }
     }
+    std::atomic<bool> dialogWaits{false};   // the main thread's, for the simulation thread: a button of the mouse is held or a dialog is open, so none may open
+    int pointerX = 0, pointerY = 0;   // the city's owner's: where the mouse was at the last event that the view heard
     bool quit = false;   // main thread only: the player has closed the game, and is asked nothing more
     bool Asks() const { return CityLockData().asking && !quit; }   // the main thread: something waits to be shown
     void ShowAsked() {   // main thread, with the city
@@ -231,7 +233,7 @@ public:
     }
     // The rest of the event now handled is the main thread's, with the city, which it takes by the name `city` (platform/LeftAllowed.h): its next
     // Drain makes `step`, and those behind it wait for that. The city's owner, in Drain's handle.
-    void AwaitMain(Answer step, const char* city = "keys") {
+    void AwaitMain(Answer step, const char* city) {
         const std::lock_guard lock(mutex_);
         open_.fetch_add(1, std::memory_order_relaxed);
         mainStep_ = Rest(std::move(step), KeysToSend());
@@ -259,13 +261,6 @@ public:
     std::uint32_t NextPress() { return ++press_; }   // main thread only
     std::uint32_t LastPress() const { return press_; }
     bool WaitsForTurn() const { return turn_.load(std::memory_order_relaxed); }   // the simulation thread did not take one
-    // The main thread: ... and a click waits for it, no move only; or what an event left for this thread does (AwaitMain).
-    bool HurriesTurn() {
-        if (AwaitsMain()) return true;
-        if (!WaitsForTurn()) return false;
-        const std::lock_guard lock(mutex_);
-        return std::any_of(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.kind != ToolEventKind::Move; });
-    }
     void (*dropInput)() = nullptr;   // the input that has not come here yet (app/NativeInput.h)
     void Drop() {   // the city view goes (with the city)
         std::deque<ToolEvent> waiting;   // they hold tools and counted things, whose end may come to this queue: gone after the lock
@@ -285,6 +280,7 @@ public:
         open_.store(0, std::memory_order_relaxed);
         CityLockData().toolEvents.store(false, std::memory_order_relaxed);
         handled_ = 0;
+        pointerX = pointerY = 0;   // the next city's view has heard of none
         Publish({});
     }
     Waits TakeWaits() {   // since the last call
@@ -426,10 +422,18 @@ inline ToolReplies& ToolReplyQueue() {
     return replies;
 }
 
+// Something that changes the view's tools, or is a command for the view, and comes from a step or a script: it is made in the line of the tools'
+// events, by whoever has the city, behind the step and never inside a save. In a tutorial city it is asked, as all input there is the main thread's.
+inline bool ToolsMayChange() { return !ToolReplies::Wait() || (!tAheadOfSave && ToolEventQueue().Handling() && !ToolEventQueue().State().tutorial); }
+inline void BehindStep(std::function<void()>&& call) {
+    if (ToolEventQueue().State().tutorial) return (void)AskInTurn([call = std::move(call)] { call(); return true; });
+    ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = std::exchange(call, nullptr), .stays = true});
+}
+
 // Before a save is written, also one that an event being handled has asked for: the calls for the city that wait are made now, by this
 // thread, which has it. Clicks and keys stay, and count as made after the save, with the reads that wait for them (`stays`) and the answers
-// of those. What a call does to the city is in the file; a dialog that it opens comes in the next frame (AskInTurn), a window in the next turn
-// (native::InTurn).
+// of those. What a call does to the city is in the file; a dialog that it opens comes in the next frame (AskInTurn), and a window
+// (cSC4View3DWin::HearLink).
 inline void FinishCityCalls() {
     const CityLockState& city = CityLockData();
     if (city.mode != SimThreadMode::Normal || !CityWorkerExists() || !OwnsCityLock()) return;
@@ -516,6 +520,12 @@ inline void CityCall(std::function<void()>&& call, bool later = false) {
     }
     ToolEventQueue().Push({.kind = ToolEventKind::Call, .call = std::exchange(call, nullptr), .stays = later});
 }
+// A paint is running that must not touch the city. Lockstep (tests) and the mod off: never, everything is made where it is asked.
+inline bool PaintsWithoutCity() { return Painting() && CityHasSteps(); }
+// ... nor has it: the view stays where it is, what was drawn last is drawn again.
+inline bool PaintsFreely() { return PaintsWithoutCity() && !OwnsCityLock(); }
+// What a paint, or a frame without the city, asks of it. A paint's call is its owner's, also where this thread has the city.
+inline void AskCity(std::function<void()>&& call) { CityCall(std::move(call), PaintsWithoutCity()); }
 // Gives up one count of a city object; also when the city is left and what waits is dropped.
 template <class T>
 void LetGoWithCity(T* object) {

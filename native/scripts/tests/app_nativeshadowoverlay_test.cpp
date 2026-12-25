@@ -1,6 +1,7 @@
 // The model shadows' overlay manager (app/NativeShadowOverlay): a building's shadow is drawn in the city's frame and, as the
 // original's (static land manager 0, CreateOccupantShadow 0x100313fdb), in a region thumbnail's frame. Then the built-in mod
 // "keptshadows": one check per input that must drop the kept arrays, all under SC4_SHADOWCHECK, which compares them with fresh ones.
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -25,6 +26,7 @@
 #include "sc4/Render3D.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/cSTETerrain.h"
+#include "city_owner.h"
 
 using namespace sc4;
 
@@ -38,7 +40,8 @@ static cSTEOverlayManager *g_landDecals = nullptr, *g_waterDecals = nullptr;
 namespace native {
 cSC4LightingManager* LightingManager();
 cSC4LightingManager* LightingManager() { return g_lighting; }
-unsigned int FshTextureId(unsigned int, unsigned int) { return 9; }   // the soft-edge mask
+static int g_masksLoaded = 0;
+unsigned int FshTextureId(unsigned int, unsigned int) { return ++g_masksLoaded, 9; }   // the soft-edge mask
 bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& colStart, const std::int32_t*& colEnd) {
     if (!g_culled) return false;   // draw everything
     rowBegin = 0; rowEnd = 16; colStart = g_colStart; colEnd = g_colEnd;
@@ -138,7 +141,7 @@ struct RemoveTick final : platform::CityWorkerHooks {
 
 // As PrepareScene does it: marked as preparing a picture, so any read of the city aborts.
 void PrepareGround(sc4::cGroundScene& ground) {
-    platform::CityFreePart part(false);
+    platform::CityFreePart part;
     ground.drawing.Prepare();
 }
 
@@ -187,6 +190,12 @@ int main() {
     SC4DrawContext context;
     context.SetDriver(&driver);
     context.Init();
+    if (object) {   // the first picture after a load is a step's: it loads the mask, for the drawing that plays it has no city
+        platform::CityLockData().mode = platform::SimThreadMode::Normal;
+        std::thread([&] { object->DrawViewObject(context); }).join();
+        platform::CityLockData().mode = platform::SimThreadMode::Off;
+        CHECK(native::g_masksLoaded == 1 && driver.drawArrayCalls == 0);
+    }
     if (object) {
         object->DrawViewObject(context);
         CHECK(driver.drawArrayCalls == 1 && driver.lastDrawCount > 0);
@@ -373,8 +382,8 @@ int main() {
         CHECK(rebuilds("shadows"));
         platform::CityStartWorker(platform::SimThreadMode::Normal, &tick);
         {
-            platform::CityReleaseWindow window;
-            window.WaitForDay(5000);
+            WithoutCity window;
+            platform::CityWaitForDay(0, 5000);
         }
         CHECK(tick.done && rebuilds("shadows"));
         platform::CityShutdownRelease();

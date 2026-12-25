@@ -18,6 +18,7 @@
 #include "gz/GimexReaderWriter.h"
 #include "gz/WinCtrlFactory.h"
 #include "gz/WinFont.h"
+#include "platform/ToolEvents.h"
 #include "sc4/AnimationTickManager.h"
 #include "sc4/App.h"
 #include "sc4/ServiceLocator.h"
@@ -128,14 +129,16 @@ private:
     std::uint32_t refs_ = 1;
 } g_colorBuffer;
 
-// cISC4AnimationTickManager's three slots the window uses.
+// cISC4AnimationTickManager's three slots the window uses. Port: by calls, as the window has no need of the city (platform/ToolEvents.h).
 class Tick final : public IWinAnimationTick {
 public:
-    void PauseAnimationSystem(bool paused) override { if (cSC4AnimationTickManager* atm = AnimationTickManager()) atm->PauseAnimationSystem(paused); }
-    void SetStepTickTimeDelta(std::uint32_t microseconds) override {
-        if (cSC4AnimationTickManager* atm = AnimationTickManager()) atm->SetStepTickTimeDelta(microseconds);
+    void PauseAnimationSystem(bool paused) override { Send([paused](cSC4AnimationTickManager& atm) { atm.PauseAnimationSystem(paused); }); }
+    void SetStepTickTimeDelta(std::uint32_t microseconds) override { Send([microseconds](cSC4AnimationTickManager& atm) { atm.SetStepTickTimeDelta(microseconds); }); }
+    void StepAnimationSystem() override { Send([](cSC4AnimationTickManager& atm) { atm.StepAnimationSystem(); }); }
+private:
+    template <class Do> static void Send(Do run) {
+        platform::CityCall([run] { if (cSC4AnimationTickManager* atm = AnimationTickManager()) run(*atm); });
     }
-    void StepAnimationSystem() override { if (cSC4AnimationTickManager* atm = AnimationTickManager()) atm->StepAnimationSystem(); }
 } g_tick;
 
 class Host final : public IWinAnimationRecorderHost {

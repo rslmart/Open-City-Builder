@@ -1,4 +1,4 @@
-// The ticks that the port pumps itself (app/NativeZoneTool.h): one list of the budget window's, pumped in a turn, and one of the city view's tools', in the city's step.
+// The ticks that the port pumps itself (app/NativeZoneTool.h): one list of the budget window's, pumped by the main thread in every frame, and one of the city view's tools', in the city's step.
 #include <algorithm>
 #include <bit>
 #include <vector>
@@ -9,12 +9,10 @@
 
 namespace native {
 namespace {
-struct Tick { cIGZMessageTarget2* target; std::uint32_t interval; bool (*wants)(cIGZMessageTarget2*); };
+struct Tick { cIGZMessageTarget2* target; std::uint32_t interval; };
 std::vector<Tick> g_ticks, g_stepTicks;
 
-// The lists and their targets are the city owner's.
 void Stop(std::vector<Tick>& ticks, cIGZMessageTarget2* target, std::uint32_t interval) {
-    platform::AssertCityOwner("the tools' ticks");
     std::erase_if(ticks, [&](const Tick& t) { return t.target == target && (interval == 0xffffffffu || t.interval == interval); });
 }
 void Pump(const std::vector<Tick>& ticks, int elapsedMs) {
@@ -31,19 +29,25 @@ void Pump(const std::vector<Tick>& ticks, int elapsedMs) {
 }
 }  // namespace
 
-void StartToolTick(cIGZMessageTarget2* target, std::uint32_t interval, bool (*wants)(cIGZMessageTarget2*)) {
-    platform::AssertCityOwner("the tools' ticks");
-    g_ticks.push_back({target, interval, wants});
+// The main thread's list and targets: no city.
+void StartToolTick(cIGZMessageTarget2* target, std::uint32_t interval) {
+    platform::AssertMainSide("the budget window's tick");
+    g_ticks.push_back({target, interval});
 }
-void StopToolTick(cIGZMessageTarget2* target, std::uint32_t interval) { Stop(g_ticks, target, interval); }
-void StartStepTick(cIGZMessageTarget2* target, std::uint32_t interval) { g_stepTicks.push_back({target, interval, nullptr}); }
-void StopStepTick(cIGZMessageTarget2* target, std::uint32_t interval) { Stop(g_stepTicks, target, interval); }
-
-bool ToolTicks() {
-    platform::AssertCityOwner("the tools' ticks");
-    return std::any_of(g_ticks.begin(), g_ticks.end(), [](const Tick& t) { return !t.wants || t.wants(t.target); });
+void StopToolTick(cIGZMessageTarget2* target, std::uint32_t interval) {
+    platform::AssertMainSide("the budget window's tick");
+    Stop(g_ticks, target, interval);
 }
-void PumpToolTicks(int elapsedMs) { Pump(g_ticks, elapsedMs); }
+void PumpToolTicks(int elapsedMs) {
+    platform::AssertMainSide("the budget window's tick");
+    Pump(g_ticks, elapsedMs);
+}
+// The city owner's.
+void StartStepTick(cIGZMessageTarget2* target, std::uint32_t interval) { g_stepTicks.push_back({target, interval}); }
+void StopStepTick(cIGZMessageTarget2* target, std::uint32_t interval) {
+    platform::AssertCityOwner("the tools' ticks");
+    Stop(g_stepTicks, target, interval);
+}
 void PumpStepTicks(int elapsedMs) { Pump(g_stepTicks, elapsedMs); }
 
 }  // namespace native

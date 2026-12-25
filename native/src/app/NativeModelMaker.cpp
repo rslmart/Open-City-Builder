@@ -1396,10 +1396,16 @@ void ExtractGroundScene(sc4::cSC43DRender& render) {
 }
 void PublishStepPicture() {
     sc4::cSC43DRender* render = CityRenderer();
-    if (!platform::CityLockData().stepsAlone || !render || !g_groundScene || Terrain() != &g_groundScene->Terrain()) return;
+    if (!platform::CityStepsNow() || !render || !g_groundScene || Terrain() != &g_groundScene->Terrain()) return;
     if (!render->StepContext()) return;
     ExtractGround(*render, {});   // the rows are the drawing's: FollowDrawnView
     render->PublishPicture();
+}
+void AwaitStepPicture() {
+    sc4::cSC43DRender* render = CityRenderer();
+    if (!render || !g_groundScene || GroundSceneCheck() || Terrain() != &g_groundScene->Terrain() || !render->AwaitStep(g_groundScene->drawing)) return;
+    FollowStepGround();
+    AskEffectsRecord();
 }
 
 static sc4::SceneMemory g_sceneMemory;

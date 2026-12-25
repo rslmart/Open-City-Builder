@@ -1,5 +1,6 @@
 // cSC4NetworkToolUI::DoWinProcMessage (Windows 0x00647000): commands are handled only from the button and slider senders. And the drag of
 // its input control with the simulation thread (built-in mod "simthread"): what that thread does, what waits for a turn.
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <functional>
@@ -13,6 +14,7 @@
 #include "gz/WinInterfaces.h"
 #include "gz/WinSlider.h"
 #include "platform/ToolEvents.h"
+#include "rz/cRZMessage2Standard.h"
 #include "sc4/DllMods.h"
 #include "sc4/NetworkToolUI.h"
 #include "sc4/ResourceAsFile.h"
@@ -112,7 +114,8 @@ struct UiTool final : sc4::cSC4NetworkTool {
     bool GetUITool(sc4::cISC4NetworkToolUI** out) override { *out = &g_ui; return true; }
 };
 struct ControlHost final : sc4::INetworkInputToolHost {
-    sc4::cISC4View3DWin* View() override { return nullptr; }
+    sc4::cISC4View3DWin* view = nullptr;
+    sc4::cISC4View3DWin* View() override { return view; }
     sc4::cISC4NetworkTool* CreateNetworkTool(std::uint32_t) override { auto* tool = new UiTool(); tool->AddRef(); return tool; }
     cIGZMessageServer2* MessageServer() override { return nullptr; }
     float CellSize() override { return 16.0f; }
@@ -133,7 +136,8 @@ struct Hooks final : platform::CityWorkerHooks {
     }
     void HandleToolEvents() override {
         platform::ToolEventQueue().Drain([&](const ToolEvent& e) { return platform::OnMainThread() || tool->TakesOnSimThread(e); }, [&](const ToolEvent& e) {
-            if (e.kind == Move) tool->OnMouseMove(e.x, e.y, e.mods);
+            if (e.kind == Call) e.call();
+            else if (e.kind == Move) tool->OnMouseMove(e.x, e.y, e.mods);
             else if (e.kind == DownL) tool->OnMouseDownL(e.x, e.y, e.mods);
             else tool->OnMouseUpL(e.x, e.y, e.mods);
         });
@@ -145,7 +149,7 @@ bool Finish(std::initializer_list<ToolEvent> events) {
     for (const ToolEvent& e : events) platform::ToolEventQueue().Push(e);
     for (const double limit = platform::PerfNowMs() + 5000; platform::PerfNowMs() < limit;) {
         {
-            const platform::CityReleaseWindow free;
+            const WithoutCity free;
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
         if (platform::ToolEventQueue().Empty() && !platform::CityLockData().asking) return true;
@@ -253,20 +257,24 @@ void ReleaseAsks() {
 // A drag across water: the bridge chooser is open and its altitude slider marks the preview, which the tool's tick makes.
 struct BridgeTool final : AskTool {
     int cost = 40;                // with the city lock
+    float height = 0;             // a bridge that the slider raised costs 20 more, once it is solved
+    int raised = 0;
     int previews = 0, inTurn = 0;
     bool DrawNetworkLine(sc4::SC4PointU&, sc4::SC4PointU&, bool, std::uint32_t) override { return true; }
     void PlaceAllSegments(bool, bool, bool, std::uint32_t) override {
         ++previews;
         inTurn += platform::OnMainThread();
+        raised = height > 0 ? 20 : 0;
     }
-    int GetCostOfSolution() override { return cost; }
+    int GetCostOfSolution() override { return cost + raised; }
     bool GetPossibleBridges(std::vector<int>& out) override { out = {1}; return true; }
     int GetMajorBridge() override { return -1; }
     bool IsMajorBridgeLandBridge() override { return false; }
     bool GetMajorBridgeAltitude(float& altitude) override { altitude = 100; return true; }
     void GetBridgeName(cIGZString&, int) override {}
+    bool GetPossibleNeighborConnection(sc4::NeighborConnectionInfo&) override { return false; }
     void SetPreferredBridge(int) override {}
-    void SetBridgeAltitudeOverride(float) override {}
+    void SetBridgeAltitudeOverride(float altitude) override { height = altitude; }
 };
 struct Slider final : cGZWin, gz::cIGZWinSlider {
     using cGZWin::cGZWin;
@@ -294,7 +302,18 @@ struct BridgeHost final : UiHost {
     cGZWin *chooser = nullptr, *cost = nullptr, *above = nullptr, *place = nullptr;
     void StartTick(cIGZMessageTarget2* target) override { native::StartStepTick(target, 0xff); }   // as app/NativeNetworkTool.cpp has it
     void StopTick(cIGZMessageTarget2* target) override { native::StopStepTick(target); }
+    int rows = 0, choosers = 0;
     cIGZWin* CreateWindowFromScript(std::uint32_t, cIGZWin* parent, std::uint32_t id) override {
+        CHECK(platform::OnMainThread());
+        if (id != 0x0c525b9e) {
+            auto* row = new cGZWin(&g_input.manager);
+            row->SetID(id);
+            row->AddRef();
+            parent->ChildAdd(row);
+            ++rows;
+            return row;
+        }
+        ++choosers;
         const auto child = [this](cGZWin* window, std::uint32_t childId) {
             window->SetID(childId);
             chooser->ChildAdd(window);
@@ -307,6 +326,9 @@ struct BridgeHost final : UiHost {
         above = child(new cGZWin(&g_input.manager), 0x4000);
         place = child(new cGZWin(&g_input.manager), 0x2000);
         child(new Slider(&g_input.manager), 0x3000);
+        auto* list = new cGZWin(&g_input.manager);
+        list->SetID(0x1001);
+        child(new cGZWin(&g_input.manager), 0x1000)->ChildAdd(list);
         parent->ChildAdd(chooser);
         return chooser;
     }
@@ -331,10 +353,8 @@ void BridgePreview() {
     slide.type = kGZMsgCommand;
     slide.param1 = 0x887113a3;   // the sliders' commands
     slide.param2 = 0x3000;       // the altitude's
-    auto& city = platform::CityLockData();
     const auto steps = [&](int count) {   // the city is the simulation thread's until it has made so many: this thread never takes it
         const int from = g_hooks.steps;
-        city.stepsAlone = true;
         CHECK(LetTheOwner([&] { return g_hooks.steps >= from + count; }));
     };
     const auto preview = [&] {   // the slider moves: the next steps make the preview
@@ -342,7 +362,6 @@ void BridgePreview() {
         CHECK(ui->DoWinProcMessage(nullptr, slide));
         g_hooks.stepping = true;
         steps(3);
-        city.stepsAlone = false;
         g_hooks.stepping = false;
         CHECK(tool->previews >= 1 && tool->inTurn == 0);
     };
@@ -362,6 +381,64 @@ void BridgePreview() {
     ui->Shutdown();
     ui->Release();
     tool->Release();
+    g_uiView.window = nullptr;
+    sc4::SetNetworkToolUIHost(nullptr);
+}
+
+// The chooser with neither thread waiting for the other: the drag's release asks, the main thread makes the window in its next frame, without
+// the city; what is clicked in it is called for the city, and the window goes by a reply too.
+void ChooserInFreeFrames() {
+    sc4::SetNetworkToolUIHost(&g_bridgeHost);
+    cGZWin viewWindow(&g_input.manager);
+    g_uiView.window = &viewWindow;
+    const cRZAutoRefCount<BridgeTool> tool(new BridgeTool());
+    const cRZAutoRefCount<sc4::cSC4NetworkToolUI> ui(new sc4::cSC4NetworkToolUI());
+    ui->Init(tool.get(), 0);
+    ui->AttachToView(&g_uiView);
+    const cRZAutoRefCount<UiControl> control(new UiControl());
+    control->ui = ui.get();
+    sc4::cSC4ViewInputControl* before = std::exchange(g_hooks.tool, control.get());
+    g_bridgeHost.rows = g_bridgeHost.choosers = 0;
+    g_calls.clear();
+    g_windows.clear();
+    {
+        const WithoutCity free;
+        const auto handled = [](std::initializer_list<ToolEvent> events) {
+            for (const ToolEvent& e : events) platform::ToolEventQueue().Push(e);
+            std::atomic<bool> done{false};
+            platform::CityCall([&] { done = true; });   // (one of a dialog's would never come: nothing is asked here)
+            for (int i = 0; i < 5000 && !done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            CHECK(done && !platform::OwnsCityLock());
+            return done.load();
+        };
+        const auto command = [&](std::uint32_t sender, std::uint32_t id) {
+            cGZMessage message;
+            message.type = kGZMsgCommand;
+            message.param1 = sender;
+            message.param2 = id;
+            CHECK(ui->HearsFree(message) && ui->DoWinProcMessage(nullptr, message));
+        };
+        const auto shown = [&] { platform::ToolReplyQueue().Run(); return viewWindow.GetChildWindowFromID(0x0c525b9e) != nullptr; };
+        const std::initializer_list<ToolEvent> drag = {{DownL, 1, 1}, {Move, 9, 1}, {UpL, 9, 1}};
+        CHECK(handled(drag) && g_bridgeHost.choosers == 0);
+        CHECK(shown() && g_bridgeHost.choosers == 1 && g_bridgeHost.rows == 1);
+        // Place, and the next drag asks again before this thread has shown the first answer: what is still clicked in the old window counts no more
+        command(0x887113a3, 0x3000);
+        command(0x287259f6, 0x2000);
+        CHECK(handled(drag) && g_calls.find("spend60") != std::string::npos);   // the price of the height that the slider was moved to
+        command(0x287259f6, 0x2001);
+        CHECK(handled({}));
+        CHECK(shown() && g_bridgeHost.choosers == 2);
+        CHECK(handled({{DownL, 3, 3}}));   // a press closes it: a new drag
+        CHECK(viewWindow.GetChildWindowFromID(0x0c525b9e) && !shown());
+        CHECK(handled({{Move, 9, 3}, {UpL, 9, 3}}) && shown());
+        command(0x287259f6, 0x2001);   // Cancel
+        CHECK(handled({}) && !shown());
+        CHECK(tool->inTurn == 0 && g_windows.empty());
+    }
+    CHECK(!ui->IsActive());
+    g_hooks.tool = before;
+    ui->Shutdown();
     g_uiView.window = nullptr;
     sc4::SetNetworkToolUIHost(nullptr);
 }
@@ -386,25 +463,38 @@ void DragOnSimThread() {
     CHECK(control->Init());
     g_ui.control = g_hooks.tool = control;
     platform::CityStartWorker(platform::SimThreadMode::Normal, &g_hooks);
-    const auto waits = [](std::initializer_list<ToolEvent> events) {
-        const platform::CityReleaseWindow free;
-        for (const ToolEvent& e : events) platform::ToolEventQueue().Push(e);
-        for (const double limit = platform::PerfNowMs() + 5000; !platform::ToolEventQueue().WaitsForTurn() && platform::PerfNowMs() < limit;)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        return platform::ToolEventQueue().WaitsForTurn();
-    };
-    // While the bridges are asked for a press closes their window: it waits.
-    g_ui.active = true;
-    CHECK(waits({{Move, 1, 1}, {DownL, 1, 1, 0x10}}) && g_ui.log == "move/step ");
-    g_hooks.HandleToolEvents();
-    CHECK(g_ui.log == "move/step down/turn+ ");
+    g_ui.active = true;   // also a press while the bridges are asked for, which closes their window
+    CHECK(Finish({{Move, 1, 1}, {DownL, 1, 1, 0x10}}) && g_ui.log == "move/step down/step+ ");
     g_ui.active = false;
     control->OnMouseUpL(1, 1, 0);
     g_ui.log.clear();
     CHECK(Finish({{Move, 1, 1}, {DownL, 1, 1, 0x10}, {Move, 9, 1, 0x10}, {UpL, 9, 1}, {Move, 9, 2}}));
     CHECK(g_ui.log == "move/step down/step+ move/step+ up/step move/step ");
+    {   // a pan has ended over a drag (Windows 0x00662010): the capture comes back if the events the tool heard have the button down. The
+        // keyboard may be ahead of them: here it says that the button is up all the time
+        const auto back = [&](std::initializer_list<ToolEvent> events) {
+            CHECK(Finish(events));
+            bool captured = false;
+            Finish({{.kind = platform::ToolEventKind::Call, .call = [&] {
+                platform::ToolEventQueue().SetCaptured(false);   // the pan's marker went
+                cRZMessage2Standard top;
+                top.AddRef();
+                top.SetType(0x09c8b8ea);
+                top.SetVoid2(static_cast<sc4::cSC4ViewInputControl*>(control));
+                control->DoMessage(&top);
+                captured = platform::ToolEventQueue().Captured();
+            }}});
+            return captured;
+        };
+        CHECK(back({{DownL, 1, 1, 0x10}}) && !back({{UpL, 1, 1}}));
+        // The button went up outside the window: the first move without it ends the hold, which a pan over the drag does not
+        g_controlHost.view = &g_uiView;
+        CHECK(back({{DownL, 1, 1, 0x10}, {Move, 5, 1, 0x30}}) && !back({{Move, 9, 1}}));
+        g_controlHost.view = nullptr;
+    }
     ReleaseAsks();
     BridgePreview();
+    ChooserInFreeFrames();
     platform::CityShutdownRelease();
     control->Shutdown();
     control->Release();

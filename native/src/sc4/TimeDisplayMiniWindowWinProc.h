@@ -14,6 +14,7 @@
 #include "gz/WinGen.h"
 #include "gz/WinProc.h"
 #include "gz/WinText.h"
+#include "platform/MainSide.h"
 #include "rz/cRZTimer.h"
 #include "sc4/WinLocationSaver.h"
 
@@ -28,7 +29,7 @@ struct TimeDisplayServices {
 };
 TimeDisplayServices& GetTimeDisplayServices();
 
-class cSC4TimeDisplayMiniWindowWinProc final : public gz::cIGZWinProc {
+class cSC4TimeDisplayMiniWindowWinProc final : public gz::cIGZWinProc, public platform::HearsInput {
 public:
     cSC4TimeDisplayMiniWindowWinProc();
     ~cSC4TimeDisplayMiniWindowWinProc();
@@ -36,6 +37,8 @@ public:
     std::uint32_t AddRef() override { return ++refCount_; }
     std::uint32_t Release() override;
     bool DoWinProcMessage(cIGZWin* window, cGZMessage& message) override;
+    bool HearsFree(const cGZMessage&) const override { return true; }       // port: the wall clock, the label, where the window was
+    bool HearsKeysFree(const cGZMessage&) const override { return true; }   // port
     bool Init();                                          // [7] @ 0x1002f2e08
     bool Shutdown();                                      // [8] @ 0x1002f2e1a
     void EndDialog();                                     // @ 0x1002f2f7e

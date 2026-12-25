@@ -36,7 +36,6 @@
 
 class cIGZFrameWork;
 class cRZMessage2Standard;
-namespace platform { struct TicksWithoutCity; }
 
 namespace sc4 {
 
@@ -88,18 +87,13 @@ public:
     bool FindTickableObject(cIGZMessageTarget2* object, std::uint32_t priority) override;     // 0x100365eb6
     void SetNewPriority(cIGZMessageTarget2* object, std::uint32_t priority) override;         // 0x100366388
     std::uint32_t DoAnimationTick() override { return TickExcept(nullptr); }   // 0x100365f4e
-    // Port (built-in mod "simthread"): the tick in two passes. TickExcept: the original's, without the objects the test names (null: with
-    // all). TickOnly: those alone, at their own rate, with the time since their own last pass; the clock, the pause and a step stay the
-    // other pass's.
+    // Port (built-in mod "simthread"): the original's tick without the objects the test names (null: with all).
     std::uint32_t TickExcept(bool (*skip)(cIGZMessageTarget2*));
-    void TickOnly(bool (*pick)(cIGZMessageTarget2*));
-    bool HasAny(bool (*pick)(cIGZMessageTarget2*)) const;   // TickOnly would tick one
     struct Longest { double ms = 0; const char* type = "-"; std::uint32_t ticked = 0; };
     const Longest& LongestTick() const { return longest_; }   // of the last TickExcept, with SC4_PERFLOG: its slowest object and how many it ticked
     // The windows that need no city for their tick (platform/MainSide.h), from the main thread at the machine's time nowMs, each at its
-    // bucket's rate. Without the city it reaches only their own list, never the buckets: the simulation thread may be in them. True: one is due
-    // that needs the city, and there is none (city: this thread has it).
-    bool TickFree(double nowMs, bool city);
+    // bucket's rate. It reaches only their own list, never the buckets: the simulation thread may be in them.
+    void TickFree(double nowMs);
     std::uint32_t GetCurrentTickTime() const override { return currentTickTime_; }            // 0x1003662dc
     void SetMinAndMaxTickTimeDeltas(std::uint32_t minimum, std::uint32_t maximum) override;   // 0x1003662e6
     void PauseAnimationSystem(bool pause) override;                       // 0x100366280
@@ -183,8 +177,7 @@ private:
     Bucket buckets_[4] = {Bucket(0, TickEntryHash{&bucketRanks_}), Bucket(0, TickEntryHash{&bucketRanks_}), Bucket(0, TickEntryHash{&bucketRanks_}),
                           Bucket(0, TickEntryHash{&bucketRanks_})};              // +0x108
     std::uint32_t lastBucketTime_[4] = {0, 0, 0, 0};                                 // +0x1a8
-    std::uint32_t onlyCount_ = 0, onlyBucketTime_[4] = {0, 0, 0, 0};                 // TickOnly's
-    struct FreeTick { cIGZMessageTarget2* object; const platform::TicksWithoutCity* window; int every, passes; double last; };
+    struct FreeTick { cIGZMessageTarget2* object; int every, passes; double last; };
     std::vector<FreeTick> free_;                   // TickFree's: objects of the buckets, which keep the reference
     Longest longest_;
     cRZMessage2Standard* freeMessage_ = nullptr;   // the other pass may be using message_

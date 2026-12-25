@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -26,6 +27,7 @@
 #include "gz/cGZMessageServer2.h"
 #include "platform/MainThread.h"
 #include "platform/ToolEvents.h"
+#include "sc4/MySimInputControls.h"
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AdviceSubject.h"
@@ -38,6 +40,7 @@
 #include "sc4/View3DWin.h"
 #include "sc4/ViewInputControl.h"
 #include "sc4/SLString.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -822,7 +825,8 @@ struct FakeHost final : IMySimHost {
     void ViewPushInputControl(cIGZUnknown* control) override { ++viewPushes; if (control) control->AddRef(); if (viewInputControl) viewInputControl->Release(); viewInputControl = control; }
     cIGZUnknown* MakeTool() { tool = new FakeTool(); Keep(tool); return tool; }
     cIGZUnknown* CreateMoveInTool(cSC4MySim*) override { ++moveInTools; return MakeTool(); }
-    cIGZUnknown* CreateDispatchToolControl(cSC4MySim*) override { ++toolCreates; return MakeTool(); }
+    cIGZUnknown* CreateDispatchToolControl(cSC4MySim*) override { ++toolCreates; toolThread = std::this_thread::get_id(); return MakeTool(); }
+    std::thread::id toolThread;
     cIGZUnknown* CreateChangeHouseTool(cSC4MySim*) override { ++toolCreates; return MakeTool(); }
     cIGZUnknown* CreateChangeJobTool(cSC4MySim*) override { ++toolCreates; return MakeTool(); }
     void RegisterInputControlTarget(cIGZMessageTarget2*) override { ++atmRegisters; }
@@ -1017,7 +1021,11 @@ struct SimHooks final : platform::CityWorkerHooks {
     bool CanTick() override { return false; }
     double MsUntilTick() override { return 1.0; }
     std::uint32_t Tick(std::uint32_t) override { return 1; }
-    void HandleToolEvents() override { platform::ToolEventQueue().DrainCalls(); }
+    std::atomic<std::function<void()>*> step{nullptr};   // made once, as the city's step: outside the events
+    void HandleToolEvents() override {
+        if (auto* const now = step.load()) (*now)(), step = nullptr;
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent&) { return true; }, [](const platform::ToolEvent& event) { event.call(); });
+    }
 };
 
 static void BuildAdvisorTables(FakeLua& lua) {
@@ -1105,6 +1113,78 @@ struct ToolView final : cISC4View3DWin {
     bool terrain = false;
     float ground[3] = {0.0f, 0.0f, 0.0f};
 };
+
+// ---- the tools that choose a building: on the simulation thread, their windows by replies ----
+struct BuildingTool final : cSC4MySimBuildingTool {   // every finished building will do
+    void Begin(cSC4MySim* sim, cSC4MySimAgentSimulator* agents) {
+        cSC4MySimBuildingTool::Init();
+        agents_ = agents;
+        MakeUi(sim);
+    }
+    bool Accepts(cISC4BuildingOccupant*, int& wealth) override { wealth = 2; return true; }
+};
+struct BuildingToolSide final : IMySimToolHost, IMySimToolUi {
+    ToolView view;
+    std::string shown;
+    void Note(std::string what) {
+        CHECK(platform::OnMainThread());
+        shown += what + " ";
+    }
+    cISC4View3DWin* View() override { return &view; }
+    cSC4MySimAgentSimulator* Agents() override { return nullptr; }
+    cSC4Lot* OccupantLot(sc4::cISC4Occupant*) override { return nullptr; }
+    cSC4Lot* LotAt(const cS3DVector3&) override { return nullptr; }
+    IMySimToolUi* CreateToolUi(std::uint32_t, const cIGZString& file) override { Note("made:" + std::string(file.ToChar())); return this; }
+    void Listen(cIGZMessageTarget2*, std::uint32_t, bool) override {}
+    cISC4PylonOccupant* PickPylon(int, int) override { return nullptr; }
+    bool PickTerrain(int, int, float[3]) override { return false; }
+    float GroundAltitude(float, float) override { return 0.0f; }
+    void ProjectToScreen(const float[3], float&, float&) override {}
+    void ClearCursorText(std::uint32_t) override {}
+    void RemoveAllTools() override {}
+    void PostMessage(std::uint32_t, std::uint32_t, cIGZUnknown*) override {}
+    void ShowTarget(const cIGZString& title, const cIGZString&, std::uint32_t, float, int x, int) override { Note("target:" + std::string(title.ToChar()) + std::to_string(x)); }
+    void ShowNoTarget(int x, int) override { Note("none" + std::to_string(x)); }
+    void HidePortraits() override { Note("hide"); }
+    void HideWealthMarks(int) override {}
+    void Destroy() override { Note("gone"); }
+};
+static void BuildingTools(FakeBuilding* building, bool threaded) {   // threaded: there is a simulation thread
+    ToolInputHost input;
+    SetViewInputHost(&input);
+    BuildingToolSide side;
+    SetMySimToolHost(&side);
+    side.view.picked = building;
+    cRZString file("face.png"), name("Ann"), bio("");
+    const cRZAutoRefCount<cSC4MySim> sim(new cSC4MySim);
+    sim->MoveIn(1, name, true, 1, bio, 0, file);
+    int city = 0;   // (this tool asks nothing of the agents)
+    {
+        const cRZAutoRefCount<BuildingTool> tool(new BuildingTool);
+        CHECK(tool->HoverOnSimThread() && tool->PressOnSimThread() && tool->StacksOnSimThread() && tool->KeysOnSimThread() && tool->TakesKeyOnSimThread(0x1b, 0) && !tool->TakesKeyOnSimThread(0x20, 0));
+        {
+            const auto away = threaded ? std::make_unique<WithoutCity>() : nullptr;
+            std::atomic<bool> done{false};
+            platform::CityCall([&] {
+                tool->Begin(sim.get(), reinterpret_cast<cSC4MySimAgentSimulator*>(&city));
+                building->AddRef();   // the pick's
+                tool->OnMouseMove(5, 5, 0);
+                side.view.picked = nullptr;
+                tool->OnMouseMove(7, 5, 0);
+                side.view.picked = building;
+                tool->OnMouseExit();
+                tool->Shutdown();
+                done = true;
+            });
+            for (int i = 0; i < 25000 && !done; ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
+            CHECK(done && side.shown.empty() == threaded);
+            platform::ToolReplyQueue().Run();
+        }
+        CHECK(side.shown == "made:face.png target:Fake Building5 none7 hide gone ");
+    }
+    SetMySimToolHost(nullptr);
+    SetViewInputHost(nullptr);
+}
 
 int main() {
     SubjectHost subjectHost;
@@ -1304,7 +1384,7 @@ int main() {
             balloon->Init();
             cIGZWin* const window = balloon->Window()->AsIGZWin();
             {
-                const auto away = threaded ? std::make_unique<platform::CityReleaseWindow>() : nullptr;
+                const auto away = threaded ? std::make_unique<WithoutCity>() : nullptr;
                 taken = 0;
                 const auto step = [&](int walked = 0) {   // of the city, some time later; its thread touches no window
                     std::atomic<bool> done{false};
@@ -1315,7 +1395,7 @@ int main() {
                         done = true;
                     });
                     for (int i = 0; i < 25000 && !done; ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
-                    CHECK(done && server->HeldCount() == 0);
+                    CHECK(done);
                 };
                 const auto frame = [] { platform::ToolReplyQueue().Run(); };
                 step();                                                  // disabled, and the sim is there: hidden
@@ -1357,9 +1437,9 @@ int main() {
             }
             balloon->Shutdown();
             platform::ToolReplyQueue().Run();
-            CHECK(server->HeldCount() == 0);
             CHECK(balloon->AddRef() == 2 && balloon->Release() == 1);    // its window and the calls have let go of it
             balloon = nullptr;
+            BuildingTools(residence, threaded);
             if (threaded) {
                 platform::FinishCityCalls();
                 platform::CityShutdownRelease();
@@ -1460,6 +1540,40 @@ int main() {
         CHECK(sim->DoMessage(message));
         message->Release();
         CHECK(host.toolCreates == before + 1);
+        // port (mod "simthread"): from the city's step it is heard behind it, on its thread and without a turn
+        {
+            SimHooks simThread;
+            static int taken;
+            platform::MarkMainThread();
+            platform::CityLockData().quit = false, platform::CityLockData().parkDepth = 0;   // the first thread's end
+            platform::CityStartWorker(platform::SimThreadMode::Normal, &simThread);
+            platform::SetCityReacquireHook([] { ++taken; });
+            const auto until = [](const auto& is) {
+                for (int i = 0; i < 25000 && !is(); ++i) std::this_thread::sleep_for(std::chrono::microseconds(200));
+                CHECK(is());
+            };
+            {
+                const WithoutCity away;
+                taken = 0;
+                int inStep = 0, behind = 0;
+                std::function<void()> step = [&] {
+                    cRZMessage2Standard* open = make(kMessageMySimToolMessage, 0, nullptr);
+                    sim->DoMessage(open);
+                    open->Release();
+                    inStep = host.toolCreates;
+                };
+                simThread.step = &step;
+                platform::CityCall([] {});   // wakes it
+                until([&] { return !simThread.step.load(); });
+                std::atomic<bool> done{false};
+                platform::CityCall([&] { behind = host.toolCreates; done = true; });
+                until([&] { return done.load(); });
+                CHECK(inStep == before + 1 && behind == before + 2 && host.toolThread != std::this_thread::get_id());
+                CHECK(!platform::ToolEventQueue().AwaitsMain() && taken == 0);
+            }
+            platform::SetCityReacquireHook(nullptr);
+            platform::CityShutdownRelease();
+        }
         // Unknown messages go to the advisor base and answer true.
         message = make(0xdeadbeef, 0, nullptr);
         CHECK(sim->DoMessage(message));
@@ -2082,6 +2196,8 @@ int main() {
             CHECK(street->CreateMyStreetSimTool());
             auto* tool = static_cast<cSC4MyStreetSimInputControl*>(toolHost.view.pushed);
             CHECK(tool && toolHost.view.pushOp == 2 && tool->GetID() == kMyStreetSimToolId && !tool->ShouldStack());
+            // with the mod "simthread" all of it is the simulation thread's: it is made there by its button, and Escape ends it there
+            CHECK(tool && tool->StacksOnSimThread() && tool->HoverOnSimThread() && tool->PressOnSimThread() && tool->KeysOnSimThread() && tool->TakesKeyOnSimThread(0x1b, 0));
             if (tool) {
                 // a bus under the pointer is marked; a flagged one (automata flag 1) is not
                 walker->group = 0x4200;

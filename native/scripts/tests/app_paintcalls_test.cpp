@@ -1,4 +1,4 @@
-// What a paint does not do itself (app/CityInbox.h, platform/Painting.h): the painting mark and a dialog opened by a paint, the calls
+// What a paint does not do itself (platform::AskCity, platform/Painting.h): the painting mark and a dialog opened by a paint, the calls
 // that the city's owner makes (platform::CityCall), the figures the windows show (app/ShownCity.h), and the list of places that reach the city from
 // a paint.
 #include <chrono>
@@ -8,7 +8,6 @@
 #include <thread>
 
 #include "app/CameraMail.h"
-#include "app/CityInbox.h"
 #include "app/NativeWinMgr.h"
 #include "app/ShownCity.h"
 #include "city_owner.h"
@@ -26,21 +25,20 @@ struct IdleHooks final : platform::CityWorkerHooks {
     double MsUntilTick() override { return 0.0; }
     std::uint32_t Tick(std::uint32_t) override { return 0; }
 };
-struct Listener final : cIGZMessageTarget2, platform::TurnNeeds {   // as a window: now
-    Need need = Need::Now;
-    Need Needs(cIGZMessage2*) const override { return need; }
+struct Listener final : cIGZMessageTarget2, platform::TurnNeeds {   // as a window: it gets a copy
+    Need Needs(cIGZMessage2*) const override { return Need::Free; }
     int refs = 0, touched = 0;
     std::vector<std::uint32_t> got;
     sc4::CameraZoomRotation before, now;
     std::string heard;   // each message's before and after
-    bool views = false;   // the copy has them too
+    bool copies = false;   // it hears copies, which have them only for a zoom or a rotation
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { ++touched; return std::uint32_t(++refs); }
     std::uint32_t Release() override { ++touched; return std::uint32_t(--refs); }
     bool DoMessage(cIGZMessage2* message) override {
         auto* m = static_cast<cIGZMessage2Standard*>(message);
         got.push_back(m->GetType());
-        if (need == Need::Free && !views) return true;   // a copy for a frame without a turn has numbers alone
+        if (copies && m->GetType() != sc4::kMsgCameraZoomRotationDone) return true;
         before = *static_cast<const sc4::CameraZoomRotation*>(m->GetVoid1());
         now = *static_cast<const sc4::CameraZoomRotation*>(m->GetVoid2());
         for (int n : {before.zoom, before.rotation, now.zoom, now.rotation}) heard += std::to_string(n);
@@ -74,14 +72,14 @@ int main() {
     const auto note = [&] { ++made, onSim += !platform::OnMainThread(); };
     const auto paint = [&](const char* name) {   // what a paint asks for, then a pause and its end
         const platform::PaintScope painting(true);
-        native::AskCity([&, view = std::string(name)] {
+        platform::AskCity([&, view = std::string(name)] {
             CHECK(!platform::Painting());
             note();
             done += view;
-            native::AskCity([&] { done += '.'; });   // asked by a call: with the mod off made inside it, else behind what waits
+            platform::AskCity([&] { done += '.'; });   // asked by a call: with the mod off made inside it, else behind what waits
         });
-        native::AskCity([&] { note(), ++paused; });
-        native::AskCity([&] { note(), --paused, done += paused ? '!' : '-'; });
+        platform::AskCity([&] { note(), ++paused; });
+        platform::AskCity([&] { note(), --paused, done += paused ? '!' : '-'; });
     };
     paint("a");   // the mod off: made where it is asked
     CHECK(done == "a.-" && platform::ToolEventQueue().Empty());
@@ -94,11 +92,11 @@ int main() {
     CHECK(done.empty() && paused == 0);
     LetTheOwnerRun();
     CHECK(done == "b-c-.." && made == 6 && onSim == 6);   // each once, in order, on the simulation thread
-    native::AskCity([&] { done += 'd'; });   // not from a paint, the city here: at once
+    platform::AskCity([&] { done += 'd'; });   // not from a paint, the city here: at once
     CHECK(done == "b-c-..d");
     {
-        platform::CityReleaseWindow window;   // ... without the city: its owner's
-        native::AskCity([&] { note(), done += 'e'; });
+        WithoutCity window;   // ... without the city: its owner's
+        platform::AskCity([&] { note(), done += 'e'; });
         LetTheOwnerRun();
     }
     CHECK(done == "b-c-..de" && made == 7 && onSim == 7);
@@ -106,9 +104,9 @@ int main() {
         std::string order;
         {
             const platform::PaintScope painting(true);
-            native::AskCity([&] { order += 'p'; });
+            platform::AskCity([&] { order += 'p'; });
         }
-        native::AskCity([&] { order += 'w'; });
+        platform::AskCity([&] { order += 'w'; });
         platform::FinishCityCalls();
         CHECK(order == "w");
         LetTheOwnerRun();
@@ -126,6 +124,7 @@ int main() {
         server->AddRef();
         Listener drawing, city, later;
         window = &later;
+        later.copies = true;
         static Listener* drawn = nullptr;   // the renderer is the main thread's to the server too
         drawn = &drawing;
         server->HoldForWindows([](cIGZMessageTarget2* target) { return target == window || target == drawn; }, nullptr);
@@ -146,18 +145,10 @@ int main() {
         before = now = {};   // the camera goes on
         CHECK(drawing.got.size() == 1 && city.got.empty() && city.touched == 0 && drawing.touched == 0);
         LetTheOwnerRun();
-        CHECK(drawing.got.size() == 1 && city.got.size() == 1 && later.got.empty());
+        CHECK(drawing.got.size() == 1 && city.got.size() == 1 && later.got.empty());   // a window: in the next frame
         CHECK(city.before.zoom == 1 && city.before.rotation == 2 && city.now.zoom == 3 && city.now.rotation == 0);
-        before = {3, 0}, now = {4, 1};   // and moves once more before a window has heard of the first move
-        {
-            const platform::PaintScope painting(true);
-            native::MailCameraMessage(message, server, {&drawing, nullptr});
-        }
-        LetTheOwnerRun();
-        server->SendHeld();   // a window hears them in a turn, after the calls are gone: each with its own views
-        CHECK(later.heard == "12303041");
-        CHECK(drawing.got.size() == 2);   // and the drawing, which heard both at once, not again
-        later.heard.clear();
+        server->SendFree(true);
+        CHECK(later.got.size() == 1 && drawing.got.size() == 1);   // and the drawing, which heard it at once, not again
         city.heard.clear();
         server->AddNotification(&later, sc4::kMsgCameraTargetChanged);
         std::thread([&] {   // the simulation thread's camera moves twice, with one message and one pair of views as the controller has
@@ -174,27 +165,20 @@ int main() {
             reused->Release();
         }).join();
         before = now = {};
-        CHECK(city.heard == "2233" && later.heard.empty() && drawing.got.size() == 2);   // the city at once, a window in a turn
+        CHECK(city.heard == "2233" && later.got.size() == 1 && drawing.got.size() == 1);   // the city at once
         later.got.clear();
-        server->SendHeld();
-        CHECK(later.heard == "11222233" && (later.got == std::vector<std::uint32_t>{sc4::kMsgCameraTargetChanged, sc4::kMsgCameraTargetDone}));
-        // the same for those that hear it without a turn
-        later.need = drawing.need = platform::TurnNeeds::Need::Free;
-        later.got.clear();
-        std::thread([&] { native::SendCameraMessage(message, server, &drawing); server->ReleaseFree(); }).join();
+        server->ReleaseFree();
         server->SendFree();
-        CHECK(later.got.size() == 1 && drawing.got.size() == 2);
-        // ... but a zoom's or a rotation's two views, which last
+        CHECK(later.heard.empty() && drawing.got.size() == 1 && (later.got == std::vector<std::uint32_t>{sc4::kMsgCameraTargetChanged, sc4::kMsgCameraTargetDone}));
+        // a copy has numbers alone, but for a zoom's or a rotation's two views, which last
         server->HoldForWindows([](cIGZMessageTarget2* target) { return target == window || target == drawn; }, &native::CopyViewForWindows);
         server->AddNotification(&later, sc4::kMsgCameraZoomRotationDone);
-        later.heard.clear();
-        later.views = true;
         message->SetType(sc4::kMsgCameraZoomRotationDone);
         before = {1, 3}, now = {5, 2};
         std::thread([&] { native::SendCameraMessage(message, server, &drawing); server->ReleaseFree(); }).join();
         before = now = {};
         server->SendFree();
-        CHECK(later.heard == "1352" && server->HeldCount() == 0);
+        CHECK(later.heard == "1352");
         server->RemoveNotification(&later, sc4::kMsgCameraZoomRotationDone);
         message->Release();
         server->RemoveNotification(&later, sc4::kMsgCameraTargetChanged);
@@ -253,6 +237,6 @@ int main() {
     }
     platform::CityShutdownRelease();
 
-    if (!failures) std::printf("city inbox: ok\n");
+    if (!failures) std::printf("paint calls: ok\n");
     return failures != 0;
 }

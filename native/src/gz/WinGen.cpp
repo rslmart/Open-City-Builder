@@ -492,14 +492,12 @@ bool cGZWinGen::InputFree(const cGZMessage& message) const { return typeid(*this
 
 bool cGZWinGen::GenInputFree(const cGZMessage& message) const {
     const auto* hears = dynamic_cast<const platform::HearsInput*>(proc_);
-    return (!proc_ || (hears && hears->HearsFree(message))) &&
-           (message.type != kGZMsgCommand || (message.param2 != kWinGenCloseCommand && message.param2 != kWinGenCloseId));
+    return !proc_ || (hears && hears->HearsFree(message));
 }
 
 bool cGZWinGen::GenKeyFree(const cGZMessage& message) const {
     const auto* hears = dynamic_cast<const platform::HearsInput*>(proc_);
     if (proc_ && (!hears || !hears->HearsKeysFree(message))) return false;
-    if (message.type == kGZMsgKeyDown && (genFlags_ & kGenEscapeCloses) && (message.param1 == 0x1b || (message.param1 == 0x73 && (message.param2 & 4)))) return false;
     return GetWinGenFlag(kGenDialog) || PassesKeyFree(message);
 }
 

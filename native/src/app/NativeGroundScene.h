@@ -18,6 +18,8 @@ inline sc4::cGroundScene* g_groundScene = nullptr;
 void ExtractGroundScene(sc4::cSC43DRender& render);
 // The end of the city's step (its thread, with the city): the next picture's data, unless nobody took the last or the picture needs a turn.
 void PublishStepPicture();
+// The end of a load, with the city, just before it goes: the first step's picture is the first there is (cSC43DRender::AwaitStep).
+void AwaitStepPicture();
 // SC4_PERFLOG: what the scenes hold (sc4/SceneMemory.h). The city's owner; the main thread, once a picture is drawn.
 void CountSceneMemory();
 void NoteSceneMemory();

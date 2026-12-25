@@ -41,7 +41,6 @@
 #include "sc4/Occupant.h"
 #include "sc4/ViewInputControl.h"
 #include "sc4/cSC4ResponseCurve.h"
-#include "platform/MainSide.h"
 
 namespace gz { class cIGZWinBMP; }
 
@@ -64,6 +63,7 @@ public:
     virtual cIGZWin* ViewWindow() = 0;                                                    // vslot 0x18
     virtual bool PickTerrain(int x, int y, float out[3], bool flag) = 0;                  // 0x120
     virtual bool ShowCoordinates() = 0;                                                   // 0x138
+    virtual void ToolsPointer(int& x, int& y) { x = y = 0; }                              // port: cSC4View3DWin::ToolsPointer
     // 0x140: SetTip(id, 0, title, text, 0)
     virtual void SetTip(std::uint32_t id, int unused, const cIGZString* title, const cIGZString* text, int flags) = 0;
     virtual void ClearTip(std::uint32_t id) = 0;                                          // 0x148
@@ -644,9 +644,8 @@ public:
     bool DoMessage(cIGZWin* window, cGZMessage& message) override;
 };
 
-class cSC4ViewInputControlQuery : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::HeardInTurn {
+class cSC4ViewInputControlQuery : public cSC4ViewInputControl, public cIGZMessageTarget2 {
 public:
-    Need Needs(cIGZMessage2* message) const override { return message->GetType() == 0xa6b79602 ? Need::No : Need::Now; }   // port: the view sends its tools a move by itself then (cSC4View3DWin::DoMessage)
     enum EQueryType : std::int32_t { kQueryBuilding = 0, kQueryNetwork = 1 };
 
     // The extra data the neighbour-connection / airport / seaport / landfill rows need: the cell or connection, the
@@ -685,9 +684,7 @@ public:
     bool HoverOnSimThread() override { return true; }
     bool PressOnSimThread() override { return true; }   // the dialogs: platform::AskInTurn
     bool KeysOnSimThread() override { return true; }
-    const char* LeftName() const override { return "tool:query"; }
     bool StacksOnSimThread() override { return true; }
-    bool TakesOnSimThread(const platform::ToolEvent& event) override;   // not a press with Shift or Control (automata, the debug query), nor the routes'
     bool OnMouseExit() override;                                      // @ 0x1002d4e2a
 
     // state machine
@@ -979,7 +976,12 @@ protected:
 
     void CreateLegendWindows();
     void DeleteLegendWindows();
-    // Port: which use of the tool (Init to Shutdown) a legend is asked for: one of an earlier use is not made.
+    void ShowTip(const cRZString& title, const cRZString& text, std::uint32_t icon, std::uint32_t meter, float meterValue);   // port: the tip tick's end, its windows
+    // Port: the legend's toggles as the main thread last saw them (a bit for each of the .cpp's kLegendToggles), for the simulation thread.
+    void NoteLegend();
+    bool LegendToggled(std::size_t at, std::uint32_t noted);
+    std::atomic<std::uint32_t> legendOn_{0};
+    // Port: which use of the tool (Init to Shutdown) a legend or a tip is asked for: one of an earlier use is not shown.
     const std::shared_ptr<std::atomic<std::uint32_t>> legendUse_ = std::make_shared<std::atomic<std::uint32_t>>(0);
     cIGZWin* ViewWindow();
 
@@ -999,6 +1001,7 @@ protected:
     // the legend windows' cSC4LegendDialogWinProc (the original's Init makes one for both), and the view of the tool it drives
     struct LegendView final : ILegendView {
         cSC4ViewInputControlQuery* tool = nullptr;
+        std::uint32_t use = 0;                       // port: the legend's legendUse_
         cIGZWin* LegendPanel() override;             // +0x48 (our legendMinimized_: the panel with the route toggles)
         cIGZWin* LegendMinimizedPanel() override;    // +0x4c (our legendExpanded_)
         void UpdatePaths() override;

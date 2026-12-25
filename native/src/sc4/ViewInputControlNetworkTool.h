@@ -15,7 +15,6 @@
 #include "sc4/LocalGridHelper.h"
 #include "sc4/View3DWin.h"
 #include "sc4/ViewInputControl.h"
-#include "platform/MainSide.h"
 
 namespace sc4 {
 
@@ -47,7 +46,7 @@ public:
 INetworkInputToolHost* NetworkInputToolHost();
 void SetNetworkInputToolHost(INetworkInputToolHost* host);
 
-class cSC4ViewInputControlNetworkTool final : public cSC4ViewInputControl, public cIGZMessageTarget2, public platform::HeardInTurn {
+class cSC4ViewInputControlNetworkTool final : public cSC4ViewInputControl, public cIGZMessageTarget2 {
 public:
     explicit cSC4ViewInputControlNetworkTool(std::uint32_t networkType);   // @ 0x002aeab4
     std::uint32_t NetworkType() const { return networkType_; }   // the network type the tool lays
@@ -69,11 +68,8 @@ public:
     bool PressOnSimThread() override { return true; }
     bool KeysOnSimThread() override { return true; }
     bool TakesKeyOnSimThread(std::uint32_t key, std::uint32_t) override;   // Escape, and Tab where it changes the power poles
-    const char* LeftName() const override { return "tool:network"; }
-    bool StacksOnSimThread() override;   // not while the bridges are asked for
+    bool StacksOnSimThread() override { return true; }
     bool CapturesOnPress() override { return true; }
-    // Not a press while the bridges are asked for: it closes their window. What a release asks: platform::AskInTurn.
-    bool TakesOnSimThread(const platform::ToolEvent& event) override;
 
     cISC4NetworkTool* Tool() const { return tool_; }
     cISC4NetworkToolUI* UI() const { return ui_; }

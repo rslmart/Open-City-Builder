@@ -25,6 +25,7 @@
 #include "gz/cIGZMessage2.h"
 #include "sc4/Advice.h"
 #include "sc4/ShownAdvice.h"
+#include "city_owner.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -547,6 +548,9 @@ int main() {
         advice.AddRef();   // owned by the test
         const cRZString a("A"), b("B"), c("C"), d("D"), e("E");
         list->AddEntry(a, b, c, d, true, sc4::cShownAdvice::Of(&advice).get(), e, false, 0);
+        // the pointer and the page's link ask for no city; a key does
+        CHECK(list->TakesFree(cGZMessage{kGZMsgMouseMove, 5, 5, 0}) && list->TakesFree(cGZMessage{sc4::kAdviceListMsgLinkJump, 0, 0, 0}));
+        CHECK(!list->TakesFree(cGZMessage{kGZMsgCharacter, 'a', 0, 0}));
         std::atomic<int> followed{0};
         bool followedOnSim = false;
         const auto follow = [&](const std::string&) {
@@ -555,7 +559,7 @@ int main() {
             return false;
         };
         {
-            const platform::CityReleaseWindow window;
+            const WithoutCity window;
             const cRZString close("sc4://action/close?item=0");
             cGZMessage message = LinkMessage(close);
             list->DoMessage(message);

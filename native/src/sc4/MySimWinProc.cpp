@@ -294,7 +294,7 @@ void cSC4MySimWinProc::SetDialogState(std::uint32_t state) {
 bool cSC4MySimWinProc::Shutdown() {
     AddRef();
     chosen_ = false;
-    for (platform::CityToken* token : {&simsToken_, &pageToken_, &buttonsToken_}) token->Cancel();
+    for (platform::CityToken* token : {&simsToken_, &pageToken_, &buttonsToken_, &transportToken_}) token->Cancel();
     if (adviceList_) adviceList_->ClearList();
     if (cISC4GameDataRegistry* registry = g_host ? g_host->GameDataRegistry() : nullptr) {
         cIGZUnknown* node = nullptr;
@@ -335,12 +335,15 @@ void cSC4MySimWinProc::WithAgent(void (*call)(IMySimAgentSimulator&)) {
     });
 }
 
-// Port: the current sim for a tool or a dialog, which are the main thread's, with the city. What waits for the city comes first, and may show
-// another one in its place: the click was for the one that was shown.
-cISC4MySim* cSC4MySimWinProc::SimInTurn() const {
-    const ShownSim clicked = sims_[currentSim_];
-    platform::FinishToolEvents();
-    return clicked.Find();
+// Port: what a button does with the sim, by the city's owner behind what waits. The click is for the sim that was shown: one that is gone by then,
+// or another in its slot, gets nothing. No answer comes back to the panel, which may be hidden, or show another one, meanwhile. tool: it changes
+// the view's tools.
+void cSC4MySimWinProc::WithSim(void (*call)(cISC4MySim&), bool tool) const {
+    auto work = [call, shown = sims_[currentSim_]] {
+        if (cISC4MySim* sim = shown.Find()) call(*sim);
+    };
+    if (!tool) platform::CityCall(std::move(work));
+    else if (g_host) g_host->ChangeTools(std::move(work));
 }
 
 // ---- command handling ------------------------------------------------------------------------------------------------
@@ -367,7 +370,7 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                     ShowChooseTransportDialog(false);
                     break;
                 case 0x2bbaaa79:
-                    if (cISC4MySim* sim = SimInTurn(); sim && g_host) g_host->CreateChangeHouseTool(sim);
+                    WithSim([](cISC4MySim& sim) { if (g_host) g_host->CreateChangeHouseTool(&sim); }, true);
                     break;
                 case 0x4bba8aa1: {
                     // The original dereferences the current sim here without a check; the port skips a missing one.
@@ -379,7 +382,7 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                     break;
                 }
                 case 0x4bbaaa50:
-                    if (cISC4MySim* sim = SimInTurn()) sim->CreateDispatchTool();
+                    WithSim([](cISC4MySim& sim) { sim.CreateDispatchTool(); }, true);
                     break;
                 case 0x6a57da68: case 0xaa1f2ea: case 0xaa1f2eb: case 0xea628abc:
                     stat = true;
@@ -388,13 +391,13 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                     if (cIGZWinMgr* manager = g_host ? g_host->WindowManager() : nullptr) {
                         if (panel) manager->GZSetFocus(panel);
                     }
-                    if (cISC4MySim* sim = SimInTurn()) sim->EnterUDriveIt();
+                    WithSim([](cISC4MySim& sim) { sim.EnterUDriveIt(); }, true);   // port: the drive's windows come by its replies
                     break;
                 case 0x8a1f1e93: case 0xaa90b2c9:
                     large = true;
                     break;
                 case 0x8bbaaa80:
-                    if (cISC4MySim* sim = SimInTurn(); sim && g_host) g_host->CreateChangeJobTool(sim);
+                    WithSim([](cISC4MySim& sim) { if (g_host) g_host->CreateChangeJobTool(&sim); }, true);
                     break;
                 case 0xaa1d9734: case 0xaa90b2ca:
                     small = true;
@@ -406,7 +409,7 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                     SetDialogState(kMySimDialogStat);
                     break;
                 case 0xca1f1e9b:
-                    if (cISC4MySim* sim = SimInTurn()) sim->Find();
+                    WithSim([](cISC4MySim& sim) { sim.Find(); });
                     break;
                 case 0xea57da69:
                     BootSim();
@@ -420,7 +423,10 @@ bool cSC4MySimWinProc::DoWinProcMessage(cIGZWin* window, cGZMessage& message) {
                 default:
                     break;
             }
-            if (target >= 0) SetCurrentSim(target, true, true);
+            if (target >= 0) {
+                transportToken_.Cancel();   // port: a dialog on its way is of the one before
+                SetCurrentSim(target, true, true);
+            }
             if (stat) SetMySimStatWindow();
             if (small) SetMySimSmallWindow();
             if (large) SetMySimLargeWindow();
@@ -700,11 +706,21 @@ void cSC4MySimWinProc::SetMySimStatWindow() {
 // filter buttons, fills and pages the model icons, restores/saves the dialog position and, when the modal loop answers 1,
 // applies the chosen exemplar to the sim (car or pedestrian) and updates the transport button image.
 void cSC4MySimWinProc::ShowChooseTransportDialog(bool pedestrian) {
-    if (transportExemplar_) { transportExemplar_->Release(); transportExemplar_ = nullptr; }
+    if (transportExemplar_) platform::LetGoWithCity(std::exchange(transportExemplar_, nullptr));
     pedestrianFilter_ = pedestrian;
-    const platform::CityExclusive whole("transport");   // port; what waits comes first in SimInTurn
-    cISC4MySim* sim = SimInTurn();
-    if (!sim) return;
+    // Port: the sim that was shown is looked up behind what waits for the city, and its dialog is asked for as a tool's is.
+    transportToken_.Cancel();
+    platform::CityCall([this, pedestrian, shown = sims_[currentSim_], ask = transportToken_.Now()] {
+        cISC4MySim* sim = shown.Find();
+        if (!sim) return;
+        platform::AskInTurn([this, pedestrian, ask, sim = cRZAutoRefCount<cISC4MySim>(sim)] {
+            if (ask.Lives()) RunTransportDialog(sim.get(), pedestrian);   // else the panel may be gone
+            return true;
+        });
+    });
+}
+
+void cSC4MySimWinProc::RunTransportDialog(cISC4MySim* sim, bool pedestrian) {
     sim->AddRef();
     cSC4AutoGamePause pause(false, true, true, true);
     cGZPersistResourceKey key{0, kMySimPortraitImageGroup,
@@ -1083,6 +1099,7 @@ void cSC4MySimWinProc::Hide() {
     });
     simsToken_.Cancel();
     buttonsToken_.Cancel();
+    transportToken_.Cancel();
     chosen_ = mainPage_ = shown_ = false;
 }
 

@@ -53,7 +53,6 @@
 #include "app/NativeDemolishTool.h"
 #include "app/NativeCity.h"
 #include "app/NativeGroundScene.h"
-#include "app/CityInbox.h"
 #include "app/SimulatorView.h"
 #include "platform/Unwired.h"
 #include "platform/ToolEvents.h"
@@ -275,6 +274,10 @@ void CopyCityFigures(native::CityFigures& out) {
     out.mayor = name.ToChar();
     out.saveDisabled = city->IsSaveDisabled();
     out.established = city->GetEstablished();
+    out.cellsX = city->CellCountX();
+    out.cellsZ = city->CellCountZ();
+    out.sizeX = city->SizeX();
+    out.sizeZ = city->SizeZ();
     if (auto* s = CityComponentAs<cSC4Simulator>(CityComponent::Simulator, kGZCLSID_cSC4Simulator)) {
         out.simulator = true;
         s->GetSimDate(&out.year, &out.month, &out.day, nullptr, nullptr);
@@ -681,19 +684,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
     bool IsKeyDownNow(std::uint32_t key) override { return cRZKeyboard::IsKeyDownNowStatic(key); }
     // SL::spCommandServer vslot 0x98(command, 0, 0). The command server is not set up natively: a command goes to the city view, the
     // handler of every command its buttons send (ProcessCommand via its DoMessage in the original). COMMAND-1.
-    void ExecuteCommand(std::uint32_t command) override {
-        // the speed selector's arrows send our own commands, which the mod hears on the message server
-        if (command == native::kCommandCheetahFaster || command == native::kCommandCheetahSlower) {
-            if (platform::OwnsCityLock()) { native::ExecuteGameCommand(command); return; }
-            // port (built-in mod "simthread"): a click without a turn; the step is the simulation thread's, the mod shows what it hears of it
-            const int step = command == native::kCommandCheetahFaster ? 1 : -1;
-            platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [step] {
-                if (native::StepSelector(native::CitySimulatorObject(), step)) native::g_shownCity.Publish();
-            }});
-            return;
-        }
-        if (sc4::cSC4View3DWin* view = CityView3DWin()) view->ProcessViewCommand(command);
-    }
+    void ExecuteCommand(std::uint32_t command) override { native::ExecuteViewCommand(command); }
     void SetDayNightMode(int mode) override { native::SetCityDayNightMode(mode); }
     void ReconcileTerrainEdges() override {
         if (auto* terrain = CityComponentAs<cSTETerrain>(CityComponent::Terrain, kGZCLSID_cSTETerrain)) terrain->ReconcileEdgesWithNeighboringCities(true, true, true);
@@ -803,7 +794,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
     void ToggleSignsAndLabels() override {
         if (auto* props = CityComponentAs<cSC4PropDeveloper>(CityComponent::PropDeveloper, kGZCLSID_cSC4PropDeveloper)) props->ToggleSignsAndLabels();
     }
-    void PlayUISound(std::uint32_t sound) override { PostSoundSystemEvent(1, sound); }
+    void PlayUISound(std::uint32_t sound) override { native::PlayGameSound(sound); }
     void AlignWindowToWindow(std::uint32_t windowId, std::uint32_t childId, std::uint32_t alignId) override {
         nSC4UI::AlignWindowToWindow(windowId, childId, alignId, nullptr);
     }
@@ -857,9 +848,9 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         point.z = xyz[2];
         return true;
     }
-    void AskCity(std::function<void()> call) override { native::AskCity(std::move(call)); }
-    bool PaintsWithoutTurn() override { return native::PaintsWithoutTurn(); }
-    bool ScrollsWithoutTurn() override {
+    void AskCity(std::function<void()> call) override { platform::AskCity(std::move(call)); }
+    bool PaintsFreely() override { return platform::PaintsFreely(); }
+    bool ScrollsFreely() override {
         const sc4::cSC43DRender* render = native::CityRenderer();
         return render && render->ScrollsFreely();
     }
@@ -895,6 +886,10 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
     bool ViewWaits() override {
         sc4::cSC43DRender* render = native::CityRenderer();
         return render && !native::GraphicsDrawPaused() && render->ViewWaits(false);
+    }
+    bool AwaitsPicture() override {
+        const sc4::cSC43DRender* render = native::CityRenderer();
+        return render && !native::GraphicsDrawPaused() && render->AwaitsStep();
     }
     bool PopupModalDialogsSafe() override { return native::PopupDialogsSafe(); }
     bool PopupModalDialogsEnabled() override { return native::PopupDialogsEnabled(); }
@@ -980,8 +975,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         platform::ToolReplyQueue().Drop();
         sc4::ClosePlayerDriveDashboard();
         simulator_.Forget();
-        platform::CityHandStep(false);
-        if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropHeld();
+        if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropFree();
         SL::OnView3DShutdown();
     }
     void OnView3DInit() override { native::CityViewInit(); }   // SL::OnView3DInit with the view's objects
@@ -1510,4 +1504,19 @@ void DropViewToolOfClass(std::uint32_t clsid) {
     sc4::cSC4ViewInputControl* tool = view ? view->GetCurrentViewInputControl() : nullptr;
     if (tool && tool->GetID() == clsid) view->RemoveCurrentViewInputControl(false);
 }
+void ExecuteViewCommand(std::uint32_t command) {
+    // the speed selector's arrows send our own commands, which the mod hears on the message server
+    if (command == native::kCommandCheetahFaster || command == native::kCommandCheetahSlower) {
+        if (platform::OwnsCityLock()) { native::ExecuteGameCommand(command); return; }
+        // port (built-in mod "simthread"): a click without a turn; the step is the simulation thread's, the mod shows what it hears of it
+        const int step = command == native::kCommandCheetahFaster ? 1 : -1;
+        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [step] {
+            if (native::StepSelector(native::CitySimulatorObject(), step)) native::g_shownCity.Publish();
+        }});
+        return;
+    }
+    if (!platform::OwnsCityLock() && sc4::ShowPlayerDrivePanel(command)) return;   // the windows' alone; else the driving tool hears it
+    if (sc4::cSC4View3DWin* view = CityView3DWin()) view->ProcessViewCommand(command);
+}
+
 }  // namespace native

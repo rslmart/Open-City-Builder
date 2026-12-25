@@ -11,9 +11,11 @@
 
 #include "app/NativeBoot.h"
 #include "app/NativeCheats.h"
+#include "app/NativeCityView.h"
 #include "app/NativeIntro.h"
 #include "app/NativeKeyboard.h"
 #include "gz/WinKeyAcceleratorRes.h"
+#include "platform/CityLock.h"
 #include "sc4/TimeDisplayMiniWindowWinProc.h"
 #include "sc4/App.h"
 #include "sc4/WinSC4App.h"
@@ -40,7 +42,10 @@ public:
     // The application's cheat code manager, the framework command server and the cheat code box (Ctrl+X); the clock
     // window (preference byte 0x4ee: it was open when the game last closed).
     cGZCheatCodeManager* CheatCodeManager() override { return native::GameCheatCodeManager(); }
-    void ExecuteCommand(std::uint32_t command) override { native::ExecuteGameCommand(command); }
+    void ExecuteCommand(std::uint32_t command) override {
+        if (platform::OwnsCityLock()) native::ExecuteGameCommand(command);
+        else native::ExecuteViewCommand(command);   // port (built-in mod "simthread"): as a button's
+    }
     bool ClockWindowPreference() override {
         auto& clock = sc4::GetTimeDisplayServices();
         std::uint8_t* preferences = clock.preferences ? clock.preferences() : nullptr;

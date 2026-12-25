@@ -50,6 +50,6 @@ std::vector<std::string> AutoSavesBeyond(const std::string& folder, const std::s
 // Once a frame. Play time counts while a city is open, its saves are allowed and the simulation runs (paused by the player
 // or by a dialog, or a save of its own: no count); the save waits while the left mouse button is held (a drag under way).
 // SC4_AUTOSAVEMS replaces the interval in milliseconds (kits).
-void TickAutoSave(double nowMs, bool mouseHeld);
+void TickAutoSave(double nowMs, bool mouseHeld, void (*over)() = nullptr);
 
 }  // namespace native

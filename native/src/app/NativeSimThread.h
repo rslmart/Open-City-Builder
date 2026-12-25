@@ -31,14 +31,8 @@ inline constexpr const char* kWaitsForView = "view";
 std::string WhyHeld(WinMgr& mgr, sc4::cSC4View3DWin* view, const cGZMessage& message, double waitedMs = 0.0);
 
 // A listener or animation object of the main thread, also while the simulation thread does the city's work: the windows, their procedures,
-// the city view's tools and what platform/MainSide.h marks. All others are the city's,
-// and the window procedures that it marks so.
+// and what platform/MainSide.h marks. All others are the city's: the city view's tools too, and the window procedures that it marks so.
 bool IsMainSide(cIGZMessageTarget2* target);
-// Those of them whose animation tick is the main thread's too: not the tools', which are ticked in the city's step. The messages to a tool
-// wait for the main thread all the same.
-bool TicksOnMain(cIGZMessageTarget2* target);
-// ... and those of these that are ticked in turns only: not the windows that need no city for it (platform/MainSide.h, TicksWithoutCity).
-bool TicksInTurns(cIGZMessageTarget2* target);
 // The main thread, once a frame: where the city view's windows are, for the dispatch and mission arrows in the next step's picture, which
 // avoid them (app/NativeDispatchVehicleView.cpp).
 void PublishDispatchWindows();

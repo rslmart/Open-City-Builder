@@ -478,7 +478,13 @@ public:
     }
     ISituationApp* App() override { return app; }
     ISituationCheatCodes* CheatCodes() override { return cheats; }
-    ISituationView3D* View3D() override { return nullptr; }
+    struct View final : ISituationView3D {
+        int toolsEnded = 0;
+        void ShowMissionStatusPanel(std::uint32_t) override {}
+        void HideMissionStatusPanel() override {}
+        void EndPlayerDriveTool() override { ++toolsEnded; }
+    } view;
+    ISituationView3D* View3D() override { return &view; }
     ISituationDispatchView* DispatchView() override { return dispatch; }
     ISituationCity* City() override { return city; }
     ISituationCity* city = nullptr;
@@ -518,7 +524,7 @@ public:
     ISituationBudgetSim* BudgetSim() override { return budget; }
     ISituationLandfillDeveloper* LandfillDeveloper() override { return nullptr; }
     void EnterPlayerDriveView(ISituationAutomaton* automaton, cIGZMessageTarget2* target) override {
-        CHECK(platform::OnMainThread());
+        CHECK(platform::OnMainThread() || platform::ToolEventQueue().Handling());   // the view's tools change there alone
         drives.emplace_back(automaton, target);
     }
     cISC4CitySituationAdvice* AdvisorSituationByGuid(std::uint32_t guid) override {
@@ -1573,12 +1579,15 @@ int main() {
         }).join();
     };
     const auto asked = [] { return platform::CityLockData().asking.load(); };
+    const auto behindStep = [&] {   // what the simulation thread makes between two steps
+        onCityThread([] { platform::ToolEventQueue().Drain([](const auto&) { return true; }, [](const auto& event) { event.call(); }); });
+    };
     for (const auto& [leaves, fails] : {std::pair{false, false}, {false, true}, {true, false}}) {
         platform::MarkMainThread();
         platform::CityLockData().mode = platform::SimThreadMode::Normal;
         platform::CityLockData().worker = platform::CityLockData().cityUp = true;
         struct Panel final : cIGZMessageTarget2, platform::TurnNeeds {
-            Need Needs(cIGZMessage2*) const override { return Need::Now; }
+            Need Needs(cIGZMessage2*) const override { return Need::Free; }
             bool QueryInterface(std::uint32_t, void**) override { return false; }
             std::uint32_t AddRef() override { return ++refs; }
             std::uint32_t Release() override { return --refs; }
@@ -1662,8 +1671,8 @@ int main() {
         server->MessagePost(initiate, false);
         initiate->Release();
         step(16.0f);
-        CHECK(manager->GetActiveSituation() == nullptr && asked() && server->HeldCount() == 0);   // its end is the drive: the main thread's work
-        show();
+        CHECK(manager->GetActiveSituation() == nullptr && !asked());   // it may end a drive, a tool of the view
+        behindStep();
         CHECK(manager->GetActiveSituation() == advice && host.dialogs.empty());
         if (leaves) {
             automaton.SetFlag(1, true);
@@ -1701,8 +1710,11 @@ int main() {
             CHECK(panel.heard == 0);
             manager->PostMessageToSelf(kSituationMsgSituationComplete, advice, nullptr);
             step(16.0f);
-            CHECK(manager->GetActiveSituation() == advice);
-            show();
+            CHECK(manager->GetActiveSituation() == advice && !asked());
+            const int ended = host.view.toolsEnded;
+            behindStep();
+            CHECK(manager->GetActiveSituation() == nullptr && host.view.toolsEnded == ended + 1 && !asked());
+            server->SendFree(true);
             CHECK(panel.heard == 1);
         }
         CHECK(manager->GetActiveSituation() == nullptr && automaton.listeners.empty());
@@ -1753,8 +1765,8 @@ int main() {
         platform::CityLockData().mode = platform::SimThreadMode::Off;
     }
 
-    // --- port, the simulation thread: a vehicle chosen in the menu without a mission. Its drive opens windows, so the main thread is asked for it,
-    // also by a call that a save lets go first; one that left the city meanwhile, or whose manager has gone, is not driven
+    // --- port, the simulation thread: a vehicle chosen in the menu without a mission. Its drive is a tool of the view: made behind the step,
+    // also for a call that a save lets go first; one that left the city meanwhile, or whose manager has gone, is not driven
     enum { kDriven, kSaved, kLeaves, kEnds };
     for (const int how : {kDriven, kSaved, kLeaves, kEnds}) {
         platform::CityLockData().mode = platform::SimThreadMode::Normal;
@@ -1781,13 +1793,13 @@ int main() {
         } else {
             onCityThread(choose);
         }
-        CHECK(host.drives.empty() && asked() && automaton.refs == refs + 1);
+        CHECK(host.drives.empty() && asked() == (how == kSaved) && automaton.refs == refs + 1);
+        if (how == kSaved) native::ShowAskedDialogs([] {}, nullptr, [] {});
         if (how == kLeaves) automaton.SetFlag(1, true);
         if (how == kEnds) CHECK(manager->Shutdown());
-        bool had = true;
-        native::ShowAskedDialogs([] {}, nullptr, [&] { had = false; });
-        CHECK(!had && host.drives.size() == (how <= kSaved ? 1u : 0u) && host.dialogs.size() == (how == kSaved ? 1u : 0u));
-        onCityThread([] { platform::ToolEventQueue().Drain([](const auto&) { return true; }, [](const auto&) {}); });   // the answer, with what it holds
+        CHECK(host.drives.empty());
+        behindStep();
+        CHECK(!asked() && host.drives.size() == (how <= kSaved ? 1u : 0u) && host.dialogs.size() == (how == kSaved ? 1u : 0u));
         CHECK(automaton.refs == refs);
         if (how == kDriven) {
             choose();   // at once here

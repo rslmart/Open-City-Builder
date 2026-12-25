@@ -6,8 +6,8 @@
 #include <iterator>
 #include <string>
 
-#include "app/CityInbox.h"
 #include "platform/CityLock.h"
+#include "platform/ToolEvents.h"
 #include "render/scene/SceneLink.h"
 
 namespace native {
@@ -27,6 +27,8 @@ struct CityFigures {   // as it stands: no city
     std::uint32_t paceMs = 0;
     bool paused = false, disaster = false, situation = false;
     bool held = false, saveDisabled = false;   // paused by anybody, a dialog or the view too; no save now
+    int cellsX = 0, cellsZ = 0;   // its size: cells and metres
+    float sizeX = 0.0f, sizeZ = 0.0f;
     bool target = false;   // the active situation has one, there
     float targetAt[3] = {};
     // what the vehicle, day / night and signs menus show
@@ -57,7 +59,7 @@ public:
     // For the windows' getters. A handler that shows without a packet reads the live city here, and the check lists it.
     CityFigures Now() {
         if (platform::tShowing && held_.depth > 0) return held_.figures;
-        if (platform::OwnsCityLock() && !PaintsWithoutCity()) return Copy();
+        if (platform::OwnsCityLock() && !platform::PaintsWithoutCity()) return Copy();
         if (!platform::OnMainThread()) platform::ThreadCheckFail("the shown city read off the main thread");
         published_.Acquire();
         return published_.Front();

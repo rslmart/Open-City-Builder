@@ -2053,7 +2053,13 @@ void cSC4ModelMaker::LotCellLocked(int x, int z) {
             if (!models.data()[i]->QueryInterface(kGZIID_cISC4CellTextureModel, reinterpret_cast<void**>(&ground)) || !ground) continue;
             cS3DBoundingBox box;
             models.data()[i]->GetWorldBounds(box);
-            if (static_cast<int>(box.min[0] * 0.0625f) == x && static_cast<int>(box.min[2] * 0.0625f) == z) ground->SetupVertices(true, true, nullptr, nullptr);
+            if (static_cast<int>(box.min[0] * 0.0625f) == x && static_cast<int>(box.min[2] * 0.0625f) == z) {
+                ground->SetupVertices(true, true, nullptr, nullptr);
+                cS3DBoundingBox now;
+                models.data()[i]->GetWorldBounds(now);   // at another height it may stand in other cells of the renderer's grid
+                if ((now.min[1] != box.min[1] || now.max[1] != box.max[1]) && g_host && g_host->RendererHasModelInstance(models.data()[i]))
+                    g_host->RendererUpdateModelInstance(models.data()[i]);
+            }
             ground->Release();
         }
     }

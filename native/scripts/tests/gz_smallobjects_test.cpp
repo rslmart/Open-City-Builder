@@ -34,7 +34,9 @@ struct Target final : cGZWin {
 struct Recorder final : cGZWin {
     explicit Recorder(cIGZWinMgr* mgr) : cGZWin(mgr) {}
     std::vector<cGZMessage> got;
+    bool free = false;
     bool DoMessage(cGZMessage& m) override { got.push_back(m); return true; }
+    bool InputFree(const cGZMessage&) const override { return free; }
 };
 struct Variant : cIGZVariant {
     // only the three members the customizer uses
@@ -92,6 +94,9 @@ int main() {
     cGZMessage other{kGZMsgCommand, 5, 6, 0};
     custom->DoMessage(other);
     CHECK(parentWindow->got[1].param1 == 5);                    // non-mouse messages are not shifted
+    CHECK(!custom->TakesFree(mouse));                           // port: input without a turn, if the parent takes it so
+    parentWindow->free = true;
+    CHECK(custom->TakesFree(mouse));
     CHECK(custom->GZOnKeyDown(65, 2) && parentWindow->got[2].type == kGZMsgKeyDown && parentWindow->got[2].param1 == 65);
     CHECK(custom->GZOnKeyUp(65, 2) && parentWindow->got[3].type == kGZMsgKeyUp && parentWindow->got[3].param2 == 2);
     CHECK(custom->QueryInterface(0x678d1e84, &out) && custom->QueryInterface(0x22ba0121, &out) && !custom->QueryInterface(5, &out));

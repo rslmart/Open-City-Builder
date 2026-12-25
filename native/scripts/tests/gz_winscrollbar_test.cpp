@@ -178,6 +178,7 @@ int main() {
     bar->SetOrientation(1);
     CHECK(bar->SetImage(image, &area) && bar->GetH() == 10);
 
+    CHECK(bar->TakesFree(cGZMessage{kGZMsgCharacter, 'a', 0, 0}));   // port: its keys are the slider's
     image->Release();
     bar->Shutdown();
     parent->Release();
