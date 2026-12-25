@@ -20,6 +20,7 @@
 #include "platform/CrtRand.h"
 #include "platform/ToolEvents.h"
 #include "platform/TurnCause.h"
+#include "city_owner.h"
 
 using namespace platform;
 static int failures = 0;
@@ -325,24 +326,22 @@ int main() {
         CHECK(frame.heldParts == 2 && frame.holdMs >= 5.0 && frame.heldMs >= frame.holdMs + 20.0);
         CHECK(frame.heldMs + frame.releasedMs + frame.waitMs <= Now() - began + 0.01);
     }
-    // turns: the loop's frames never wait for the simulation. A refused one asks, the tick that runs ends at its next check and the
-    // simulation waits for the main thread to come; a turn asked for and never taken holds it up for kTurnHoldMs at a time only
+    // turns: the loop's frames never wait for the simulation, whose ticks run their length whatever the frames do; what needs the city takes
+    // it by name at the tick's next check, and the ticks go on right after it
     {
         fake.tickMs = 400.0;
         fake.cutByWanted = 0;
         {
             const CityLoop loop;
-            const auto frame = [&](bool wants, auto&& inTurn) {
+            const auto frame = [&] {
                 const NestScope nest;
-                const bool turn = CityBeginFrame(true, wants);
+                const bool turn = CityBeginFrame(true);
                 CHECK(turn == OwnsCityLock());
-                if (turn) inTurn();
                 CityEndFrame();
                 CHECK(!OwnsCityLock());
                 return turn;
             };
-            const auto nothing = [] {};
-            CHECK(frame(true, nothing));   // the first has the city still
+            CHECK(frame());   // the first has the city still
             const auto ticking = [&](int more) {
                 const int from = fake.ticks;
                 const double limit = Now() + 5000;
@@ -350,48 +349,19 @@ int main() {
                 return fake.ticks >= from + more;
             };
             CHECK(ticking(1));
-            CHECK(!frame(false, nothing) && s.turnsRefused == 0 && !CityLockWanted());   // it does not want one: nothing is asked
+            const int before = fake.ticks;
+            int turns = 0;
+            for (int i = 0; i < 100; ++i) turns += frame();
+            CHECK(turns == 0 && !CityLockWanted() && fake.cutByWanted == 0 && fake.ticks <= before + 1 && s.waits == 0 && s.pictures == 101 && s.turnsTaken == 1);
             double longest = 0;
-            int turns = 0, refused = 0;
             for (int i = 0; i < 10; ++i) {
-                CHECK(ticking(1));   // a tick of 400 ms runs again after every turn
+                CHECK(ticking(1));   // a tick of 400 ms runs again after every take
                 const double began = Now();
-                refused += !frame(true, nothing);
+                { const CityExclusive named("cause:store"); }
                 longest = std::max(longest, Now() - began);
-                Sleep(20);   // the display; more than a budget slice
-                turns += frame(true, nothing);
+                CHECK(!frame());
             }
-            CHECK(refused == 10 && turns == 10 && fake.cutByWanted >= 10 && longest < 100.0);
-            CHECK(s.waits == 0 && s.pictures == 22 && s.turnsTaken == 11 && s.turnsRefused == 10);
-            // the main thread asks and does not come: one tick ends early, then the ask has expired and the others run their length
-            CHECK(ticking(1));   // one of 400 ms, so that the ask does not fall between two ticks
-            fake.cutByWanted = 0;
-            CityAskTurn();
-            fake.tickMs = 5.0;
-            CHECK(ticking(6) && fake.cutByWanted == 1 && !CityLockWanted());
-            // a patient turn that finds the city taken takes its ask back, so the tick runs on; the third in a row asks at once
-            fake.tickMs = 400.0;
-            CHECK(ticking(1));
-            fake.cutByWanted = 0;
-            const auto patient = [] {
-                const NestScope nest;
-                const bool turn = CityBeginFrame(true, true, true);
-                CityEndFrame();
-                return turn;
-            };
-            TakeCityFrameStats();
-            CHECK(!patient() && !CityLockWanted() && !patient() && !CityLockWanted());
-            Sleep(20);
-            CHECK(fake.cutByWanted == 0 && !patient() && CityLockWanted());
-            Sleep(20);
-            CHECK(fake.cutByWanted == 1 && patient() && s.patientTries == 0);
-            const double stood = TakeCityFrameStats().stoodMs;
-            CHECK(stood > 1 && stood < kTurnHoldMs);
-            // a click under load: it asks at once, whatever the share, and has its turn at the next frame
-            CHECK(ticking(1));
-            CHECK(!frame(true, nothing) && CityLockWanted());
-            Sleep(20);
-            CHECK(frame(true, nothing));
+            CHECK(fake.cutByWanted >= 10 && longest < 100.0 && s.waits == 0);
             fake.tickMs = 5.0;
             // a turn: the free part ends it, a park scope and a window in it do not
             const auto freePart = [&] {
@@ -400,27 +370,27 @@ int main() {
                 { const CityFreePart part(true); CHECK(part.Open()); }
                 CHECK(!OwnsCityLock());
             };
-            bool took = false;
-            for (int i = 0; i < 50 && !took; ++i) {   // the first try may meet a tick, and asks
-                took = frame(true, freePart);
-                Sleep(10);
+            {
+                const NestScope nest;
+                CHECK(CityTurn());
+                freePart();
+                CityEndFrame();
             }
-            CHECK(took);
             // a picture that needs the city waits, and is counted; so is a frame that cannot go by turns
             {
                 const NestScope nest;
-                CHECK(!CityBeginFrame(true, false));
+                CHECK(!CityBeginFrame(true));
                 CityNeed(CityNeedReason::Store);
                 CHECK(OwnsCityLock() && s.waits == 1 && s.needs[static_cast<int>(CityNeedReason::Store)] == 1);
                 CityEndFrame();
             }
             {
                 const NestScope nest;
-                CHECK(CityBeginFrame(false, false) && OwnsCityLock() && s.waits == 2 && s.needs[static_cast<int>(CityNeedReason::Frame)] == 1);
+                CHECK(CityBeginFrame(false) && OwnsCityLock() && s.waits == 2 && s.needs[static_cast<int>(CityNeedReason::Frame)] == 1);
                 CityEndFrame();
                 CHECK(OwnsCityLock());   // kept, as outside the loop
             }
-            frame(true, nothing);
+            frame();
         }
         CHECK(OwnsCityLock() && !s.turns && !s.loop);
     }
@@ -473,8 +443,7 @@ int main() {
         window(10);
         CHECK(fake.steps == 6 && unended() == unendedBefore);   // each tick and each step ended once
     }
-    // while the frames go by turns the steps come without one, also while the simulation is paused, at their own pace; a turn that was asked
-    // for goes before them; none once the frames stop going by turns
+    // while the frames go by turns the steps come without one, also while the simulation is paused, at their own pace; none once the frames stop going by turns
     {
         fake.steps = 0;
         fake.can = false;
@@ -482,22 +451,12 @@ int main() {
             const CityLoop loop;
             {
                 const NestScope frame;
-                CHECK(CityBeginFrame(true, true) && CityHandStep(true));
+                CHECK(CityBeginFrame(true) && CityHandStep(true));
                 CityEndFrame();
             }
             const std::uint64_t turns = s.turnsTaken;
             Sleep(400);
             CHECK(fake.steps >= 4 && fake.steps <= 14 && s.turnsTaken == turns && !CityLockWanted());
-            int taken = 0;
-            for (int i = 0; i < 5; ++i) {
-                CityAskTurn();
-                Sleep(40);   // a step is due by now: it waits for the turn
-                const int steps = fake.steps;
-                const NestScope frame;
-                taken += CityBeginFrame(true, true) && fake.steps == steps;
-                CityEndFrame();
-            }
-            CHECK(taken >= 4);
         }
         const int steps = fake.steps;
         { CityReleaseWindow open; Sleep(80); }
@@ -744,7 +703,7 @@ int main() {
         CityCallsWaited() = {};
         fake.can = true;
     }
-    // work that was left in pieces runs ahead of the ticks, a turn gets between two pieces, and no step of its own comes while
+    // work that was left in pieces runs ahead of the ticks, the main thread gets between two pieces, and no step of its own comes while
     // the work holds it
     {
         fake.tickMs = 1.0;
@@ -757,29 +716,21 @@ int main() {
             const CityLoop loop;
             {
                 const NestScope frame;
-                CHECK(CityBeginFrame(true, true) && CityHandStep(true));
+                CHECK(CityBeginFrame(true) && CityHandStep(true));
                 fake.can = true;
                 CityEndFrame();
             }
             Sleep(120);
             const int steps = fake.steps;   // the one the turn asked for
             CHECK(fake.works >= 10 && fake.works < 1000 && fake.ticks == 0 && steps <= 1);
-            int taken = 0;
             double longest = 0;
             for (int i = 0; i < 5; ++i) {
                 const double began = Now();
-                const NestScope frame;
-                bool turn = CityBeginFrame(true, true);
-                for (int tries = 0; !turn && tries < 20; ++tries) {
-                    Sleep(1);
-                    turn = CityBeginFrame(true, true);
-                }
+                { const CityExclusive named("save"); }
                 longest = std::max(longest, Now() - began);
-                taken += turn;
-                CityEndFrame();
                 Sleep(10);
             }
-            CHECK(taken == 5 && longest < 500.0 && fake.steps == steps);
+            CHECK(longest < 500.0 && fake.steps == steps);
             fake.holds = false;
             fake.work = 20;
             Sleep(150);
@@ -805,12 +756,12 @@ int main() {
         fake.can = true;
         fake.days = 0;
         const CityLoop loop;
-        const auto frame = [](bool wants) {
+        const auto frame = [] {
             const NestScope nest;
-            CityBeginFrame(true, wants);
+            CityBeginFrame(true);
             CityEndFrame();
         };
-        frame(false);   // the first has the city still
+        frame();   // the first has the city still
         CHECK(!OwnsCityLock());
         const auto ticking = [&] {
             const int from = fake.ticks;
@@ -844,8 +795,7 @@ int main() {
         CHECK(!OwnsCityLock() && s.parkDepth == 0);
         {   // inside a turn: the picture's free part and the frame's end leave the city where it is
             const NestScope nest;
-            for (int i = 0; i < 100 && !CityBeginFrame(true, true); ++i) Sleep(2);
-            CHECK(OwnsCityLock());
+            CHECK(CityTurn());
             {
                 const CityExclusive dialog("dialog");
                 { const CityFreePart part(true); CHECK(!part.Open()); }
@@ -859,8 +809,7 @@ int main() {
             fake.tickMs = 20.0;
             {
                 const NestScope nest;
-                for (int i = 0; i < 100 && !CityBeginFrame(true, true); ++i) Sleep(2);
-                CHECK(OwnsCityLock());
+                CHECK(CityTurn());
                 CityHandStep(true);
                 CityEndFrame();
             }
@@ -910,7 +859,7 @@ int main() {
         const native::ScriptView view{[] {
                                           Sleep(1);   // the display
                                           const NestScope nest;
-                                          CityBeginFrame(true, false);
+                                          CityBeginFrame(true);
                                           CityEndFrame();
                                       },
                                       [&] { return free; },
@@ -930,7 +879,7 @@ int main() {
         int frames = 0, asked = 0;
         const auto frame = [&] {
             const NestScope nest;
-            CityBeginFrame(true, false);
+            CityBeginFrame(true);
             CityEndFrame();
             if (++frames == 3) native::g_modelsIn = true;
         };
@@ -1005,7 +954,7 @@ int main() {
         const auto frame = [](bool byTurns, const auto& in) {
             const NestScope nest;
             CityHandOver([] {});
-            CityBeginFrame(byTurns, true);
+            CityBeginFrame(byTurns);
             in();
             CityEndFrame();
         };
@@ -1045,7 +994,7 @@ int main() {
             CHECK(!OwnsCityLock());
             {   // a load in a frame that went by turns: an early end of the turn and the picture's free part that follow leave the lock here
                 const NestScope nest;
-                while (!CityBeginFrame(true, true)) Sleep(1);
+                CHECK(CityTurn());
                 load(true);
                 CityEndFrame();
                 { const CityFreePart part(true); }
@@ -1074,7 +1023,7 @@ int main() {
                 loads.can = true;
                 {
                     const NestScope nest;
-                    CHECK(CityBeginFrame(byTurns, true) && !CityHandStep(true));
+                    CHECK(CityBeginFrame(byTurns) && !CityHandStep(true));
                     CityEndFrame();
                 }
                 { const CityReleaseWindow window; Sleep(30); }
@@ -1085,7 +1034,7 @@ int main() {
             CHECK(!OwnsCityLock());
             {   // a leave inside a turn: the frame's end leaves the city with the main thread
                 const NestScope nest;
-                while (!CityBeginFrame(true, true)) Sleep(1);
+                CHECK(CityTurn());
                 { const CityExclusive leave("leave"); SetCityUp(false); }
                 CityEndFrame();
                 CHECK(OwnsCityLock());
@@ -1151,8 +1100,7 @@ int main() {
         released(20);   // the worker sleeps with no deadline
         {   // switched in a frame that goes by turns, with what turns leave behind
             const NestScope frame;
-            CHECK(CityBeginFrame(true, true) && CityHandStep(true));
-            CityAskTurn();
+            CHECK(CityBeginFrame(true) && CityHandStep(true));
             s.toolEvents = true;
             CityHideWorker(true);
             CHECK(!CityWorkerExists() && CityWorkerHidden() && !SimThreadActive() && OwnsCityLock() && !CityLockWanted());
@@ -1169,7 +1117,7 @@ int main() {
         CHECK(!released(30) && tutorial.ticks == 0 && tutorial.steps == 0);
         {   // a turn decision made before the switch: no turn, and nothing lets the city go
             const NestScope frame;
-            CHECK(CityBeginFrame(true, true) && !s.turns);
+            CHECK(CityBeginFrame(true) && !s.turns);
             CityEndFrame();
             CHECK(s.owner.load() == std::this_thread::get_id());
             s.turns = true;   // ... nor does the frame's end, whatever was left
@@ -1197,7 +1145,7 @@ int main() {
         for (const bool again : {false, true}) {   // hidden in the scope; hidden and shown again in it
             {
                 const NestScope frame;
-                while (!CityBeginFrame(true, true)) Sleep(0.5);
+                CHECK(CityTurn());
                 CityEndFrame();
             }
             CHECK(s.turns && !OwnsCityLock());   // between two frames that go by turns

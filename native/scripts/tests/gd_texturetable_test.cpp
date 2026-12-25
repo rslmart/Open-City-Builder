@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "platform/CityLock.h"
+#include "city_owner.h"
 #include "platform/PictureCount.h"
 #include "render/gd/TextureTable.h"
 #include "app/FshTexture.h"
@@ -195,7 +196,7 @@ void TestCityFreeDuringUpload(Recorder& rec, cTextureQueue& queue, UploadTick& t
     {
         const platform::CityLoop loop;
         const platform::NestScope nest;
-        CHECK(platform::CityBeginFrame(true, false));   // it has the city still
+        CHECK(platform::CityBeginFrame(true));   // it has the city still
         const int before = tick.ticks;
         tick.done = false;
         platform::CityEndFrame();
@@ -207,7 +208,7 @@ void TestCityFreeDuringUpload(Recorder& rec, cTextureQueue& queue, UploadTick& t
             platform::citylock::Wake(platform::CityLockData());
             stepped += waitTicks(now + 1);
         };
-        while (!platform::CityBeginFrame(true, true)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(CityTurn());
         rec.working = nullptr;
         CHECK(stepped == 2);
         const std::string x = std::to_string(tick.x);

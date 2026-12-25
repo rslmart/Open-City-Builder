@@ -9,6 +9,7 @@
 
 #include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
+#include "platform/TurnCause.h"
 
 namespace native {
 
@@ -26,13 +27,22 @@ void TakeCityFor(const char* name, Events&& events, cGZMessageServer2* messages,
     if (!had) over();
 }
 
-// waits: a script waits to go on. held: input still waits, and is handled first. wanted: the frame asked for the city in vain; the take clears that
-// ask, so it is made again, unless this thread has kept the city.
+// A frame's take for what is due (platform/TurnCause.h; app/linux/game_main_linux.cpp TakeLeft): all of that is done with it, so what the last step
+// found is over until the next one, and plan() counts the interval to the next take from here. A cause that stays does not take the city for every picture.
+template <class Events, class Plan, class Work, class Over>
+void TakeDue(const char* name, Events&& events, cGZMessageServer2* messages, Plan&& plan, Work&& work, Over&& over) {
+    TakeCityFor(name, events, messages, [&] {
+        platform::CityCauses() = 0;
+        plan();
+        work();
+    }, over);
+}
+
+// waits: a script waits to go on. held: input still waits, and is handled first.
 template <class Waits, class Events, class Tick, class Over>
-void TickScriptsWithoutTurn(bool wanted, bool held, Waits&& waits, Events&& events, cGZMessageServer2* messages, Tick&& tick, Over&& over) {
+void TickScriptsWithoutTurn(bool held, Waits&& waits, Events&& events, cGZMessageServer2* messages, Tick&& tick, Over&& over) {
     if (!waits() || held) return;
     TakeCityFor("script", events, messages, [&] { if (!platform::CityLockData().asking) tick(); }, over);   // a question that came just now comes first: the next frame shows it
-    if (wanted && !platform::OwnsCityLock()) platform::CityAskTurn();
 }
 
 }  // namespace native

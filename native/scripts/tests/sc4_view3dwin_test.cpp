@@ -1697,7 +1697,7 @@ void InputFrame() {
     if (native::FreeOfCity() && (native::HeldWantsCity() || platform::ToolEventQueue().AwaitsMain()))
         native::TakeCityFor(platform::ToolEventQueue().AwaitsMain() ? platform::ToolEventQueue().AwaitsMain() : "left:tools", &native::HandleToolEvents, nullptr, [] { fakeinput::Release(); native::ActiveWinMgr()->Pump(); },
                             &native::PublishToolState);
-    if (platform::CityBeginFrame(true, false)) native::HandleToolEvents(), fakeinput::Drain();
+    if (platform::CityBeginFrame(true)) native::HandleToolEvents(), fakeinput::Drain();
     else platform::ToolReplyQueue().Run();
     platform::CityEndFrame();
 }

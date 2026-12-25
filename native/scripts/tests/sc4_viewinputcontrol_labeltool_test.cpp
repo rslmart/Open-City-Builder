@@ -160,7 +160,7 @@ void DialogOnSimThread() {
         const int ticks = g_hooks.ticks;
         { const platform::CityReleaseWindow free; std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
         CHECK(g_log == "made/step down1-/step " && g_hooks.ticks == ticks);   // it stands, and the second click waits
-        CHECK(!platform::ToolEventQueue().HurriesTurn());   // the frame shows it, without a turn
+        CHECK(!platform::ToolEventQueue().WaitsForTurn() && !platform::ToolEventQueue().AwaitsMain());   // the frame shows it, without a turn
         platform::ToolEventQueue().ShowAsked();
         CHECK(g_log == "made/step down1-/step window/turn dialog/turn ");
         CHECK(until(asked));

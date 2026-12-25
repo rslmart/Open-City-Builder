@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "platform/CityLock.h"
+#include "city_owner.h"
 
 using namespace platform;
 static int failures = 0;
@@ -135,15 +136,17 @@ void StallScript() {
     CHECK(StallRefusal("sim", 100, true, true) && StallRefusal("sim", 0, false, false) && StallRefusal("both", 100, false, false));
 }
 
-struct Fake final : CityWorkerHooks {   // one tick, which keeps the city until it has seen the main thread wait (Count: at once)
+struct Fake final : CityWorkerHooks {   // one tick, which keeps the city until it has seen the main thread wait, and standsMs more
     std::atomic<bool> go{false}, inTick{false}, seen{false};
     CountedLockId sees = CountedLockId::City;
+    int standsMs = 0;
     bool CanTick() override { return go; }
     double MsUntilTick() override { return 0.0; }
     std::uint32_t Tick(std::uint32_t) override {
         go = false;
         inTick = true;
-        seen = sees == CountedLockId::Count || Until([this] { return Waits(sees, true) == 1; });
+        seen = Until([this] { return Waits(sees, true) == 1; });
+        std::this_thread::sleep_for(std::chrono::milliseconds(standsMs));
         return 1;
     }
     void Start(CountedLockId id) {   // the city is free: the tick has it when this returns
@@ -173,20 +176,20 @@ void City() {
     {   // that is a name, and so is a load until its hand-over: no take of these is counted. A frame that has the loaded city is, and one after
         // the hand-over is not, nor the one that the city was loaded and handed over in
         const CityLoop loop;
-        const auto stays = [&] { return counted(true, [] { CHECK(CityBeginFrame(true, true)); }) == 0 && OwnsCityLock() && CityWaitId(s) == Exclusive; };
+        const auto stays = [&] { return counted(true, [] { CHECK(CityBeginFrame(true)); }) == 0 && OwnsCityLock() && CityWaitId(s) == Exclusive; };
         CHECK(stays());
         for (int i = 0; i < 2; ++i) {
             const auto load = [] { const CityExclusive whole("load"); SetCityUp(true); };
             const auto gives = [] { CHECK(CityHandOver([] {})); };
             if (i == 0) {
                 load();
-                CHECK(counted(true, [] { CHECK(CityBeginFrame(true, true)); }) == 1 && OwnsCityLock() && CityWaitId(s) == Exclusive);
+                CHECK(counted(true, [] { CHECK(CityBeginFrame(true)); }) == 1 && OwnsCityLock() && CityWaitId(s) == Exclusive);
                 const NestScope nest;
                 gives();
             } else {
-                CHECK(counted(true, [&] { CHECK(CityBeginFrame(false, false)); load(); gives(); }) == 0);
+                CHECK(counted(true, [&] { CHECK(CityBeginFrame(false)); load(); gives(); }) == 0);
             }
-            CHECK(!OwnsCityLock() && counted(true, [] { CHECK(!CityBeginFrame(true, false)); }) == 0);
+            CHECK(!OwnsCityLock() && counted(true, [] { CHECK(!CityBeginFrame(true)); }) == 0);
             if (i == 0) { const CityExclusive leave("leave"); SetCityUp(false); }
             CHECK(i == 1 || stays());
         }
@@ -202,9 +205,6 @@ void City() {
             CHECK(Until([] { return Waits(Exclusive, false) == 1; }) && Waits(City, false) == 0);
         }
         CHECK(Until([] { return Waits(Exclusive, false) == 0; }));
-        CityAskTurn();   // a tick leaves the city free for a turn, and nobody comes
-        fake.Start(Count);
-        CHECK(Until([&] { return s.asked == 0; }) && Waits(City, false) == 1 && Until([] { return Waits(City, false) == 0; }));
     }
     // the label of the hold follows a named scope where this thread has the city already, and is afterwards what it was
     CHECK(CityWaitId(s) == City);
@@ -236,8 +236,8 @@ void City() {
     CHECK(fake.seen);
     TakeLockWaitFields();
     std::optional<CityLoop> loop(std::in_place);
-    const auto free = [] { CityBeginFrame(true, false); };
-    const auto turn = [] { CHECK(Until([] { return CityBeginFrame(true, true); })); };
+    const auto free = [] { CityBeginFrame(true); };
+    const auto turn = [] { CHECK(CityTurn()); };
     CHECK(OwnsCityLock() && counted(true, free) == 1);   // the loop's first too: it began with the city
     CHECK(!OwnsCityLock() && counted(true, free) == 0 && counted(true, turn) == 1);
     CHECK(counted(false, turn) == 0);   // a dialog's or a verb's
@@ -259,6 +259,18 @@ void City() {
         line = CityWaitFields();
     }) == 1);
     CHECK(Has(line, " mainwait=1/") && Has(line, "excl.main:1/") && Has(line, (" unnamed=" + std::to_string(s.unnamedFrames - 1) + '/' + std::to_string(takes + 1)).c_str()));
+    // the log gives a named take's wait for the city and its hold apart
+    fake.standsMs = 100;
+    fake.Start(Exclusive);
+    { const CityExclusive apart("apart"); }
+    fake.standsMs = 0;
+    {
+        std::ifstream log(std::getenv("SC4_PERFLOG"));
+        double wait = -1, hold = -1;
+        for (std::string note; std::getline(log, note);)
+            if (const std::size_t at = note.find("excl=apart "); at != std::string::npos) std::sscanf(note.c_str() + at, "excl=apart wait=%lf ms=%lf", &wait, &hold);
+        CHECK(wait >= 99 && hold >= 0 && hold < 50);
+    }
     // the game ends: the loop's end waits for a tick, the simulation thread for the main thread, which then waits for its end
     const std::uint64_t unnamed = s.unnamedTakes;
     fake.Start(Quit);

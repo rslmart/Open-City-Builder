@@ -259,13 +259,6 @@ public:
     std::uint32_t NextPress() { return ++press_; }   // main thread only
     std::uint32_t LastPress() const { return press_; }
     bool WaitsForTurn() const { return turn_.load(std::memory_order_relaxed); }   // the simulation thread did not take one
-    // The main thread: ... and a click waits for it, no move only; or what an event left for this thread does (AwaitMain).
-    bool HurriesTurn() {
-        if (AwaitsMain()) return true;
-        if (!WaitsForTurn()) return false;
-        const std::lock_guard lock(mutex_);
-        return std::any_of(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.kind != ToolEventKind::Move; });
-    }
     void (*dropInput)() = nullptr;   // the input that has not come here yet (app/NativeInput.h)
     void Drop() {   // the city view goes (with the city)
         std::deque<ToolEvent> waiting;   // they hold tools and counted things, whose end may come to this queue: gone after the lock

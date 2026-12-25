@@ -209,7 +209,7 @@ bool SaveAutoSave(cSC4App* app, cISC4City* city) {
 }
 }  // namespace
 
-void TickAutoSave(double nowMs, bool mouseHeld) {
+void TickAutoSave(double nowMs, bool mouseHeld, void (*over)()) {
     static double last = 0, played = 0;
     static const cISC4City* city = nullptr;
     const double step = last > 0 ? std::clamp(nowMs - last, 0.0, 1000.0) : 0;   // a long stall (a load, a save) is not play
@@ -263,6 +263,7 @@ void TickAutoSave(double nowMs, bool mouseHeld) {
     if (std::getenv("SC4_DEBUG")) CityStateReport("autosave");   // the state the file holds (the reload kit compares)
     SaveAutoSave(app, current);
     saving = false;
+    if (over) over();   // while the city is still this thread's
 }
 
 }  // namespace native

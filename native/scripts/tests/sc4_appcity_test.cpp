@@ -134,6 +134,7 @@ struct Simulation final : platform::CityWorkerHooks {
     std::atomic<int> ticks{0};
 };
 int g_takes = 0;   // of the city by the main thread
+int g_pictures = 0;
 bool g_asks = false;   // a tool asks for a dialog just before the main thread has the city
 }  // namespace
 
@@ -225,7 +226,7 @@ int main() {
         platform::ToolReplyQueue().Run();
         const auto save = [](double now) {
             platform::CityReleaseWindow scrolling;
-            native::TickAutoSave(now, false);
+            native::TickAutoSave(now, false, [] { g_pictures += platform::OwnsCityLock(); });
             CHECK(!platform::OwnsCityLock());
         };
         const auto call = [](std::function<void()> work) {   // a panel's, that the thread has not come to yet
@@ -285,6 +286,7 @@ int main() {
         std::ifstream notes(log);
         int saves = 0;
         for (std::string line; std::getline(notes, line);) saves += line.find("excl=save") != std::string::npos;
+        CHECK(g_pictures == 2);   // drawn at the end of each save, while the city is still held
         CHECK(saves == 5);   // the two saves, and the three that found a dialog or a pause: none while input was held or the dialog was open
         delete native::g_simulator;
         native::g_simulator = nullptr;

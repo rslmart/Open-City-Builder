@@ -4,6 +4,7 @@
 #pragma once
 
 #include "platform/CityLock.h"
+#include "platform/TurnCause.h"
 #include "sc4/Render3D.h"
 
 namespace native {
@@ -26,6 +27,16 @@ sc4::cSC43DRender* PlotWindows(Current&& current, bool free, Take&& take, Plot&&
     if (!movers || render != current()) return nullptr;
     render->SetFreeDraw(false);
     return render;
+}
+
+// What the main thread does with the whole city, taken by name between two frames that go by turns, left no picture that can be drawn again (a save
+// draws the region's), or it was taken for one (causes): one is drawn before the city goes, as under a dialog, and the steps go on from it.
+template <class Draw>
+void PlotWhole(const sc4::cSC43DRender* render, std::uint32_t causes, Draw&& draw) {
+    if (!platform::CityLockData().turnsAround || !render || render->AwaitsStep()) return;
+    if (((causes | render->DrawingCauses()) & platform::kPictureCauses & ~platform::Bit(platform::TurnCause::Input)) == 0) return;
+    const platform::CityExclusive picture("picture", true);
+    draw();
 }
 
 }  // namespace native

@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "app/PlotWindows.h"
+#include "city_owner.h"
 #include "app/ToolDialog.h"
 #include "fake_gdriver.h"
 #include "app/InputQueue.h"
@@ -609,16 +610,6 @@ bool SortsLikeOriginal(const std::vector<std::uint32_t>& keys, bool ascending) {
     return true;
 }
 
-// A turn that is wanted is had: on a busy computer the simulation thread may still be about to let the city go after its step.
-bool takesTurn(bool wants) {
-    bool turn = platform::CityBeginFrame(true, wants);
-    for (int i = 0; wants && !turn && i < 5000; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        turn = platform::CityBeginFrame(true, true);
-    }
-    return turn;
-}
-
 // What a picture shows: every draw with the state it was made in, also of those that come out of the backing store.
 struct PictureDriver final : sc4test::FakeGDriver {
     std::vector<std::string> frame, stored;
@@ -827,7 +818,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
     const auto frame = [&](bool wants) {
         if (step && wants) platform::CityNeed(platform::CityNeedReason::Frame);   // the simulation thread may have the city
         const platform::NestScope nest;
-        const bool turn = step && takesTurn(wants);
+        const bool turn = step && (wants ? CityTurn() : platform::CityBeginFrame(true));
         if (turn) turnGround();
         render->SetFreeDraw(step != nullptr);
         driver.frame.clear();
@@ -890,7 +881,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         const auto plot = [&] {   // PlotFrame
             const platform::NestScope nest;
             const platform::CityFrameCheck check(true);
-            CHECK(!platform::CityBeginFrame(true, false));
+            CHECK(!platform::CityBeginFrame(true));
             driver.frame.clear();
             const bool shown = native::PlotWindows([&] { return render; }, true, [&](cSC43DRender&) { takes(); }, [&] { ++plots; render->Draw(); }) != nullptr;
             check.Ends();
@@ -3996,7 +3987,7 @@ int main() {
                     const platform::CityLoop loop;
                     const auto frame = [&](bool wants) {
                         const platform::NestScope nest;
-                        const bool turn = takesTurn(wants);
+                        const bool turn = wants ? CityTurn() : platform::CityBeginFrame(true);
                         render->SetFreeDraw(true);
                         log.log.clear();
                         render->Draw();
@@ -4133,7 +4124,7 @@ int main() {
                     render->StopScreenShake(shake);
                     render->SetSceneLight(&ground);   // it went with the city
                     host.lighting->revision = 7;
-                    CHECK(platform::CityBeginFrame(false, true));
+                    CHECK(platform::CityBeginFrame(false));
                     for (std::size_t i = 0; i < fixed.size(); ++i) {
                         fixed[i].id = 500 + static_cast<int>(i);
                         fixed[i].properties = 2;
@@ -4395,7 +4386,7 @@ int main() {
                                 tick.goesOn = true;
                             });
                             const platform::CityLockState& city = platform::CityLockData();
-                            const std::uint64_t taken = city.turnsTaken, refused = city.turnsRefused, takes = city.mainTakes;
+                            const std::uint64_t taken = city.turnsTaken, takes = city.mainTakes;
                             // 1. The simulation stands in a step, with the city: whole pictures and a scroll go on, a click waits in the tool queue.
                             // The same picture each time; that they end while it stands is the proof that none waits for it. The run before it, which does not
                             // stand, is timed beside it, for the log only.
@@ -4495,7 +4486,7 @@ int main() {
                                 CHECK(render->SetBackgroundPicture(static_cast<cIGZBuffer*>(nullptr), true) && render->BackgroundTexture() == 0);
                                 log.textures = nullptr;
                             }
-                            CHECK(city.turnsTaken == taken && city.turnsRefused == refused && city.mainTakes == takes);   // nor was a take tried
+                            CHECK(city.turnsTaken == taken && city.mainTakes == takes);
                             step([&] { tick.goesOn = false, tick.everyStep = nullptr; });
                             picture();   // the last one that was sent
                             // A dialog's loop draws as a frame does (app/PlotWindows.h): the first frame after it draws the last one again and needs no city.
@@ -4514,6 +4505,32 @@ int main() {
                             const std::uint64_t needed = stores;
                             CHECK(!frame(false) && render->movingStats.again == again + 1 && city.mainTakes == took);
                             CHECK(stores == needed);
+                            {   // A save draws the region's pictures and leaves none to draw again: one is drawn before the city goes. Nothing else that has the city does.
+                                cRZAutoRefCount<sc4::cSC4RenderProperties> properties(new sc4::cSC4RenderProperties);
+                                int whole = 0;
+                                const auto plots = [&] {
+                                    native::PlotWhole(render, 0, [&] {
+                                        ++whole;
+                                        const platform::NestScope nest;
+                                        native::PlotWindows([&] { return render; }, true, [](cSC43DRender&) {}, [&] { render->Draw(); });
+                                    });
+                                };
+                                {
+                                    const platform::CityExclusive save("save");
+                                    plots();
+                                    CHECK(whole == 0);
+                                    render->GetDrawContext()->SetRenderProperties(&*properties);
+                                    properties->SetBoolValue(28, true);
+                                    render->ForceFullRedraw();
+                                    render->Draw();
+                                    render->GetDrawContext()->SetRenderProperties(nullptr);
+                                    CHECK((render->DrawingCauses() & platform::Bit(platform::TurnCause::Store)) != 0);
+                                    plots();
+                                    CHECK(whole == 1 && platform::OwnsCityLock());
+                                }
+                                const std::uint64_t last = city.mainTakes;
+                                CHECK(render->DrawingCauses() == 0 && render->ScrollsFreely() && !frame(false) && city.mainTakes == last && stores == needed);
+                            }
                             {   // The city asks while a scroll is in the mail: the question finds the city at the place that is shown, and the drawing stays there.
                                 step([] { platform::ToolEventQueue().Ask([]() -> platform::ToolEvents::Answer { return [] {}; }); });
                                 const auto shows = [&] { return render->GetCameraControl()->ViewTarget(); };

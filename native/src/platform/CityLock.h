@@ -4,26 +4,21 @@
 //    swap and its pacing, the nap, the frame-cap wait, simdays' day wait), and only at nesting depth 0: not inside Frame(),
 //    an event handler, a modal loop or a park scope. One window opens inside Frame(), at depth 1: its free part (CityFreePart),
 //    between the last thing that changes the city's picture and the drawing.
-//  - Turns (CityLoop, normal mode, a city view up): in the ordinary loop rule M is turned round. The main thread owns nothing; it
-//    asks for a turn (CityAskTurn) and tries for it at the start of a frame (CityBeginFrame), and a frame without one draws what the
-//    drawing side has. A turn ends inside the frame, in the picture's free part or at the latest at the frame's end, and is not taken
-//    back. Only CityNeed waits: a picture that cannot be drawn without the city, counted by reason. A dialog, a load, a save and a
-//    close run inside a turn and keep it until they end.
+//  - Turns (CityLoop, normal mode, a city view up): in the ordinary loop rule M is turned round. The main thread owns nothing, and a
+//    frame draws what the drawing side has. It asks and tries for nothing: what needs the whole city takes it by name (CityExclusive),
+//    for as long as that lasts. A turn is a frame that has the city already (the loop's first): it ends inside the frame, in the
+//    picture's free part or at the latest at the frame's end, and is not taken back. CityNeed waits by no name: for a picture that a
+//    debugging switch draws with the city, counted by reason.
 //  - nocity (start-up, the region screen; SetCityUp): the main thread keeps the city: no release window, no turns, no steps for the
 //    thread. A load hands the city over at its end, at the next boundary of the loop's top-level frame (CityHandOver), and until then
 //    nothing else lets it go; when a city goes the main thread keeps it.
 //  - Rule H: the simulation thread holds the lock for one whole tick (cSC4Simulator::OnTick). While the main thread waits for
-//    the lock or has asked for a turn, CityLockWanted() is true and the tick ends at its next budget check, through its ordinary exit.
-//  - Fairness: a turnstile, so the waiting main thread gets the lock at the very next tick end. After a tick that ended because a turn
-//    was asked for, the simulation thread leaves the lock alone until the turn is over, at most kTurnHoldMs. An ask that nobody came
-//    for in that time has expired: the ticks run at their full length again until the next one. A try that fails asks at once, so the
-//    turn comes at the next frame, unless the turn is a patient one (CityBeginFrame): the tick then runs on until shortly before the
-//    next frame asks again, instead of leaving the city to nobody for the rest of a picture. Nothing promises a tick between two
-//    turns (the main thread's try may come before the simulation thread wakes); in practice the display's pace leaves room for one.
-//  - Steps: the city's animation and its message pump go with the simulation. A turn asks for one (CityHandStep), and between
+//    the lock, CityLockWanted() is true and the tick ends at its next budget check, through its ordinary exit.
+//  - Fairness: a turnstile, so the waiting main thread gets the lock at the very next tick end. The simulation never leaves the lock
+//    alone for a main thread that may come.
+//  - Steps: the city's animation and its message pump go with the simulation. A turn asks for one (CityHandStep), and without
 //    turns the simulation thread makes them at its own pace (CityPace), also while the simulation is paused; the order stays tick,
-//    animation, messages. A step ends with the next picture's data, so an ordinary picture needs no turn (platform/TurnCause.h).
-//    What a step sends to windows waits for the next turn (gz/cGZMessageServer2.h).
+//    animation, messages. A step ends with the next picture's data, so an ordinary picture needs no city (platform/TurnCause.h).
 //  - Park (city load, close, region switch, quit): a park scope raises the park depth while the main thread owns the lock; the
 //    worker reads it each time it gets the lock and does not tick. What needs the whole city with the simulation stopped goes
 //    one named way, CityExclusive: the blocking take and a park.
@@ -89,8 +84,6 @@ struct CityWorkerHooks {
 // Why a frame of the ordinary loop waited for the city. Store: the city view has no picture that it can draw again. Frame: the frame
 // cannot go by turns any more (CityBeginFrame).
 enum class CityNeedReason { Store, Frame, Count };
-constexpr double kTurnHoldMs = 50.0;   // the longest the simulation waits for the main thread to come for its turn
-constexpr int kPatientTries = 3;        // so many frames in a row a patient turn may fail to get the city; the last one asks at once
 constexpr double kStepMs = 1000.0 / 30.0;   // from one step's start to the next: the shortest, and what it is while the simulation keeps up
 constexpr double kStepMaxMs = 100.0;   // ... and the longest
 constexpr double kStepShare = 0.3;     // of the time, for the steps and the turns, while the simulation is behind its speed
@@ -133,14 +126,9 @@ struct CityPace {
 struct CityLockState {
     std::mutex city, turn;                     // the lock and its turnstile
     std::atomic<bool> wanted{false};           // the main thread is waiting for the lock
-    std::atomic<std::uint64_t> asked{0};       // ... or has asked for a turn and does not wait: that ask's number (0: none)
-    std::atomic<bool> toolEvents{false};       // ... or has sent something to the city's tools (platform/ToolEvents.h): no turn, only a gap between two ticks
-    std::uint64_t asks = 0;                    // main thread only: the last one's
-    int patientTries = 0;                      // main thread only: a patient turn's that failed, in a row
-    double standsSince = 0;                    // with the lock held: the simulation left the city for a turn (0: it did not) ...
-    std::atomic<std::uint32_t> stoodUs{0};     // ... and how long nobody had it then, since the last frame line
+    std::atomic<bool> toolEvents{false};       // ... or has sent something to the city's tools (platform/ToolEvents.h): only a gap between two ticks
     bool loop = false, turns = false;          // main thread only: inside a CityLoop; this frame, and up to the next, goes by turns
-    std::uint64_t pictures = 0, turnsTaken = 0, turnsRefused = 0;       // frames that go by turns, those with one, and tries that failed
+    std::uint64_t pictures = 0, turnsTaken = 0;       // frames that go by turns, and those that had the city
     std::uint64_t waits = 0, needs[static_cast<int>(CityNeedReason::Count)] = {};   // blocking takes while frames go by turns, and why
     std::atomic<bool> worker{false};           // a simulation thread exists (from its start to the join at quit) and is not hidden
     std::atomic<std::thread::id> owner{};      // who holds the city lock (empty while nobody does)
@@ -196,7 +184,7 @@ inline bool SimThreadActive() { return CitySimThreadMode() != SimThreadMode::Off
 // The tick's early end (rule H): an inline relaxed load of a flag that is only ever set while a worker exists.
 inline bool CityLockWanted() {
     const CityLockState& s = CityLockData();
-    return s.wanted.load(std::memory_order_relaxed) || s.asked.load(std::memory_order_relaxed) != 0 || s.toolEvents.load(std::memory_order_relaxed);
+    return s.wanted.load(std::memory_order_relaxed) || s.toolEvents.load(std::memory_order_relaxed);
 }
 // The caller owns the city's live state: it holds the lock, or no worker exists and it is the main thread.
 inline bool OwnsCityLock() {
@@ -278,11 +266,6 @@ inline CountedLockId CityWaitId(const CityLockState& s) {
 }
 
 namespace citylock {
-// The city has an owner again after the simulation left it for a turn.
-inline void EndStand(CityLockState& s) {
-    if (s.standsSince > 0) s.stoodUs.fetch_add(static_cast<std::uint32_t>((PerfNowMs() - s.standsSince) * 1000), std::memory_order_relaxed);
-    s.standsSince = 0;
-}
 inline void Take(CityLockState& s) {   // the turnstile: turn, then the lock, then turn goes
     CountedWait wait;   // both are one
     const auto which = [&s] { return CityWaitId(s); };
@@ -305,9 +288,6 @@ inline void MainCame(CityLockState& s) {
 }
 inline void MainHasIt(CityLockState& s) {
     s.wanted.store(false, std::memory_order_relaxed);
-    s.asked.store(0, std::memory_order_relaxed);
-    s.patientTries = 0;
-    EndStand(s);
     MainCame(s);
     if (s.reacquireHook) s.reacquireHook();
 }
@@ -320,15 +300,6 @@ inline void AcquireMain(CityLockState& s) {
     Take(s);
     s.mainWaitMs += PerfNowMs() - asked;
     MainHasIt(s);
-}
-inline bool TryMain(CityLockState& s) {
-    if (s.beforeHook) s.beforeHook();
-    MainGoes(s);
-    if (!s.city.try_lock()) return false;
-    s.owner.store(std::this_thread::get_id(), std::memory_order_relaxed);
-    ++s.acquisitions;
-    MainHasIt(s);
-    return true;
 }
 inline double EndMainPart(CityLockState& s) {   // the main thread is about to let the lock go: the time now
     const double now = PerfNowMs();
@@ -349,18 +320,6 @@ inline void GiveMain(CityLockState& s) {   // a turn is over: nobody takes the l
     EndMainPart(s);
     Give(s);
     Wake(s);
-}
-// The simulation thread, after a tick: a turn was asked for, so the lock stays free until the turn is over (its end wakes this).
-// Nobody came: that ask expires, but not one made since.
-inline void HoldForTurn(CityLockState& s) {
-    std::uint64_t ask = s.asked.load(std::memory_order_relaxed);
-    if (ask == 0) return;
-    std::unique_lock lock(s.wakeMutex);
-    const auto over = [&] { return s.asked.load(std::memory_order_relaxed) == 0; };
-    if (over()) return;
-    const CountedWait wait(CountedLockId::City);   // for the main thread, which does not have it
-    if (!s.wake.wait_for(lock, std::chrono::duration<double, std::milli>(kTurnHoldMs), over))
-        s.asked.compare_exchange_strong(ask, 0, std::memory_order_relaxed);
 }
 inline void HandClock(std::thread::id to) {   // lockstep: the counted clock and the trace follow the tick
     SetClockOwner(to);
@@ -390,7 +349,6 @@ inline void RunWorker() {
         Take(s);
         s.workerAcquiredAt = PerfNowMs();
         s.workerWaitMs = s.workerAcquiredAt - asked;
-        EndStand(s);
         if (s.quit) {
             Give(s);
             return;
@@ -412,22 +370,14 @@ inline void RunWorker() {
                 s.progress.notify_all();
                 continue;
             }
-        } else if (!stands && s.stepAsked) {   // also while the simulation is paused. Then a tick, not a turn: no HoldForTurn
+        } else if (!stands && (s.stepAsked || (s.stepsAlone && PerfNowMs() >= s.pace.Next() && !s.hooks->HoldsSteps()))) {   // also while the simulation is paused
             MakeStep(s);
             Give(s);
             continue;
-        } else if (!stands && s.stepsAlone && PerfNowMs() >= s.pace.Next() && !s.hooks->HoldsSteps()) {
-            if (s.asked.load(std::memory_order_relaxed) == 0) MakeStep(s);   // else the turn comes first: it does not wait for a whole step
-            if (s.asked.load(std::memory_order_relaxed) != 0) s.standsSince = PerfNowMs();
-            Give(s);
-            HoldForTurn(s);
-            continue;
-        } else if (!stands && s.hooks->HasWork()) {   // ahead of the ticks, as when it was one piece; a turn gets in between two
+        } else if (!stands && s.hooks->HasWork()) {   // ahead of the ticks, as when it was one piece; the main thread gets in between two
             s.hooks->Work();
             s.hooks->EndTurn();
-            if (s.asked.load(std::memory_order_relaxed) != 0) s.standsSince = PerfNowMs();
             Give(s);
-            HoldForTurn(s);
             continue;
         } else if (!stands && s.hooks->CanTick()) {
             const double wait = s.hooks->MsUntilTick();
@@ -440,10 +390,8 @@ inline void RunWorker() {
                     std::lock_guard lock(s.wakeMutex);
                     s.days += days;
                 }
-                if (s.asked.load(std::memory_order_relaxed) != 0) s.standsSince = PerfNowMs();
                 Give(s);
                 if (days) s.progress.notify_all();
-                HoldForTurn(s);
                 continue;
             }
             sleepMs = wait;
@@ -524,7 +472,7 @@ struct CityNamedScope {
 // a load, leaving the city, quit, obliterate, a dialog, a typed cheat, a tool on the whole terrain, a test script's city verb, a
 // running Lua script's tick (app/ScriptTick.h). It is the blocking take (the tick under way ends at its next budget check) and a park
 // scope, nothing else. It lasts for the scope, however that is left, and gives back what it took; inside another one, or where this
-// thread has the city already, it only parks. SC4_PERFLOG: excl=name with its duration, once a use. Main thread (lockstep: a dialog of
+// thread has the city already, it only parks. SC4_PERFLOG: excl=name, how long it waited for the city and how long it had it (ms=), once a use. Main thread (lockstep: a dialog of
 // a tick runs on the worker, which has the city then).
 // draws: a dialog's loop (WinMgr::RunModalLoop, the one place), which draws the city. If the frames around the outermost scope go by turns,
 // its pictures are kept as a turn's are, whatever scope it is in, and the first frame after it draws the last one again: it does not wait
@@ -533,7 +481,8 @@ class CityExclusive {
 public:
     explicit CityExclusive(const char* name, bool draws = false) : name_(name) {
         CityLockState& s = CityLockData();
-        const bool threaded = s.worker.load(std::memory_order_acquire);
+        const bool threaded = s.worker.load(std::memory_order_acquire), timed = threaded && PerfLogOn();
+        if (timed) goes_ = PerfNowMs();
         took_ = threaded && !OwnsCityLock();
         if (took_) {   // it is this thread's as outside the loop: no picture waits for it (waits=)
             const bool turns = std::exchange(s.turns, false);   // the main thread's own
@@ -545,10 +494,10 @@ public:
         raises_ = draws && s.turnsAround && !s.turns;
         if (raises_) s.turns = true;
         park_.emplace();
-        if (threaded && PerfLogOn()) began_ = PerfNowMs();
+        if (timed) began_ = PerfNowMs();
     }
     ~CityExclusive() {
-        if (began_ > 0) PerfNote("excl=%s ms=%.2f", name_, PerfNowMs() - began_);
+        if (began_ > 0) PerfNote("excl=%s wait=%.2f ms=%.2f", name_, began_ - goes_, PerfNowMs() - began_);
         park_.reset();
         CityLockState& s = CityLockData();
         if (raises_) s.turns = false;
@@ -569,7 +518,7 @@ private:
     const char* name_;
     bool took_ = false, raises_ = false, alone_ = false;
     std::uint32_t switches_ = 0;
-    double began_ = 0;
+    double goes_ = 0, began_ = 0;
     std::optional<ParkScope> park_;
     CityNamedScope named_;
 };
@@ -670,10 +619,6 @@ private:
 };
 // How long a turn that only the interval asks for keeps away (CityPace).
 inline double CityShareLeftMs() { return CityLockData().pace.Left(PerfNowMs()); }
-inline void CityAskTurn() {
-    CityLockState& s = CityLockData();
-    s.asked.store(++s.asks, std::memory_order_relaxed);
-}
 // This picture cannot be drawn without the city: it waits for it, unless it has it. The one wait of the ordinary loop while its
 // frames go by turns.
 inline void CityNeed(CityNeedReason reason) {
@@ -683,9 +628,8 @@ inline void CityNeed(CityNeedReason reason) {
     citylock::AcquireMain(s);
 }
 // The start of a frame. byTurns: a city view is up whose picture can be drawn without the city; else the frame has the city as before.
-// True: the city is this thread's. False: no turn was wanted, or the simulation has the city and has been asked. patient: nobody waits for
-// what this turn does, so its ask is taken back and the next frame's stands instead, kPatientTries - 1 times in a row.
-inline bool CityBeginFrame(bool byTurns, bool wantsTurn, bool patient = false) {
+// True: the city is this thread's. A frame that goes by turns takes nothing: it has the city only if this thread kept it (the loop's first).
+inline bool CityBeginFrame(bool byTurns) {
     CityLockState& s = CityLockData();
     // Not with a hidden worker (CityHideWorker) or in nocity, though byTurns may have been decided before the switch; nor before a
     // load's hand-over.
@@ -697,20 +641,9 @@ inline bool CityBeginFrame(bool byTurns, bool wantsTurn, bool patient = false) {
         return true;
     }
     ++s.pictures;
-    if (OwnsCityLock() || (wantsTurn && citylock::TryMain(s))) {
-        ++s.turnsTaken;
-        return true;
-    }
-    if (wantsTurn) {
-        ++s.turnsRefused;
-        if (patient && ++s.patientTries < kPatientTries) {
-            s.asked.store(0, std::memory_order_relaxed);
-            citylock::Wake(s);   // a tick that has just ended for it
-        } else {
-            CityAskTurn();
-        }
-    }
-    return false;
+    const bool has = OwnsCityLock();
+    s.turnsTaken += has;
+    return has;
 }
 // The step of the city that a frame's turn owes (its animation pass, then its messages): the simulation thread makes it once the turn is
 // over, before it ticks again; none while the simulation has its share (CityPace), where its ticks see to the messages. False (no city view, a frame inside
@@ -739,9 +672,7 @@ inline void CityHideWorker(bool hide) {
         ThreadCheckFail("CityHideWorker without the city");
     ++s.switches;
     s.turns = s.turnsAround = s.stepsAlone = s.stepsHere = s.stepAsked = false;   // turns left set would let the city go at the frame's end
-    s.patientTries = 0;
-    s.asked.store(0, std::memory_order_relaxed);   // an ask or an event left over would cut every tick short
-    s.toolEvents.store(false, std::memory_order_relaxed);
+    s.toolEvents.store(false, std::memory_order_relaxed);   // an event left over would cut every tick short
     s.pace.SetBehind(false);
     s.mainHoldSince = s.mainPartSince = PerfNowMs();   // the perf log's: no hold of a whole tutorial
     s.hidden = s.mode.exchange(s.hidden, std::memory_order_relaxed);
@@ -809,7 +740,6 @@ inline void CityShutdownRelease() {
     s.quit = true;
     s.parkDepth += 1 << 20;
     s.loop = s.turns = false;
-    s.asked.store(0, std::memory_order_relaxed);
     citylock::Give(s);
     citylock::Wake(s);
     {
@@ -851,10 +781,9 @@ inline bool CityLockstepTick(std::uint32_t number, bool simulatorRegistered) {
 }
 
 // The frame line's fields (main thread): the wait for the lock, the time released, the current hold, the worker's ticks. heldMs is
-// every hold since the last line, heldParts how many (two in an ordinary frame: up to the release at its swap, and after it); stoodMs
-// the time the simulation left the city for a turn and the turn had not begun.
+// every hold since the last line, heldParts how many (two in an ordinary frame: up to the release at its swap, and after it).
 struct CityFrameStats {
-    double waitMs = 0, holdMs = 0, releasedMs = 0, heldMs = 0, stoodMs = 0;
+    double waitMs = 0, holdMs = 0, releasedMs = 0, heldMs = 0;
     std::uint32_t ticks = 0, heldParts = 0;
 };
 inline CityFrameStats TakeCityFrameStats() {
@@ -871,7 +800,6 @@ inline CityFrameStats TakeCityFrameStats() {
     s.mainHeldMs = 0;
     s.mainHeldParts = 0;
     stats.ticks = s.ticksDone.exchange(0, std::memory_order_relaxed);
-    stats.stoodMs = s.stoodUs.exchange(0, std::memory_order_relaxed) / 1000.0;
     s.mainWaitMs = s.mainReleasedMs = 0;
     return stats;
 }

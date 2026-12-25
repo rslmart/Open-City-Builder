@@ -52,7 +52,7 @@ void Threads() {
         for (int i = 0; i < 101; ++i) {   // the first frame hands the steps over; due timers ask for no turn
             const platform::NestScope nest;
             PumpTimers(cRZCallbackTimer::kWindow);   // as FrameFree
-            if (platform::CityBeginFrame(true, i == 0)) platform::CityHandStep(true);
+            if (platform::CityBeginFrame(true)) platform::CityHandStep(true);
             platform::CityEndFrame();
             if (i == 0) turns = s.turnsTaken;
             Sleep(2);

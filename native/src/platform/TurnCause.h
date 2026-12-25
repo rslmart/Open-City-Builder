@@ -1,5 +1,6 @@
-// Why the main thread asks for a turn (platform/CityLock.h; built-in mod "simthread", port). An ordinary picture needs none: the
-// simulation thread publishes it at the end of its step. The perf log's frame line names the causes of each turn (turncause=).
+// Why the main thread needs the whole city (platform/CityLock.h; built-in mod "simthread", port). An ordinary picture does not: the simulation
+// thread publishes it at the end of its step. What is due takes the city by name: excl=cause:NAMES in the perf log, for input the input's own name
+// (platform/LeftAllowed.h).
 #pragma once
 
 #include <atomic>
@@ -31,7 +32,7 @@ inline std::atomic<std::uint32_t>& CityCauses() {
 }
 
 // sinceTurn: from the last turn's start; interval: between two turns; shareLeft: until the simulation has had its share (CityPace).
-// urgent: a click, a key, the wheel, a scroll, or a turn that was asked for and has not come.
+// urgent: a click, a key, the wheel, or no picture to draw.
 inline bool TurnWanted(std::uint32_t causes, bool urgent, double sinceTurn, double interval, double shareLeft) {
     if (urgent) return true;
     if (causes == 0 || shareLeft > 1.0) return false;
