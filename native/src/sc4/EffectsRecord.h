@@ -49,6 +49,7 @@ public:
     // The end of the city's step (its thread, with the city).
     bool Wanted() const { return asked_; }
     const SC4DrawContext& Context() const { return context_; }
+    std::size_t HeldBytes() const { return writing_->tape.Held(); }   // by one of the three, which are alike
     template <class Move>
     void Record(const View& view, const Move& move) {
         if (!std::exchange(asked_, false)) return;

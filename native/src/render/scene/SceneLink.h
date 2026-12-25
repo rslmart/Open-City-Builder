@@ -34,6 +34,7 @@ struct Handle {
 // A resource is derived from this: the link in the list that brings it back to the city.
 struct Returnable {
     Returnable* nextReturned = nullptr;
+    std::uint32_t linkBytes = 0;   // as it was sent (KeptBytes)
 };
 
 // Any thread pushes; whoever holds the city takes the whole list.
@@ -65,10 +66,6 @@ public:
         return true;
     }
     Packet& Front() { return slots_[front_]; }
-    template <class Fn>
-    void Each(Fn&& fn) {   // neither side is at work
-        for (Packet& packet : slots_) fn(packet);
-    }
     const Packet& Next() const { return slots_[middle_.load(std::memory_order_acquire) & kIndex]; }
     bool Waiting() const { return (middle_.load(std::memory_order_acquire) & kNew) != 0; }   // the newest one was not taken yet
 
@@ -209,17 +206,15 @@ public:
     std::size_t WaitingBytes() const { return stream_.WaitingBytes(); }
     std::uint64_t Resets() const { return resets_; }
     std::uint64_t Skipped() const { return skipped_; }
-    // Every packet there is, drawn or not. For measuring: the caller holds the city lock and is the drawing side.
-    template <class Fn>
-    void EachBody(Fn&& fn) {
-        slots_.Each([&](Packet& packet) { fn(packet.body); });
-        fn(shown_.body);
-    }
+    // For measuring: the resources that are not freed yet (what the drawing has, what it has replaced, what waits), and this side's tables.
+    std::size_t KeptBytes() const { return kept_; }
+    std::size_t CityTableBytes() const { return (generations_.capacity() + free_.capacity()) * sizeof(std::uint32_t); }
     // Frees what the reader gave back.
     template <class Fn>
     void FreeReturned(Fn&& release) {
         for (Returnable* node = returned_.TakeAll(); node;) {
             Returnable* next = node->nextReturned;
+            kept_ -= node->linkBytes;
             release(static_cast<Resource*>(node));
             node = next;
         }
@@ -256,6 +251,14 @@ public:
     // The same up to the packet that waits, which is not taken: its picture is not whole, or not drawn.
     void HoldNext() {
         if (slots_.Waiting()) HoldTo(slots_.Next().mark);
+    }
+    std::size_t DrawingTableBytes() const {
+        return held_.capacity() * sizeof(Message) + proxies_.capacity() * sizeof(Proxy) + retired_.capacity() * sizeof(Retired);
+    }
+    template <class Fn>
+    void EachDrawn(Fn&& fn) {   // this side's two packets; the city's is PacketBody(), and one is between them
+        fn(slots_.Front().body);
+        fn(shown_.body);
     }
     Packet& Current() { return shown_; }
     const Packet& Current() const { return shown_; }
@@ -302,6 +305,10 @@ private:
     };
 
     void Send(const Message& message, std::size_t bytes) {
+        if (message.resource) {
+            message.resource->linkBytes = static_cast<std::uint32_t>(bytes);
+            kept_ += bytes;
+        }
         if (inBaseline_) baselineBytes_ += bytes + 2 * sizeof(Message);
         else if (!lost_ && stream_.WaitingBytes() + bytes > byteLimit_ + (stream_.Read() < baselineMark_ ? baselineBytes_ : 0)) lost_ = true;
         if (!lost_) stream_.Append(message, bytes);
@@ -349,7 +356,7 @@ private:
     std::uint32_t epoch_ = 0;
     std::uint64_t resets_ = 0, skipped_ = 0, published_ = 0;
     std::uint64_t baselineMark_ = 0, epochMark_ = 0;   // the stream's length after the last baseline / the last epoch's reset
-    std::size_t baselineBytes_ = 0;
+    std::size_t baselineBytes_ = 0, kept_ = 0;
     bool lost_ = false, inBaseline_ = false;
     // the drawing thread's
     Packet shown_;                 // the picture it draws

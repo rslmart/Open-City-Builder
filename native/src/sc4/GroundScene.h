@@ -153,10 +153,10 @@ public:
     }
 
     const cSTETerrain& Terrain() const { return terrain_; }
-    std::size_t OverlayBytes() const {
-        std::size_t slots = 0;
-        for (const Layer& layer : layers_) slots += layer.sent.size();
-        return slots * (sizeof(Sent) + sizeof(scene::OverlayResource));
+    std::size_t TableBytes() const {   // the city's side's, by overlay
+        std::size_t bytes = seen_.capacity() * sizeof(Seen);
+        for (const Layer& layer : layers_) bytes += layer.sent.capacity() * sizeof(Sent);
+        return bytes;
     }
     void Outdated() {   // what is prepared is not used: the city goes
         ++serial_;

@@ -173,9 +173,8 @@ public:
         platform::AssertCityOwner("cStaticScene::Count");
         return things_.size() - free_.size() - left_.size();
     }
-    std::size_t KeptBytes() const { return kept_; }   // of the resources that are not freed yet: what the drawing has, what it has replaced, what waits
-    std::size_t TableBytes() const {   // both sides' tables, which grow with the things there are
-        return things_.capacity() * sizeof(Thing) + pages_.capacity() * sizeof(Page) + quadrants_.capacity() * sizeof(void*) + drawing.TableBytes() +
+    std::size_t TableBytes() const {   // this side's; the drawing's grow with the things there are too
+        return things_.capacity() * sizeof(Thing) + pages_.capacity() * sizeof(Page) + quadrants_.capacity() * sizeof(void*) +
                (changed_.capacity() + work_.capacity() + free_.capacity() + left_.capacity() + bare_.capacity() + markedPages_.capacity() + marked_.capacity()) * sizeof(std::uint32_t);
     }
     struct Sent {
@@ -242,28 +241,9 @@ private:
         drawing.link.Remove(last->handle);
         last = nullptr;
     }
-    static std::size_t SizeOf(const scene::StaticResource& resource) {
-        using Kind = scene::StaticResource::Kind;
-        switch (resource.kind) {
-            case Kind::Page: return sizeof(scene::StaticPage);
-            case Kind::Quadrant: return sizeof(scene::StaticQuadrant) + static_cast<const scene::StaticQuadrant&>(resource).things.capacity() * sizeof(std::uint32_t);
-            case Kind::Model: return sizeof(scene::StaticModel);
-            case Kind::Calls: {
-                const auto& calls = static_cast<const scene::StaticCalls&>(resource);
-                return sizeof calls + calls.calls.Held() + calls.passes.capacity() * sizeof calls.passes[0];
-            }
-            case Kind::Cells: {
-                const auto& cells = static_cast<const scene::StaticCells&>(resource).cells;
-                return sizeof(scene::StaticCells) + cells.capacity() * sizeof cells[0];
-            }
-            case Kind::Redraws: break;   // small, and not counted
-        }
-        return 0;
-    }
     template <class Last, class Copy>
     void Send(const Last*& last, Copy* copy, std::size_t bytes) {
         sent.bytes += bytes;
-        kept_ += SizeOf(*copy);
         if (last) copy->handle = last->handle;
         const scene::Handle handle = copy->handle;
         last = copy;
@@ -401,7 +381,6 @@ private:
         sent.cells += static_cast<std::uint32_t>(cells->cells.size());
         const std::size_t bytes = sizeof *cells + cells->cells.size() * sizeof cells->cells[0];
         sent.bytes += bytes;
-        kept_ += SizeOf(*cells);
         drawing.link.Remove(drawing.link.Insert(cells.release(), bytes));
     }
     scene::StaticModel Look(std::uint32_t at, IS4LightingManager* lighting) const {
@@ -456,7 +435,6 @@ private:
     void FreeReturned() {
         drawing.link.FreeReturned([this](scene::StaticResource* resource) {
             using Kind = scene::StaticResource::Kind;
-            kept_ -= SizeOf(*resource);
             switch (resource->kind) {
                 case Kind::Page: delete static_cast<scene::StaticPage*>(resource); break;
                 case Kind::Quadrant: delete static_cast<scene::StaticQuadrant*>(resource); break;
@@ -470,7 +448,6 @@ private:
 
     SC4QuadGrid* grid_ = nullptr;                  // whose lists were sent; null: all are to be sent
     IMoverModels& models_;
-    std::size_t kept_ = 0;
     std::vector<Thing> things_;                    // by number
     std::vector<std::uint32_t> changed_, work_, bare_;
     float keptView_[5] = {-1.0f};                  // the view the kept draws are written down for (MarkKept)

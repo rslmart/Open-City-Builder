@@ -6,13 +6,19 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include <unistd.h>
+
+#include "sc4/SceneMemory.h"
 #include "sc4/StaticScene.h"
 
 static int failures = 0;
@@ -238,14 +244,57 @@ void Replaced() {
     for (int i = 0; i < 2000; ++i) city.Add(i % 64, i / 64, 0);
     CHECK(scene.Extract(*city.grid, nullptr, false) && scene.drawing.Acquire());
     scene.FreeReplaced();
-    const std::size_t once = scene.KeptBytes();
+    const std::size_t once = scene.drawing.link.KeptBytes();
     for (SC43DGridElement* e : city.elements) city.Raise(*e);
     CHECK(scene.Extract(*city.grid, nullptr, false) && scene.drawing.Acquire());
-    CHECK(once > 200000 && scene.KeptBytes() > once * 3 / 2);
+    CHECK(once > 200000 && scene.drawing.link.KeptBytes() > once * 3 / 2);
     scene.FreeReplaced();
-    CHECK(scene.KeptBytes() == once && Same(Read(scene.drawing), city.Walk()) && wrongRecords == 0);
+    CHECK(scene.drawing.link.KeptBytes() == once && Same(Read(scene.drawing), city.Walk()) && wrongRecords == 0);
     owned.reset();
     CHECK(models.out == 0);
+    for (SC43DGridElement* e : city.elements) delete dynamic_cast<Look*>(e->model);
+}
+
+// The performance log's line: each side's own figures, and one a second at most while the city goes on.
+void Memory(const std::string& log) {
+    auto owned = std::make_unique<cStaticScene>(models);
+    cStaticScene& scene = *owned;
+    cMoverScene movers(models);
+    City city(64, scene);
+    sc4::SceneMemory memory;
+    while (city.elements.size() < 1000) city.Step();
+    CHECK(scene.Extract(*city.grid, nullptr, false) && scene.drawing.Acquire());
+    const auto read = [&log] {
+        std::vector<std::string> lines;
+        std::ifstream in(log);
+        for (std::string line; std::getline(in, line);)
+            if (line.find("scene memory: ") != std::string::npos) lines.push_back(line);
+        return lines;
+    };
+    const double start = platform::PerfNowMs();
+    memory.CountCity(movers, scene, nullptr, 7);
+    memory.Note(movers, scene, nullptr);
+    char wanted[128];
+    std::snprintf(wanted, sizeof wanted, " static %zu statictables %zu things %zu ", scene.drawing.link.KeptBytes(), scene.TableBytes() + scene.drawing.TableBytes(), scene.Count());
+    CHECK(scene.drawing.link.KeptBytes() > 100000 && read().size() == 1 && read()[0].find(wanted) != std::string::npos && read()[0].find(" effects 7 ") != std::string::npos);
+    std::atomic<bool> stop{false};
+    std::thread reader([&] {
+        while (!stop) {
+            scene.drawing.Acquire();
+            memory.Note(movers, scene, nullptr);
+            std::this_thread::yield();
+        }
+    });
+    while (platform::PerfNowMs() - start < 1100.0) {
+        for (int n = 0; n < 20; ++n) city.Step();
+        scene.Extract(*city.grid, nullptr, false);
+        memory.CountCity(movers, scene, nullptr, 7);
+    }
+    stop = true;
+    reader.join();
+    CHECK(static_cast<double>(read().size()) <= 1.0 + (platform::PerfNowMs() - start) / 1000.0);
+    std::printf("%s\n", read().back().c_str());
+    owned.reset();
     for (SC43DGridElement* e : city.elements) delete dynamic_cast<Look*>(e->model);
 }
 
@@ -304,13 +353,17 @@ void Big() {
 }  // namespace
 
 int main(int argc, char** argv) {
+    const std::filesystem::path log = std::filesystem::temp_directory_path() / ("sc4_staticscene_" + std::to_string(getpid()) + ".log");
+    setenv("SC4_PERFLOG", log.c_str(), 1);
     platform::MarkMainThread();
     if (argc > 1 && std::strcmp(argv[1], "big") == 0) Big();
     else {
         Threads();
         ManyGo();
         Replaced();
+        Memory(log);
     }
+    std::filesystem::remove(log);
     if (failures == 0) std::printf("sc4_staticscene: all checks passed\n");
     return failures == 0 ? 0 : 1;
 }

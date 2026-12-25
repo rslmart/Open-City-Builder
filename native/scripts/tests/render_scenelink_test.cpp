@@ -140,6 +140,7 @@ int main() {
             out = std::max(out, city.made - city.freed);
         }
         CHECK(most <= kLimit + 1024 && out < 1000 && link.Lost() && link.Resets() == 0);
+        CHECK(link.KeptBytes() == static_cast<std::size_t>(city.made - city.freed) * kPayload);   // also those that were refused
         CHECK(link.Find(drawnNow) == held && held);   // still whole: the reader has not let it go
         // it catches up with what was sent, but the last whole picture stays, resources and all
         CHECK(!link.Acquire(2) && link.Current().complete && !link.Current().body.empty() && Draw(link) && link.Find(drawnNow) == held);
@@ -165,7 +166,7 @@ int main() {
         CHECK(link.Acquire(6) && link.Current().epoch == 2 && link.Current().body.empty() && !link.Find(drawnNow));
         link.Drop();
         city.Free();
-        CHECK(city.made == city.freed);
+        CHECK(city.made == city.freed && link.KeptBytes() == 0);
     }
     {   // the stream overflows again after every recovery, before the reader sees a whole packet: the picture stays, and what is held
         // back is one baseline and the changes after it, not one more with each recovery
