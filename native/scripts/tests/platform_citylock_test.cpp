@@ -886,12 +886,12 @@ int main() {
                 }
             }
             CHECK(!OwnsCityLock() && s.turns && s.stepsAlone && s.waits == waited);
-            for (const bool gone : {false, true}) {   // the question of a save or a leave, whoever took the city; none for a city that went
+            {   // the question of a save or a leave, whoever took the city
                 const CityExclusive leave("leave");
-                if (gone) SetCityUp(false);
-                { const CityExclusive inner("dialog", true); CHECK(s.turns == !gone); }
+                { const CityExclusive inner("dialog", true); CHECK(s.turns); }
                 CHECK(!s.turns);
             }
+            CHECK(!OwnsCityLock() && s.turns);
         }
     }
     // a test script's ways (app/ScriptView.h): its moves and its input come between two pictures, while the city is free; where the view

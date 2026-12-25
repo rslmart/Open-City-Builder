@@ -1396,8 +1396,7 @@ void StallTests(FakeStore& store) {
         run(platform::PerfNowMs() + 300);
         CHECK(sim.published > published1);
 
-        // 3. A dialog's loop draws as a frame does (app/PlotWindows.h): the first frame after it has its last picture and needs no city.
-        std::string shown;
+        // 3. A dialog's loop draws as a frame does (app/PlotWindows.h): the first frame after it draws the last one again and needs no city.
         {
             const platform::CityExclusive dialog("dialog", true);
             for (int i = 0; i < 2; ++i) {
@@ -1408,11 +1407,10 @@ void StallTests(FakeStore& store) {
                 CHECK(native::PlotWindows([&] { return render; }, true, [&](cSC43DRender& r) { CHECK(&r == render); }, [&] { render->Draw(); }) == render);
                 CHECK(platform::OwnsCityLock());
             }
-            shown = log.log;
         }
-        CHECK(!shown.empty() && render->DrawingCauses() == 0);
-        const std::uint64_t needed = lock.needs[static_cast<int>(platform::CityNeedReason::Store)], waited = lock.waits;
-        CHECK(!frame(false) && log.log == shown && lock.waits == waited);
+        CHECK(!log.log.empty() && render->DrawingCauses() == 0);
+        const std::uint64_t needed = lock.needs[static_cast<int>(platform::CityNeedReason::Store)], waited = lock.waits, again = render->movingStats.again;
+        CHECK(!frame(false) && render->movingStats.again == again + 1 && lock.waits == waited);
         CHECK(lock.needs[static_cast<int>(platform::CityNeedReason::Store)] == needed);
     }
     platform::CityShutdownRelease();
