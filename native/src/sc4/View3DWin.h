@@ -1021,6 +1021,8 @@ public:
     void ChangeTools(std::function<void()>&& change);       // a panel's own change of them (the My Sims'): a choice in its place among the clicks
     bool StackOnSimThread() const;                          // ... and of the whole stack's (StacksOnSimThread)
     bool Shortcut(std::uint32_t key, std::uint32_t modifiers, bool down);   // the accelerator's command of a key that no tool took
+    void ScriptCommand(std::uint32_t command, bool param0, bool param1, std::uint32_t item);
+    void HandOn(std::uint32_t command, std::function<void()> step);
     void PassKeyOn(std::uint32_t key, std::uint32_t modifiers, bool down);  // ... and, unbound and down, the parent windows (the main thread)
     std::uint32_t CommandAbove(std::uint32_t key, std::uint32_t modifiers, bool down);   // a window above has one for the key (platform::KeyCommands)
     static const char* TakesCityAs(std::uint32_t command);   // the name under which the main thread has the city for a key's command; null: without it
@@ -1179,6 +1181,7 @@ public:
     void DoLoad(cIGZPersistDBSegment* segment, cIGZVariant* version);   // @ 0x100787092 (PARTIAL: host)
     void DoSave(cIGZPersistDBSegment* segment);                    // @ 0x1007871e4 (PARTIAL: host)
     void DoBudgetFailure();                                        // @ 0x100788d0e
+    void Defer(cIGZMessage2* message);                             // for GZPaint, one of a type
     void PostDeferred();                                           // GZPaint's: the first of deferredMessages_ is posted again
     void Update24HourClock(std::uint32_t hour, std::uint32_t minute);   // @ 0x100788912 (PARTIAL: host)
     void UpdateAmbientLightLevel();                                // @ 0x100788bfc (PARTIAL: host)

@@ -90,6 +90,7 @@ WinMgr* ActiveWinMgr();
 // and the game says yes. Safe is SC4GetPopupModalDialogsSafe (Windows 0x005f9000: no mouse button held, no modal window up,
 // the city's interface not locked); Enabled is SC4GetPopupModalDialogsEnabled (0x005f9090: the app's popup switch).
 bool PopupDialogsSafe();
+void NoteDialogsSafe();   // port: the first two of them, for the simulation thread that asks (each frame; ToolEvents::dialogWaits)
 bool PopupDialogsEnabled();
 void SetActiveWinMgr(WinMgr* manager);
 

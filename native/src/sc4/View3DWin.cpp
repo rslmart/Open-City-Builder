@@ -498,8 +498,8 @@ bool cSC4View3DWin::ProcessCommand(std::uint32_t command, cIGZCommandParameterSe
     const bool param0 = first && first->GetValBool();
     const bool param1 = second && second->GetValBool();
     const std::uint32_t item = first ? first->AsUint32() : 0;   // vslot 0x258: the stored word, no conversion
-    // port: a script's on the simulation thread (the Lua plug-in's command call) is asked of the main thread
-    return platform::AskInTurn([=, this] { return ProcessViewCommand(command, param0, param1, item); });
+    ScriptCommand(command, param0, param1, item);
+    return false;
 }
 
 namespace {
@@ -550,6 +550,7 @@ static bool ZoomsOrTurns(std::uint32_t command) {
 }
 
 constexpr std::uint32_t kCentreOnCursor = 0x6a935ce5u;
+constexpr std::uint32_t kBudgetFailed = 0xaa5cf1e3u;   // a message
 constexpr std::uint32_t kPlaceLotOfShortcut = 0xec3e82f8u;   // Ctrl+M: the lot is the shortcut's first parameter
 static bool OneOf(std::uint32_t command, std::initializer_list<std::uint32_t> list) { return std::find(list.begin(), list.end(), command) != list.end(); }
 // ... and what the city's owner makes without a tool: the drawing anew, the grid, the contours, the centre on the cursor.
@@ -1790,20 +1791,10 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
         cIGZWinKeyAccelerator* const keys = keyAccelerator_;
         const bool shortcut = keys && keys->TestForAccelerator(event.id, event.mods, down, bound);
         const std::uint32_t command = shortcut ? bound.type : event.above;   // the view's, or that of a window above: made here if it is the city's
-        const bool dialog = OpensDialog(command);
         if (command == kCentreOnCursor) return gone ? void() : CentreOnGround(x, y);
         if (CommandOnSimThread(command) || ForCitysOwner(command) || ZoomsOrTurns(command)) return (void)ProcessViewCommand(command, false);
         if (!command) return;   // the windows above have nothing for it either
-        // The rest is the main thread's, before the next input (native::WinMgr::InputMayGo) or with the city.
-        const auto step = [this, id = event.id, mods = event.mods, down] { PassKeyOn(id, mods, down); };
-        if (ChangesTools(command)) return events.AwaitMain(step, LeftName(event));   // as its button's click
-        if (dialog) return events.Ask([step] { step(); return platform::ToolEvents::Answer(); });
-        if (const char* city = TakesCityAs(command)) return events.AwaitMain(step, city);
-        platform::ToolReplyQueue().Make([step, keys = platform::KeysToSend()] {
-            const platform::InputScope scope(&keys);
-            step();
-        }, true);
-        return;
+        return HandOn(command, [this, id = event.id, mods = event.mods, down] { PassKeyOn(id, mods, down); });   // as its button's click
     }
     toolsPress_ = event.press;
     events.SetCaptured(false);
@@ -1814,6 +1805,30 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
     platform::ToolReplyQueue().Make([this, press = event.press] {
         if (press == platform::ToolEventQueue().LastPress() && pressCapture_ && GZAmCapturing()) GZReleaseCapture();
     });
+}
+
+// Port: a script's (the Lua plug-in's command call). On the simulation thread it goes behind the step and then as a key's: who makes it is the
+// command's to say. Only a dialog, or what is on platform/LeftAllowed.h's list, has the main thread take the city.
+void cSC4View3DWin::ScriptCommand(std::uint32_t command, bool param0, bool param1, std::uint32_t item) {
+    if (!platform::ToolsMayChange()) return platform::BehindStep([=, this] { ScriptCommand(command, param0, param1, item); });
+    const auto make = [=, this] { ProcessViewCommand(command, param0, param1, item); };
+    if (!platform::OnSimThread()) return make();
+    if (command == kCentreOnCursor) return CentreOnGround(ToolsPointer().x, ToolsPointer().y);
+    if (CommandOnSimThread(command) || ForCitysOwner(command) || ZoomsOrTurns(command)) return make();
+    HandOn(command, make);
+}
+
+// The simulation thread, in the line of the tools' events: this command is the main thread's, before the next input (native::WinMgr::InputMayGo)
+// or with the city.
+void cSC4View3DWin::HandOn(std::uint32_t command, std::function<void()> step) {
+    platform::ToolEvents& events = platform::ToolEventQueue();
+    if (ChangesTools(command)) return events.AwaitMain(std::move(step), LeftName({.kind = platform::ToolEventKind::Command, .id = command}));
+    if (OpensDialog(command)) return events.Ask([step = std::move(step)] { step(); return platform::ToolEvents::Answer(); });
+    if (const char* city = TakesCityAs(command)) return events.AwaitMain(std::move(step), city);
+    platform::ToolReplyQueue().Make([step = std::move(step), keys = platform::KeysToSend()] {
+        const platform::InputScope scope(&keys);
+        step();
+    }, true);
 }
 
 // What the window manager's ProcessKeyboardMessage does with a key, down or up, that no tool took: the view's shortcut, else the windows above.
@@ -4404,6 +4419,13 @@ bool cSC4View3DWin::GZPaint() {                                             // 0
     return true;
 }
 
+void cSC4View3DWin::Defer(cIGZMessage2* message) {
+    for (const auto& queued : deferredMessages_)
+        if (queued && queued->GetType() == message->GetType()) return;
+    deferredMessages_.push_back(cRZAutoRefCount<cIGZMessage2>(message));
+    deferredAt_ = platform::PerfNowMs() + platform::kLaterMs;
+}
+
 void cSC4View3DWin::PostDeferred() {
     cRZAutoRefCount<cIGZMessage2> message = std::move(deferredMessages_.front());
     deferredMessages_.pop_front();
@@ -4625,10 +4647,18 @@ bool cSC4View3DWin::DoMessage(cIGZMessage2* message) {
         auto* in = static_cast<cIGZCommandParameterSet*>(standard->GetVoid1());
         auto* out = static_cast<cIGZCommandParameterSet*>(standard->GetVoid2());
         if (in && out) ProcessCommand(type, *in, *out);
-        else platform::AskInTurn([this, type] { return ProcessViewCommand(type); });
+        else ScriptCommand(type, false, false, 0);
         return true;
     }
     if (platform::OnSimThread()) {   // port: Needs' default
+        if (type == kBudgetFailed && host_ && !host_->PopupModalDialogsSafe()) {   // no dialog now: nothing to take the city for
+            platform::ToolReplyQueue().Make([this] {
+                cRZAutoRefCount<cRZMessage2Standard> again(new cRZMessage2Standard());   // its own: a message's count is no atomic one
+                again->SetType(kBudgetFailed);
+                Defer(again.get());
+            });
+            return true;
+        }
         platform::AskInTurn([this, held = cRZAutoRefCount<cIGZMessage2>(message)] { return DoMessage(held.get()); });
         return true;
     }
@@ -4695,17 +4725,10 @@ bool cSC4View3DWin::DoMessage(cIGZMessage2* message) {
             DoTemporarySimHiddenPause();
             UpdateZoomButtons();   // port: a save puts the closest step back with this message alone (RegionViewThumbnail.h), as does a step (ModernCameraZoom)
             return true;
-        case 0xaa5cf1e3u: {                                             // the budget failed: a dialog now, or once dialogs are safe
-            if (host_ && host_->PopupModalDialogsSafe()) {
-                DoBudgetFailure();
-                return true;
-            }
-            for (const auto& queued : deferredMessages_)
-                if (queued && queued->GetType() == type) return true;
-            deferredMessages_.push_back(cRZAutoRefCount<cIGZMessage2>(message));
-            deferredAt_ = platform::PerfNowMs() + platform::kLaterMs;
+        case kBudgetFailed:                                             // a dialog now, or once dialogs are safe
+            if (host_ && host_->PopupModalDialogsSafe()) DoBudgetFailure();
+            else Defer(message);
             return true;
-        }
         case 0xaa7fb7e0u: updateSpeedAndAlerts(); return true;
         case 0xabbbca64u: updateSpeedAndAlerts(); return true;
         case 0xac083d7du: UpdateMissionProgress(standard->GetIGZUnknown(), 1); return true;

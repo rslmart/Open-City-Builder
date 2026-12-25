@@ -85,11 +85,9 @@ constexpr const char* kCountdownEffect = "count_down";
 // The indices of the seven script references (+0xbcc..+0xbe4).
 enum ScriptRef { kRefOnSuccess, kRefOnFailure, kRefCheckSuccess, kRefFindTarget, kRefCreateTarget, kRefInit, kRefGetTimeLimit };
 
-// The messages whose work reaches the windows: a dialog, the view's drive tool.
-bool ReachesWindows(std::uint32_t type) {
-    return type == kSituationMsgShowPopup || type == kSituationMsgPopupWithoutSituation || type == kSituationMsgSituationComplete ||
-           type == kSituationMsgActivateAdvice;
-}
+// The messages that open a dialog, and those that begin or end a drive, which is a tool of the view.
+bool OpensDialog(std::uint32_t type) { return type == kSituationMsgShowPopup || type == kSituationMsgPopupWithoutSituation; }
+bool ChangesTools(std::uint32_t type) { return type == kSituationMsgSituationComplete || type == kSituationMsgActivateAdvice; }
 
 cIGZMessage2Standard& StandardMessage(cIGZMessage2* message) { return *static_cast<cIGZMessage2Standard*>(message); }
 
@@ -120,12 +118,15 @@ void RotateY(float m[9], float radians) {
 bool cSC4CitySituationManager::DoMessage(cIGZMessage2* message) {
     if (!message) return false;
     ICitySituationManagerHost* host = CitySituationManagerHost();
-    if (platform::ToolReplies::Wait() && ReachesWindows(message->GetType())) {
-        // Port (built-in mod "simthread"): asked of the main thread, as a tool's dialog is, also by what a save lets go first. The simulation
-        // stands until it is done; both are kept until then, and nothing is opened for a city that has gone meanwhile.
-        platform::AskInTurn([self = cRZAutoRefCount<cSC4CitySituationManager>(this), kept = cRZAutoRefCount<cIGZMessage2>(message)] {
+    // Port (built-in mod "simthread"): a dialog is asked of the main thread, as a tool's is, also by what a save lets go first; the simulation stands
+    // until it is done. A drive goes behind the step. Both are kept until then, and nothing is done for a city that has gone meanwhile.
+    const bool dialog = platform::ToolReplies::Wait() && OpensDialog(message->GetType());
+    if (dialog || (ChangesTools(message->GetType()) && !platform::ToolsMayChange())) {
+        auto later = [self = cRZAutoRefCount<cSC4CitySituationManager>(this), kept = cRZAutoRefCount<cIGZMessage2>(message)] {
             return self->initialized_ && self->DoMessage(kept.get());
-        });
+        };
+        if (dialog) platform::AskInTurn(std::move(later));
+        else platform::BehindStep(std::move(later));
         return true;
     }
     cIGZMessage2Standard& standard = StandardMessage(message);
@@ -271,12 +272,13 @@ bool cSC4CitySituationManager::InitiateSituationByAutomataGroup(std::uint32_t gr
     }
     if (!automaton) automaton = CreateAutomatonForPlayerDrive(groups);
     if (!automaton) return false;
-    // Port: it opens the drive's windows, as a mission's dialog does (DoMessage). An automaton that left the city meanwhile is not driven.
-    platform::AskInTurn([self = cRZAutoRefCount<cSC4CitySituationManager>(this), automaton] {
-        if (!self->initialized_ || (platform::CitySimThreadMode() == platform::SimThreadMode::Normal && automaton->CheckFlag(1))) return false;
+    // Port: as in DoMessage. An automaton that left the city meanwhile is not driven.
+    auto start = [self = cRZAutoRefCount<cSC4CitySituationManager>(this), automaton] {
+        if (!self->initialized_ || (platform::CitySimThreadMode() == platform::SimThreadMode::Normal && automaton->CheckFlag(1))) return;
         self->StartJoyride(automaton.get(), true, nullptr);
-        return true;
-    });
+    };
+    if (platform::ToolsMayChange()) start();
+    else platform::BehindStep(std::move(start));
     return true;
 }
 
@@ -542,7 +544,7 @@ void cSC4CitySituationManager::StartJoyride(ISituationAutomaton* automaton, bool
 // i386 0x0049ea7e: entering hands the active automaton to the drive view (cSC4AutomataManager::EnterPlayerDriveView with
 // the manager as the callback target); leaving takes the U-Drive-It tool off the city view when it is the current one.
 void cSC4CitySituationManager::InitiatePlayerDriveMode(bool enter) {
-    platform::AssertMainSide("the situation manager's drive");
+    if (!platform::ToolEventQueue().Handling()) platform::AssertMainSide("the situation manager's drive");
     ICitySituationManagerHost* host = CitySituationManagerHost();
     if (!host) return;
     if (enter) {
