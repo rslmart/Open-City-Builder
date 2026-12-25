@@ -1107,11 +1107,7 @@ void cSC4View3DWin::EndPan() {
     pan->Release();
     if (GZAmCapturing()) GZReleaseCapture();
     if ((pressCapture_ = drag)) GZSetCapture();
-    const std::uint32_t press = drag ? platform::ToolEventQueue().NextPress() : 0;   // the drag's anew: the mark's end leaves its capture alone
-    ChangeStack([this, press] {
-        TakePanMark();   // the cursor of the tool below comes with it
-        if (press) toolsPress_ = press;
-    });
+    ChangeStack([this] { TakePanMark(); });   // the cursor of the tool below comes with it
 }
 
 void cSC4View3DWin::TakePanMark() {
@@ -1134,7 +1130,7 @@ bool cSC4View3DWin::RemoveCurrentViewInputControl(bool keepCursor) {        // 0
     CountToolChoice();
     platform::Breadcrumb("view: remove tool %#x", control->GetID());
     control->AddRef();
-    DropCapture();
+    if (!dynamic_cast<PanMark*>(control)) DropCapture();   // the pan's was given back with the pan (EndPan), and a drag may have it again
     platform::ToolEventQueue().SetCaptured(false);
     tools_.pop_back();                  // the reference the vector held is released by the two Releases below
     control->Deactivate();
