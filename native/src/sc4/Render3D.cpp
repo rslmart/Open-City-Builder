@@ -930,6 +930,19 @@ void cSC43DRender::TakeCityView(bool whole) {
     if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) Render3DHost()->DrawnViewChanged();   // as in ShowStepView
 }
 
+static constexpr float kScrollMargin = 0.125f;   // of the view, on each of its sides: what a picture looks at beyond it, for a scroll (ExtractMovingView)
+
+// With the city. The margin that ExtractMovingView looks at on every side of the view, and the rest of a quadrant; on level ground
+// (a high hill at the view's edge may bring further cells into it).
+int cSC43DRender::PictureReach() const {
+    const SC4ViewUtilities* view = GetViewUtilities();
+    if (!view || !quadGrid_) return 0;
+    const float metres = view->WorldPerViewportUnit() * (0.5f + kScrollMargin), c = std::cos(kSC4YViewAngle[0]), s = std::fabs(std::sin(kSC4YViewAngle[0]));
+    const float across = static_cast<float>(viewportWidth_) * metres + quadGrid_->CellSize();
+    const float down = (static_cast<float>(viewportHeight_) * metres + quadGrid_->CellSize()) / std::max(std::sin(view->PitchAngle()), 0.01f);
+    return static_cast<int>(std::ceil(std::max(across * c + down * s, across * s + down * c) / 16.0f));
+}
+
 // The first picture of a view is shown where the old one has scrolled to meanwhile: the step looked at all of that place. If not, the old
 // view stays, and scrolls on, for the next step's, which is made there: a step later, as the slow part of the view is done. The margin
 // is more than a step's scroll, but for one that runs on while the view zooms in from the farthest stage to the nearest; for that the
@@ -3876,7 +3889,7 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
     if (!platform::OnMainThread()) {   // the drawing's view goes on before the picture is shown: more than the fastest scroll does in 100 ms
         // (the first picture of a view that was asked for takes longest, and is shown where the view has scrolled to: ReachesScroll)
         const bool asked = madeView_ != shownView_ && platform::CitySimThreadMode() == platform::SimThreadMode::Normal;
-        const float part = stepMoves_ || asked ? 0.125f : 0.03125f, x = (visible.x1 - visible.x0) * part, z = (visible.z1 - visible.z0) * part;
+        const float part = stepMoves_ || asked ? kScrollMargin : 0.03125f, x = (visible.x1 - visible.x0) * part, z = (visible.z1 - visible.z0) * part;
         visible = {visible.x0 - x, visible.z0 - z, visible.x1 + x, visible.z1 + z};
     }
     ComputeViewportZProjection(picture.projection, *viewUtilities_);

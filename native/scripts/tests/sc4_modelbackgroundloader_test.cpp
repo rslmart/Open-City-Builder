@@ -60,8 +60,8 @@ struct Host final : sc4::IModelBackgroundLoaderHost {
     std::uint64_t piece = 0, cost = 0;
     bool input = false, cuts = false;   // cuts: another thread's calls are in pieces (the main thread's question)
     bool CutsSlices() override { return cuts || piece != 0; }
-    const sc4::SC4RectT<int>* inView = nullptr;
-    const sc4::SC4RectT<int>* CellsInView(sc4::cSC4ModelMaker*) override { return inView; }
+    int reach = 0;
+    int PictureReach() override { return reach; }
     std::uint32_t objects = 0, longObjects = 0, longCell = 0;
     std::vector<std::uint32_t> made;   // cell * 16 + object, in the order the models were made
     std::uint64_t PieceMicroseconds() override { return piece; }
@@ -355,13 +355,12 @@ int main() {
         host = Host();
     }
 
-    {   // port: after a zoom the first slice holds the picture until the cells in view are done, and goes on behind the pictures
+    {   // port: after a zoom the first slice holds the picture until its cells cover the view, and goes on behind the pictures
         host = Host();
         host.step = 0;
         host.piece = 5000;
         host.cost = 500;   // ten cells to a call; the slice ends with cell 801
         host.objects = 1;
-        SC4RectT<int> view{14, 14, 26, 26};
         const SC4RectT<int> city{0, 0, 39, 39};
         auto* loader = new cSC4ModelBackgroundLoader();
         loader->AddRef();
@@ -371,15 +370,14 @@ int main() {
             while (loader->HoldsPicture()) loader->ProcessBackgroundThreadToMainThreadCommunications();
             const std::size_t cells = host.made.size();
             while (loader->PiecesWaiting()) loader->ProcessBackgroundThreadToMainThreadCommunications();
-            CHECK(host.made.size() == 1600);
             return cells;
         };
         const auto load = [&](int zoom, int rotation) { loader->StartLoadingForZoomAndRotation(zoom, rotation, city, Point{20, 20}); };
-        host.inView = &view;
+        host.reach = 3;
         load(3, 0);
         CHECK(held() == 801);   // the city's first load: nothing stands yet
         load(4, 0);
-        CHECK(held() == 290);   // 6 cells each way are in view, 8 are done: 17 x 17
+        CHECK(held() == 290);   // the picture may look 3 cells far, and the view stand 4 off: 8 each way are done, 17 x 17
         const std::vector<std::uint32_t> order = host.made;
         std::set<std::uint32_t> done(order.begin(), order.begin() + 290);
         for (std::uint32_t x = 12; x <= 28; ++x)
@@ -388,25 +386,36 @@ int main() {
         CHECK(held() == 801);   // a turn, a zoom with it or not: nothing stands
         load(3, 1);
         CHECK(held() == 801);   // another place, the same zoom
-        CHECK(host.made == order);   // the same cells in the same order
+        CHECK(host.made.size() == 1600 && host.made == order);   // the same cells in the same order
         load(2, 1);
         loader->ProcessBackgroundThreadToMainThreadCommunications();
         load(4, 1);
         CHECK(held() == 290);   // a zoom while the last one's picture is still held
-        view = {0, 0, 8, 9};    // moved to the city's edge meanwhile: 11 x 12 cells of the rings are in it
-        load(3, 1);
+        load(3, 1);   // moved to the city's edge meanwhile: 11 x 12 cells of the rings are in it
         loader->RefocusLoadToNewViewLocation(city, Point{2, 3});
         load(4, 1);
         loader->RefocusLoadToNewViewLocation(city, Point{2, 3});
         CHECK(held() == 140);
-        view = {20, 20, 21, 21};   // the view's middle is off the city and its cells are not known well: the loader's own measure, 5 each way
-        load(3, 1);
+        load(3, 1);   // the wheel's magnification comes when the load has begun, and shows more: also when the picture was out already
+        while (loader->HoldsPicture()) loader->ProcessBackgroundThreadToMainThreadCommunications();
+        host.reach = 6;
+        CHECK(loader->HoldsPicture());
+        CHECK(held() == 530 - 290);
+        host.objects = 8;   // the picture is out, and a step's comes while a cell is cut: it is finished first
+        host.cost = 100;
+        host.reach = 3;
         load(4, 1);
-        CHECK(held() == 230);
-        host.inView = nullptr;
+        host.made.clear();
+        while (host.made.size() < 290 * 8 || host.made.size() % 8 == 0) loader->ProcessBackgroundThreadToMainThreadCommunications();
+        CHECK(loader->HoldsPicture());
+        loader->FinishCell();
+        CHECK(host.made.size() % 8 == 0 && !loader->HoldsPicture());
+        host.objects = 1;
+        host.cost = 500;
+        host.reach = 0;   // not known
         load(3, 1);
         CHECK(held() == 801);
-        host.inView = &view;
+        host.reach = 3;
         loader->CancelAllLoadTasks();   // whole-city loads follow, in any rotation
         load(4, 1);
         CHECK(held() == 801);

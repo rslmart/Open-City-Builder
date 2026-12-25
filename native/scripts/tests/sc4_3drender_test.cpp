@@ -1238,6 +1238,19 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 CHECK(together == each && pitches[0] == pitches[1] && together.first == end.first && (end.second == 0.0f || together.second == end.second));
             }
             CHECK(control->GetCustomMagnification() < 1.0f && control->Rotation() == render->AskedView().rotation);
+            // The first picture of a view looks no further than PictureReach says: its quadrants laid on the ground, at a shipped level and where the
+            // wheel has just come to a stage, which shows more of it.
+            for (const sc4::moderncamera::Ask& ask : Asks{{.level = 3}, {.notches = 9.5f}}) {
+                render->AskCamera(ask);
+                step([&] { render->TakeViewMail(); publish(); });
+                CHECK(takes() && !frame(false).empty() && render->PictureKept());
+                const scene::MoverPicture& made = render->Movers()->drawing.link.Current().body;
+                const float across = static_cast<float>(made.madeX1 - made.madeX0 + 1) * made.pitch / 32.0f;
+                const float down = static_cast<float>(made.madeZ1 - made.madeZ0 + 1) * made.pitch / 32.0f / std::sin(control->PitchAngle());
+                const float cells = std::max(across * 0.9239f + down * 0.3827f, across * 0.3827f + down * 0.9239f);
+                CHECK(cells <= static_cast<float>(render->PictureReach()) && static_cast<float>(render->PictureReach()) < cells + 5.0f);
+            }
+            CHECK(control->Zoom() == 4 && control->GetCustomMagnification() < 0.75f);
             {   // a key's step at the end of the range, alone, is no other view; turns that wait are in the view that is asked for
                 step(publish);
                 CHECK(takes() && !frame(false).empty() && !render->ViewWaits(false));
@@ -2692,6 +2705,39 @@ int main() {
         }
         CHECK(render->Shutdown());
         CHECK(render->Release() == 0);
+    }
+
+    // ---- port: how far a step's picture may look, in cells (PictureReach): worked out apart from it, for a 1024 x 768 view ----
+    {
+        FakeHost host;
+        SetRender3DHost(&host);
+        auto* render = new cSC43DRender();
+        render->AddRef();
+        render->SetViewportSize(1024, 768);
+        CHECK(render->Init());
+        auto* camera = new s3d::cS3DCamera();
+        auto* control = new cSC4CameraControl();
+        control->AddRef();
+        CHECK(control->Init(cS3DVector3{2048.0f, 0.0f, 2048.0f}, camera));
+        control->SetViewportSize(1024, 768);
+        control->SetCitySize(4096.0f, 4096.0f);
+        render->SetCamera(camera);
+        struct { int zoom; float magnification, scale; int cells; } const views[] = {   // a wheel's magnification, a UI scale of 2, the farther stages' lower pitch
+            {4, 1.0f, 1.0f, 12}, {3, 1.0f, 1.0f, 19}, {2, 1.0f, 1.0f, 42}, {4, 0.7071f, 1.0f, 15}, {3, 0.7071f, 1.0f, 26}, {4, 1.0f, 2.0f, 19}, {3, 1.0f, 2.0f, 35}};
+        for (const auto& view : views) {
+            cSC4CameraControl::SetDevicePixelScale(view.scale);
+            control->SetZoomAndRotation(view.zoom, 0);
+            control->SetCustomMagnification(view.magnification);
+            control->UpdateCameraPosition(kCameraUpdateCitySize);
+            render->SetCameraControl(nullptr);
+            render->SetCameraControl(control);
+            CHECK(render->PictureReach() == view.cells);
+        }
+        cSC4CameraControl::SetDevicePixelScale(1.0f);
+        CHECK(render->Shutdown());
+        CHECK(render->Release() == 0);
+        control->Shutdown();
+        control->Release();
     }
 
     // ---- the dirty-rectangle age (0x100765e7d): Draw holds the queue until its first rectangle is max-age frames old ----

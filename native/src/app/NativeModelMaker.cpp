@@ -727,6 +727,7 @@ public:
         return width;
     }
     bool HasViewUtilities() override { return g_render && g_render->GetViewUtilities(); }
+    int PictureReach() override { return g_render ? g_render->PictureReach() : 0; }
     void CitySize(int& x, int& z) override {
         sc4::cSTETerrain* terrain = Terrain();
         x = terrain ? static_cast<int>(terrain->CellCountX()) : 64;

@@ -187,6 +187,7 @@ void cSC4ModelBackgroundLoader::StartLoadingForZoomAndRotation(int zoom, int rot
     DropPieces();
     zoomed_ = zoom != zoom_ && rotation == rotation_ && (!firstSlice_ || zoomed_);
     firstSlice_ = true;
+    focus_ = focus;
     zoom_ = zoom;
     rotation_ = rotation;
     if (filter_) filter_->SetZoomAndRotation(zoom, rotation);   // 0x0048dc24
@@ -200,7 +201,6 @@ void cSC4ModelBackgroundLoader::StartLoadingForZoomAndRotation(int zoom, int rot
     PushCommand(kPauseSimulator);
     if (threadState_ == 2) threadState_ = 1;   // the thread is resumed
     nextSliceAt_ = 0;                          // and runs at once
-    HoldUntilCovered(rect, focus);
     platform::PerfNote("model loader: load for zoom %d rotation %d, cells (%d,%d)-(%d,%d) from (%d,%d), view %d cells", zoom, rotation, rect.x0, rect.z0,
                        rect.x1, rect.z1, focus.x, focus.z, viewCells_);
 }
@@ -216,26 +216,24 @@ void cSC4ModelBackgroundLoader::RefocusLoadToNewViewLocation(const SC4RectT<int>
         pendingCells_.clear();
         DropPieces();
         firstSlice_ = true;
-        HoldUntilCovered(rect, focus);
+        focus_ = focus;
         spiral_.SetClipRect(rect.x0, rect.z0, rect.x1, rect.z1);
         spiral_.Reset(focus.x, focus.z);
         return;
     }
 }
 
-// Port: slices in pieces, after a zoom: how many cells of the first slice let the picture out. They are the spiral's rings over the cells
-// in view, and an eighth and two cells more: the model maker's rectangle reaches to one corner of the view, another may lie further.
+// Port: a slice in pieces, after a zoom: its cells are the spiral's rings over all that a picture of the view as it is now may show. The view
+// may stand up to four cells from the load's focus (the model maker's UpdateFocusOfBackgroundLoad), and one is for the rounding. Asked anew
+// each time: the wheel's magnification comes after the load it starts, and may change while it runs.
 // Beyond them the old zoom's models still stand, so a tower whose top comes into view from below is there. After a turn nothing stands,
 // and in a new place perhaps nothing: there the whole slice, some 35 cells each way, holds the picture.
-void cSC4ModelBackgroundLoader::HoldUntilCovered(const SC4RectT<int>& rect, const SC4Point<int>& focus) {
-    holdCells_ = 0;
-    const SC4RectT<int>* view = zoomed_ && g_host && g_host->CutsSlices() ? g_host->CellsInView(owner_) : nullptr;
-    if (!view) return;
-    int reach = std::max({focus.x - view->x0, view->x1 - focus.x, focus.z - view->z0, view->z1 - focus.z, viewCells_ / 2});
-    reach += reach / 8 + 2;
-    const int across = std::min(rect.x1, focus.x + reach) - std::max(rect.x0, focus.x - reach) + 1;   // the spiral leaves out what is not in the load
-    const int down = std::min(rect.z1, focus.z + reach) - std::max(rect.z0, focus.z - reach) + 1;
-    holdCells_ = static_cast<std::size_t>(std::max(across, 0)) * static_cast<std::size_t>(std::max(down, 0));
+bool cSC4ModelBackgroundLoader::CoversPicture() const {
+    const int view = zoomed_ && g_host ? g_host->PictureReach() : 0, reach = view + 4 + 1;
+    if (view <= 0) return false;
+    const int across = std::min(spiral_.maxX, focus_.x + reach) - std::max(spiral_.minX, focus_.x - reach) + 1;   // the spiral leaves out what is not in the load
+    const int down = std::min(spiral_.maxZ, focus_.z + reach) - std::max(spiral_.minZ, focus_.z - reach) + 1;
+    return static_cast<std::size_t>(std::max(across, 0)) * static_cast<std::size_t>(std::max(down, 0)) <= sliceDone_;
 }
 
 // Port (built-in mod "viewmovesim"): StartLoadingForZoomAndRotation queued a hidden pause of the simulator for the load;
@@ -498,7 +496,6 @@ bool cSC4ModelBackgroundLoader::MakeModelsForPendingCells() {
         const float limit = mainSliceMicros_.GetOutputValue(progress);
         const float minimum = mainMinimumCells_.GetOutputValue(progress);
         if (pieceMicros_) {
-            if (holdCells_ && holdCells_ <= sliceDone_ + done) firstSlice_ = false;   // the slice goes on behind the pictures
             const std::uint64_t at = g_host->NowMicroseconds();
             if (minimum < static_cast<float>(sliceDone_ + done) && limit < static_cast<float>(sliceSpent_ + (at - mainStart_))) {
                 sliceOpen_ = false;
