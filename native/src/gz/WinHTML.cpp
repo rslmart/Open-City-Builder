@@ -573,6 +573,11 @@ bool cGZWinHTML::InputFree(const cGZMessage& m) const {
     return IsMouse(m) || m.type == kGZMsgCommand;   // ... and its scroll bars' commands
 }
 
+bool cGZWinHTML::KeyFree(const cGZMessage& m) const {   // the other forms reach no handler
+    if (m.type != kGZMsgKeyDown) return true;
+    return SendsFree(notify_, cGZMessage{kWinHtmlMsgKeyDown, 0, 0, 0}) && SendsFree(notify_, cGZMessage{kWinHtmlMsgLoadStatus, 0, 0, 0});
+}
+
 bool cGZWinHTML::GZOnMouseWheel(int, int, std::uint32_t, int delta) {   // @ 0x100568556
     if (GZAmCapturing()) return true;
     // Quirk kept: the flag word is read before the key repeats and written back afterwards, so a flag cleared by
