@@ -1,5 +1,9 @@
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <memory>
 #include <string>
 #include <vector>
 #include <unistd.h>
@@ -7,6 +11,7 @@
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZString.h"
 #include "rz/cRZVariant.h"
+#include "rz/nRZHash.h"
 #include "sc4/DBSegment.h"
 
 static int failures = 0;
@@ -40,7 +45,9 @@ public:
     bool Write(cIGZOStream& s) const override {
         s.SetUint32(value);
         s.SetFloat32(weight);
-        return SC4WriteGZSerializable(s, child) && !s.GetError();
+        ++writes;
+        for (const Node* n : more) SC4WriteGZSerializable(s, n);
+        return SC4WriteGZSerializable(s, child) && !s.GetError() && !fails;
     }
     bool Read(cIGZIStream& s) override {
         s.GetUint32(value);
@@ -55,6 +62,9 @@ public:
     std::uint32_t value = 0;
     float weight = 0;
     Node* child = nullptr;   // borrowed
+    std::vector<const Node*> more;   // borrowed, null ones too: written before the child, never read back
+    bool fails = false;              // its Write says no when all is written
+    mutable int writes = 0;
 private:
     std::uint32_t classId_;
     std::uint32_t refs_ = 0;
@@ -71,6 +81,86 @@ public:
         return n;
     }
 };
+
+// The checksum as the original counts it, one byte at a time.
+std::uint32_t PlainCRC32(const unsigned char* data, std::size_t length) {
+    std::uint32_t crc = 0xffffffffu;
+    for (; length != 0; --length, ++data) {
+        crc ^= std::uint32_t(*data) << 24;
+        for (int bit = 0; bit < 8; ++bit) crc = (crc & 0x80000000u) ? (crc << 1) ^ 0x04c11db7u : crc << 1;
+    }
+    return crc;
+}
+
+void TestChecksum() {
+    std::vector<std::uint32_t> lengths{249999};
+    for (std::uint32_t n = 0; n <= 70; ++n) lengths.push_back(n);
+    for (const std::uint32_t n : lengths)
+        for (std::uint32_t skip = 0; skip < 4; ++skip) {   // every alignment; the block ends with the data: a read behind it is an address error
+            const std::unique_ptr<unsigned char[]> block(new unsigned char[skip + n]);
+            for (std::uint32_t i = 0; i < skip + n; ++i) block[i] = static_cast<unsigned char>((i * 2654435761u) >> 23);
+            CHECK(nRZHash::CRC32(block.get() + skip, n) == PlainCRC32(block.get() + skip, n));
+        }
+}
+
+// The bytes of a save are the same as before its collecting was made cheaper: the checksum below is that of the file which commit 34a47740
+// wrote for this graph (its two dates left out). In it: objects referred to several times, before and after they were written; a class met
+// only while a higher one is written, and one met again after its record was closed (three rounds); objects whose Write fails, one of them
+// after it named a new object; null references.
+void TestSameFile(const std::string& path) {
+    std::vector<std::unique_ptr<Node>> nodes;
+    const auto make = [&](std::uint32_t classId) {
+        nodes.push_back(std::make_unique<Node>(classId));
+        Node* n = nodes.back().get();
+        n->AddRef();
+        n->value = static_cast<std::uint32_t>(nodes.size()) * 0x01010101u;
+        n->weight = static_cast<float>(nodes.size()) * 0.75f;
+        return n;
+    };
+    std::vector<const Node*> roots;
+    for (int i = 0; i < 60; ++i) {
+        Node* node = make(i % 3 ? kNodeClass : kLeafClass);
+        roots.push_back(node);
+        if (i % 4 == 0) node->more.push_back(nullptr);
+        if (i > 5) node->more.push_back(roots[static_cast<std::size_t>(i) / 2]);   // named before
+        if (i % 5 == 0) {   // the class is the one being written, and names another of it in turn; or it comes later in this round
+            node->child = make(kLeafClass);
+            node->child->child = make(kLeafClass);
+        }
+        if (i % 7 == 0) {                                                          // a lower class: the next round
+            Node* early = make(kEarlyClass);
+            node->more.push_back(early);
+            node->more.push_back(early);
+            early->child = make(kNodeClass);                                       // its record was written in the first round
+            early->child->child = make(i % 2 ? kEarlyClass : kLeafClass);          // the third round, or this one
+            early->child->more.push_back(roots[0]);                                // written long ago
+        }
+        node->fails = i % 11 == 3;
+    }
+    make(kLeafClass);   // nobody names it: not written
+    {
+        cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+        CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(false, true));
+        cISC4DBSegmentOStream* os = nullptr;
+        CHECK(seg->OpenOStream(cGZPersistResourceKey{0x10101010, 0x20202020, 7}, &os, true));
+        for (const Node* n : roots) CHECK(SC4WriteGZSerializable(*os, n));
+        CHECK(SC4WriteGZSerializable(*os, nullptr) && SC4WriteGZSerializable(*os, roots[9]));
+        CHECK(seg->CloseOStream(os));
+        os->Release();
+        CHECK(seg->SaveClassObjects());
+        CHECK(seg->Close());
+    }
+    for (const auto& n : nodes) CHECK(n->writes == (n == nodes.back() ? 0 : 1));
+    std::ifstream file(path, std::ios::binary);
+    std::vector<unsigned char> bytes{std::istreambuf_iterator<char>(file), {}};
+    unlink(path.c_str());
+    CHECK(bytes.size() > 0x60);
+    if (bytes.size() <= 0x60) return;
+    std::fill(bytes.begin() + 0x18, bytes.begin() + 0x20, 0);   // created, modified
+    const std::uint32_t sum = PlainCRC32(bytes.data(), bytes.size());
+    CHECK(bytes.size() == 2703 && sum == 0xe61f5886u);
+    if (failures) std::printf("the file: %zu bytes, checksum %08x\n", bytes.size(), sum);
+}
 }  // namespace
 
 int main() {
@@ -78,6 +168,8 @@ int main() {
     SetSerializableFactory(&factory);
     std::string path = "/tmp/sc4_dbsegment_test_" + std::to_string(getpid()) + ".sc4";
     const cGZPersistResourceKey rootKey{0x10101010, 0x20202020, 7};
+    TestChecksum();
+    TestSameFile(path + ".same");
 
     std::uint32_t leafId = 0;
     {
