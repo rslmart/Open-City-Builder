@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <map>
 
+#include "rz/cRZMessage2Standard.h"
 #include "sc4/AircraftDispatchSource.h"
 #include "sc4/FireProtectionSimulator.h"
 #include "sc4/SCProperty.h"
@@ -40,6 +41,7 @@ struct Host : IFireHost {
     bool hasRecord = true, lotAllowed = true;
     int strikerAdds = 0, strikerRemoves = 0, registered = 0, unregistered = 0;
     float setFraction = -1;
+    IFireOccupant* FireOccupant(void* raw) override { return static_cast<Building*>(raw); }
     int CurrentDay() override { return day; }
     void PostMessage(std::uint32_t m, IFireOccupant*) override { ++messages[m]; }
     void AddHistory(std::uint32_t id, std::int64_t v) override { history[id] = v; }
@@ -176,7 +178,13 @@ int main() {
     sim.DoMonthlySimulation();                               // station returns to work -> city strike ends
     CHECK(!sim.IsOnStrike());
 
-    sim.DoOccupantRemoved(&station);
+    // its exemplar became exempt after it was listed: the station still leaves the list
+    cSCPropertyHelp::SetPropertyValue(&station.props, 0x029244db, true);
+    cRZMessage2Standard removed;
+    removed.AddRef();
+    removed.SetType(0x99ef1143);
+    removed.SetVoid1(&station);
+    sim.DoMessage(&removed);
     CHECK(sim.GetFireStationCount() == 0 && host.unregistered == 1);
     // Init makes the fire plane dispatch source (class 0x4c0ae114) and initializes it; Shutdown shuts it down and lets it go.
     CHECK(sim.PlaneDispatchSource() == nullptr);

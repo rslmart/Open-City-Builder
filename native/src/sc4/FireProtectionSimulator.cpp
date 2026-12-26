@@ -99,7 +99,9 @@ bool cSC4FireProtectionSimulator::DoMessage(cIGZMessage2* message) {
     };
     switch (type) {
     case 0x99ef1142: if (IFireOccupant* o = station()) DoOccupantInserted(o); break;
-    case 0x99ef1143: if (IFireOccupant* o = station()) DoOccupantRemoved(o); break;
+    case 0x99ef1143:   // whatever its exemplar says today: a listed station (a city file's too) must leave the lists
+        if (IFireOccupant* o = host_->FireOccupant(standard->GetVoid1())) DoOccupantRemoved(o);
+        break;
     case 0xc8dac052: if (IFireOccupant* o = station()) DoOccupantChanged(o); break;
     case 0xe94671ec: case 0xe94671ed:   // a dispatch became active / inactive
         if (static_cast<std::uint32_t>(standard->GetData1()) == 1u) protection_.DoDispatchActivated(static_cast<std::uint32_t>(standard->GetData2()));
