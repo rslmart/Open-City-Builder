@@ -33,8 +33,13 @@ public:
         lines_.Push(std::move(line));
         if (ends_) Write();
     }
-    void Write(bool crash = false) {   // what there is, by this thread. The other one that writes is waited for, at most 2 s.
-        for (int i = 0; writing_.exchange(true) && i < 2000; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    // What there is, by this thread. The other one that writes is waited for, at most 2 s; then these lines are left to it: a crash on a slow disk, or in
+    // the writing itself, loses the last of the log and nothing else.
+    void Write(bool crash = false) {
+        for (int i = 0; writing_.exchange(true); ++i) {
+            if (i == 2000) return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
         lines_.Each([this](const std::string& line) { std::fwrite(line.data(), 1, line.size(), file_); }, crash);
         std::fflush(file_);
         writing_ = false;

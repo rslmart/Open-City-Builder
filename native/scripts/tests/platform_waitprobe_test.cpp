@@ -150,7 +150,9 @@ void NobodyWaitsForTheLog() {
     CHECK(lines() == "1 2 3 ");
     for (const bool crash : {false, true}) {
         std::fflush(nullptr);
+        while (writing.exchange(true)) std::this_thread::yield();   // a child of the moment in which the log's thread writes would wait for it for nothing
         const pid_t child = fork();
+        writing = false;
         if (child == 0) {
             std::signal(SIGABRT, [](int) { PerfLogWrite(true); _exit(0); });
             PerfNote("say %s", crash ? "crash" : "end");
@@ -162,6 +164,16 @@ void NobodyWaitsForTheLog() {
         CHECK(waitpid(child, &status, 0) == child && status == 0);
     }
     CHECK(lines() == "1 2 3 end 4 crash 4 ");
+    std::fflush(nullptr);   // and a crash while the log is written, or in that itself: it writes nothing beside it, and ends
+    const pid_t child = fork();
+    if (child == 0) {
+        std::signal(SIGABRT, [](int) { PerfLogWrite(true); _exit(0); });
+        PerfNote("say %s", "never");
+        CountedLocksTest::Writing(*TheLog()) = true;
+        std::abort();
+    }
+    int status = -1;
+    CHECK(waitpid(child, &status, 0) == child && status == 0 && lines() == "1 2 3 end 4 crash 4 ");
 }
 
 void StallScript() {
