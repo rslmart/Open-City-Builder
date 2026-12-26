@@ -635,6 +635,7 @@ int main() {
     CHECK(system->QuitPending());
     FakeMessage cityLoaded;
     cityLoaded.type = kTutorialMessageCityLoaded;
+    CHECK(system->Needs(&cityLoaded) == platform::ListenerNeeds::Need::No);   // port: from a save on the simulation thread, which no tutorial has
     const std::size_t setActiveBefore = host.setActive.size();
     CHECK(system->DoMessage(static_cast<cIGZMessage2*>(&cityLoaded)));
     CHECK(host.setActive.size() == setActiveBefore + 1);

@@ -10,6 +10,7 @@
 #include "platform/CityLock.h"
 #include "platform/SimProfile.h"
 #include "platform/PerfLog.h"
+#include "platform/ToolEvents.h"
 #include "platform/Unwired.h"
 
 #include <algorithm>
@@ -1112,7 +1113,7 @@ bool cSC4ModelMaker::FilterWalkPiece(double maxMs) {
 }
 
 bool cSC4ModelMaker::FinishFilterWalk() {
-    if (!FilterWalkWaiting()) return false;
+    if (!FilterWalkWaiting() || platform::OnSimThread()) return false;
     while (FilterWalkWaiting() && occupantManager_) FilterWalkPiece(1e9);
     return true;
 }

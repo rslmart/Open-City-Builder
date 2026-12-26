@@ -196,7 +196,8 @@ struct CityHost final : sc4::ICityHost {
     cIGZUnknown* CreateComponent(std::uint32_t classId, std::uint32_t iid) override;
     // cSC4City::WriteRegionViewThumbnail: the pictures copied from the city's previous file, else rendered from the region view's
     // angle (SC4WriteCityRegionViewThumbnail), else the stock picture (SC4WriteDefaultCityRegionViewThumbnail)
-    bool WriteRegionViewThumbnail(cIGZPersistDBSegment& segment) override { return native::WriteCityRegionViewThumbnail(segment); }
+    // (port: the simulation thread draws nothing; a save that it writes has found the pictures in the file, else it is the stock picture)
+    bool WriteRegionViewThumbnail(cIGZPersistDBSegment& segment) override { return !platform::OnSimThread() && native::WriteCityRegionViewThumbnail(segment); }
     void ListenToCheats(sc4::cSC4City* city) override {
         g_cityCheats.city = city;
         AddGameCheatListener(static_cast<cIGZMessageTarget2*>(&g_cityCheats), 0);
@@ -421,7 +422,8 @@ public:
             std::printf("save: thumbnails for %s (city %p)\n", path ? path->ToChar() : "?", static_cast<void*>(HostCity()));
             PrintOccupantCensus(HostCity(), "save: occupants");
         }
-        if (sc4::cSC4City* city = HostCity(); city && segment && path) city->WriteRegionViewThumbnail(*segment, *path, standard->GetData4() != 0);
+        if (sc4::cSC4City* city = HostCity(); city && segment && path) 
+            city->WriteRegionViewThumbnail(*segment, *path, standard->GetData4() != 0, standard->GetData4() == static_cast<std::uint32_t>(sc4::SavePictures::AllOfFile));
         return true;
     }
 } g_citySave;
@@ -494,7 +496,10 @@ void InstallCityServices(cSC4App& app) {
             cRZString sanitized;
             sc4::SC4SanitizeFileName(cRZString(name.c_str()), sanitized);
             const std::string candidate = directory + sanitized.ToChar();
-            if (candidate == currentPath || !std::filesystem::exists(candidate)) { out = cRZString(candidate.c_str()); return; }
+            std::error_code error;   // no exception out of a save
+            const bool taken = candidate != currentPath && std::filesystem::exists(candidate, error);
+            if (error) { out = current; return; }   // not known whether another city has that name: it stays in its own file
+            if (!taken) { out = cRZString(candidate.c_str()); return; }
         }
     };
     // cSC4App's load and save messages (load failed, save failed, saving disabled, city saved): the original shows each in

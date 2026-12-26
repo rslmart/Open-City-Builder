@@ -843,6 +843,11 @@ struct FakePanelButton final : cGZWin, gz::cIGZWinBtn {
 int gDataViewHolds = 0;   // HoldDataView's balance
 struct FakeHost final : IView3DWinHost {
     void HoldDataView(bool hold) override { CHECK(platform::OwnsCityLock()); gDataViewHolds += hold ? 1 : -1; }
+    std::thread::id viewSavedOn;   // the view's record was asked for, for a save
+    bool ViewObjectsToSave(cIGZSerializable*&, cIGZSerializable*&, cIGZSerializable*&, cIGZSerializable*&) override {
+        viewSavedOn = std::this_thread::get_id();
+        return false;
+    }
     FakeMessageServer server;
     FakeNotification notifications;
     FakeAccelerator accelerator;
@@ -1686,6 +1691,29 @@ void TestToolTicks(cSC4View3DWin& view, ToolThread& hooks) {
     CHECK(tool.ticks == last && listed.ticks == lastListed);
     TestToolEndsItself(view, hooks);
     native::StopAnimationTicks();
+}
+// A save that the simulation thread writes (app/SaveBeside.h) sends its two messages there: the tools are off before it goes on, and the view's
+// record is written while there is a file.
+void TestSaveBeside(cSC4View3DWin& view, FakeHost& host) {
+    ControlLog log;
+    const cRZAutoRefCount<TestControl> tool(new TestControl(log));
+    CHECK(view.SetCurrentViewInputControl(tool, 0) && view.ToolsNow().depth == 1);
+    int depth = -1;
+    std::thread::id saved, sim;
+    host.viewSavedOn = {};
+    platform::BehindStep([&] {
+        sim = std::this_thread::get_id();
+        cRZMessage2Standard message;
+        message.AddRef();
+        message.SetType(0x26c63343);
+        CHECK(view.Needs(&message) == platform::ListenerNeeds::Need::City && view.DoMessage(&message));
+        depth = view.ToolsNow().depth;
+        message.SetType(0x26c63344);
+        CHECK(view.Needs(&message) == platform::ListenerNeeds::Need::City && view.DoMessage(&message));
+        saved = host.viewSavedOn;
+    });
+    CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }));
+    CHECK(sim != std::this_thread::get_id() && saved == sim && depth == 0 && !platform::CityLockData().asking);
 }
 // The one entry for the tools' events as the app has it (app/NativeToolEvents.cpp), over this view.
 void TestToolEventEntry(cSC4View3DWin& view, ToolThread& hooks) {
@@ -4013,6 +4041,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     TestPlayersWork(view, hooks, host);
     TestLeftoverButtons(view, mgr, hooks, host);
     TestToolTicks(view, hooks);
+    TestSaveBeside(view, host);
     {   // beside the simulation thread a scroll switches nothing off: its step draws with the render properties
         host.globalProperties.SetBoolValue(kPropNoPartialBackingStoreCopies, true);
         host.globalProperties.SetBoolValue(kPropRenderShadows, true);

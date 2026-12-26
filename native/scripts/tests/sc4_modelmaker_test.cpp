@@ -11,6 +11,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "platform/CityLock.h"
@@ -2266,6 +2267,8 @@ int main() {
                 change(none);
                 const std::uint32_t ground = host.TerrainCellFlags(60, 60);
                 host.networkFlags[made[3]] = 0;
+                std::thread([&] { CHECK(!maker->FinishFilterWalk()); }).join();   // not for a save that the simulation thread writes
+                CHECK(maker->FilterWalkWaiting() && host.TerrainCellFlags(60, 60) == ground);
                 CHECK(maker->FinishFilterWalk() && !maker->FilterWalkWaiting() && host.TerrainCellFlags(60, 60) != ground);   // a save that keeps its old picture
                 host.networkFlags[made[3]] = 0x4000;
                 change(all);

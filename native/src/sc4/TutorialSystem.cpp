@@ -149,6 +149,10 @@ bool cSC4TutorialSystem::Shutdown() {
     return true;
 }
 
+platform::ListenerNeeds::Need cSC4TutorialSystem::Needs(cIGZMessage2* message) const {
+    return message->GetType() == kTutorialMessageCityLoaded ? Need::No : Need::Free;
+}
+
 // @ 0x10005f452
 bool cSC4TutorialSystem::DoMessage(cIGZMessage2* message) {
     if (!message) return true;

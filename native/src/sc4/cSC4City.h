@@ -223,7 +223,7 @@ public:
     const std::list<RetainedRecordData>& GetRetainedRecords() const { return retained_; }
     bool ReadRetainedRecords(cIGZPersistDBSegment* segment);
     bool WriteRetainedRecords(cIGZPersistDBSegment* segment) const;
-    void WriteRegionViewThumbnail(cIGZPersistDBSegment& target, const cIGZString& sourceFile, bool reuseFromFile);
+    void WriteRegionViewThumbnail(cIGZPersistDBSegment& target, const cIGZString& sourceFile, bool reuseFromFile, bool all = false);
     bool SaveObliterated(cIGZPersistDBSegment* segment) const override;
 
     cSCPropertyHolder& Properties() { return properties_; }

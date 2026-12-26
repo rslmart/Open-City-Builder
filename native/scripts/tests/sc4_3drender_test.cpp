@@ -2499,6 +2499,21 @@ int main() {
         FakeIStream bad;
         bad.version = 1;
         CHECK(!render->Read(bad));
+        {   // port: the simulation thread writes a save while this one draws (SAN=thread sees what they share)
+            bool written = true;
+            std::thread saves([&] {
+                for (int i = 0; i < 200; ++i) {
+                    FakeOStream beside;
+                    written = render->Write(beside) && written;
+                }
+            });
+            for (int i = 0; i < 200; ++i) {
+                render->Set3DCameraView();
+                render->Set2DCameraView();
+            }
+            saves.join();
+            CHECK(written);
+        }
         CHECK(render->Release() == 0);
     }
 
