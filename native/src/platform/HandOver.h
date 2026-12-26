@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -38,6 +39,21 @@ private:
         Node* next;
     };
     std::atomic<Node*> newest_{nullptr};
+};
+
+// One thread puts, one takes: only the newest there is.
+template <class T>
+class Newest {
+public:
+    Newest() = default;
+    ~Newest() { Take(); }
+    Newest(const Newest&) = delete;
+    Newest& operator=(const Newest&) = delete;
+    void Put(std::unique_ptr<T>& next) { next.reset(newest_.exchange(next.release())); }   // what was not taken comes back in it
+    std::unique_ptr<T> Take() { return std::unique_ptr<T>(newest_.load() ? newest_.exchange(nullptr) : nullptr); }   // null: nothing new
+
+private:
+    std::atomic<T*> newest_{nullptr};
 };
 
 // What the main thread and the simulation's both read and change. One at a time is at it, and the other does not wait: a change that comes

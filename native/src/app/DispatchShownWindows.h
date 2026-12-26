@@ -1,41 +1,48 @@
 // The view windows as the dispatch view's simulation side finds them (app/NativeDispatchVehicleView.cpp): the main thread writes down what it
 // sees, the simulation thread reads it for its next picture's arrows.
 #pragma once
-#include <mutex>
+#include <memory>
+#include <utility>
 #include <vector>
 
-#include "platform/PerfLog.h"
+#include "platform/HandOver.h"
 #include "sc4/DispatchVehicleView.h"
 
 namespace native {
 
 class DispatchShownWindows {
 public:
-    // The main thread's, in every picture: where the simulation's just looks, the next picture tells of them. `windows` is taken over; what was
-    // there comes back in it, to be filled again.
+    // The main thread's, in every picture. `windows` is taken over; what is in it then is to be filled again.
     void Publish(bool shown, const cRZRect& area, std::vector<sc4::DispatchViewChildWindow>& windows) {
-        const std::unique_lock lock(mutex_, std::try_to_lock);
-        if (!lock) return;
-        shown_ = shown;
-        area_ = area;
-        windows_.swap(windows);
+        if (!next_) next_ = std::make_unique<Shown>();
+        next_->shown = shown;
+        next_->area = area;
+        next_->windows.swap(windows);
+        newest_.Put(next_);
     }
+    // The simulation thread's.
     bool Area(cRZRect& out) {
-        const std::lock_guard lock(mutex_);
-        out = area_;
-        return shown_;
+        Look();
+        out = seen_->area;
+        return seen_->shown;
     }
     void Windows(std::vector<sc4::DispatchViewChildWindow>& out) {
-        const std::lock_guard lock(mutex_);
-        out = windows_;
+        Look();
+        out = seen_->windows;
     }
 
 private:
-    friend struct platform::CountedLocksTest;
-    platform::CountedMutex<std::mutex, platform::CountedLockId::Shown> mutex_;
-    bool shown_ = false;
-    cRZRect area_{};
-    std::vector<sc4::DispatchViewChildWindow> windows_;
+    struct Shown {
+        bool shown = false;
+        cRZRect area{};
+        std::vector<sc4::DispatchViewChildWindow> windows;
+    };
+    void Look() {
+        if (auto newer = newest_.Take()) seen_ = std::move(newer);
+    }
+    platform::Newest<Shown> newest_;
+    std::unique_ptr<Shown> next_;                              // the main thread's
+    std::unique_ptr<Shown> seen_ = std::make_unique<Shown>();   // the simulation thread's
 };
 
 }  // namespace native

@@ -82,6 +82,18 @@ int main() {
         for (const std::vector<int>& mine : order)
             for (std::size_t i = 1; i < mine.size(); ++i) CHECK(mine[i] == mine[i - 1] + 1);
     }
+    {   // only the newest, and what nobody took comes back
+        Newest<int> newest;
+        auto next = std::make_unique<int>(1);
+        CHECK(!newest.Take());
+        newest.Put(next);
+        CHECK(!next);
+        next = std::make_unique<int>(2);
+        newest.Put(next);
+        CHECK(next && *next == 1);
+        Elsewhere([&] { const auto taken = newest.Take(); CHECK(taken && *taken == 2 && !newest.Take()); });
+        newest.Put(next);   // not taken: it goes with it
+    }
     {   // a wake is not lost, whenever it comes: before the sleep, just as it begins or in it; and one that is forgotten ends no later sleep
         using Clock = std::chrono::steady_clock;
         const auto slept = [](WakeUp& wake, double ms) {
