@@ -38,6 +38,7 @@ cGZFont* MakeFont(native::FreeTypeFontHost& faces, const std::string& path) {   
     font->SetCodePage(8);
     font->SetRenderer(new cGZDrawFontRenderer(&fontHost));
     if (font->Init()) return font;
+    font->SetRenderer(nullptr);   // it holds the font, and a Shutdown without an Init keeps it, as in the original
     font->Release();
     return nullptr;
 }

@@ -481,10 +481,11 @@ int main() {
     // ---- RunScriptFile ------------------------------------------------------------------------------------
     cRZString missing("/tmp/gz_luascriptserver_missing.lua");
     CHECK(server->RunScriptFile(missing, cRZString("")) == 0);
-    const char* path = "/tmp/gz_luascriptserver_test.lua";
+    const std::string file = (std::filesystem::temp_directory_path() / "gz_luascriptserver_test.lua").string();   // two runs at once: each has its own TMPDIR
+    const char* path = file.c_str();
     {
-        std::ofstream file(path, std::ios::binary | std::ios::trunc);
-        file << "return 42\n";
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << "return 42\n";
     }
     cRZString pathString(path);
     int script2 = server->RunScriptFile(pathString, cRZString(""));
