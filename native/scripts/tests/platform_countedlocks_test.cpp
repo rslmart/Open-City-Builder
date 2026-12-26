@@ -136,8 +136,38 @@ int main() {
     CHECK(Counts(PerfLogMutex(), CountedLockId::PerfLog, [] { PerfNote("counted"); }));
     {
         cGZFramework framework;
-        void* service = nullptr;
-        CHECK(Counts(Locks::Lock(framework), CountedLockId::Services, [&] { framework.GetSystemService(1, 1, &service); }));
+        CHECK(Counts(Locks::Lock(framework), CountedLockId::Services, [&] { framework.AddRef(); }));
+        // a service is looked up while another thread has that lock, by two threads at once, and no reference is lost
+        struct Service final : cRZSystemService {
+            Service() : cRZSystemService(77, 0) {}
+        };
+        auto* const service = new Service;
+        service->AddRef();
+        CHECK(framework.AddSystemService(service));
+        const std::uint32_t before = service->RefCount();
+        std::atomic<bool> held{false}, go{false}, late{false};
+        std::thread holder([&] {
+            const std::lock_guard lock(Locks::Lock(framework));
+            held = true;
+            for (int i = 0; i < 5000 && !go; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            late = !go;
+        });
+        while (!held) std::this_thread::yield();
+        const auto look = [&] {
+            for (int i = 0; i < 20000; ++i) {
+                void* found = nullptr;
+                if (framework.GetSystemService(77, kGZIID_cIGZSystemService, &found)) static_cast<cIGZSystemService*>(found)->Release();
+            }
+        };
+        std::thread other(look);
+        look();
+        other.join();
+        go = true;
+        holder.join();
+        void* none = nullptr;
+        CHECK(!late && service->RefCount() == before && !framework.GetSystemService(78, kGZIID_cIGZSystemService, &none));
+        CHECK(framework.RemoveSystemService(service) && !framework.GetSystemService(77, kGZIID_cIGZSystemService, &none));
+        CHECK(service->Release() == 0);
         cGZCOM com(nullptr);
         CHECK(Counts(Locks::Lock(com), CountedLockId::Com, [&] { com.FreeUnusedLibraries(); }));
         cGZSndMgr sounds;

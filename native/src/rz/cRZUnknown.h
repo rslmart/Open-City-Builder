@@ -31,6 +31,6 @@ public:
     }
     virtual std::uint32_t RefCount() const { return refCount_; }   // @ 0x10003c952
 
-private:
+protected:
     std::uint32_t refCount_ = 0;
 };

@@ -25,8 +25,15 @@ public:
         }
         return cRZUnknown::QueryInterface(iid, out);
     }
-    std::uint32_t AddRef() override { return cRZUnknown::AddRef(); }     // @ 0x10003d2ce
-    std::uint32_t Release() override { return cRZUnknown::Release(); }   // @ 0x10003d2e6
+    // port: atomic: with the built-in mod "simthread" two threads look a service up at once
+    std::uint32_t AddRef() override { return __atomic_add_fetch(&refCount_, 1, __ATOMIC_ACQ_REL); }   // @ 0x10003d2ce
+    std::uint32_t Release() override {                                   // @ 0x10003d2e6
+        std::uint32_t now = __atomic_load_n(&refCount_, __ATOMIC_ACQUIRE);
+        while (now > 1)
+            if (__atomic_compare_exchange_n(&refCount_, &now, now - 1, true, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return now - 1;
+        delete this;
+        return 0;
+    }
 
     std::uint32_t GetServiceID() const override { return serviceId_; }   // @ 0x10003d2fe
     void SetServiceID(std::uint32_t id) override { serviceId_ = id; }    // @ 0x10003d308

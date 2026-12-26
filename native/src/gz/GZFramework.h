@@ -35,6 +35,7 @@
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZCOMDllDirector.h"
 #include "rz/cRZCmdLine.h"
+#include "platform/HandOver.h"
 #include "platform/PerfLog.h"
 
 // What Run needs from the platform (SDL on the Mac build).
@@ -207,6 +208,7 @@ private:
     bool servicesLocked_ = false, idMapLocked_ = false, idleLocked_ = false, tickLocked_ = false, hooksLocked_ = false;   // +0x198..0x19c
     int idleDepth_ = 0, tickDepth_ = 0;                                  // +0x1a0, +0x1a4
     platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Services> lock_;   // +0x1a8 (a critical section)
+    platform::LookUps lookUps_;                                          // port: servicesById_ is looked up without lock_
     cRZCmdLine commandLine_{"X"};                                        // +0x1b8
     bool installArgument_ = false;                                       // +0x230
     cIGZDebugStream* debugStream_ = nullptr;                             // +0x238

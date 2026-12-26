@@ -239,6 +239,7 @@ bool cGZFramework::AddSystemService(cIGZSystemService* service) {
     std::uint32_t id = service->GetServiceID();
     if (servicesById_.find(id) != servicesById_.end()) return false;
     services_.emplace(priority, cRZAutoRefCount<cIGZSystemService>(service));
+    const platform::LookUps::Change change(lookUps_);
     servicesById_.emplace(id, cRZAutoRefCount<cIGZSystemService>(service));
     return true;
 }
@@ -259,6 +260,7 @@ bool cGZFramework::RemoveSystemService(cIGZSystemService* service) {
     }
     servicesLocked_ = false;
     idMapLocked_ = true;
+    const platform::LookUps::Change change(lookUps_);
     for (auto it = servicesById_.begin(); it != servicesById_.end(); ++it) {
         if (it->second.get() == service) { servicesById_.erase(it); break; }
     }
@@ -267,12 +269,13 @@ bool cGZFramework::RemoveSystemService(cIGZSystemService* service) {
 }
 
 bool cGZFramework::GetSystemService(std::uint32_t serviceId, std::uint32_t iid, void** out) {
-    const std::lock_guard guard(lock_);
-    auto it = servicesById_.find(serviceId);
-    idMapLocked_ = true;
-    bool found = it != servicesById_.end() && it->second->QueryInterface(iid, out);
-    idMapLocked_ = false;
-    return found;
+    cRZAutoRefCount<cIGZSystemService> service;   // port: asked with nothing held
+    const auto look = [&] { if (const auto it = servicesById_.find(serviceId); it != servicesById_.end()) service = it->second; };
+    if (!lookUps_.Look(look)) {
+        const std::lock_guard guard(lock_);
+        look();
+    }
+    return service && service->QueryInterface(iid, out);
 }
 
 bool cGZFramework::EnumSystemServices(cIGZUnknownEnumerator& enumerator, cIGZUnknown* context, std::uint32_t flags) {
@@ -448,7 +451,10 @@ bool cGZFramework::ReleaseServiceList() {
     idlePending_.clear();
     tickList_.clear();
     tickPending_.clear();
-    servicesById_.clear();
+    {
+        const platform::LookUps::Change change(lookUps_);
+        servicesById_.clear();
+    }
     while (!services_.empty()) services_.erase(services_.begin());
     return true;
 }
