@@ -3,6 +3,7 @@
 // Not game code: there is no recovered counterpart on macOS.
 #pragma once
 #include <cstdint>
+#include <map>
 #include <vector>
 #include <functional>
 
@@ -18,6 +19,13 @@ public:
 
     void PostWinMessage(std::uint32_t type, std::uint64_t p1, std::uint64_t p2, std::uint64_t p3) override;
     std::uint64_t RunModalLoop(cIGZWin* window, cIGZFrameWork* framework, std::uint32_t noResult, std::uint32_t abortCode) override;
+    // A held request (below) ends with this run: the one that answered it, or one asked while the dialog closes, does not end
+    // the window's next run.
+    std::uint64_t DoModalWin(cIGZWin* window) override {
+        const std::uint64_t result = gz::cGZWinMgrBase::DoModalWin(window);
+        earlyEnds_.erase(window);
+        return result;
+    }
 
     // cGZWin::Plot ends with mgr->Plot() for every window drawing to the screen buffer and cGZWinMgrBase::Plot has no re-entry
     // guard, so a plain call recurses; the guard lives here (whether the original guards elsewhere is still to be checked).
@@ -28,7 +36,7 @@ public:
     bool ProcessInputKeyboard(std::uint32_t type, std::uint32_t key, std::uint32_t modifiers);
     // Posted messages, the mouse ones first: GZWinMsgPost_Mouse goes through the window system's queue in the original, so
     // a move a handler posts (GZReleaseCapture re-posts the pointer) is seen after that handler returns, not inside it.
-    void Pump() { DispatchPostedMouse(); ProcessPostedMessages(); }
+    void Pump() { earlyEnds_.clear(); DispatchPostedMouse(); ProcessPostedMessages(); }
     std::function<void()> modalPump;   // keeps the host painting and pumping events while a modal window is up
     int modalCount = -1;               // the 0-based number of the dialog running now (RunModalLoop entries; test kits)
     bool modalDialogs = false;         // SC4GetPopupModalDialogsEnabled / Safe: true once modalPump can run a dialog
@@ -48,6 +56,10 @@ private:
     // dialog's own popup (a combo's list) ending does not end the dialog under it.
     struct ModalFrame { cIGZWin* window = nullptr; bool done = false; std::uint64_t result = 0; };
     std::vector<ModalFrame*> modalStack_;
+    // Ends asked for a window whose loop is not running (yet): a dialog can end before its loop starts (an advice that expired
+    // while it waited, ended by the message that restores the window's place). The original's request waits in the message
+    // queue and counts when the loop starts (Windows 0x009da87a..0x009da8db); here it is held until the next Pump.
+    std::map<cIGZWin*, std::uint64_t> earlyEnds_;
 };
 
 // The game's window manager (RZ::WM()): set once by the host at boot, for the services that reach it outside the window tree.
