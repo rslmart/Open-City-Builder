@@ -24,6 +24,7 @@
 #include "gz/WinHTML.h"
 #include "app/ToolDialog.h"
 #include "gz/cGZMessageServer2.h"
+#include "city_owner.h"
 #include "platform/CityLock.h"
 #include "sc4/CitySituationManager.h"
 #include "sc4/CommonIIDs.h"
@@ -1714,7 +1715,10 @@ int main() {
             const int ended = host.view.toolsEnded;
             behindStep();
             CHECK(manager->GetActiveSituation() == nullptr && host.view.toolsEnded == ended + 1 && !asked());
-            server->SendFree(true);
+            {
+                const AsTheOwner named;
+                server->SendFree(true);
+            }
             CHECK(panel.heard == 1);
         }
         CHECK(manager->GetActiveSituation() == nullptr && automaton.listeners.empty());

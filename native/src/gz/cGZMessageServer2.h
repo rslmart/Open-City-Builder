@@ -7,6 +7,8 @@
 // +0x100 general posts (+0xf8 their delivery counter).
 // MessageSend gathers the listeners of the type, then of type 0, under the lock and calls them after releasing it.
 // A notification added or removed while the table is walked is deferred and applied when the walk ends.
+// Port (built-in mod "simthread"): while windows are held for (HoldForWindows) none of the locks is taken. The main thread and the city's owner have
+// a table each, and hand each other what changes in it (platform/HandOver.h): neither waits for the other.
 #pragma once
 #include <algorithm>
 #include <atomic>
@@ -15,13 +17,16 @@
 #include <deque>
 #include <functional>
 #include <list>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
 #include "gz/cGZMessageQueue2.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/HandOver.h"
 #include "platform/MainSide.h"
 #include "platform/WaitProbe.h"
 #include "rz/cRZAutoRefCount.h"
@@ -58,7 +63,7 @@ public:
     // Port (built-in mod "simthread"): the main thread's listeners (windows and the like, by this test) hear what another thread
     // delivers (the simulation's) when the main thread calls SendFree, once a frame: they get copies, and need no city for them. The others
     // hear it at once, as before, and what the main thread delivers reaches everybody at once. Null (the mod off, lockstep): everybody at once.
-    // `carry` (may be null) puts what the windows show of a message's object into the copy.
+    // `carry` (may be null) puts what the windows show of a message's object into the copy. The main thread calls it, with the city.
     using Carry = void (*)(cIGZMessage2Standard& from, cIGZMessage2Standard& copy);
     void HoldForWindows(bool (*isWindow)(cIGZMessageTarget2*), Carry carry = nullptr);
     // The simulation thread lets the copies go when the figures that the windows show are published. The main thread delivers those in every
@@ -99,21 +104,51 @@ private:
     struct GeneralMessageTargetInfo {
         cRZAutoRefCount<cIGZMessageTarget2> target;
         cRZAutoRefCount<cIGZMessage2> message;
-        std::function<bool(cIGZMessageTarget2*)> picks = {};   // free_ only: MessageSendTo's
+        std::function<bool(cIGZMessageTarget2*)> picks = {};   // held_ and what comes of it only: MessageSendTo's
+    };
+    // A window's one reference, which both tables have: the side that removes it takes it, so its own thread lets it go.
+    struct Shared {
+        cRZAutoRefCount<cIGZMessageTarget2> ref;
+        std::atomic<bool> taken{false};
+        cRZAutoRefCount<cIGZMessageTarget2> Take() { return taken.exchange(true) ? cRZAutoRefCount<cIGZMessageTarget2>() : std::move(ref); }
     };
     // A registered listener, with its side as found when it registered (HoldForWindows): nothing is classified on delivery.
     struct Listener {
-        cRZAutoRefCount<cIGZMessageTarget2> target;
-        bool window = false;                           // the main thread's
+        cIGZMessageTarget2* target = nullptr;
+        cRZAutoRefCount<cIGZMessageTarget2> kept = {};     // not a window's: that is in `shared`
+        bool window = false;                               // the main thread's
         const platform::ListenerNeeds* needs = nullptr;    // ... and what it says it needs
+        std::shared_ptr<Shared> shared = {};
     };
     using TargetList = std::list<Listener>;
+    using Table = std::unordered_map<std::uint32_t, TargetList>;
     enum class To { All, OthersThanWindows, Free };   // Free: the windows, with their copy
 
     bool Waits(cIGZMessageTarget2* target) const;   // what this thread has for it is the main thread's to deliver
     bool Deliver(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks, To to);
+    // What one side has for the other. The city's owner gets every post here too, from whichever thread, so that a cancel is behind what it cancels.
+    struct Change {
+        enum Kind : std::uint8_t { kAdd, kRemove, kPost, kPostFront, kPostTo, kCancel, kSent } kind;
+        std::uint32_t type = 0;
+        Listener listener = {};                 // kRemove, kCancel: the bare address, which may be gone
+        GeneralMessageTargetInfo post = {};
+    };
+    struct Side {
+        Table table;                            // the city's: every listener. The main thread's: the windows
+        platform::HandOver<Change> changes;     // the other side's, for this one to make before it looks at its table
+        std::atomic<bool> asking{false};        // it has listeners in hand without a reference (Deliver)
+        std::vector<cRZAutoRefCount<cIGZMessageTarget2>> retired;   // removed by this side while the other had them so: this side lets them go
+    };
+    void MakeChanges(Side& side);
+    bool HandChange(bool add, cIGZMessageTarget2* target, std::uint32_t messageType);
+    static bool Put(Table& table, std::uint32_t messageType, Listener listener);   // false: it is there
+    static std::optional<Listener> Cut(Table& table, std::uint32_t messageType, const cIGZMessageTarget2* target);
+    void TakeFree();
+    template <class Mutex>
+    std::unique_lock<Mutex> Guard(Mutex& mutex) const { return isWindow_ ? std::unique_lock<Mutex>(mutex, std::defer_lock) : std::unique_lock<Mutex>(mutex); }
+
     static Need AskNeed(const platform::ListenerNeeds* needs, cIGZMessageTarget2* target, cIGZMessage2* message);
-    void Side(Listener& listener) const;
+    void Classify(Listener& listener) const;
 
     void AddNow(cIGZMessageTarget2* target, std::uint32_t messageType);
     void RemoveNow(cIGZMessageTarget2* target, std::uint32_t messageType);
@@ -127,16 +162,13 @@ private:
     bool alwaysClearQueue_ = true;
     int walking_ = 0;
     std::list<DelayedAddOrRemove> delayed_;
-    std::unordered_map<std::uint32_t, TargetList> table_;
-    // A send from another thread, or a free one, asks windows what they need without the lock and with no reference: one that is removed
-    // meanwhile is kept until the side that removed it, whose counter it has, lets it go: the main thread its windows (SendFree), the city's
-    // owner its tools (ReleaseFree).
-    int asking_ = 0;
-    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> retired_, retiredCity_;   // the first: the main thread only
+    Side city_, main_;   // the second only with windows held for
     std::deque<GeneralMessageTargetInfo> general_;
     int generalCounter_ = 0;
     bool (*isWindow_)(cIGZMessageTarget2*) = nullptr;
     Carry carry_ = nullptr;
-    std::deque<GeneralMessageTargetInfo> free_;   // no target: the listeners of its type, else posted to it alone; the first released_ may be delivered. Under notificationLock_
-    std::atomic<std::size_t> released_ = 0;       // set under the lock; SendFree looks at it without
+    // The windows' copies on their way. No target: the listeners of its type, else posted to it alone; no message: only the target is let go.
+    std::deque<GeneralMessageTargetInfo> held_;                // the city's owner: not released yet
+    platform::HandOver<GeneralMessageTargetInfo> free_;
+    std::deque<GeneralMessageTargetInfo> waiting_;             // the main thread: taken, about to be sent
 };

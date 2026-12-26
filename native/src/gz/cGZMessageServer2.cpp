@@ -16,21 +16,18 @@ void SetMessageServerFramework(IMessageServerFramework* framework) { g_framework
 IMessageServerFramework* GetMessageServerFramework() { return g_framework; }
 
 cGZMessageServer2::~cGZMessageServer2() {
+    if (isWindow_) HoldForWindows(nullptr);
+    DropFree();
     std::lock_guard guard(notificationLock_);
     walking_ = 0;
     // Releases every listener reference. The table is moved out first: a listener whose last reference goes here can shut down
     // and remove its own notifications, which must find an empty table, not the one being destroyed. Same for delayed_.
-    std::unordered_map<std::uint32_t, TargetList> table;
-    table.swap(table_);
+    Table table;
+    table.swap(city_.table);
     std::list<DelayedAddOrRemove> delayed;
     delayed.swap(delayed_);
-    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> retired;
-    retired.swap(retired_);
-    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> retiredCity;
-    retiredCity.swap(retiredCity_);
     table.clear();
     delayed.clear();
-    retired.clear();
 }
 
 bool cGZMessageServer2::QueryInterface(std::uint32_t iid, void** out) {
@@ -78,9 +75,8 @@ cGZMessageServer2::Need cGZMessageServer2::AskNeed(const platform::ListenerNeeds
     return Need::Free;
 }
 
-// Port (OCB-P5 slice 8 N6): the lock is held to copy the listeners and to note what was found, not while their windows are asked what
-// they need or anyone is called: the main thread's free frames take it too (SendFree). A send that asks nothing (to all: the mod off,
-// and the main thread's own) holds it once and copies the listeners once, as the original does.
+// Port: with windows held for, each side looks at its own table, and asks the windows what they need with no reference to them (asking). Else, and
+// for a send to all, the lock is held once and the listeners are copied once, as the original does.
 bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(cIGZMessageTarget2*)>& picks, To to) {
     struct Heard {
         cIGZMessageTarget2* target;
@@ -90,31 +86,33 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
     };
     std::vector<cRZAutoRefCount<cIGZMessageTarget2>> targets;
     std::vector<Heard> heard;
-    bool asking = false;
+    const bool windowsOnly = to == To::Free || (isWindow_ && platform::OnMainThread() && !platform::OwnsCityLock());
+    Side& from = windowsOnly ? main_ : city_;
     {
-        std::lock_guard guard(notificationLock_);
-        DoDelayedNotificationAdditionsAndRemovalsImmediately();
+        const auto guard = Guard(notificationLock_);
+        if (isWindow_) {
+            from.asking = true;   // before the changes: whoever hands one over later sees it
+            MakeChanges(from);
+        } else {
+            DoDelayedNotificationAdditionsAndRemovalsImmediately();
+        }
         std::uint32_t type = message->GetType();
         for (;;) {
-            auto found = table_.find(type);
-            if (found != table_.end())
+            auto found = from.table.find(type);
+            if (found != from.table.end())
                 for (const Listener& listener : found->second) {
-                    if (picks && !picks(listener.target.get())) continue;
+                    if (picks && !picks(listener.target)) continue;
                     if (to == To::All) {
-                        targets.push_back(listener.target);
+                        targets.emplace_back(listener.target);
                         continue;
                     }
-                    // the main thread's deliveries are for its windows alone (filtered first: the city's counters are not touched)
-                    if (!listener.window && to != To::OthersThanWindows) continue;
                     // No reference yet where a counter may be another's: a window seen from another thread, and without the city one
                     // that turns out to be the city's (Need::City)
-                    heard.push_back({listener.target.get(), cRZAutoRefCount<cIGZMessageTarget2>(listener.window ? nullptr : listener.target.get()), listener.needs, listener.window});
-                    asking |= listener.window;
+                    heard.push_back({listener.target, cRZAutoRefCount<cIGZMessageTarget2>(listener.window ? nullptr : listener.target), listener.needs, listener.window});
                 }
             if (type == 0) break;
             type = 0;      // then the listeners of every message
         }
-        if (asking) ++asking_;
     }
     if (!heard.empty()) {
         bool free = false;
@@ -126,18 +124,14 @@ bool cGZMessageServer2::Deliver(cIGZMessage2* message, const std::function<bool(
             if (to == To::OthersThanWindows ? !window : window && asks == Need::Free) one.here = true;
             else if (to == To::OthersThanWindows && asks == Need::Free) free = true;
         }
-        const cRZAutoRefCount<cIGZMessage2> copy = free ? NumbersOf(message, carry_) : cRZAutoRefCount<cIGZMessage2>();
-        std::lock_guard guard(notificationLock_);
         for (Heard& one : heard)
-            if (one.here)   // the reference taken above goes on; a bare one is still there, in the table or in retired_
+            if (one.here)   // the reference taken above goes on; a bare one is still there, in the table or retired
                 targets.push_back(one.kept ? std::move(one.kept) : cRZAutoRefCount<cIGZMessageTarget2>(one.target));
-        if (free) free_.push_back({{}, copy, picks});
-        if (asking) --asking_;
+        if (free) held_.push_back({{}, NumbersOf(message, carry_), picks});
     }
+    if (isWindow_) from.asking = false;
 #if defined(OCB_THREADCHECK)
-    if (isWindow_ && platform::OnMainThread() && !platform::OwnsCityLock())   // the city's listeners, without the city
-        for (cIGZMessageTarget2* target : targets)
-            if (!isWindow_(target)) platform::AssertCityOwner(typeid(*target).name());
+    if (windowsOnly && to == To::All && !picks) city_.changes.Push({Change::kSent, message->GetType()});   // the city's listeners, without the city: MakeChanges looks
 #endif
     if (!platform::PerfLogOn()) {
         for (auto& target : targets) target->DoMessage(message);
@@ -179,81 +173,157 @@ void cGZMessageServer2::DoDelayedNotificationAdditionsAndRemovalsImmediately() {
     delayed_.clear();
 }
 
-void cGZMessageServer2::AddNow(cIGZMessageTarget2* target, std::uint32_t messageType) {
-    TargetList& list = table_[messageType];
+bool cGZMessageServer2::Put(Table& table, std::uint32_t messageType, Listener listener) {
+    TargetList& list = table[messageType];
     for (const Listener& existing : list)
-        if (existing.target.get() == target) return;
-    list.push_back({cRZAutoRefCount<cIGZMessageTarget2>(target)});
-    Side(list.back());
+        if (existing.target == listener.target) return false;
+    list.push_back(std::move(listener));
+    return true;
 }
 
-void cGZMessageServer2::Side(Listener& listener) const {
-    listener.window = isWindow_ && isWindow_(listener.target.get());
-    listener.needs = listener.window ? dynamic_cast<const platform::ListenerNeeds*>(listener.target.get()) : nullptr;
+std::optional<cGZMessageServer2::Listener> cGZMessageServer2::Cut(Table& table, std::uint32_t messageType, const cIGZMessageTarget2* target) {
+    auto found = table.find(messageType);
+    if (found == table.end()) return std::nullopt;
+    TargetList& list = found->second;
+    const auto it = std::find_if(list.begin(), list.end(), [&](const Listener& listener) { return listener.target == target; });
+    if (it == list.end()) return std::nullopt;
+    Listener cut = std::move(*it);
+    list.erase(it);
+    if (list.empty()) table.erase(found);
+    return cut;
+}
+
+void cGZMessageServer2::AddNow(cIGZMessageTarget2* target, std::uint32_t messageType) {
+    Put(city_.table, messageType, {target, cRZAutoRefCount<cIGZMessageTarget2>(target)});
+}
+
+void cGZMessageServer2::RemoveNow(cIGZMessageTarget2* target, std::uint32_t messageType) { Cut(city_.table, messageType, target); }
+
+void cGZMessageServer2::Classify(Listener& listener) const {
+    listener.window = isWindow_ && isWindow_(listener.target);
+    listener.needs = listener.window ? dynamic_cast<const platform::ListenerNeeds*>(listener.target) : nullptr;
+    if (listener.window) listener.shared = std::make_shared<Shared>(std::move(listener.kept));
 }
 
 void cGZMessageServer2::HoldForWindows(bool (*isWindow)(cIGZMessageTarget2*), Carry carry) {
-    std::lock_guard guard(notificationLock_);
+    if (isWindow_) {
+        MakeChanges(city_);
+        MakeChanges(main_);
+    }
+    DoDelayedNotificationAdditionsAndRemovalsImmediately();
+    const Table windows = std::exchange(main_.table, {});
+    const auto gone = std::exchange(main_.retired, {}), goneToo = std::exchange(city_.retired, {});
     isWindow_ = isWindow;
     carry_ = carry;
-    for (auto& [type, list] : table_)
-        for (Listener& listener : list) Side(listener);
+    for (auto& [type, list] : city_.table)
+        for (Listener& listener : list) {
+            if (listener.shared) listener.kept = std::exchange(listener.shared, {})->Take();
+            Classify(listener);
+            if (listener.window) Put(main_.table, type, listener);
+        }
 }
 
-void cGZMessageServer2::ReleaseFree() {
-    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> gone;   // let go without the lock
-    std::lock_guard guard(notificationLock_);
-    released_ = free_.size();
-    if (asking_ == 0) gone.swap(retiredCity_);
-}
+// ---- port: windows held for, two sides ----
 
-// Port: every picture without the city comes here, nearly always for nothing, and then takes no lock: a collision can cost either thread many
-// ms. Relaxed is enough: the number only says whether to take the lock, and what it counts is read under that. What is released just after
-// the look is sent by the next picture, which always comes (also paused or hidden): the number stays until its messages are sent or dropped.
-void cGZMessageServer2::SendFree(bool all) {
-    if (!all && released_.load(std::memory_order_relaxed) == 0 && retired_.empty()) return;
-    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> gone;   // removed while another thread asked them: they go here, without the lock
-    std::unique_lock lock(notificationLock_);
-    if (asking_ == 0) gone.swap(retired_);
-    lock.unlock();
-    gone.clear();
-    lock.lock();
-    while (!free_.empty() && (all || released_ != 0)) {
-        const GeneralMessageTargetInfo free = std::move(free_.front());
-        free_.pop_front();
-        if (released_ != 0) --released_;
-        lock.unlock();
-        if (free.target) free.target->DoMessage(free.message.get());   // posted to it alone
-        else Deliver(free.message.get(), free.picks, To::Free);
-        lock.lock();
-    }
-}
-
-void cGZMessageServer2::DropFree() {
-    std::unique_lock lock(notificationLock_);
-    const std::deque<GeneralMessageTargetInfo> free = std::exchange(free_, {});
-    const std::vector<cRZAutoRefCount<cIGZMessageTarget2>> tools = std::exchange(retiredCity_, {});   // the city is here, and nobody asks them
-    released_ = 0;
-    lock.unlock();   // what they held may cancel its own messages as it goes
-}
-
-bool cGZMessageServer2::Waits(cIGZMessageTarget2* target) const { return isWindow_ && !platform::OnMainThread() && isWindow_(target); }
-
-void cGZMessageServer2::RemoveNow(cIGZMessageTarget2* target, std::uint32_t messageType) {
-    auto found = table_.find(messageType);
-    if (found == table_.end()) return;
-    TargetList& list = found->second;
-    for (auto it = list.begin(); it != list.end(); ++it) {
-        if (it->target.get() == target) {
-            if (it->window && asking_ != 0) (platform::OnMainThread() ? retired_ : retiredCity_).push_back(std::move(it->target));
-            list.erase(it);
-            if (list.empty()) table_.erase(found);
-            return;
+// What the other side has handed over, before this one looks at its table. Its own thread, or with the city the city's.
+void cGZMessageServer2::MakeChanges(Side& side) {
+    if (&side == &city_ && platform::CityWorkerExists() && !platform::OwnsCityLock()) platform::ThreadCheckFail("the message server's city side without the city");
+    if (side.changes.Empty()) return;
+    std::vector<std::optional<Listener>> gone;   // let go last: one that goes may change the table itself
+    for (Change& change : side.changes.Take()) {
+        switch (change.kind) {
+        case Change::kAdd: Put(side.table, change.type, change.listener); break;
+        case Change::kRemove: gone.push_back(Cut(side.table, change.type, change.listener.target)); break;
+        case Change::kPost: queue_.PushBack(change.post.message); break;
+        case Change::kPostFront: queue_.PushFront(change.post.message); break;
+        case Change::kPostTo: general_.push_back(std::move(change.post)); break;
+        case Change::kCancel:   // the main thread's: it gets back what the posts have of its window
+            for (std::deque<GeneralMessageTargetInfo>* posts : {&general_, &held_}) {
+                const auto cancelled = std::stable_partition(posts->begin(), posts->end(), [&](const GeneralMessageTargetInfo& post) { return post.target.get() != change.listener.target; });
+                for (auto post = cancelled; post != posts->end(); ++post) free_.Push({std::move(post->target), {}});
+                posts->erase(cancelled, posts->end());
+            }
+            break;
+        case Change::kSent:
+            for (const std::uint32_t type : {change.type, 0u})
+                if (const auto found = side.table.find(type); found != side.table.end())
+                    for (const Listener& listener : found->second)
+                        if (!listener.window) platform::ThreadCheckFail((std::string(typeid(*listener.target).name()) + " listens to what the main thread sends without the city").c_str());
+            break;
         }
     }
 }
 
+// The main thread with the city changes both tables; else each side its own, and hands the other what is a window's.
+bool cGZMessageServer2::HandChange(bool add, cIGZMessageTarget2* target, std::uint32_t messageType) {
+    const bool onMain = platform::OnMainThread(), city = !onMain || platform::OwnsCityLock();
+    if (city) MakeChanges(city_);
+    if (onMain) MakeChanges(main_);
+    Side &mine = onMain ? main_ : city_, &other = onMain ? city_ : main_;
+    if (add) {
+        Listener listener{target, cRZAutoRefCount<cIGZMessageTarget2>(target)};
+        Classify(listener);
+        if (city) {
+            if (!Put(city_.table, messageType, listener) || !listener.window) return true;
+            if (onMain) return Put(main_.table, messageType, listener), true;
+        } else if (listener.window && !Put(main_.table, messageType, listener)) {
+            return true;
+        }
+        other.changes.Push({Change::kAdd, messageType, std::move(listener)});
+        return true;
+    }
+    std::optional<Listener> cut = Cut(city ? city_.table : main_.table, messageType, target);
+    if (city && onMain) Cut(main_.table, messageType, target);
+    else if (!city || (cut && cut->window)) other.changes.Push({Change::kRemove, messageType, {target}});
+    if (!cut || !cut->shared) return true;
+    cRZAutoRefCount<cIGZMessageTarget2> ref = cut->shared->Take();
+    if (other.asking) mine.retired.push_back(std::move(ref));   // (looked at after the push: one that begins to ask now sees that first)
+    return true;
+}
+
+void cGZMessageServer2::ReleaseFree() {
+    if (!isWindow_) return;
+    MakeChanges(city_);
+    for (GeneralMessageTargetInfo& free : std::exchange(held_, {})) free_.Push(std::move(free));
+    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> gone;
+    if (!main_.asking) gone.swap(city_.retired);
+}
+
+void cGZMessageServer2::TakeFree() {
+    for (GeneralMessageTargetInfo& free : free_.Take()) waiting_.push_back(std::move(free));
+}
+
+// Port: every picture without the city comes here, nearly always for nothing. What is released just after the look is sent by the next picture,
+// which always comes (also paused or hidden).
+void cGZMessageServer2::SendFree(bool all) {
+    if (!isWindow_) return;
+    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> gone;   // removed while the city's side asked them
+    if (!city_.asking) gone.swap(main_.retired);
+    gone.clear();
+    MakeChanges(main_);
+    if (all) MakeChanges(city_);
+    TakeFree();
+    if (all)
+        for (GeneralMessageTargetInfo& free : std::exchange(held_, {})) waiting_.push_back(std::move(free));
+    while (!waiting_.empty()) {
+        const GeneralMessageTargetInfo free = std::move(waiting_.front());
+        waiting_.pop_front();
+        if (!free.message) continue;   // its target goes
+        if (free.target) free.target->DoMessage(free.message.get());   // posted to it alone
+        else Deliver(free.message.get(), free.picks, To::Free);
+    }
+}
+
+void cGZMessageServer2::DropFree() {   // what they held may cancel its own messages as it goes
+    const auto held = std::exchange(held_, {}), waiting = std::exchange(waiting_, {});
+    const auto free = free_.Take();
+    const auto tools = std::exchange(city_.retired, {});   // the city is here, and nobody asks them
+}
+
+bool cGZMessageServer2::Waits(cIGZMessageTarget2* target) const { return isWindow_ && !platform::OnMainThread() && isWindow_(target); }
+
 bool cGZMessageServer2::AddNotification(cIGZMessageTarget2* target, std::uint32_t messageType) {
+    if (isWindow_) return HandChange(true, target, messageType);
     std::lock_guard guard(notificationLock_);   // (the original defers the lock to the table walk)
     if (walking_ != 0) {
         delayed_.push_back({true, cRZAutoRefCount<cIGZMessageTarget2>(target), messageType});
@@ -267,6 +337,7 @@ bool cGZMessageServer2::AddNotification(cIGZMessageTarget2* target, std::uint32_
 }
 
 bool cGZMessageServer2::RemoveNotification(cIGZMessageTarget2* target, std::uint32_t messageType) {
+    if (isWindow_) return HandChange(false, target, messageType);
     std::lock_guard guard(notificationLock_);
     if (walking_ == 0) {
         walking_ = 1;
@@ -298,6 +369,7 @@ void cGZMessageServer2::DoDelayedNotificationAdditionsAndRemovals() {
 // ---- posting ------------------------------------------------------------------------------------------
 
 bool cGZMessageServer2::MessagePost(cIGZMessage2* message, bool toFront) {
+    if (isWindow_) return city_.changes.Push({toFront ? Change::kPostFront : Change::kPost, 0, {}, {{}, cRZAutoRefCount<cIGZMessage2>(message)}}), true;
     std::lock_guard guard(queueLock_);
     if (toFront) queue_.PushFront(message);
     else queue_.PushBack(message);
@@ -305,27 +377,40 @@ bool cGZMessageServer2::MessagePost(cIGZMessage2* message, bool toFront) {
 }
 
 bool cGZMessageServer2::GeneralMessagePostToTarget(cIGZMessage2* message, cIGZMessageTarget2* target) {
+    GeneralMessageTargetInfo post{cRZAutoRefCount<cIGZMessageTarget2>(target), cRZAutoRefCount<cIGZMessage2>(message)};
+    if (isWindow_) return city_.changes.Push({Change::kPostTo, 0, {}, std::move(post)}), true;
     std::lock_guard guard(generalLock_);
-    general_.push_back({cRZAutoRefCount<cIGZMessageTarget2>(target), cRZAutoRefCount<cIGZMessage2>(message)});
+    general_.push_back(std::move(post));
     return true;
 }
 
-// Known limit (port): SendGeneralMessages sorts a post without either lock, between general_ and free_. A cancel on another thread just
-// then misses it. The post has a reference to its target all the while, so that one hears one late message and is not gone.
+// Known limit (port, with windows held for): a post that the other side is just handing over or sending is missed by the cancel. It has a
+// reference to its target all the while, so that one hears one late message and is not gone.
 bool cGZMessageServer2::CancelGeneralMessagePostsToTarget(cIGZMessageTarget2* target) {
     const auto toTarget = [&](const GeneralMessageTargetInfo& info) { return info.target.get() == target; };
-    {
-        std::lock_guard guard(generalLock_);
+    const bool onMain = platform::OnMainThread(), city = !isWindow_ || !onMain || platform::OwnsCityLock();
+    if (city) {
+        const auto guard = Guard(generalLock_);
+        if (isWindow_) MakeChanges(city_);
         std::erase_if(general_, toTarget);
+        std::erase_if(held_, toTarget);
+    } else {
+        city_.changes.Push({Change::kCancel, 0, {target}});
     }
-    std::lock_guard guard(notificationLock_);
-    released_ -= static_cast<std::size_t>(std::count_if(free_.begin(), free_.begin() + static_cast<std::ptrdiff_t>(released_), toTarget));
-    std::erase_if(free_, toTarget);
+    if (!isWindow_) return true;
+    if (onMain) {
+        TakeFree();
+        std::erase_if(waiting_, toTarget);
+    } else {
+        for (GeneralMessageTargetInfo& free : free_.Take())   // only this side brings any: the order stays
+            if (!toTarget(free)) free_.Push(std::move(free));
+    }
     return true;
 }
 
 void cGZMessageServer2::SendGeneralMessages() {
-    std::unique_lock lock(generalLock_);
+    if (isWindow_) MakeChanges(city_);
+    auto lock = Guard(generalLock_);
     int remaining;
     if (generalCounter_ < 1) {
         remaining = static_cast<int>(general_.size()) - 1;
@@ -340,12 +425,11 @@ void cGZMessageServer2::SendGeneralMessages() {
         if (!general_.empty()) {
             GeneralMessageTargetInfo info = std::move(general_.front());
             general_.pop_front();
-            lock.unlock();
+            if (lock) lock.unlock();
             const Need need = Waits(info.target.get()) ? AskNeed(dynamic_cast<const platform::ListenerNeeds*>(info.target.get()), info.target.get(), info.message.get()) : Need::City;
             if (need == Need::Free) {
                 info.message = NumbersOf(info.message.get(), carry_);
-                std::lock_guard guard(notificationLock_);
-                free_.push_back(std::move(info));   // with the post's own reference: in its order among the others, and let go with them
+                held_.push_back(std::move(info));   // with the post's own reference: in its order among the others, and let go with them
             } else if (need == Need::City) {
                 const double start = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
                 cIGZMessageTarget2* const raw = &*info.target;
@@ -357,7 +441,8 @@ void cGZMessageServer2::SendGeneralMessages() {
                     if (ms >= 4.0) platform::PerfNote("general message %08x: %s took %.1f ms", type, name, ms);
                 }
             }
-            lock.lock();
+            if (isWindow_) MakeChanges(city_);   // what it posted
+            else lock.lock();
             counter = generalCounter_;
         }
         remaining = counter - 1;
@@ -373,24 +458,26 @@ bool cGZMessageServer2::OnTick(std::uint32_t) {
         ~Lap() { if (platform::PerfLogOn()) self->NotePerfTotals(platform::PerfNowMs() - start); }
     } lap{this};
     cIGZMessage2* message = nullptr;
-    std::unique_lock lock(queueLock_);
+    if (isWindow_) MakeChanges(city_);
+    auto lock = Guard(queueLock_);
     const std::uint64_t before = delivered_;
     const std::uint64_t limit = queue_.GetMessageCount() + before;
     bool more = queue_.GetFrontMessage(&message);
     while (more) {
         ++delivered_;
-        lock.unlock();
+        if (lock) lock.unlock();
         MessageSend(message);
         message->Release();
         if (!alwaysClearQueue_ && limit <= delivered_) goto general;
-        lock.lock();
+        if (isWindow_) MakeChanges(city_);
+        else lock.lock();
         more = queue_.GetFrontMessage(&message);
     }
-    lock.unlock();
+    if (lock) lock.unlock();
 general:
     std::size_t pending;
     {
-        std::lock_guard guard(generalLock_);
+        const auto guard = Guard(generalLock_);
         pending = general_.size();
     }
     if (pending != 0) SendGeneralMessages();
@@ -398,7 +485,8 @@ general:
 }
 
 std::uint32_t cGZMessageServer2::GetMessageQueueSize() {
-    std::lock_guard guard(queueLock_);
+    if (isWindow_) MakeChanges(city_);
+    const auto guard = Guard(queueLock_);
     return queue_.GetMessageCount();
 }
 

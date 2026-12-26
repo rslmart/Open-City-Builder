@@ -152,6 +152,7 @@ int main() {
         city.heard.clear();
         server->AddNotification(&later, sc4::kMsgCameraTargetChanged);
         std::thread([&] {   // the simulation thread's camera moves twice, with one message and one pair of views as the controller has
+            const AsTheOwner step;
             auto* reused = new cRZMessage2Standard();
             reused->AddRef();
             reused->SetVoid1(&before);
@@ -175,7 +176,7 @@ int main() {
         server->AddNotification(&later, sc4::kMsgCameraZoomRotationDone);
         message->SetType(sc4::kMsgCameraZoomRotationDone);
         before = {1, 3}, now = {5, 2};
-        std::thread([&] { native::SendCameraMessage(message, server, &drawing); server->ReleaseFree(); }).join();
+        std::thread([&] { const AsTheOwner step; native::SendCameraMessage(message, server, &drawing); server->ReleaseFree(); }).join();
         before = now = {};
         server->SendFree();
         CHECK(later.heard == "1352");

@@ -19,6 +19,7 @@
 #include "gz/GZCOM.h"
 #include "gz/LuaScriptServer.h"
 #include "lua_minilua.h"
+#include "city_owner.h"
 #include "platform/ToolEvents.h"
 
 using namespace lua5;
@@ -581,6 +582,7 @@ int main() {
         static Panel panel;
         g_messages->AddNotification(&panel, 7);
         const auto says = [] {   // what the simulation thread sends it
+            const AsTheOwner step;
             cRZMessage2Standard message;
             message.SetType(7);
             g_messages->MessageSend(&message);

@@ -5,18 +5,25 @@
 #include <chrono>
 #include <csignal>
 #include <functional>
+#include <mutex>
 #include <thread>
 #include <cstdio>
 #include <vector>
 
+#include "city_owner.h"
 #include "fake_winmgr.h"
 #include "gz/cGZMessageServer2.h"
+#include "platform/CityLock.h"
 #include "platform/MainSide.h"
 #include "platform/MainThread.h"
 #include "rz/cRZMessage2Standard.h"
 
 struct platform::CountedLocksTest {
-    static auto& Of(cGZMessageServer2& server) { return server.notificationLock_; }
+    static auto All(cGZMessageServer2& server) { return std::scoped_lock(server.notificationLock_, server.queueLock_, server.generalLock_); }
+};
+struct Frames {   // for its scope the main thread has not the city, as in an ordinary frame
+    Frames() { platform::CityLockData().worker = true; }
+    ~Frames() { platform::CityLockData().worker = false; }
 };
 
 static int failures = 0;
@@ -360,35 +367,96 @@ int main() {
         message->Release();
     }
 
-    // port: a picture with nothing to send does not wait for the lock; what was released is sent by the next one, once
+    // port: neither side waits for the other: another thread has every lock of the server's all the while, and each side goes on while the other
+    // stands in the middle of a send. Nothing is lost, and all comes in the order it was sent.
     {
-        static Bar window;
-        server->HoldForWindows([](cIGZMessageTarget2* target) { return target == &window; });
-        CHECK(server->AddNotification(&window, 35));
-        auto* message = Msg(35);
-        const auto whileHeld = [&](bool sends) {   // false: it waited, until the holder gave up
-            std::atomic<bool> has{false}, back{false}, inTime{false};
-            std::thread holder([&] {
-                const std::lock_guard lock(platform::CountedLocksTest::Of(*server));
-                if (sends) server->MessageSend(message);   // not released: nothing for a picture yet
-                has = true;
-                for (int i = 0; i < 2000 && !back; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                inTime = back.load();
-                if (sends) server->ReleaseFree();
-            });
-            while (!has) std::this_thread::yield();
-            server->SendFree();
-            back = true;
-            holder.join();
-            return inTime.load();
+        static Slow slow;
+        static Bar window, late, posted;
+        static Target city;
+        for (Bar* bar : {&window, &late, &posted}) bar->need = platform::ListenerNeeds::Need::Free;
+        city.got.clear();
+        server->HoldForWindows([](cIGZMessageTarget2* target) { return target != &city; });
+        CHECK(server->AddNotification(&slow, 40) && server->AddNotification(&city, 41) && server->AddNotification(&window, 41) && server->AddNotification(&window, 42));
+        const int refs = slow.refs;
+        std::atomic<bool> held{false}, over{false};
+        std::thread holder([&] {
+            const auto locks = platform::CountedLocksTest::All(*server);
+            held = true;
+            for (int i = 0; !over && i < 10000; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            CHECK(over);   // else somebody waited for them
+        });
+        while (!held) std::this_thread::yield();
+        const auto send = [&](std::uint32_t type) {
+            auto* message = Msg(type);
+            server->MessageSend(message);
+            message->Release();
         };
-        CHECK(whileHeld(false) && whileHeld(true) && window.got.empty());
-        server->SendFree();
-        CHECK(window.got == std::vector<std::uint32_t>{35});
-        CHECK(whileHeld(false) && window.got.size() == 1);   // it was the last
-        CHECK(server->RemoveNotification(&window, 35));
+        const auto post = [&](std::uint32_t type, cIGZMessageTarget2* target) {
+            auto* message = Msg(type);
+            target ? server->GeneralMessagePostToTarget(message, target) : server->MessagePost(message, false);
+            message->Release();
+        };
+        {
+            const Frames frames;
+            // the simulation stands in a send; the main thread's windows come and go, hear what there is, post and cancel
+            std::thread simulation([&] {
+                const AsTheOwner step;
+                send(41);
+                server->ReleaseFree();
+                send(40);   // stands here
+                for (const std::uint32_t type : {42u, 41u}) send(type);
+                server->OnTick(0);
+                server->ReleaseFree();
+            });
+            while (!slow.asked) std::this_thread::yield();
+            server->SendFree();
+            CHECK(window.got == std::vector<std::uint32_t>{41});
+            send(42);   // the main thread's own: at once
+            CHECK((window.got == std::vector<std::uint32_t>{41, 42}));
+            CHECK(server->AddNotification(&late, 42) && server->RemoveNotification(&window, 42) && server->RemoveNotification(&slow, 40));
+            CHECK(slow.refs == refs);   // it is being asked
+            post(43, &late);
+            post(44, &posted);
+            server->CancelGeneralMessagePostsToTarget(&posted);
+            post(41, nullptr);
+            server->SendFree();
+            slow.go = true;
+            simulation.join();
+            CHECK(!slow.gaveUp);
+            server->SendFree();
+            CHECK(slow.refs == refs - 1 && posted.got.empty() && (city.got == std::vector<std::uint32_t>{41, 41, 41}));
+            CHECK((window.got == std::vector<std::uint32_t>{41, 42, 41, 41}) && (late.got == std::vector<std::uint32_t>{42, 43}));
+
+            // the main thread stands in a picture's; the simulation sends, posts, releases, and takes a window away
+            window.got.clear();
+            late.got.clear();
+            CHECK(server->AddNotification(&slow, 42));
+            std::thread([&] { const AsTheOwner step; send(42); server->ReleaseFree(); }).join();
+            slow.asked = slow.go = false;
+            std::atomic<bool> done{false};
+            std::thread goesOn([&] {
+                const AsTheOwner step;
+                while (!slow.asked) std::this_thread::yield();
+                CHECK(server->RemoveNotification(&slow, 42) && slow.refs == refs);
+                for (const std::uint32_t type : {41u, 42u, 41u}) send(type);
+                post(45, &window);
+                server->OnTick(0);
+                server->ReleaseFree();
+                done = true;
+                slow.go = true;
+            });
+            server->SendFree();   // stands until the other is through
+            CHECK(done && !slow.gaveUp && (late.got == std::vector<std::uint32_t>{42}) && window.got.empty());
+            goesOn.join();
+            server->SendFree();
+            CHECK((window.got == std::vector<std::uint32_t>{41, 41, 45}) && (late.got == std::vector<std::uint32_t>{42, 42}));
+            std::thread([&] { const AsTheOwner step; server->ReleaseFree(); }).join();
+            CHECK(slow.refs == refs - 1);
+        }
+        over = true;
+        holder.join();
+        CHECK(server->RemoveNotification(&city, 41) && server->RemoveNotification(&window, 41) && server->RemoveNotification(&late, 42));
         server->HoldForWindows(nullptr);
-        message->Release();
     }
 
     // port: a tool that the simulation thread removes while the main thread asks it, without the city: the city's owner lets it go
@@ -470,6 +538,28 @@ int main() {
         int status = 0;
         CHECK(child > 0 && waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
         CHECK(server->RemoveNotification(&mute, 30));
+        server->HoldForWindows(nullptr);
+        message->Release();
+    }
+
+    // port: ... and so does what the main thread sends without the city, where the city has a listener for it
+    {
+        static Bar city;
+        server->HoldForWindows([](cIGZMessageTarget2* target) { return target != &city; });
+        CHECK(server->AddNotification(&city, 36));
+        auto* message = Msg(36);
+        std::fflush(nullptr);
+        const pid_t child = fork();
+        if (child == 0) {
+            const Frames frame;
+            server->MessageSend(message);
+            const AsTheOwner step;
+            server->ReleaseFree();
+            _exit(0);
+        }
+        int status = 0;
+        CHECK(child > 0 && waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+        CHECK(server->RemoveNotification(&city, 36));
         server->HoldForWindows(nullptr);
         message->Release();
     }
