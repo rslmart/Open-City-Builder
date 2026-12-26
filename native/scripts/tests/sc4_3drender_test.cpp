@@ -2182,7 +2182,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             wanted = all(14, 24, 4);
             wanted.insert({125, 4});
             CHECK(things(frame(false)) == wanted && !held());
-            CHECK(statics.unsent == 0 && statics.missing == 0);
+            CHECK(statics.unsent == 0 && statics.missing == 0 && statics.stayed == 4);
             host.settings.maxZoomBuildings = maxZoom;
             city([&] {
                 for (FakeModel& m : models)

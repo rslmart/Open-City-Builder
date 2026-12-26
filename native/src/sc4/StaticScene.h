@@ -226,6 +226,7 @@ public:
     unsigned drawn = 0, live = 0;                     // draws from a record; of models without one (or without the drawing's light)
     unsigned missing = 0;                             // things without a record in a picture without the city (none)
     unsigned unsent = 0;                              // redraws without the city that looked further than their view was sent (none)
+    unsigned stayed = 0;                              // pictures whose view was kept where all of it was sent (cSC43DRender::StaysInReach)
     unsigned broken = 0;                              // steps' pictures whose parts were not of one step (none)
     std::atomic<unsigned> deferred{0}, deferredMs{0};   // steps that made no picture, as a part of it was not whole; the longest time without one
     unsigned moved = 0;                               // pictures that shifted the store for a view that moved without the city

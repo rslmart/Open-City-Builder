@@ -1005,6 +1005,7 @@ std::optional<cS3DVector3> cSC43DRender::StaysInReach() {
     quadGrid_->GetQuadrantsOfScreenRect(visible, x0, z0, x1, z1);
     if (reach.Holds(x0, z0, x1, z1)) return held_ = false, shownAt_ = at, std::nullopt;
     held_ = true;
+    ++statics_->stayed;
     drawnControl_->SetViewTargetPosition(shownAt_);
     return at;
 }
