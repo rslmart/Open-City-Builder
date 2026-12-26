@@ -231,16 +231,15 @@ void NoteAutoSave(const SaveBeside::Written& written) {   // main thread
     ReportFailedAutoSave(written.failed);
 }
 
-void AskAutoSave(cSC4App* app, cISC4City* city, bool ask) {   // not ask: only kept, for leaving to write
+void KeepAutoSave(cSC4App* app, cISC4City* city) {   // wanted: leaving writes it, also before it is asked for
     app->CityHooks().cityCloses = [] {
         if (const auto written = gBeside.Finish()) NoteAutoSave(*written);
     };
-    SaveBeside::Work work{.may = [always = gNow != Now::No] {   // else not in a pause
-                              const sc4::cSC4Simulator* simulator = CitySimulatorObject();
-                              return always || (simulator && !simulator->IsAnyPaused());
-                          },
-                          .write = [app, city] { return SaveAutoSave(app, city, sc4::SavePictures::AllOfFile); }};
-    ask ? gBeside.Ask(std::move(work)) : gBeside.Keep(std::move(work));
+    gBeside.Keep({.may = [always = gNow != Now::No] {   // else not in a pause
+                      const sc4::cSC4Simulator* simulator = CitySimulatorObject();
+                      return always || (simulator && !simulator->IsAnyPaused());
+                  },
+                  .write = [app, city] { return SaveAutoSave(app, city, sc4::SavePictures::AllOfFile); }});
 }
 }  // namespace
 
@@ -306,7 +305,7 @@ void TickAutoSave(double nowMs, bool mouseHeld, void (*over)()) {
     const double interval = testInterval ? std::atof(testInterval) : Settings().minutes * 60000.0;
     if (played < interval && !now) return;
     const bool beside = gNow != Now::OnMain && platform::CityRunsAlone();
-    if (beside && !now) AskAutoSave(app, current, false);   // kept before it waits for anything
+    if (beside) KeepAutoSave(app, current);   // kept before it waits for anything
     if (!now && (mouseHeld || (beside && nowMs - acted < kQuietMs && played - interval < kLatestMs))) return;
     // Port (simthread): the save comes behind all input made before it. What is still held for the city, and a tool's dialog that has no answer
     // yet, keep it due.
@@ -314,7 +313,7 @@ void TickAutoSave(double nowMs, bool mouseHeld, void (*over)()) {
     if (InputHeld() || lock.asking) return;
     static bool saving = false;   // the failure message runs a modal loop: no second autosave from inside it
     if (saving) return;
-    if (beside) return AskAutoSave(app, current, true);
+    if (beside) return gBeside.Ask();
     const double asked = platform::PerfNowMs();
     const platform::CityExclusive whole("save");   // port (simthread): this is the frame's input boundary; the city is taken for the save
     TakeCameraMail();   // where the drawing's camera went

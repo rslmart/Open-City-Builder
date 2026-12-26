@@ -55,6 +55,9 @@ public:
     }
     void Ask(Work work) {
         Keep(std::move(work));
+        Ask();
+    }
+    void Ask() {   // the one that is kept
         way_->state = Asked;
         platform::BehindStep([way = way_] { Write(*way, false); });
     }
