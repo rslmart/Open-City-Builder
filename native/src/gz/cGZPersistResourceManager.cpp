@@ -277,11 +277,9 @@ void cGZCollection::LetOthers() {
     since = platform::PerfNowMs();
 }
 
-// port (simthread): a reference that may be the last is let go on the main thread. An image's buffers hold driver textures and a cursor
-// is the window system's: the simulation thread may free neither.
 static void ReleaseOnMainSide(cIGZPersistResource* resource) {
     if (!platform::OnSimThread()) resource->Release();
-    else platform::ToolReplyQueue().Make([held = std::shared_ptr<cIGZPersistResource>(resource, [](cIGZPersistResource* r) { r->Release(); })] {});
+    else LateReleases().Add(resource);
 }
 
 // A cached resource whose only reference is the cache's own is dropped. Between two pieces (cGZCollection) the cache may change: the pass goes

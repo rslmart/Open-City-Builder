@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 #include "gz/GimexFactory.h"
+#include "gz/cGZPersistResourceManager.h"
 #include "sc4/AutoHelpers.h"
 #include "sc4/cSTETerrainView3D.h"
 #include "sc4/ViewInputControlLevelTerrain.h"
@@ -979,6 +980,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
     void OnView3DShutdown() override {
         platform::ToolEventQueue().Drop();
         platform::ToolReplyQueue().Drop();
+        LateReleases().Drop();
         sc4::ClosePlayerDriveDashboard();
         simulator_.Forget();
         if (SL::spMS2) static_cast<cGZMessageServer2*>(SL::spMS2)->DropFree();

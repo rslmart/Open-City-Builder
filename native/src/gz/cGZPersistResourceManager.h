@@ -114,6 +114,48 @@ public:
     bool SerialWrite(cIGZPersistResource& resource, cIGZPersistDBSerialRecord& record) override;
 };
 
+// ---- what the simulation thread lets go ------------------------------------------------------
+// port (simthread): a reference that may be the last is let go on the main thread. An image's buffers hold driver textures and a cursor is the
+// window system's: the simulation thread may free neither. A collection after the view has moved lets go of thousands, and the picture that freed them
+// all took 14 ms: each picture does about a millisecond of it. The cache has forgotten them: a key asked for again is loaded anew.
+class cGZLateReleases {
+public:
+    void Add(cIGZPersistResource* resource) {
+        const std::lock_guard lock(mutex_);
+        waiting_.push_back(resource);
+        waits_.store(true, std::memory_order_relaxed);
+    }
+    // Main thread, in every picture: no lock when none waits, and no wait for the one who adds: the next picture takes them. At least one goes.
+    void Run(double ms = 1.0, bool all = false) {
+        if (taken_.empty() && !waits_.load(std::memory_order_relaxed)) return;
+        const double end = platform::PerfNowMs() + ms;
+        do {
+            if (taken_.empty()) {
+                std::unique_lock lock(mutex_, std::defer_lock);
+                if (all) lock.lock();
+                else if (!lock.try_lock()) return;
+                taken_.swap(waiting_);
+                waits_.store(false, std::memory_order_relaxed);
+                if (taken_.empty()) return;
+            }
+            cIGZPersistResource* resource = taken_.front();
+            taken_.pop_front();
+            resource->Release();
+        } while (all || platform::PerfNowMs() < end);
+    }
+    void Drop() { Run(0, true); }   // the city view goes: all of them, while the driver is there
+
+private:
+    platform::CountedMutex<std::mutex, platform::CountedLockId::Replies> mutex_;   // in the perf log with the tools' replies
+    std::deque<cIGZPersistResource*> waiting_, taken_;   // taken_: main thread only
+    std::atomic<bool> waits_{false};   // waiting_ is not empty; set under the lock
+};
+
+inline cGZLateReleases& LateReleases() {
+    static auto& releases = *new cGZLateReleases;   // never destroyed: a thread that loads may still add at the end
+    return releases;
+}
+
 // ---- cache strategy --------------------------------------------------------------------------
 // port: a collection of the manager: its hold of the cache lock, and what it did, for the perf log. On the simulation thread (built-in mod
 // "simthread") it is made in pieces, so that a picture that wants a resource never waits for all of it.

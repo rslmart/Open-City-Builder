@@ -162,6 +162,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #include "gz/cGZMessageServer.h"
 #include "gz/cGZMessageServer2.h"
 #include "gz/cGZInputMessages.h"
+#include "gz/cGZPersistResourceManager.h"
 #include "gz/DrawFontRenderer.h"
 #include "gz/GZFont.h"
 #include "gz/DrawSystem.h"
@@ -1512,6 +1513,7 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
     } else {
         platform::ToolReplyQueue().Run();   // what the tools on the simulation thread show
     }
+    LateReleases().Run();
     platform::FixedStepFrame();
     if (platform::DetTraceOn()) { static std::uint64_t frame = 0; platform::DetTrace("frame", ++frame); }
     gLaps.Part("tools");
@@ -5161,6 +5163,7 @@ int main(int argc, char** argv) {
         if (gMessages2) gMessages2->SendFree(true);
         if (platform::ToolEventQueue().Asks()) platform::ToolEventQueue().ShowAsked();   // port: asked just before another dialog came; not under its own
         native::HandleToolEvents();   // what a paint of the dialog's frames asked of the city
+        LateReleases().Run();
         static int frame = 0, dialog = 0;
         // SC4_MODALCLOSE: a scripted run dispatches events under a dialog too, so its close click reaches the dialog
         static const bool modalClose = std::getenv("SC4_MODALCLOSE") != nullptr;

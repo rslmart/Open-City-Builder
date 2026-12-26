@@ -155,7 +155,7 @@ static void LoadsSideBySide(const std::string& path, const std::string& log, con
         CHECK(WaitUntil([&] { return done == 1; }));
     }
     const int before = WaitingBlob::alive;
-    platform::ToolReplyQueue().Run();
+    LateReleases().Run();
     CHECK(WaitingBlob::alive == before - 1 && WaitingBlob::lastDiedOn.load() == std::this_thread::get_id());
 
     // each lock that the main thread waits for without the city is in the perf log, with the key
@@ -360,7 +360,7 @@ static std::set<std::uint32_t> WhatACollectionLeaves(bool inPieces) {
         through = true;
         CHECK(WaitUntil([&] { return over.load(); }));
     }
-    platform::ToolReplyQueue().Run();
+    LateReleases().Drop();
     std::set<std::uint32_t> left;
     cIGZPersistResourceKeyList* list = nullptr;
     mgr->GetResourceList(&list, nullptr);
@@ -610,8 +610,28 @@ int main() {
         platform::CityCall([&] { CHECK(!platform::OnMainThread() && cache->ForceGarbageCollection()); }, true);
         CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }));
         CHECK(!cache->HasCachedResource(keyA) && diedOn == std::thread::id{});
-        platform::ToolReplyQueue().Run();   // the main thread's next frame
+        LateReleases().Run();   // the main thread's next frame
         CHECK(diedOn == std::this_thread::get_id());
+        // More than one picture's: it does a part, also while the collection goes on, and the end of the view all that is left.
+        static std::atomic<int> alive{0};
+        struct Slow final : cGZPersistResource {
+            Slow() { ++alive; }
+            ~Slow() override { std::this_thread::sleep_for(std::chrono::microseconds(100)); --alive; }
+        };
+        const auto collect = [&] {
+            for (std::uint32_t i = 0; i < 200; ++i) CHECK(cache->CacheResource({0x57a17002, 1, i}, *new Slow));
+            platform::CityCall([&] { CHECK(cache->ForceGarbageCollection()); }, true);
+        };
+        for (const bool viewGoes : {false, true}) {
+            collect();
+            if (!viewGoes) CHECK(LetTheOwner([] { LateReleases().Run(); return alive < 200; }));
+            CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }));
+            LateReleases().Run();
+            CHECK(alive > 0 && alive < 200);
+            if (viewGoes) LateReleases().Drop();
+            else for (int pictures = 0; alive > 0 && pictures < 200; ++pictures) LateReleases().Run();
+            CHECK(alive == 0);
+        }
         platform::CityShutdownRelease();
         cache->Release();
     }
