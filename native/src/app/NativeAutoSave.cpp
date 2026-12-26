@@ -1,7 +1,6 @@
 #include "app/NativeAutoSave.h"
 
 #include <algorithm>
-#include <atomic>
 #include <ctime>
 #include <regex>
 #include <cstdio>
@@ -152,10 +151,10 @@ std::vector<std::string> AutoSavesBeyond(const std::string& folder, const std::s
     static const std::regex stamp(R"( \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2}\.sc4$)");
     std::vector<std::string> mine;
     std::error_code error;
-    for (const auto& entry : std::filesystem::directory_iterator(folder, error)) {
-        const std::string name = entry.path().filename().string();
+    for (std::filesystem::directory_iterator entry(folder, error), end; !error && entry != end; entry.increment(error)) {   // (++ would throw)
+        const std::string name = entry->path().filename().string();
         if (name.size() > stem.size() && name.compare(0, stem.size(), stem) == 0 && std::regex_match(name.substr(stem.size()), stamp))
-            mine.push_back(entry.path().string());
+            mine.push_back(entry->path().string());
     }
     std::sort(mine.begin(), mine.end());   // the stamps sort by time
     if (int(mine.size()) <= keep) return {};
@@ -164,26 +163,22 @@ std::vector<std::string> AutoSavesBeyond(const std::string& folder, const std::s
 }
 
 namespace {
-std::atomic<bool> gFailureShown{false};   // a failed autosave was reported; reset by the next one that works and by a new city
+bool gFailureShown = false;   // a failed autosave was reported; reset by the next one that works and by a new city
 
 // A failed autosave tells the player once, in the game's own save-failure message ("Save" / "Error saving city.") with the
 // autosave's name, as the original reports a failed save; later failures stay quiet until an autosave works again.
-// Port: from the simulation thread it is asked for, and the main thread shows it in its next frame.
-void ReportFailedAutoSave(const std::string& target) {
-    if (gFailureShown.exchange(true)) return;
-    platform::AskPlayer([target] {
-        constexpr std::uint32_t kUITextGroup = 0x6a231eaa;
-        sc4::cSLString title(kUITextGroup, 0x2a56cda8, true), text(kUITextGroup, 0x4a56ce71, true);
-        const std::string name = " (" + std::filesystem::path(target).filename().string() + ")";
-        text.AppendChars(name.c_str(), static_cast<std::uint32_t>(name.size()));
-        std::printf("autosave: failure shown: %s - %s\n", title.ToChar(), text.ToChar());
-        nSC4UI::GenericNotificationDialog(title, text);
-        return true;
-    });
+void ReportFailedAutoSave(const std::string& target) {   // main thread
+    if (std::exchange(gFailureShown, true)) return;
+    constexpr std::uint32_t kUITextGroup = 0x6a231eaa;
+    sc4::cSLString title(kUITextGroup, 0x2a56cda8, true), text(kUITextGroup, 0x4a56ce71, true);
+    const std::string name = " (" + std::filesystem::path(target).filename().string() + ")";
+    text.AppendChars(name.c_str(), static_cast<std::uint32_t>(name.size()));
+    std::printf("autosave: failure shown: %s - %s\n", title.ToChar(), text.ToChar());
+    nSC4UI::GenericNotificationDialog(title, text);
 }
 
-// The save: the folder made, the city written into its new file, the oldest beyond kAutoSaveKeep removed.
-bool SaveAutoSave(cSC4App* app, cISC4City* city, sc4::SavePictures pictures) {
+// The save: the folder made, the city written into its new file, the oldest beyond kAutoSaveKeep removed. The file that could not be written, else nothing.
+std::string SaveAutoSave(cSC4App* app, cISC4City* city, sc4::SavePictures pictures) {
     if (std::getenv("SC4_DEBUG")) CityStateReport("autosave");   // the state the file holds (the reload kit compares)
     cRZString path;
     city->GetCitySaveFilePath(path);
@@ -191,7 +186,7 @@ bool SaveAutoSave(cSC4App* app, cISC4City* city, sc4::SavePictures pictures) {
     const std::string folder = AutoSaveFolder(cityFile);
     if (folder.empty()) {
         std::fprintf(stderr, "autosave: %s is not in a region folder; not saved\n", cityFile.c_str());
-        return false;
+        return "";
     }
     std::error_code error;
     std::filesystem::create_directories(folder, error);
@@ -209,9 +204,7 @@ bool SaveAutoSave(cSC4App* app, cISC4City* city, sc4::SavePictures pictures) {
     if (saved)
         for (const std::string& old : AutoSavesBeyond(folder, cityFile, kAutoSaveKeep)) std::filesystem::remove(old, error);
     if (std::getenv("SC4_DEBUG")) std::printf("autosave: %s %s\n", saved ? "saved" : "not saved", target.c_str());
-    if (saved) gFailureShown = false;
-    else ReportFailedAutoSave(target);
-    return saved;
+    return saved ? "" : target;
 }
 
 SaveBeside gBeside;   // port (simthread): the auto save that the simulation thread writes
@@ -222,6 +215,9 @@ void NoteAutoSave(const SaveBeside::Written& written) {   // main thread
     platform::PerfNote("autosave: written by the %s thread in %.1f ms, the main thread waited %.1f ms", thread, written.ms, written.waited);
     if (gNow != Now::No) std::printf("autosavenow: written by the %s thread in %.1f ms, the main thread waited %.1f ms\n", thread, written.ms, written.waited);
     gNow = Now::No;
+    if (written.failed.empty()) return void(gFailureShown = false);
+    const platform::CityExclusive whole("save");   // the simulation stands while a dialog is open
+    ReportFailedAutoSave(written.failed);
 }
 
 void AskAutoSave(cSC4App* app, cISC4City* city) {
@@ -232,7 +228,7 @@ void AskAutoSave(cSC4App* app, cISC4City* city) {
                      const sc4::cSC4Simulator* simulator = CitySimulatorObject();
                      return always || (simulator && !simulator->IsAnyPaused());
                  },
-                 .write = [app, city] { SaveAutoSave(app, city, sc4::SavePictures::AllOfFile); }});
+                 .write = [app, city] { return SaveAutoSave(app, city, sc4::SavePictures::AllOfFile); }});
 }
 }  // namespace
 
@@ -267,7 +263,8 @@ void TickAutoSave(double nowMs, bool mouseHeld, void (*over)()) {
         }
     };
     look();
-    if (const auto written = gBeside.Take()) NoteAutoSave(*written), played = 0;
+    if (!platform::ToolEventQueue().dialogWaits)   // what failed is told at once: not over a drag or another dialog
+        if (const auto written = gBeside.Take()) played = 0, NoteAutoSave(*written);
     if (gBeside.OnItsWay()) return;
     const bool now = gNow != Now::No;
     if ((!Settings().on && !now) || !current || disabled) {
@@ -301,9 +298,9 @@ void TickAutoSave(double nowMs, bool mouseHeld, void (*over)()) {
     const double began = platform::PerfNowMs();
     // Port (simthread): the region's pictures are those of the last full save, if the file has any: to draw the whole city takes most of the time, and
     // nobody sees them before the save is taken back.
-    SaveAutoSave(app, current, platform::CityRunsAlone() ? sc4::SavePictures::AllOfFile : sc4::SavePictures::Drawn);
+    const std::string failed = SaveAutoSave(app, current, platform::CityRunsAlone() ? sc4::SavePictures::AllOfFile : sc4::SavePictures::Drawn);
+    NoteAutoSave({.ms = platform::PerfNowMs() - began, .waited = platform::PerfNowMs() - asked, .byMain = true, .failed = failed});
     saving = false;
-    NoteAutoSave({.ms = platform::PerfNowMs() - began, .waited = platform::PerfNowMs() - asked, .byMain = true});
     if (over) over();   // while the city is still this thread's
 }
 

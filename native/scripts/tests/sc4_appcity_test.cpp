@@ -755,17 +755,20 @@ int main() {
             tick(1);
             CHECK(newest() == RecordsOf(host, own) && notes(bySim) == 5);
         }
-        {   // one that fails is told once, by the main thread
+        {   // one that fails is told once, by the main thread, and not over a drag
             std::filesystem::remove_all(autosaves);
             std::ofstream(autosaves.string()) << "in the way of the folder";
             tick();
-            CHECK(g_dialogs == 0 && platform::ToolEventQueue().Asks());
-            platform::ToolEventQueue().ShowAsked();
+            platform::ToolEventQueue().dialogWaits = true;
+            const int calls = sim.calls;
+            tick();
+            CHECK(g_dialogs == 0 && sim.calls == calls);   // nor is another asked for meanwhile
+            platform::ToolEventQueue().dialogWaits = false;
             tick(1);
             CHECK(g_dialogs == 1);
             tick();
             tick(1);
-            CHECK(g_dialogs == 1 && !platform::ToolEventQueue().Asks() && notes(bySim) == 7);
+            CHECK(g_dialogs == 1 && notes(bySim) == 7);
             std::filesystem::remove_all(autosaves);
         }
         CHECK(app->SaveCity(cRZString(own.c_str()), true) && pictures(RecordsOf(host, own)) == 4 && host.drawn == 4);   // the original's alternate save: as ever
@@ -815,9 +818,18 @@ int main() {
         }
         next();
         CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 7);
+        {   // ... or has failed, and the city is left before anyone was told
+            std::ofstream(autosaves.string()) << "in the way of the folder";
+            tick();
+            CHECK(g_dialogs == 1);
+            leave();
+            CHECK(g_dialogs == 2 && notes(bySim) == 9);
+        }
+        next();
+        CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 8);
         target.city->DisableSave();   // no save is allowed any more, which the figures do not say yet
         tick();
-        CHECK(files().empty() && notes(bySim) == 8);
+        CHECK(files().empty() && notes(bySim) == 9);
         platform::CityShutdownRelease();
         CHECK(app->CloseCity() && files().empty());
         hooks.createCity = createCity;

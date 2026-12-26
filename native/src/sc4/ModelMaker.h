@@ -504,7 +504,8 @@ public:
     // Port (mod "simthread"): the walk for a changed view filter in pieces, for the simulation thread between its ticks. True: the last one.
     bool FilterWalkWaiting() const { return filterWaits_.load(std::memory_order_relaxed); }   // any thread
     bool FilterWalkPiece(double maxMs);
-    // All that is left of it, at once: a save writes the ground's hiding flags. True: there was something.
+    // All that is left of it, at once: a save writes the ground's hiding flags. True: there was something. Not where the simulation thread writes one
+    // (app/SaveBeside.h): it draws nothing, and its file has the flags of the view before, as a save made just ahead of the change.
     bool FinishFilterWalk();
     IModelAnimationCoordinator* AnimationCoordinator() const { return animationCoordinator_; }
     bool IsInitialized() const { return initialized_; }

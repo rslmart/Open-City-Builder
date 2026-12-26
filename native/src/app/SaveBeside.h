@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 
 #include "app/NativeBoot.h"
@@ -25,12 +26,13 @@ class SaveBeside {
 public:
     struct Work {
         std::function<bool()> may = {};     // by whoever has the city: now? Not asked when the city goes. None: always
-        std::function<void()> write = {};   // ... writes it
+        std::function<std::string()> write = {};   // ... writes it. What it answers is Written::failed
     };
     struct Written {
         double ms = 0;        // it took
         double waited = 0;    // the main thread for the city, since the save was asked for first; with ms where that one wrote it
         bool byMain = false;
+        std::string failed = {};   // what the player is to be told could not be saved; empty: nothing
     };
 
     // The city runs by itself and its file has the pictures: found before anything is asked.
@@ -42,11 +44,11 @@ public:
         way_->state = Asked;
         platform::BehindStep([way = way_] { Write(*way, false); });
     }
-    bool OnItsWay() const { return way_ && way_->switches == platform::CityLockData().switches && way_->state == Asked; }
+    bool OnItsWay() const { return way_ && way_->switches == platform::CityLockData().switches && way_->state != Due; }   // asked for, or not taken yet
     std::optional<Written> Take() {   // once, when it is written
         if (way_ && way_->switches != platform::CityLockData().switches) way_ = nullptr;   // that city went, and the call with it
         if (!way_ || way_->state != Done) return std::nullopt;
-        const Written written{way_->ms, platform::CityLockData().mainWaitAllMs - way_->waitedBefore + (way_->byMain ? way_->ms : 0), way_->byMain};
+        const Written written{way_->ms, platform::CityLockData().mainWaitAllMs - way_->waitedBefore + (way_->byMain ? way_->ms : 0), way_->byMain, way_->failed};
         way_ = nullptr;
         return written;
     }
@@ -68,8 +70,9 @@ private:
         const double waitedBefore;
         std::atomic<State> state{Due};
         Work work;          // changed only while no call has it (Due)
-        double ms = 0;      // these two before Done
+        double ms = 0;      // these three before Done
         bool byMain = false;
+        std::string failed;
     };
     static void Write(Way& way, bool leaves) {   // whoever has the city
         if (way.state == Done) return;
@@ -81,10 +84,10 @@ private:
             return;
         }
         const double began = platform::PerfNowMs();
-        way.work.write();
+        way.failed = way.work.write();
         way.ms = platform::PerfNowMs() - began;
         way.byMain = platform::OnMainThread();
-        way.state = Done;   // also where the file could not be written: `write` says so
+        way.state = Done;   // also where the file could not be written
     }
 
     std::shared_ptr<Way> way_;

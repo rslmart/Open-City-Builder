@@ -496,7 +496,8 @@ void InstallCityServices(cSC4App& app) {
             cRZString sanitized;
             sc4::SC4SanitizeFileName(cRZString(name.c_str()), sanitized);
             const std::string candidate = directory + sanitized.ToChar();
-            if (candidate == currentPath || !std::filesystem::exists(candidate)) { out = cRZString(candidate.c_str()); return; }
+            std::error_code error;   // no exception out of a save
+            if (candidate == currentPath || !std::filesystem::exists(candidate, error)) { out = cRZString(candidate.c_str()); return; }
         }
     };
     // cSC4App's load and save messages (load failed, save failed, saving disabled, city saved): the original shows each in
