@@ -50,6 +50,31 @@ struct SlowFilter final : cIGZPersistResourceKeyFilter {
     bool IsKeyIncluded(const cGZPersistResourceKey&) override { asked(); return false; }
 };
 
+// Asked for `waits` it answers only when the test says so.
+struct StuckSegment final : cIGZPersistDBSegmentStub {
+    static inline std::atomic<int> alive{0};
+    std::atomic<int> asked{0};
+    std::atomic<bool> go{false}, late{false};
+    std::uint32_t refs = 0;
+    std::mutex refsLock;
+    StuckSegment() { ++alive; }
+    ~StuckSegment() { --alive; }
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { const std::lock_guard lock(refsLock); return ++refs; }
+    std::uint32_t Release() override {
+        std::uint32_t left;
+        { const std::lock_guard lock(refsLock); left = --refs; }
+        if (left == 0) delete this;
+        return left;
+    }
+    bool TestForRecord(const cGZPersistResourceKey&) override {
+        if (asked++ == 0 && !WaitUntil([&] { return go.load(); })) late = true;
+        return false;
+    }
+    std::function<void()> onId;
+    std::uint32_t GetSegmentID() const override { if (onId) onId(); return 0; }
+};
+
 // A load holds no lock that another load waits for (OCB-P5 N11). Leaves the simulation thread running that `startWorker` starts.
 static void LoadsSideBySide(const std::string& path, const std::string& log, const std::function<void()>& startWorker) {
     const cGZPersistResourceKey stuck{kWaitingType, 1, 1}, other{kWaitingType, 1, 2}, hit{kWaitingType, 1, 3}, outerA{kWaitingType, 1, 4},
@@ -191,6 +216,18 @@ static void LoadsSideBySide(const std::string& path, const std::string& log, con
     seg->Lock();
     goesOn([&] { cIGZUnknown* theirs = Load(mgr, inner); CHECK(theirs); drop(theirs); stand(); }, [&] { seg->Unlock(); });
 
+    // a save closes the city's file and registers it again: the list is there at once, so the next look-up does not come for it to the lock,
+    // which the simulation has here, put aside while it asks the segments for their numbers
+    auto* const last = new StuckSegment();
+    last->go = true;
+    last->onId = stand;
+    goesOn([&] {
+        mgr->RegisterDBSegmentBack(*last);
+        cIGZPersistDBSegment* none = nullptr;
+        CHECK(!mgr->FindDBSegment(0xffff, &none));
+        CHECK(mgr->UnregisterDBSegment(*last));
+    }, [&] { CHECK(mgr->TestForKey(const_cast<cGZPersistResourceKey&>(outerB)) && last->asked == 0); });
+
     // a collection of the simulation's: what the main thread has of its own and does not hold goes with its next ask
     {
         platform::CityCall([&] { mgr->ForceGarbageCollection(); ++done; }, true);
@@ -245,29 +282,6 @@ static void LoadsSideBySide(const std::string& path, const std::string& log, con
     mgr->Release();
     CHECK(WaitingBlob::alive == 0);
 }
-
-// Asked for `waits` it answers only when the test says so.
-struct StuckSegment final : cIGZPersistDBSegmentStub {
-    static inline std::atomic<int> alive{0};
-    std::atomic<int> asked{0};
-    std::atomic<bool> go{false}, late{false};
-    std::uint32_t refs = 0;
-    std::mutex refsLock;
-    StuckSegment() { ++alive; }
-    ~StuckSegment() { --alive; }
-    bool QueryInterface(std::uint32_t, void**) override { return false; }
-    std::uint32_t AddRef() override { const std::lock_guard lock(refsLock); return ++refs; }
-    std::uint32_t Release() override {
-        std::uint32_t left;
-        { const std::lock_guard lock(refsLock); left = --refs; }
-        if (left == 0) delete this;
-        return left;
-    }
-    bool TestForRecord(const cGZPersistResourceKey&) override {
-        if (asked++ == 0 && !WaitUntil([&] { return go.load(); })) late = true;
-        return false;
-    }
-};
 
 // The list of segments is held for a copy of it (OCB-P5 L5): it changes and is asked while one thread asks a segment or reads in it.
 static void SegmentsComeAndGo(const std::filesystem::path& dir) {

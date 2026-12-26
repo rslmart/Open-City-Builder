@@ -352,32 +352,45 @@ bool cGZPersistResourceManager::OnIdle(std::uint32_t elapsed) {
 
 // ------------------------------------------------------------------------------- segments
 
+// The next look-up makes the new list: a start registers many in a row. With the simulation thread it is ready at once, so no picture and no step
+// comes for it to the lock (a save closes the city's file and registers it again).
+void cGZPersistResourceManager::SegmentsChanged() {
+    std::shared_ptr<const SegmentList> next;
+    if (platform::CitySimBeside()) next = std::make_shared<const SegmentList>(segments_.begin(), segments_.end());
+    const platform::LookUps::Change change(lookUps_);
+    asked_.swap(next);
+}
+
+bool cGZPersistResourceManager::TakeOut(cIGZPersistDBSegment& segment) {
+    const auto it = std::find(segments_.begin(), segments_.end(), &segment);
+    if (it == segments_.end()) return false;
+    segments_.erase(it);
+    segment.Release();
+    return true;
+}
+
 bool cGZPersistResourceManager::RegisterDBSegmentFront(cIGZPersistDBSegment& segment) {
     const std::lock_guard guard(segmentMutex_);
     segment.AddRef();
-    UnregisterDBSegment(segment);   // never twice
+    TakeOut(segment);   // never twice
     segments_.push_front(&segment);
+    SegmentsChanged();
     return true;
 }
 
 bool cGZPersistResourceManager::RegisterDBSegmentBack(cIGZPersistDBSegment& segment) {
     const std::lock_guard guard(segmentMutex_);
     segment.AddRef();
-    UnregisterDBSegment(segment);
+    TakeOut(segment);
     segments_.push_back(&segment);
+    SegmentsChanged();
     return true;
 }
 
 bool cGZPersistResourceManager::UnregisterDBSegment(cIGZPersistDBSegment& segment) {
     const std::lock_guard guard(segmentMutex_);
-    {   // for the registrations too, which come here with the lock
-        const platform::LookUps::Change change(lookUps_);
-        asked_.reset();
-    }
-    auto it = std::find(segments_.begin(), segments_.end(), &segment);
-    if (it == segments_.end()) return false;
-    (*it)->Release();
-    segments_.erase(it);
+    if (!TakeOut(segment)) return false;
+    SegmentsChanged();
     return true;
 }
 

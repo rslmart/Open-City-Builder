@@ -296,7 +296,9 @@ private:
     std::deque<cIGZPersistDBSegment*> segments_;                              // front shadows back
     using SegmentList = std::vector<cRZAutoRefCount<cIGZPersistDBSegment>>;
     std::shared_ptr<const SegmentList> Segments(const cGZPersistResourceKey& key = {});   // as they are now, to ask without the lock
-    std::shared_ptr<const SegmentList> asked_;                                // ... made at the first look-up after a change
+    std::shared_ptr<const SegmentList> asked_;                                // null after a change: the next look-up makes it
+    void SegmentsChanged();                                                   // these two with segmentMutex_
+    bool TakeOut(cIGZPersistDBSegment& segment);
     std::list<cRZAutoRefCount<cIGZPersistCacheStrategy>> strategies_;
     std::uint32_t newResourceGroup_ = 0;
     std::uint32_t newResourceCounter_ = 0xffff;
