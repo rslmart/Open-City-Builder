@@ -386,7 +386,7 @@ bool cSC4COMSerializer::WriteGZSerializable(cIGZOStream& stream, const cIGZSeria
     stream.SetUint32(id);
     if (object) {
         stream.SetUint32(classId);
-        if (added || mode_ != 2) OnSetGZSerializable(object, id, classId);   // in a save one that has its number is registered
+        if (added || mode_ != 2) OnSetGZSerializable(object, id, classId);   // in a save one that has its number is registered (its class id never changes)
     }
     return !stream.GetError();
 }
