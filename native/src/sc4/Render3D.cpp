@@ -1059,7 +1059,9 @@ void cSC43DRender::ShowAskedZoom(double now) {
     if (!InReach()) {
         preview_ = before;
         drawnControl_->ShowLook(shown, low, high);
-        return void(drawnControl_->SetViewTargetPosition(was));
+        drawnControl_->SetViewTargetPosition(was);
+        if (preview_) LeavePreview("given up");   // (it shows a zoom that is no longer asked for)
+        return;
     }
     if (before) NotePreview(*before, "new zoom");
     storeStale_ = true;

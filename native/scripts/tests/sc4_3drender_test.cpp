@@ -1298,6 +1298,18 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(frame(false) == kept);
             made();
             CHECK(takes() && frame(false) == kept);
+            ask({4, 0});   // the farther part is not sent yet: a zoom in is shown ahead, and one far out after it brings the old picture back, not that one
+            render->AskView({5, 0});
+            late();
+            CHECK(frame(false) != real4 && shown() == 5);
+            render->AskView({0, 0});
+            CHECK(frame(false) == real4 && shown() == 4 && frame(false) == real4);
+            render->AskView({4, 0});
+            made();
+            CHECK(takes() && frame(false) == real4);
+            rest();
+            ask({1, 0});
+            CHECK(rest() == kept);
             {   // At the city's corner both zooms have the view at the same pixels: only the preview's end says that the store is another camera's.
                 FakeModel corner;
                 corner.id = 8, corner.properties = 2;
