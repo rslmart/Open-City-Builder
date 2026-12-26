@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -110,10 +111,17 @@ struct StaticRedraws : StaticResource {
     std::vector<StaticRedraw> places;
     std::vector<std::uint32_t> gone;   // the numbers that lost their thing: they may be another's from the next packet on
 };
+// Quadrants of the grid, the last ones included. By itself: all.
+struct StaticReach {
+    int x0 = 0, z0 = 0, x1 = std::numeric_limits<int>::max(), z1 = std::numeric_limits<int>::max();
+    bool Holds(int left, int top, int right, int bottom) const { return left >= x0 && top >= z0 && right <= x1 && bottom <= z1; }
+    bool Meets(int left, int top, int right, int bottom) const { return left <= x1 && top <= z1 && right >= x0 && bottom >= z0; }
+};
 struct StaticPicture {
     std::uint32_t dimension = 0;  // of the grid
     std::uint32_t sentPages = 0, sentLists = 0;   // over the whole city up to this packet, for the perf log
     std::uint64_t sentBytes = 0;
+    StaticReach reach;            // out of it the lists and the records are still those of a view before (cStaticScene::SendRest)
 };
 using StaticLink = SceneLink<StaticResource, StaticPicture>;
 

@@ -156,6 +156,8 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     int draws = 0;
     int highlightDraws = 0;
     int drawResult = 1;
+    bool zoomed = false;           // kKept: another texture at each zoom
+    std::function<void()> drawn;   // its draw calls it
     // what its draw does with the context (the moving models' test)
     enum Look { kSilent, kPlain, kSprite, kCalls, kKept } look = kSilent;
     int id = 0, passes = 1;
@@ -220,6 +222,7 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     std::vector<const FakeModel*>* drawOrder = nullptr;   // where the draws without highlight are written down
     int Draw(SC4DrawContext* context, bool highlight) override {
         ++draws;
+        if (drawn) drawn();
         if (highlight) ++highlightDraws;
         else if (drawOrder) drawOrder->push_back(this);
         if (look == kPlain) {
@@ -253,7 +256,7 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
                 context->SetTexTransform4(scene::ProjectedTexture(at, 0.1f), 0);
             }
             context->SetModelTransform(transform);
-            context->SetTexture(static_cast<int>(30000 + texture * 20) + context->RenderPass(), 0);
+            context->SetTexture(static_cast<int>(30000 + texture * 20) + context->RenderPass() + (zoomed ? 1000000 * (1 + context->Zoom()) : 0), 0);
             context->DrawPrims(0, 1, 1, transform.translation);
             context->ClearTexTransform(0);
             return ++passesDrawn % passes != 0 ? 2 : 1;
@@ -268,7 +271,8 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     s3d::cIS3DResModel* GetResModel() const override { return nullptr; }
     static inline std::function<cS3DVector3(const cS3DVector3&, const cS3DVector3&)> lightAt;   // as the city gives them
     static inline std::function<void(float*)> project;
-    bool AddDrawState(const SC4DrawContext&, DrawState& state) override {
+    bool AddDrawState(const SC4DrawContext& context, DrawState& state) override {
+        if (zoomed) state.Add(context.Zoom());
         state.Add(transform);
         state.Add(texture);
         return look == kKept;
@@ -2036,6 +2040,153 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(frame(false) == due && render->PictureKept() && render->ScrollsFreely());
             step(publish);
             CHECK(takes() && frame(false) == due);
+        }
+        {   // The first picture of a view is sent with what it may look at of the static view; the rest follows in pieces, for the next one. Until
+            // that is taken a view that goes further is shown where it was, and nothing is ever drawn as for the view before.
+            cStaticScene& statics = *render->Statics();
+            step([&] { CHECK(render->RemoveModel(&fixed)); publish(); });   // its calls are written down each time: then a packet has always something
+            CHECK(takes());
+            frame(false);
+            ask({2, 0});
+            const int maxZoom = std::exchange(host.settings.maxZoomBuildings, 5);   // the game's; with 3 they leave the static view at the nearest zooms
+            const cS3DVector3 here = render->GetCameraControl()->ViewTarget(), there{here.x + (here.x > 2048.0f ? -1500.0f : 1500.0f), here.y, here.z};
+            std::vector<FakeModel> models(28);   // 12 here, 12 there, one more for each, and two here that report each other
+            const auto at = [&](std::size_t i, const cS3DVector3& middle) {
+                FakeModel& m = models[i];
+                m.id = 100 + static_cast<int>(i);
+                m.properties = 2;
+                m.SetLook(FakeModel::kKept);
+                m.zoomed = true;
+                const float x = middle.x + 3.0f * static_cast<float>(i % 12) - 18.0f;
+                m.transform.translation[0] = x, m.transform.translation[1] = middle.y, m.transform.translation[2] = middle.z;
+                m.worldBox.min[0] = x, m.worldBox.min[1] = middle.y, m.worldBox.min[2] = middle.z;
+                m.worldBox.max[0] = x + 2.0f, m.worldBox.max[1] = middle.y + 2.0f, m.worldBox.max[2] = middle.z + 2.0f;
+            };
+            for (std::size_t i = 0; i < models.size(); ++i) at(i, i < 12 || i == 24 || i > 25 ? here : there);
+            using Things = std::set<std::pair<int, int>>;   // a model and the zoom it is drawn for
+            const auto things = [](const std::vector<std::string>& picture) {
+                Things found;
+                for (const std::string& call : picture)
+                    if (const int texture = std::atoi(call.c_str() + 8); call.starts_with("texture ") && texture >= 1000000) found.insert({(texture % 1000000 - 30000) / 20, texture / 1000000 - 1});
+                return found;
+            };
+            const auto all = [](int first, int last, int zoom) {
+                Things wanted;
+                for (int i = first; i < last; ++i) wanted.insert({100 + i, zoom});
+                return wanted;
+            };
+            const auto draws = [&] { int sum = 0; for (const FakeModel& m : models) sum += m.draws; return sum; };
+            const auto zoomTo = [&](int zoom) {   // sent, not taken: what is left then
+                std::size_t left = 0;
+                render->AskView({zoom, 0});
+                step([&] {
+                    render->TakeCameraMail();
+                    render->TakeViewMail();
+                    CHECK(!render->RestWaits());   // the last view's rest is over; what is left goes with this one's
+                    publish();
+                    CHECK(render->RestWaits());
+                    left = statics.Rest();
+                });
+                return left;
+            };
+            const auto piece = [&](std::size_t most) { step([&] { render->SendRest(1e9, most); }); };
+            const auto next = [&] { step([&] { render->TakeCameraMail(); publish(); CHECK(!render->RestWaits()); }); };
+            const auto held = [&] { return !render->ShowsCityView() && render->ViewWaits(false); };
+            step([&] { for (std::size_t i = 0; i < 24; ++i) CHECK(render->InsertModel(&models[i])); render->ForceFullRedraw(); publish(); });
+            CHECK(takes() && things(frame(false)) == all(0, 12, 2) && draws() == 24);
+
+            // what is near at once, the rest in pieces that are counted, each thing once
+            const std::size_t left = zoomTo(4);
+            CHECK(left >= 12 && draws() == 36 && takes());
+            const std::vector<std::string> close = frame(false);
+            CHECK(things(close) == all(0, 12, 4) && !held());
+            piece(3);
+            step([&] {
+                CHECK(statics.Rest() == left - 3 && render->RestWaits());
+                ++host.lighting->revision;   // another light, which is not sent yet: the pieces wait for the step that sends it
+                CHECK(!render->RestWaits());
+                --host.lighting->revision;
+            });
+            render->LookFreely(there);   // a jump: the picture stays, the view does not
+            CHECK(!takes() && frame(false) == close && frame(false) == close && held() && render->GetCameraControl()->ViewTarget().x == there.x);
+            step([&] {
+                for (int pieces = 0; render->RestWaits() && pieces < 100; ++pieces) render->SendRest(1e9, 2);
+            });
+            CHECK(!takes() && frame(false) == close && held());   // sent, but no picture's yet
+            CHECK(draws() == 48);
+            next();   // nothing else has changed: the packet comes all the same
+            CHECK(takes());
+            const std::vector<std::string> distant = frame(false);
+            CHECK(things(distant) == all(12, 24, 4) && !held() && draws() == 48);
+            city([&] { render->ForceFullRedraw(); });
+            const std::vector<std::string> whole = frame(true);   // the same as one that is sent whole (these come first)
+            CHECK(whole.size() == distant.size() && std::equal(whole.begin(), whole.begin() + 12, distant.begin()) && draws() == 48);
+            step(publish);
+            CHECK(takes() && frame(false) == distant);
+
+            step([&] {   // these two write their calls down each time, and would go on for ever
+                for (const std::size_t i : {26u, 27u}) {
+                    models[i].SetLook(FakeModel::kCalls);
+                    models[i].drawn = [&, i] { render->SceneModelChanged(&models[53 - i]); };
+                    CHECK(render->InsertModel(&models[i]));
+                }
+            });
+            // a second zoom, and a scroll out of it, before the rest of the first one is sent; the step sends what is left. These come into the static view.
+            host.settings.maxZoomBuildings = 3;
+            zoomTo(3);
+            CHECK(takes() && things(frame(false)) == all(12, 24, 3));
+            piece(2);
+            zoomTo(2);
+            CHECK(takes());
+            const std::vector<std::string> second = frame(false);
+            CHECK(things(second) == all(12, 24, 2));
+            render->LookFreely(here);
+            CHECK(frame(false) == second && held());
+            step([&] {
+                int pieces = 0;
+                for (; render->RestWaits() && pieces < 100; ++pieces) render->SendRest(1e9, 2);
+                CHECK(pieces > 5 && pieces < 100);
+                for (const std::size_t i : {26u, 27u}) CHECK(render->RemoveModel(&models[i]));
+            });
+            next();
+            CHECK(takes() && things(frame(false)) == all(0, 12, 2) && !held());
+
+            // one is taken out and another comes between two pieces, sent before or not, here and there
+            host.settings.maxZoomBuildings = 5;
+            const int last = models[13].draws;
+            zoomTo(4);
+            CHECK(takes() && things(frame(false)) == all(0, 12, 4));
+            step([&] { while (render->RestWaits() && models[12].draws == last) render->SendRest(1e9, 1); });
+            CHECK(models[12].draws == last + 1 && models[13].draws == last);
+            step([&] {
+                for (const std::size_t i : {0u, 12u, 13u}) CHECK(render->RemoveModel(&models[i]));
+                for (const std::size_t i : {24u, 25u}) CHECK(render->InsertModel(&models[i]));
+            });
+            piece(~std::size_t{0});
+            CHECK(models[13].draws == last);   // what is out is not drawn any more
+            next();
+            CHECK(takes());
+            frame(false);
+            Things wanted = all(1, 12, 4);
+            wanted.insert({124, 4});
+            city([&] { render->ForceFullRedraw(); });
+            CHECK(things(frame(true)) == wanted);
+            step(publish);
+            CHECK(takes() && things(frame(false)) == wanted);
+            render->LookFreely(there);
+            wanted = all(14, 24, 4);
+            wanted.insert({125, 4});
+            CHECK(things(frame(false)) == wanted && !held());
+            CHECK(statics.unsent == 0 && statics.missing == 0);
+            host.settings.maxZoomBuildings = maxZoom;
+            city([&] {
+                for (FakeModel& m : models)
+                    if (m.customData) CHECK(render->RemoveModel(&m));
+                CHECK(render->InsertModel(&fixed));
+            });
+            frame(true);
+            step(publish);
+            CHECK(takes() && !frame(false).empty());
         }
         // the city goes while one waits: nothing of it is drawn again
         step(publish);

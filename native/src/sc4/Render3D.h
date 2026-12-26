@@ -153,7 +153,7 @@ class cISC4ViewObject3D;
 class cIGZBuffer;
 class SC43DGridElement;
 class cStaticScene;
-namespace scene { struct GroundCell; }
+namespace scene { struct GroundCell; struct StaticReach; }
 namespace sc4 { class cSC4CameraControl; class cSC4RenderProperties; }
 namespace s3d { class cIS3DModelInstance; }
 
@@ -734,12 +734,14 @@ public:
     // drawing takes that there is nothing to draw (AwaitsStep). False: no step can (a debugging switch, no lighting yet).
     bool AwaitStep(scene::GroundDrawing& ground);
     int PictureReach() const;   // how far from the view's middle its next picture may look, in cells, wherever it has scrolled to when it is shown
+    bool RestWaits() const;     // the city's side: a part of the static view that the first picture of a view does not look at is not sent yet
+    void SendRest(double ms, std::size_t most = ~std::size_t{0});   // a piece of it: so long, and so many things and lists, at most
     bool AwaitsStep() const { return awaitsStep_ && stepsStatics_ && turnView_; }   // (a picture with the city, or the city's end, ends it)
     bool ScrollsFreely() const;                         // main thread, for the next
     bool ScrollView(float angle, float distance);       // ScrollByViewportAngle
     void LookFreely(const cS3DVector3& target);         // SetViewTargetPosition, the same way (a test script's `look`)
     bool ViewWaits(bool scroll = true);                 // what was asked of the view is not the city's yet, or not the picture's
-    bool ShowsCityView() const { return cityView_ == shownView_; }   // the picture's zoom and rotation are the city's
+    bool ShowsCityView() const { return cityView_ == shownView_ && !held_; }   // the picture's zoom and rotation are the city's, and it is where the view is
     SC4ViewUtilities* ViewUtilitiesOf(const cSC4CameraControl* control) { return control && control == drawnControl_.get() ? &drawnView_ : viewUtilities_; }
     void TakeCameraMail();                              // the city's side: before what goes by the camera
     // Where the caller's view is on the screen (cSC4CameraControl::LevelOffset), and which one it is.
@@ -1002,6 +1004,10 @@ private:
     void TakeCityMove();
     void Glide();
     bool ReachesScroll();
+    std::optional<cS3DVector3> StaysInReach();
+    scene::StaticReach StepReach(bool asked);
+    cS3DVector3 shownAt_{};                         // the drawing's: where a picture was last that was shown in its place
+    std::atomic<bool> held_{false};                 // ... and the view has gone further than this one may
     void ShowStepView();
     void MailTarget();                              // the drawing's camera has moved
     void TurnTo(int zoom, int rotation);            // the drawing's part of a zoom or a rotation

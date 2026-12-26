@@ -1310,8 +1310,8 @@ void PlotFrame() {
     gLaps.scene += text;
     // Pictures with the city whose static view was drawn from copies, and those where it was not: for the terrain or the light; pictures without
     // it that drew what a step brought. deferred: steps that made no picture, as a part of it was not whole, and the longest time of that in ms.
-    std::snprintf(text, sizeof text, " staticfree=%u staticheld=%u/%u staticmissing=%u commitbroken=%u deferred=%u/%u staticsteps=%u moved=%u beyond=%llu", statics.free,
-                  statics.held[cStaticScene::kTerrain], statics.held[cStaticScene::kLight], statics.missing, statics.broken, statics.deferred.load(), statics.deferredMs.load(), statics.stepped, statics.moved,
+    std::snprintf(text, sizeof text, " staticfree=%u staticheld=%u/%u staticmissing=%u staticunsent=%u commitbroken=%u deferred=%u/%u staticsteps=%u moved=%u beyond=%llu", statics.free,
+                  statics.held[cStaticScene::kTerrain], statics.held[cStaticScene::kLight], statics.missing, statics.unsent, statics.broken, statics.deferred.load(), statics.deferredMs.load(), statics.stepped, statics.moved,
                   static_cast<unsigned long long>(stats.beyond));
     gLaps.scene += text;
 }

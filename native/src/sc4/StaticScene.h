@@ -7,6 +7,8 @@
 // come between two pictures, and in a city that is just loading, a thing is sent once; and while the drawing has much to read
 // and has not taken the last packet, nothing is sent and the marks stay. So there is no overflow and no copy of the whole city to get over one. Another grid (zoom,
 // rotation) sends all the lists, not the boxes. A kept draw is written down for one view: another zoom or rotation marks them all.
+// The first packet of another view has the lists and records of the quadrants its picture may look at; the others stay marked and follow in
+// pieces (SendRest), and the next packet has whatever is left. Until that one is taken no picture looks further (cSC43DRender::StaysInReach).
 #pragma once
 
 #include <algorithm>
@@ -15,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <numeric>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -88,6 +91,7 @@ public:
     void AllLists() {   // before its grid goes: the next one's are all sent
         if (grid_) grid_->changes = nullptr;
         grid_ = nullptr;
+        rest_ = 0;
     }
 
     // The drawing has much to read still and has not taken the last packet.
@@ -96,8 +100,9 @@ public:
     // step: for a picture that is drawn without the city: what it is to draw anew goes along (null: nothing), and what its draws need.
     // liveToo: the models go on drawing themselves (SC4_SCENECHECK). recorder: stands in for the drawing's context while the kept draws
     // are written down; null: there is no light of the drawing's own, and they stay marked.
+    // reach: of a packet that is to have no more than that; what else is marked waits.
     bool Extract(SC4QuadGrid& grid, IS4LightingManager* lighting, bool liveToo, SC4DrawContext* recorder = nullptr, bool step = false,
-                 std::unique_ptr<scene::StaticRedraws> redraws = nullptr) {
+                 std::unique_ptr<scene::StaticRedraws> redraws = nullptr, const scene::StaticReach& reach = {}) {
         platform::AssertCityOwner("cStaticScene::Extract");
         const bool all = grid_ == nullptr;
         if (recorder) {
@@ -106,7 +111,7 @@ public:
                 if (std::exchange(things_[at].bare, false)) Changed(*things_[at].element);
         }
         FreeReturned();   // whether there is news or not: what the drawing gave back waits for no change
-        if (!all && !redraws && marked_.empty() && markedPages_.empty() && changed_.empty()) return false;
+        if (!all && !redraws && !partial_ && marked_.empty() && markedPages_.empty() && changed_.empty()) return false;
         // Only a packet that the drawing has not taken yet may hold back the next one: what else waits (the removals since) is read with
         // this one, however much it is. A camera turn after a data view takes hundreds of thousands of models out at once.
         if (Waits()) return false;
@@ -117,14 +122,18 @@ public:
             quadrants_.resize(std::size_t{dimension} * dimension);
             grid_ = &grid;
             grid.changes = &marked_;
-            for (std::uint32_t at = 0; at < quadrants_.size(); ++at) SendQuadrant(grid, dimension, at);
-        } else {
-            for (const std::uint32_t at : marked_) SendQuadrant(grid, dimension, at);
+            marked_.resize(quadrants_.size());
+            std::iota(marked_.begin(), marked_.end(), 0u);
+            for (const std::uint32_t at : marked_) grid.Quadrant(static_cast<int>(at / dimension), static_cast<int>(at % dimension)).changed |= 2;
         }
-        marked_.clear();
+        const auto goes = [&reach](int x0, int z0, int x1, int z1) { return reach.Meets(x0, z0, x1, z1); };
+        SendLists(goes);
         for (const std::uint32_t page : markedPages_) SendPage(page);
         markedPages_.clear();
-        SendRecords(lighting, liveToo, recorder, step);
+        SendRecords(lighting, liveToo, recorder, step, goes);
+        rest_ = marked_.size() + changed_.size();
+        partial_ = reach.x1 < static_cast<int>(dimension) && rest_ != 0;
+        if (!partial_) rest_ = 0;   // (a draw may have reported something: for the next step)
         if (!left_.empty() && !redraws) redraws = std::make_unique<scene::StaticRedraws>();
         if (redraws) {
             redraws->gone = left_;
@@ -136,9 +145,24 @@ public:
         }
         free_.insert(free_.end(), left_.begin(), left_.end());   // not before: no list that is sent names one of them
         left_.clear();
-        drawing.link.PacketBody() = {dimension, sent.pages, sent.quadrants, sent.bytes};
+        drawing.link.PacketBody() = {dimension, sent.pages, sent.quadrants, sent.bytes, partial_ ? reach : scene::StaticReach{}};
         drawing.link.Publish();
         return true;
+    }
+
+    // A piece of what the last packet left out, for the next one. more() is asked before each thing, until it says no. Only what was left then, and the things it
+    // brings: draws that report each other would go on for ever.
+    std::size_t Rest() const { return rest_; }
+    template <class More>
+    void SendRest(IS4LightingManager* lighting, SC4DrawContext& recorder, More more) {
+        platform::AssertCityOwner("cStaticScene::SendRest");
+        bool on = true;
+        const auto goes = [&](int, int, int, int) { return (on = on && rest_ != 0 && more()) && rest_-- != 0; };
+        const std::size_t before = changed_.size();
+        SendLists(goes);
+        rest_ += changed_.size() - before;
+        SendRecords(lighting, false, &recorder, true, goes);
+        if (marked_.empty() && changed_.empty()) rest_ = 0;
     }
 
     // What a packet replaced is named by no picture once the one that took it is drawn (the textures it names by number wait by their own
@@ -190,6 +214,7 @@ public:
     unsigned drawsChecked = 0, drawDifferences = 0;   // draws from a record, and those that were not the model's own
     unsigned drawn = 0, live = 0;                     // draws from a record; of models without one (or without the drawing's light)
     unsigned missing = 0;                             // things without a record in a picture without the city (none)
+    unsigned unsent = 0;                              // redraws without the city that looked further than their view was sent (none)
     unsigned broken = 0;                              // steps' pictures whose parts were not of one step (none)
     std::atomic<unsigned> deferred{0}, deferredMs{0};   // steps that made no picture, as a part of it was not whole; the longest time without one
     unsigned moved = 0;                               // pictures that shifted the store for a view that moved without the city
@@ -241,6 +266,7 @@ private:
         drawing.Drop();
         FreeReturned();
         sent = {};
+        partial_ = false;
     }
     void Remove(const scene::StaticQuadrant*& last) {
         drawing.link.Remove(last->handle);
@@ -254,6 +280,17 @@ private:
         last = copy;
         if (handle) drawing.link.Change(handle, copy, bytes);
         else copy->handle = drawing.link.Insert(copy, bytes);
+    }
+    // goes(x0, z0, x1, z1), of its quadrants: it is sent now; else it stays marked. So for the records.
+    template <class Goes>
+    void SendLists(Goes&& goes) {
+        const auto dimension = static_cast<std::uint32_t>(grid_->Dimension());
+        std::erase_if(marked_, [&](std::uint32_t at) {
+            const int x = static_cast<int>(at / dimension), z = static_cast<int>(at % dimension);
+            if (!goes(x, z, x, z)) return false;
+            SendQuadrant(*grid_, dimension, at);
+            return true;
+        });
     }
     void SendQuadrant(SC4QuadGrid& grid, std::uint32_t dimension, std::uint32_t at) {
         const int x = static_cast<int>(at / dimension), z = static_cast<int>(at % dimension);
@@ -344,7 +381,8 @@ private:
         const std::size_t bytes = sizeof *copy + copy->calls.Bytes();
         Send(thing.record, copy.release(), bytes);
     }
-    void SendRecords(IS4LightingManager* lighting, bool liveToo, SC4DrawContext* recorder, bool step) {
+    template <class Goes>
+    void SendRecords(IS4LightingManager* lighting, bool liveToo, SC4DrawContext* recorder, bool step, Goes&& goes) {
         std::unique_ptr<scene::StaticCells> cells;
         const auto add = [&](std::uint32_t at, const scene::GroundCell& cell) {
             constexpr std::size_t kMost = 4096;   // in one, so that each is freed in a moment (FreeReplaced)
@@ -360,6 +398,10 @@ private:
         work_.swap(changed_);   // a draw may report changes, also of its own model: that one is still marked
         for (const std::uint32_t at : work_) {
             Thing& thing = things_[at];
+            if (const SC43DGridElement* e = thing.element; e && !goes(e->x0, e->z0, e->x1, e->z1)) {
+                changed_.push_back(at);
+                continue;
+            }
             s3d::cIS3DModelInstance* model = Model(at);
             thing.marked = false;
             if (!model) continue;
@@ -471,4 +513,6 @@ private:
     std::vector<Page> pages_;
     std::vector<std::uint32_t> markedPages_, marked_, list_;
     std::vector<const scene::StaticQuadrant*> quadrants_;   // as Page::last
+    std::size_t rest_ = 0;                         // of marked_ and changed_, for SendRest
+    bool partial_ = false;                         // the last packet had a reach: the next one is sent in any case
 };
