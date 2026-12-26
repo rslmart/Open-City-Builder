@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include "platform/Backtrace.h"
+#include "platform/CityLock.h"
 
 #include "sc4/cSTETerrain.h"
 
@@ -26,6 +27,7 @@
 #include "sc4/ISC4RegionalCity.h"
 #include "sc4/Region.h"
 #include "sc4/SCProperty.h"
+#include "sc4/StepCopy.h"
 #include <unordered_map>
 #include "sc4/TerrainFeed.h"
 #include "sc4/TerrainWalks.h"
@@ -2203,8 +2205,8 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
     };
 
     // Port: a texture's curve is evaluated once per squared distance in cells (a whole number), not once per vertex pair.
-    std::unordered_map<std::uint32_t, std::vector<float>> weightTables;
-    auto weightsFor = [&](std::uint32_t textureId, const TerrainSurfaceCoverInfo& cover) -> const std::vector<float>& {
+    using WeightTables = std::unordered_map<std::uint32_t, std::vector<float>>;
+    auto weightsFor = [&](WeightTables& weightTables, std::uint32_t textureId, const TerrainSurfaceCoverInfo& cover) -> const std::vector<float>& {
         std::vector<float>& weights = weightTables[textureId];
         if (weights.empty()) {
             const std::int32_t radius = std::min(static_cast<std::int32_t>(cover.maxSpread[zoom]), static_cast<std::int32_t>(std::max(vertsX_, vertsZ_)));   // no pair is farther apart
@@ -2214,14 +2216,24 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
         return weights;
     };
 
-    for (std::int32_t z = rowStart; z <= rowEnd; ++z) {
+    // Port (built-in mod "simthread"): a zoom does the whole city, so there the rows are filled in parts, on several threads
+    // (sc4/StepCopy.h). A part goes through every vertex that reaches into its rows, in the one order, so the bytes are the same.
+    // The moisture is read first, by this thread alone: the host counts a reference for each answer.
+    const auto moistureAt = [&](std::int32_t x, std::int32_t z) {
+        return landSimulator_ ? host->MoistureIndexAt(static_cast<float>(x) * 16.0f, static_cast<float>(z) * 16.0f) : 0;
+    };
+    const bool inParts = platform::CitySimThreadMode() == platform::SimThreadMode::Normal && !debug && !beachDebug;
+    std::vector<std::int32_t> moistures;   // of the land in the rows and columns above
+    // What the vertices of row z add to the rows from `first` to `last`.
+    const auto decideRow = [&](std::int32_t z, std::int32_t first, std::int32_t last, WeightTables& weightTables) {
+        const bool own = first <= z && z <= last;
         for (std::int32_t x = colStart; x <= colEnd; ++x) {
             const auto index = static_cast<std::uint32_t>(z) * vertsX_ + static_cast<std::uint32_t>(x);
             const auto vertexIndex = static_cast<std::int32_t>(index);
             const float depth = waterDepth_[index];                          // cSTESurfaceWater +0x0
             if (statics.maxWaterDepthForDeepSeaBedTexture < depth) continue; // too deep: no sea bed texture
             if ((Flags(vertexIndex) & kVertexCliffMark) != 0) {
-                AddLandTypeAtVertex(index, static_cast<std::uint16_t>(cliffTexture), 50.0f);
+                if (own) AddLandTypeAtVertex(index, static_cast<std::uint16_t>(cliffTexture), 50.0f);
                 continue;
             }
             std::uint32_t textureId = 0;
@@ -2239,7 +2251,7 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
                         if (temperature < 0) temperature = 0;
                         if (0x1f < temperature) temperature = 0x1f;
                     }
-                    moisture = landSimulator_ ? host->MoistureIndexAt(static_cast<float>(x) * 16.0f, static_cast<float>(z) * 16.0f) : 0;
+                    moisture = inParts ? moistures[static_cast<std::size_t>((z - rowStart) * (colEnd - colStart + 1) + x - colStart)] : moistureAt(x, z);
                     std::uint32_t column = static_cast<std::uint32_t>(temperature * 16 + (moisture & 15));
                     if (column < 512)
                         textureId = SurfaceCoverMapSlot()[0 <= terrainType && terrainType < 4 ? terrainType : 0][column];
@@ -2253,7 +2265,7 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
                                          vertices_[index].altitude, unsigned(surfaceCover_[static_cast<std::size_t>(z)][static_cast<std::size_t>(x)]));
                     }
                     selectWater = true;                                       // the beach spreads over water too
-                    if (r.left <= x && r.top <= z && x <= r.right && z <= r.bottom)
+                    if (own && r.left <= x && r.top <= z && x <= r.right && z <= r.bottom)
                         AddLandTypeAtVertex(index, textureKeyFor(textureId, index), 1.0f);
                 }
             } else {                                                          // water
@@ -2274,11 +2286,11 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
             TerrainRect area{std::max(x - radius, 0), std::max(z - radius, 0),
                              std::min(x + radius, static_cast<std::int32_t>(cellsX_)),
                              std::min(z + radius, static_cast<std::int32_t>(cellsZ_))};
-            TerrainRect clipped{std::max(area.left, r.left), std::max(area.top, r.top),
-                                std::min(area.right, r.right), std::min(area.bottom, r.bottom)};
+            TerrainRect clipped{std::max(area.left, r.left), std::max({area.top, r.top, first}),
+                                std::min(area.right, r.right), std::min({area.bottom, r.bottom, last})};
             if (clipped.right < clipped.left || clipped.bottom < clipped.top) continue;
 
-            const std::vector<float>& weights = weightsFor(textureId, cover);
+            const std::vector<float>& weights = weightsFor(weightTables, textureId, cover);
             const float maxInput = cover.curveMaxInput[zoom];
             const float maxDistanceSquared = maxInput * maxInput * 0.00390625f;   // / 256
             const std::int32_t dx = clipped.left - x;
@@ -2315,7 +2327,24 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
                 target += vertsX_ - static_cast<std::uint32_t>(clipped.right - clipped.left + 1);
             }
         }
+    };
+    if (!inParts) {
+        WeightTables weightTables;
+        for (std::int32_t z = rowStart; z <= rowEnd; ++z) decideRow(z, rowStart, rowEnd, weightTables);
+        return;
     }
+    const auto rows = static_cast<std::size_t>(rowEnd - rowStart + 1);
+    moistures.reserve(rows * static_cast<std::size_t>(colEnd - colStart + 1));
+    for (std::int32_t z = rowStart; z <= rowEnd; ++z)
+        for (std::int32_t x = colStart; x <= colEnd; ++x)
+            moistures.push_back(waterDepth_[static_cast<std::size_t>(z) * vertsX_ + static_cast<std::size_t>(x)] <= 0.0f ? moistureAt(x, z) : 0);
+    std::int32_t reach = 0;
+    for (const auto& [id, cover] : SurfaceCoverTexturesSlot()) reach = std::max(reach, static_cast<std::int32_t>(cover.maxSpread[zoom]));
+    CopyInParts(rows, [&](std::size_t begin, std::size_t end) {
+        WeightTables weightTables;
+        const std::int32_t first = rowStart + static_cast<std::int32_t>(begin), last = rowStart + static_cast<std::int32_t>(end) - 1;
+        for (std::int32_t z = std::max(first - reach, rowStart); z <= std::min(last + reach, rowEnd); ++z) decideRow(z, first, last, weightTables);
+    }, std::max<std::size_t>(rows / 16, 16));   // a brush's few rows stay one part
 }
 
 void cSTETerrain::MarkCliff(std::int32_t index, bool evenIsCliff, bool oddIsCliff) {

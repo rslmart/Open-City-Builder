@@ -13,7 +13,9 @@
 // The engine services (message server, lighting manager, view, city, surface water, simulator, command
 // registry, flood fill, texture resources, terrain ini) are fakes here; the scripting payloads use the small
 // parameter-set / property-holder fakes below so the test keeps the registered link set.
+#include <atomic>
 #include <functional>
+#include <thread>
 #include <algorithm>
 #include <cmath>
 #include <csignal>
@@ -30,6 +32,8 @@
 #include <unistd.h>
 
 #include "gz/CommandServer.h"
+#include "jobs/ParallelRunner.h"
+#include "platform/CityLock.h"
 #include "gz/cIGZMessage2.h"
 #include "gz/cIGZPersistDBSegment.h"
 #include "rz/cRZMessage2Standard.h"
@@ -558,7 +562,8 @@ public:
     std::int32_t MoistureIndexAt(float worldX, float worldZ) override {
         lastMoistureX = worldX;
         lastMoistureZ = worldZ;
-        return moistureIndex;
+        if (std::this_thread::get_id() != moistureAsker) ++moistureStrangers;
+        return moistureVaries ? static_cast<std::int32_t>(worldX * 0.4375f + worldZ * 0.1875f) & 15 : moistureIndex;
     }
 
 
@@ -727,6 +732,9 @@ public:
     std::int32_t moistureIndex = 3;
     float lastMoistureX = 0.0f;
     float lastMoistureZ = -1.0f;
+    bool moistureVaries = false;
+    std::thread::id moistureAsker = std::this_thread::get_id();
+    std::atomic<int> moistureStrangers{0};
     int propertyHolderRequests = 0, textureResourceLists = 0;
     cGZPersistResourceKey lastPropertyKey{};
     bool preferencesFlag = false;
@@ -2407,6 +2415,75 @@ int main() {
                 CHECK((feed.tiles[static_cast<std::size_t>((z >> scene::kTileShift) * feed.tilesX + (x >> scene::kTileShift))] & scene::kPartLayers) != 0);
             }
         CHECK(beyond == 1 && rect.right == scene::kTileSide - 2);
+    }
+    {
+        // ---- port, built-in mod "simthread": the ground's textures filled by several threads are, byte for byte, those of one, at each zoom,
+        // for a whole city and a part of it; only the calling thread asks for the moisture; without the mod there are no parts
+        host.cellCountX = 96;
+        host.cellCountZ = 96;
+        cSTETerrain ground;
+        CHECK(ground.Init());
+        const auto covers = cSTETerrain::SurfaceCoverTextures();
+        for (std::uint32_t temperature = 0; temperature < 32; ++temperature) {
+            std::string ids;
+            for (std::uint32_t moisture = 0; moisture < 16; ++moisture) ids += std::to_string(50 + (temperature + moisture) % 9) + ",";
+            cSTETerrain::AddTemperatureAndMoistureToSurfaceCoverEntry(cRZString(std::to_string(temperature).c_str()), cRZString(ids.c_str()), nullptr);
+        }
+        for (const std::uint32_t id : {0x13u, 0x14u, 0x23u, 50u, 51u, 52u, 53u, 54u, 55u, 56u, 57u, 58u}) {
+            TerrainSurfaceCoverInfo cover;
+            cover.weight = 0.5f + 0.05f * static_cast<float>(id % 10);
+            for (int zoom = 0; zoom < 5; ++zoom) {
+                cover.maxSpread[zoom] = id < 50 ? 4 : 3 - zoom / 2;
+                cover.curveMaxInput[zoom] = 16.0f * static_cast<float>(cover.maxSpread[zoom]);
+                cover.curves[zoom] = {{0.0f, 1.0f}, {8.0f, 1.0f}, {cover.curveMaxInput[zoom], 0.0f}};
+            }
+            cSTETerrain::SurfaceCoverTextures()[id] = cover;
+        }
+        std::uint32_t seed = 7;
+        const auto random = [&seed](std::uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+        for (std::size_t i = 0; i < ground.Vertices().size(); ++i) {   // hills, beaches, water of two depths, cliffs
+            cSTETerrain::Vertex& vertex = ground.Vertices()[i];
+            vertex.altitude = random(6) == 0 ? 5.0f : 20.0f + static_cast<float>(random(200));
+            vertex.flags = random(40) == 0 ? static_cast<std::uint16_t>(kVertexCliffMark) : std::uint16_t{0};
+            ground.WaterDepth()[i] = random(5) == 0 ? static_cast<float>(1 + random(40)) : 0.0f;
+        }
+        const std::vector<cSTETerrain::Vertex> bare = ground.Vertices();
+        host.moistureVaries = true;
+        host.textureSubTextureCount = 3;
+        jobs::JobSystem pool(4);
+        jobs::SetParallelPool(&pool);
+        static int passes;
+        static jobs::ParallelRunner runner;
+        runner = jobs::ParallelRunnerSlot();
+        jobs::SetParallelRunner([](std::size_t chunks, void (*run)(void*, std::size_t), void* context) { ++passes; runner(chunks, run, context); });
+        for (std::int32_t zoom = 0; zoom < 5; ++zoom)
+            for (const TerrainRect& rect : {TerrainRect{0, 0, 96, 96}, TerrainRect{10, 7, 80, 71}}) {
+                cRZMessage2Standard message;
+                message.AddRef();
+                message.SetType(0xa6b79602);
+                message.SetVoid2(&zoom);
+                CHECK(ground.DoMessage(&message) && ground.ZoomLevel() == static_cast<std::uint32_t>(zoom));
+                const auto decide = [&](platform::SimThreadMode mode) {
+                    ground.Vertices() = bare;
+                    platform::CityLockData().mode = mode;
+                    passes = 0;
+                    ground.DecideSurfaceCover(rect);
+                    platform::CityLockData().mode = platform::SimThreadMode::Off;
+                    return ground.Vertices();
+                };
+                const std::vector<cSTETerrain::Vertex> alone = decide(platform::SimThreadMode::Off);
+                CHECK(passes == 0);
+                const std::vector<cSTETerrain::Vertex> parts = decide(platform::SimThreadMode::Normal);
+                CHECK(passes == 1);
+                CHECK(std::memcmp(alone.data(), bare.data(), bare.size() * sizeof bare[0]) != 0);
+                CHECK(std::memcmp(alone.data(), parts.data(), bare.size() * sizeof bare[0]) == 0);
+            }
+        CHECK(host.moistureStrangers == 0);
+        jobs::SetParallelPool(nullptr);
+        pool.WaitIdle();
+        host.moistureVaries = false;
+        host.textureSubTextureCount = 1;
+        cSTETerrain::SurfaceCoverTextures() = covers;
     }
     {
         // ---- CalculateNormalsAndAssignCliffTextures: flat normals, then a step becomes a cliff
