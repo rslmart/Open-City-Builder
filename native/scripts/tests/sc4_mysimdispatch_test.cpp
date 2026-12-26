@@ -324,7 +324,8 @@ struct FakeAutomataManager final : IMySimDispatchAutomataManager {
     }
     bool PlayerDriveActive() override { ++driveActiveCalls; return true; }
     bool DriveViewActive() override { ++viewActiveCalls; return true; }
-    void SetPlayerDriveAutomaton(IMySimDispatchAutomaton*) override { ++clearDriveCalls; }
+    IMySimDispatchAutomaton* cameraFollow = nullptr;
+    void SetPlayerDriveAutomaton(IMySimDispatchAutomaton* automaton) override { ++clearDriveCalls; cameraFollow = automaton; }
 };
 
 struct FakePathFinder final : cISC4PathFinder {
@@ -773,6 +774,17 @@ int main() {
         CHECK(dispatch.GetState() == 2);
         CHECK(dispatch.AutomataOccupant() == &automatonOccupant);
         if (automaton) CHECK(automaton->removeCalls == 0);
+
+        // tracked on the way: the camera goes with the car if it was asked to follow, else it stays
+        dispatch.StartTracking(0, cRZString("Bob"));
+        CHECK(fixture.host.view.tracked.back().occupant == &automatonOccupant);
+        CHECK(fixture.host.vehicleManager.cameraFollow == nullptr);
+        dispatch.StopTracking();
+        dispatch.SetFollowCamera(true);
+        dispatch.StartTracking(0, cRZString("Bob"));
+        CHECK(automaton && fixture.host.vehicleManager.cameraFollow == automaton);
+        dispatch.SetFollowCamera(false);
+        dispatch.StopTracking();
 
         // the car reaches the end of its route at the job: the walking leg is the arrival (state 3, location notice)
         automatonOccupant.position[0] = 12 * 16 + 8;
