@@ -22,6 +22,7 @@
 #include "gz/cGZPersistDBSegmentMultiPackedFiles.h"
 #include "gz/cGZPersistResourceKeyList.h"
 #include "held_read.h"
+#include "platform/CityLock.h"
 #include "rz/cRZString.h"
 
 static int failures = 0;
@@ -133,6 +134,33 @@ static void ReadsSideBySide(const std::filesystem::path& root) {
         beforeRead = [&](std::size_t count) { return ++turn % 2 ? -1 : static_cast<ssize_t>(std::min<std::size_t>(count, 100)); };
         CHECK(Bytes(*one, packed) == data.at(1) && whole(plain) == data.at(3) && turn > 50);
         beforeRead = nullptr;
+
+        // with the simulation beside the drawing nothing that a load asks for takes the lock, which another thread has all the time
+        const auto mode = platform::CityLockData().mode.exchange(platform::SimThreadMode::Normal);
+        std::atomic<bool> has{false}, go{false}, late{false};
+        std::thread holder([&] {
+            for (cIGZPersistDBSegment* each : {one, static_cast<cIGZPersistDBSegment*>(seg)}) each->Lock();
+            has = true;
+            for (int i = 0; i < 5000 && !go; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            late = !go;
+            for (cIGZPersistDBSegment* each : {one, static_cast<cIGZPersistDBSegment*>(seg)}) each->Unlock();
+        });
+        while (!has) std::this_thread::yield();
+        CHECK(one->TestForRecord(packed) && !one->TestForRecord({0x20, 1, 5}));
+        CHECK(one != seg || (seg->GetRecordSize(packed) == 5000 && seg->GetRecordSize({0x20, 1, 5}) == 0xffffffffu));
+        cIGZPersistDBRecord* twice = nullptr;
+        CHECK(one->OpenRecord(plain, &twice, 1));
+        for (const auto& [id, bytes] : data) {
+            std::uint32_t left = 1;
+            CHECK(Bytes(*one, {0x20, 1, id}, &left) == bytes && left == 0);
+        }
+        CHECK(whole(packed) == data.at(1) && whole(plain) == data.at(3));
+        CHECK(one->CloseRecord(twice));
+        CHECK(!late);
+        go = true;
+        holder.join();
+        CHECK(!one->CloseRecord(twice) && twice->Release() == 0 && !seg->IsRecordOpen(plain));   // it is closed once
+        platform::CityLockData().mode = mode;
     }
 
     // a folder that lists its keys asks the filter without its lock

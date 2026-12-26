@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -124,6 +125,44 @@ int main() {
         }
         other.join();
         CHECK(lost == 0);
+    }
+    {   // LookUps: a look during a change is refused at once; a change waits for the look under way; no look sees half of one
+        LookUps ups;
+        std::mutex mutex;
+        int a = 0, b = 0;
+        {
+            const LookUps::Change change(ups);
+            const LookUps::Change nested(ups);
+            CHECK(!ups.Look([&] { ++failures; }));
+        }
+        CHECK(ups.Look([] {}));
+        std::atomic<bool> looking{false}, go{false}, changed{false}, done{false};
+        std::thread looker([&] { ups.Look([&] { for (looking = true; !go;) std::this_thread::yield(); }); });
+        while (!looking) std::this_thread::yield();
+        std::thread changer([&] { const LookUps::Change change(ups); changed = true; });
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        CHECK(!changed);
+        go = true;
+        looker.join(), changer.join();
+        std::atomic<int> torn{0}, looks{0};
+        std::vector<std::thread> lookers;
+        for (int i = 0; i < 3; ++i) lookers.emplace_back([&] {
+            while (!done) {
+                const auto look = [&] { torn += a != b, ++looks; };
+                if (!ups.Look(look)) {
+                    const std::lock_guard lock(mutex);
+                    look();
+                }
+            }
+        });
+        for (int i = 0; i < 2000 || looks < 1000; ++i) {
+            const std::lock_guard lock(mutex);
+            const LookUps::Change change(ups);
+            ++a, ++b;
+        }
+        done = true;
+        for (auto& one : lookers) one.join();
+        CHECK(torn == 0);
     }
     std::printf(failures ? "%d failure(s)\n" : "ok\n", failures);
     return failures != 0;

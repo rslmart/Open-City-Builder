@@ -7,9 +7,11 @@
 #include <mutex>
 
 #include "gz/cIGZPersistDBSegment.h"
+#include "platform/HandOver.h"
 #include "platform/PerfLog.h"
 
 using cGZResourceMutex = platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Resources>;   // the manager's locks and a segment's
+constexpr std::uint32_t kGZRecordNotListed = 4;   // port: in a record's access flags: its segment has no list to take it from when it is closed
 
 class cGZPersistDBSegment : public cIGZPersistDBSegment {
 public:
@@ -50,6 +52,7 @@ protected:
     virtual bool DoWriteRecord(const cGZPersistResourceKey& key, void* buffer, std::uint32_t size) = 0;
 
     cGZResourceMutex mutex_;
+    platform::LookUps looks_;   // port: what is asked without mutex_
 
 private:
     std::atomic<std::uint32_t> refCount_{0};

@@ -1,6 +1,7 @@
 #include "gz/cGZPersistDBSegment.h"
 
 #include "gz/NotedLock.h"
+#include "gz/cGZPersistDBSerialRecord.h"
 
 bool cGZPersistDBSegment::QueryInterface(std::uint32_t iid, void** out) {
     if (iid == kGZIID_cIGZUnknown || iid == kGZIID_cIGZPersistDBSegment) {
@@ -36,8 +37,19 @@ bool cGZPersistDBSegment::OpenRecord(const cGZPersistResourceKey& key, cIGZPersi
 bool cGZPersistDBSegment::CreateNewRecord(const cGZPersistResourceKey& key, cIGZPersistDBRecord** record) {
     LOCKED(DoCreateNewRecord(key, record));
 }
-bool cGZPersistDBSegment::CloseRecord(cIGZPersistDBRecord* record) { LOCKED_FOR(record->GetKey(), DoCloseRecord(record)); }
-bool cGZPersistDBSegment::AbortRecord(cIGZPersistDBRecord* record) { LOCKED(DoAbortRecord(record)); }
+static bool CloseNotListed(cIGZPersistDBRecord* record) {   // the record's reference to its segment may be the last
+    if (!(record->GetAccessFlags() & kGZRecordNotListed)) return false;
+    static_cast<cGZPersistDBSerialRecord*>(record)->DoPostClose();
+    return true;
+}
+bool cGZPersistDBSegment::CloseRecord(cIGZPersistDBRecord* record) {
+    if (CloseNotListed(record)) return true;
+    LOCKED_FOR(record->GetKey(), DoCloseRecord(record));
+}
+bool cGZPersistDBSegment::AbortRecord(cIGZPersistDBRecord* record) {
+    if (CloseNotListed(record)) return true;
+    LOCKED(DoAbortRecord(record));
+}
 bool cGZPersistDBSegment::DeleteRecord(const cGZPersistResourceKey& key) { LOCKED(DoDeleteRecord(key)); }
 std::uint32_t cGZPersistDBSegment::ReadRecord(const cGZPersistResourceKey& key, void* buffer, std::uint32_t& size) {
     LOCKED(DoReadRecord(key, buffer, size));

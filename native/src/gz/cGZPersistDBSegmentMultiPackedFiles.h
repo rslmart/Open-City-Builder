@@ -41,7 +41,8 @@ public:
     }
     std::uint32_t GetResourceKeyList(cIGZPersistResourceKeyList* list, cIGZPersistResourceKeyFilter* filter) override;
     using cGZPersistDBSegment::GetResourceKeyList;
-    // port: the package that has the key is looked up with this segment's lock and reads without it
+    // port: the package that has the key is looked up without this segment's lock (which packages there are changes only in Open and Close), and it answers
+    bool TestForRecord(const cGZPersistResourceKey& key) override;
     bool OpenRecord(const cGZPersistResourceKey& key, cIGZPersistDBRecord** record, std::uint32_t flags) override;
     std::uint32_t ReadRecord(const cGZPersistResourceKey& key, void* buffer, std::uint32_t& size) override;
 

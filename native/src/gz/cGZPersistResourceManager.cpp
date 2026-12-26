@@ -331,12 +331,15 @@ bool cGZPersistResourceManager::QueryInterface(std::uint32_t iid, void** out) {
 
 bool cGZPersistResourceManager::Shutdown() {
     std::scoped_lock guard(cacheMutex_, factoryMutex_, segmentMutex_);
+    const platform::LookUps::Change change(lookUps_);
     for (auto& strategy : strategies_) strategy->Shutdown();
     factories_.clear();
     typeToClass_.clear();
     for (cIGZPersistDBSegment* segment : segments_) segment->Release();
     segments_.clear();
     asked_.reset();
+    for (const auto& [key, resource] : drawings_) resource->Release();
+    drawings_.clear();
     return true;
 }
 
@@ -367,7 +370,10 @@ bool cGZPersistResourceManager::RegisterDBSegmentBack(cIGZPersistDBSegment& segm
 
 bool cGZPersistResourceManager::UnregisterDBSegment(cIGZPersistDBSegment& segment) {
     const std::lock_guard guard(segmentMutex_);
-    asked_.reset();   // for the registrations too, which come here with the lock
+    {   // for the registrations too, which come here with the lock
+        const platform::LookUps::Change change(lookUps_);
+        asked_.reset();
+    }
     auto it = std::find(segments_.begin(), segments_.end(), &segment);
     if (it == segments_.end()) return false;
     (*it)->Release();
@@ -381,8 +387,15 @@ bool cGZPersistResourceManager::TestDBSegment(cIGZPersistDBSegment& segment) {
 }
 
 std::shared_ptr<const cGZPersistResourceManager::SegmentList> cGZPersistResourceManager::Segments(const cGZPersistResourceKey& key) {
+    std::shared_ptr<const SegmentList> now;
+    lookUps_.Look([&] { now = asked_; });
+    if (now) return now;
     const NotedLock guard(segmentMutex_, "the segments", key);
-    if (!asked_) asked_ = std::make_shared<const SegmentList>(segments_.begin(), segments_.end());
+    if (!asked_) {
+        now = std::make_shared<const SegmentList>(segments_.begin(), segments_.end());
+        const platform::LookUps::Change change(lookUps_);
+        asked_ = now;
+    }
     return asked_;
 }
 
@@ -470,6 +483,7 @@ void cGZPersistResourceManager::SetClassCreator(ClassCreator creator) { g_classC
 bool cGZPersistResourceManager::RegisterObjectFactory(std::uint32_t classId, std::uint32_t type,
                                                       cIGZPersistResourceFactory* factory) {
     const std::lock_guard guard(factoryMutex_);
+    const platform::LookUps::Change change(lookUps_);
     if (!factory) {
         if (factories_.find(classId) == factories_.end()) {
             void* raw = nullptr;
@@ -488,6 +502,7 @@ bool cGZPersistResourceManager::RegisterObjectFactory(std::uint32_t classId, std
 
 bool cGZPersistResourceManager::UnregisterObjectFactory(std::uint32_t classId) {
     const std::lock_guard guard(factoryMutex_);
+    const platform::LookUps::Change change(lookUps_);
     auto it = factories_.find(classId);
     if (it == factories_.end()) return false;
     factories_.erase(it);
@@ -497,14 +512,21 @@ bool cGZPersistResourceManager::UnregisterObjectFactory(std::uint32_t classId) {
 }
 
 bool cGZPersistResourceManager::FindObjectFactory(std::uint32_t type, cIGZPersistResourceFactory** out) {
-    const std::lock_guard guard(factoryMutex_);
-    auto t = typeToClass_.find(type);
-    if (t == typeToClass_.end()) return false;
-    auto f = factories_.find(t->second);
-    if (f == factories_.end()) return false;
-    *out = f->second.get();
-    (*out)->AddRef();
-    return true;
+    bool found = false;
+    const auto look = [&] {
+        const auto t = typeToClass_.find(type);
+        if (t == typeToClass_.end()) return;
+        const auto f = factories_.find(t->second);
+        if (f == factories_.end()) return;
+        *out = f->second.get();
+        (*out)->AddRef();
+        found = true;
+    };
+    if (!lookUps_.Look(look)) {
+        const std::lock_guard guard(factoryMutex_);
+        look();
+    }
+    return found;
 }
 
 void cGZPersistResourceManager::FindObjectFactory(cIGZPersistResource& resource, cIGZPersistResourceFactory** out) {
@@ -594,6 +616,7 @@ bool cGZPersistResourceManager::CreateNewResource(const cGZPersistResourceKey& k
 
 bool cGZPersistResourceManager::GetResource(const cGZPersistResourceKey& key, std::uint32_t iid, void** out,
                                             std::uint32_t flags, cIGZUnknown* owner) {
+    if (platform::OnMainThread() && !platform::OwnsCityLock()) return GetForTheDrawing(key, iid, out, flags, owner);
     cIGZPersistResource* resource = nullptr;
     cIGZPersistResource* loaded = nullptr;
     const auto handOut = [&] {   // with cacheMutex_: not every resource counts its references for two threads
@@ -621,6 +644,41 @@ bool cGZPersistResourceManager::GetResource(const cGZPersistResourceKey& key, st
     return ok;
 }
 
+bool cGZPersistResourceManager::GetForTheDrawing(const cGZPersistResourceKey& key, std::uint32_t iid, void** out,
+                                                 std::uint32_t flags, cIGZUnknown* owner) {
+    if (droppedAt_ != collections_) DropUnheld();
+    auto it = drawings_.find(key);
+    if (it == drawings_.end()) {
+        void* raw = nullptr;
+        if (!CreateAndSerialize(key, kGZIID_cIGZPersistResource, &raw, flags, owner)) {
+            if (!(registeredTypes_ & TypeBit(key.type))) return false;
+            const NotedLock guard(cacheMutex_, "the resource cache", key);
+            cIGZPersistResource* resource = nullptr;
+            if (!FindCached(key, &resource)) return false;
+            const bool ok = resource->QueryInterface(iid, out);
+            resource->Release();
+            return ok;
+        }
+        auto* resource = static_cast<cIGZPersistResource*>(raw);
+        const auto placed = drawings_.emplace(key, resource);
+        if (!placed.second) resource->Release();   // a record that asks for itself
+        it = placed.first;
+    }
+    return it->second->QueryInterface(iid, out);
+}
+
+void cGZPersistResourceManager::DropUnheld() {   // main thread; again while something goes: an exemplar holds its parent
+    droppedAt_ = collections_;
+    for (std::size_t before = drawings_.size() + 1; drawings_.size() < before;) {
+        before = drawings_.size();
+        for (auto it = drawings_.begin(); it != drawings_.end();) {
+            if (it->second->GetRefCount() > 1) { ++it; continue; }
+            it->second->Release();
+            it = drawings_.erase(it);
+        }
+    }
+}
+
 bool cGZPersistResourceManager::GetPrivateResource(const cGZPersistResourceKey& key, std::uint32_t iid, void** out,
                                                    std::uint32_t flags, cIGZUnknown* owner) {
     void* raw = nullptr;
@@ -637,6 +695,7 @@ bool cGZPersistResourceManager::GetNewResource(const cGZPersistResourceKey& key,
     if (!CreateNewResource(key, kGZIID_cIGZPersistResource, &raw, flags, owner)) return false;
     auto* resource = static_cast<cIGZPersistResource*>(raw);
     resource->SetKey(key);
+    registeredTypes_ |= TypeBit(key.type);
     const std::lock_guard guard(cacheMutex_);
     bool ok = resource->QueryInterface(iid, out);
     if (ok) AddResourceToCache(key, resource);
@@ -661,6 +720,7 @@ void cGZPersistResourceManager::RegisterResource(const cGZPersistResourceKey& ke
 
 bool cGZPersistResourceManager::RegisterResource(cIGZPersistResource* resource) {
     if (!resource) return false;
+    registeredTypes_ |= TypeBit(resource->GetType());
     const std::lock_guard guard(cacheMutex_);
     cGZPersistResourceKey key = resource->GetKey();
     if (HasRegisteredResource(key)) return true;
@@ -803,6 +863,8 @@ bool cGZPersistResourceManager::ForceGarbageCollection() {
     for (auto& strategy : std::list(strategies_)) any |= strategy->ForceGarbageCollection(&collection);   // a copy: the lock is let go
     collection.EndHold();
     collection.lock.unlock();
+    ++collections_;
+    if (platform::OnMainThread()) DropUnheld();
     platform::PerfNote("resource collection: %u looks in %u passes, %u released, %.2f ms, longest hold %.2f ms", collection.looks, collection.passes,
                        collection.released, platform::PerfNowMs() - began, collection.longestMs);
     return any;

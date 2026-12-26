@@ -260,6 +260,8 @@ public:
 
 private:
     bool FindCached(const cGZPersistResourceKey& key, cIGZPersistResource** out);   // with cacheMutex_; one reference
+    bool GetForTheDrawing(const cGZPersistResourceKey& key, std::uint32_t iid, void** out, std::uint32_t flags, cIGZUnknown* owner);
+    void DropUnheld();
     bool AddResourceToCache(const cGZPersistResourceKey& key, cIGZPersistResource* resource);
     bool CreateNewResource(const cGZPersistResourceKey& key, std::uint32_t iid, void** out, std::uint32_t flags,
                            cIGZUnknown* owner);
@@ -276,7 +278,17 @@ private:
     // parent cohort, its patches). There is no mark "is being loaded" to wait for either: two threads that want one key at once both load
     // it, and the first one's object stays. Known limits: a record that asks for itself while it is read (a cohort that names itself as its
     // parent) is not noticed; segments are closed and the manager is shut down only by the city's owner, with nobody loading.
+    // The factories and the list of segments are looked up without their lock (lookUps_): they change where the game starts and a city comes or goes.
     cGZResourceMutex factoryMutex_, segmentMutex_, cacheMutex_, counterMutex_;
+    platform::LookUps lookUps_;
+    // The main thread without the city (built-in mod "simthread") has a cache of its own, with its own copy of what it asks for: neither it nor the
+    // simulation waits for the other's look-up, nor for a collection. After each collection it drops there what nobody holds. Only a key that no file
+    // has, of a type that somebody registered or made a resource of, is looked for in the city's cache.
+    std::map<cGZPersistResourceKey, cIGZPersistResource*, cGZPersistResourceKeyOrder> drawings_;   // main thread only
+    std::atomic<std::uint32_t> collections_{0};
+    std::uint32_t droppedAt_ = 0;   // main thread only: the collection after which it last dropped
+    std::atomic<std::uint64_t> registeredTypes_{0};   // a bit per type, shared by types
+    static std::uint64_t TypeBit(std::uint32_t type) { return std::uint64_t{1} << (type * 0x9e3779b1u >> 26); }
     std::unordered_map<std::uint32_t, std::uint32_t> typeToClass_;           // resource type -> class id
     std::map<std::uint32_t, cRZAutoRefCount<cIGZPersistResourceFactory>> factories_;   // class id -> factory
     std::deque<cIGZPersistDBSegment*> segments_;                              // front shadows back

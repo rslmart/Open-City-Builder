@@ -91,6 +91,7 @@ public:
     using ReadHandle = int;   // the descriptor
 #endif
     std::shared_ptr<const ReadHandle> ShareForReadAt();
+    const std::shared_ptr<const ReadHandle>& Shared() const { return shared_; }   // null: nobody asked for it yet
     // Port: `count` bytes at `offset`, fewer at the file's end; several threads at once.
     static bool ReadAt(ReadHandle file, std::uint64_t offset, void* destination, std::uint32_t& count);
 

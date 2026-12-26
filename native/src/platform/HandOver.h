@@ -5,6 +5,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -54,6 +55,36 @@ public:
 
 private:
     std::atomic<T*> newest_{nullptr};
+};
+
+// What many look something up in and hardly anybody changes, a change with a mutex of its own: a look takes no lock. While a change is made a look is
+// refused: with the mutex, then. The change waits for the looks under way. A look is a few instructions, changes nothing and takes no lock.
+class LookUps {
+public:
+    template <class Fn>
+    bool Look(Fn&& look) {
+        ++looks_;
+        const bool free = changes_ == 0;
+        if (free) look();
+        --looks_;
+        return free;
+    }
+    class Change {   // with the mutex
+    public:
+        explicit Change(LookUps& of) : of_(of) {
+            ++of_.changes_;
+            while (of_.looks_ != 0) std::this_thread::yield();
+        }
+        ~Change() { --of_.changes_; }
+        Change(const Change&) = delete;
+        Change& operator=(const Change&) = delete;
+
+    private:
+        LookUps& of_;
+    };
+
+private:
+    std::atomic<int> looks_{0}, changes_{0};
 };
 
 // What the main thread and the simulation's both read and change. One at a time is at it, and the other does not wait: a change that comes

@@ -18,8 +18,8 @@
 //  * a record open for write cannot be opened again (read or write); several readers may share one;
 //  * ReallocateSpace is unimplemented (returns false).
 //
-// Port: of a package open for reading only the segment's lock guards the look-ups alone: a record is read from the file and unpacked without
-// it (Stored), by several threads side by side. A package open for writing reads with the lock.
+// Port: a package open for reading only changes when it is opened and closed: it is asked without the segment's lock (LookUp), and a record is
+// read from the file and unpacked without it (Stored), by several threads side by side. A package open for writing is asked and reads with the lock.
 #pragma once
 #include <atomic>
 #include <cstdint>
@@ -68,6 +68,8 @@ public:
     std::uint32_t GetRecordCount(cIGZPersistResourceKeyFilter* filter) override;
     std::uint32_t GetResourceKeyList(cIGZPersistResourceKeyList* list, cIGZPersistResourceKeyFilter* filter) override;
     using cGZPersistDBSegment::GetResourceKeyList;
+    bool TestForRecord(const cGZPersistResourceKey& key) override;
+    std::uint32_t GetRecordSize(const cGZPersistResourceKey& key) override;
     bool OpenRecord(const cGZPersistResourceKey& key, cIGZPersistDBRecord** record, std::uint32_t flags) override;
     std::uint32_t ReadRecord(const cGZPersistResourceKey& key, void* buffer, std::uint32_t& size) override;
 
@@ -195,10 +197,17 @@ private:
     struct Stored {   // where a record of a package open for reading only lies: good without the lock, and after a Close
         std::shared_ptr<const cRZFile::ReadHandle> file;
         std::uint64_t at = 0;
-        std::uint32_t size = 0;
+        std::uint32_t offset = 0, size = 0;   // the offset in the package
         bool packed = false;
     };
-    bool FindStored(const cGZPersistResourceKey& key, Stored& out);   // with the lock
+    bool FindStored(const cGZPersistResourceKey& key, Stored& out);   // with the lock, or in a look
+    template <class Fn>
+    bool LookUp(Fn&& look) {   // false: not open for reading only, or being opened or closed: with the lock, then
+        bool readOnly = false;
+        looks_.Look([&] { if ((readOnly = openFlags_ == kOpenRead)) look(); });
+        return readOnly;
+    }
+    void ShareFile();   // with the lock
     bool ReadStored(const Stored& stored, std::vector<std::uint8_t>& plain);   // without
     bool DecompressRecord(std::uint32_t offset, std::uint32_t storedSize, std::vector<std::uint8_t>& out);
     bool DecompressRecord(const cGZPersistResourceKey& key, std::vector<std::uint8_t>& out);

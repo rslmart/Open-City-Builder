@@ -149,6 +149,7 @@ static void LoadsSideBySide(const std::string& path, const std::string& log, con
         WithoutCity window;
         CHECK(WaitUntil([&] { return reading == 1; }));
         CHECK(!model());   // an advisor's head: a copy of its own
+        std::thread([&] { if (cIGZUnknown* r = Load(mgr, stuck)) r->Release(); }).join();   // into the city's cache, first
         if (cIGZUnknown* r = Load(mgr, stuck)) r->Release();
         CHECK(!late);
         open = true;
@@ -158,22 +159,66 @@ static void LoadsSideBySide(const std::string& path, const std::string& log, con
     LateReleases().Run();
     CHECK(WaitingBlob::alive == before - 1 && WaitingBlob::lastDiedOn.load() == std::this_thread::get_id());
 
-    // each lock that the main thread waits for without the city is in the perf log, with the key
+    // the main thread's resources without the city are its own: the simulation thread stands in the middle of a look at its cache, or has a
+    // segment, and the main thread goes on; and the other way round
     std::atomic<int> held{0};
-    const auto pause = [&] { ++held; std::this_thread::sleep_for(std::chrono::milliseconds(20)); };
-    const auto holds = [&](const std::function<void()>& hold, const cGZPersistResourceKey& key) {
+    std::atomic<bool> letGo{false};
+    const auto stand = [&] { if (held++ == 0 && !WaitUntil([&] { return letGo.load(); })) late = true; };
+    const auto goesOn = [&](const std::function<void()>& hold, const std::function<void()>& ask) {
         held = 0;
         done = 0;
+        letGo = false;
         platform::CityCall([&] { hold(); ++done; }, true);
         WithoutCity window;
         CHECK(WaitUntil([&] { return held > 0; }));
-        void* raw = nullptr;
-        CHECK(mgr->GetResource(key, kGZIID_cIGZPersistResource, &raw, 0, nullptr));
-        if (raw) static_cast<cIGZUnknown*>(raw)->Release();
+        ask();
+        CHECK(!late && done == 0);
+        letGo = true;
         CHECK(WaitUntil([&] { return done == 1; }));
     };
-    SlowFilter filter(pause);
-    holds([&] { cIGZPersistResourceKeyList* list = nullptr; mgr->GetResourceList(&list, &filter); if (list) list->Release(); }, hit);
+    const auto list = [&](cIGZPersistResourceKeyFilter& by) { cIGZPersistResourceKeyList* keys = nullptr; mgr->GetResourceList(&keys, &by); if (keys) keys->Release(); };
+    const auto drop = [](cIGZUnknown* one) { if (one) one->Release(); };
+    SlowFilter stands(stand);
+    cIGZUnknown* own = nullptr;
+    goesOn([&] { list(stands); }, [&] {
+        own = Load(mgr, hit);
+        cIGZUnknown* again = Load(mgr, hit);
+        CHECK(own && own != kept && again == own);   // one of its own, once
+        drop(again);
+        CHECK(!Load(mgr, {0x57a17001, 1, 1}));   // no file has it and nobody registered such a thing
+    });
+    goesOn([&] { seg->Lock(); stand(); seg->Unlock(); }, [&] { drop(Load(mgr, outerB)); });
+    seg->Lock();
+    goesOn([&] { cIGZUnknown* theirs = Load(mgr, inner); CHECK(theirs); drop(theirs); stand(); }, [&] { seg->Unlock(); });
+
+    // a collection of the simulation's: what the main thread has of its own and does not hold goes with its next ask
+    {
+        platform::CityCall([&] { mgr->ForceGarbageCollection(); ++done; }, true);
+        WithoutCity window;
+        CHECK(WaitUntil([&] { return done == 2; }));
+        LateReleases().Drop();
+        const int was = WaitingBlob::alive;
+        cIGZUnknown* again = Load(mgr, hit);
+        CHECK(again == own && was > 2 && WaitingBlob::alive == 2);   // `kept` and `own`
+        drop(again);
+    }
+    drop(own);
+
+    // only a resource that was registered, and that no file has, is asked of the city's cache: that wait is in the perf log, with the key
+    auto* const only = new WaitingBlob();
+    mgr->RegisterResource({kWaitingType, 1, 9}, *only);
+    SlowFilter filter([&] { ++held; std::this_thread::sleep_for(std::chrono::milliseconds(20)); });
+    {
+        held = 0;
+        done = 0;
+        platform::CityCall([&] { list(filter); ++done; }, true);
+        WithoutCity window;
+        CHECK(WaitUntil([&] { return held > 0; }));
+        cIGZUnknown* found = Load(mgr, {kWaitingType, 1, 9});
+        CHECK(found == static_cast<cIGZPersistResource*>(only));
+        drop(found);
+        CHECK(WaitUntil([&] { return done == 1; }));
+    }
     {   // a listing of the files' keys asks its filter without the lock: a look-up goes on meanwhile
         std::atomic<bool> go{false};
         SlowFilter waits([&] { ++held; if (!WaitUntil([&] { return go.load(); })) late = true; });
@@ -185,13 +230,12 @@ static void LoadsSideBySide(const std::string& path, const std::string& log, con
         go = true;
         lister.join();
     }
-    holds([&] { seg->Lock(); pause(); seg->Unlock(); }, outerB);
+    CHECK(platform::TakeLockWait(platform::CountedLockId::Resources, true).count > 0);   // ... and counted
     std::ifstream file(log);
     std::stringstream text;
     text << file.rdbuf();
     const std::string lines = text.str();
-    CHECK(lines.find("for the resource cache, 57a17000/00000001/00000003") != std::string::npos);
-    CHECK(lines.find("for a segment, 57a17000/00000001/00000005") != std::string::npos);
+    CHECK(lines.find("for the resource cache, 57a17000/00000001/00000009") != std::string::npos);
 
     kept->Release();
     mgr->Shutdown();
@@ -319,7 +363,7 @@ struct LookedAt final : cGZPersistResource {
     std::uint32_t GetRefCount() const override { look(); return cGZPersistResource::GetRefCount(); }
 };
 
-// A collection on the simulation thread is made in pieces (OCB-P5): the main thread asks for, adds and removes resources during it. What is
+// A collection on the simulation thread is made in pieces (OCB-P5): the main thread asks for (no file has them), adds and removes resources during it. What is
 // left is what one in one go leaves, and what the main thread holds. Every tenth of the resources is held. Until the main thread is through,
 // each look puts one more resource behind the first: however late that thread comes, the collection is still there.
 static std::set<std::uint32_t> WhatACollectionLeaves(bool inPieces) {

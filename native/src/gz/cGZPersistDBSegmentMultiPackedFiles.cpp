@@ -104,6 +104,8 @@ bool cGZPersistDBSegmentMultiPackedFiles::Open(bool read, bool write) {
     std::vector<std::string> files;
     CollectFiles(rootPath_.ToChar(), filter_.ToChar(), files);
 
+    const std::lock_guard guard(mutex_);
+    const platform::LookUps::Change change(looks_);
     bool any = false;
     for (const std::string& file : files) {
         auto* segment = new cGZDBSegmentPackedFile();
@@ -130,6 +132,7 @@ bool cGZPersistDBSegmentMultiPackedFiles::Open(bool read, bool write) {
 
 bool cGZPersistDBSegmentMultiPackedFiles::Close() {
     const std::lock_guard guard(mutex_);
+    const platform::LookUps::Change change(looks_);
     for (cIGZPersistDBSegment* segment : segments_) {
         segment->Close();
         segment->Shutdown();
@@ -150,6 +153,14 @@ cIGZPersistDBSegment* cGZPersistDBSegmentMultiPackedFiles::SegmentFor(const cGZP
     if (!open_) return nullptr;
     auto it = resources_.find(key);
     return it == resources_.end() ? nullptr : it->second;
+}
+
+bool cGZPersistDBSegmentMultiPackedFiles::TestForRecord(const cGZPersistResourceKey& key) {
+    cIGZPersistDBSegment* s = nullptr;
+    if (!FindDBSegment(key, &s)) return false;
+    const bool found = s->TestForRecord(key);
+    s->Release();
+    return found;
 }
 
 bool cGZPersistDBSegmentMultiPackedFiles::DoTestForRecord(const cGZPersistResourceKey& key) {
@@ -194,12 +205,14 @@ std::uint32_t cGZPersistDBSegmentMultiPackedFiles::ReadRecord(const cGZPersistRe
 
 bool cGZPersistDBSegmentMultiPackedFiles::FindDBSegment(const cGZPersistResourceKey& key,
                                                         cIGZPersistDBSegment** segment) {
-    const NotedLock guard(mutex_, "a segment", key);
-    cIGZPersistDBSegment* s = SegmentFor(key);
-    if (!s) return false;
-    *segment = s;
-    s->AddRef();
-    return true;
+    cIGZPersistDBSegment* s = nullptr;
+    const auto look = [&] { if ((s = SegmentFor(key))) s->AddRef(); };
+    if (!looks_.Look(look)) {
+        const NotedLock guard(mutex_, "a segment", key);
+        look();
+    }
+    if (s) *segment = s;
+    return s != nullptr;
 }
 
 std::uint32_t cGZPersistDBSegmentMultiPackedFiles::GetResourceKeyList(cIGZPersistResourceKeyList* list,
