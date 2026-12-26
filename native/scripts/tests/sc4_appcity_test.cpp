@@ -1,11 +1,20 @@
 // cSC4App city life cycle: new city, close with / without saving, the quit requests and the application messages.
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
 
+#include "app/NativeAutoSave.h"
+#include "app/NativeBoot.h"
+#include "app/NativeCity.h"
+#include "app/NativeCitySystems.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/App.h"
+#include "sc4/SC4UI.h"
+#include "sc4/Simulator.h"
+#include "sc4/View3DWin.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -13,6 +22,8 @@ static int failures = 0;
 namespace {
 struct Event { std::string how; std::uint32_t type; };
 std::vector<Event> g_events;
+cSC4App* g_app = nullptr;
+std::string g_settings;
 
 struct Server final : cIGZMessageServer2 {
     bool QueryInterface(std::uint32_t, void**) override { return false; }
@@ -62,6 +73,24 @@ struct Regional final : cISC4RegionalCity {
 };
 }  // namespace
 
+// What app/NativeAutoSave.cpp takes from the rest of the game.
+namespace native {
+cSC4App* BootApplication() { return g_app; }
+std::string SettingsDirectory() { return g_settings; }
+sc4::cSC4Simulator* CitySimulatorObject() {
+    static auto* const simulator = new sc4::cSC4Simulator();
+    return simulator;
+}
+void CityStateReport(const std::string&) {}
+sc4::cSC4View3DWin* CityView3DWin() {   // its address only: the two calls below look at nothing of it
+    alignas(sc4::cSC4View3DWin) static char view[sizeof(sc4::cSC4View3DWin)];
+    return reinterpret_cast<sc4::cSC4View3DWin*>(view);
+}
+}  // namespace native
+void sc4::cSC4View3DWin::PutToolsAside() { g_events.push_back({"aside", 0}); }
+void sc4::cSC4View3DWin::TakeToolsBack() { g_events.push_back({"back", 0}); }
+void nSC4UI::GenericNotificationDialog(const cIGZString&, const cIGZString&) {}
+
 int main() {
     Server server;
     SL::spMS2 = &server;
@@ -91,6 +120,35 @@ int main() {
     CHECK(screens.size() == 2 && screens[0] == "destroy" && screens[1] == "city");
     CHECK(g_events.size() == 5 && g_events[0].how == "send" && g_events[0].type == 0x26d31ec0 && g_events[1].how == "post" &&
           g_events[1].type == 0x2b96b3ea && g_events[4].type == 0xea8ae29a);
+
+    {   // the auto save: the player's tool is put aside before the save begins, and is back after it. The player's own save leaves that to the view
+        const std::filesystem::path work = std::filesystem::temp_directory_path() / "sc4_appcity_test";
+        std::filesystem::create_directories(work / "Regions" / "R");
+        const std::string own = (work / "Regions" / "R" / "City - A.sc4").string();
+        g_settings = work.string();
+        g_app = app;
+        setenv("SC4_AUTOSAVEMS", "500", 1);
+        native::SaveAutoSaveSettings({true, 5, true});
+        city->path = own;
+        const auto seen = [] {
+            std::string out;
+            for (const Event& e : g_events) out += e.how == "aside" || e.how == "back" ? e.how + " " : e.type == 0x26c63343 ? "save " : "";
+            return out;
+        };
+        g_events.clear();
+        native::TickAutoSave(1000, false);
+        CHECK(g_events.empty());
+        native::TickAutoSave(2000, true);   // a drag
+        CHECK(g_events.empty());
+        native::TickAutoSave(2001, false);
+        CHECK(seen() == "aside save back ");
+        g_events.clear();
+        city->path = own;
+        app->SaveCity(cRZString(own.c_str()), false);
+        CHECK(seen() == "save ");
+        city->path.clear();
+        std::filesystem::remove_all(work);
+    }
 
     // a second request while a city is open asks first: "no" closes without saving, then the new city opens
     g_events.clear();

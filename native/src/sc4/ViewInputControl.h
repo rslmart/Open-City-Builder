@@ -59,6 +59,8 @@ public:
     virtual bool OnMouseUpL(int, int, std::uint32_t) { return false; }
     virtual bool OnMouseUpR(int, int, std::uint32_t) { return false; }
     virtual bool OnMouseMove(int, int, std::uint32_t) { return false; }
+    // Port (autosave): after a Shutdown, Init brings the tool back as the player chose it, and Shutdown leaves nothing of it in the city.
+    virtual bool ComesBack() { return false; }
     virtual bool OnMouseWheel(int, int, std::uint32_t, int) { return false; }
     virtual bool OnMouseExit() { return false; }
     virtual void Activate() {}

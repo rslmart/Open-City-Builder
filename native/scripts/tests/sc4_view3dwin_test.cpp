@@ -1148,6 +1148,7 @@ struct ControlLog {
     bool handleDownL = false, handleDownR = false, handleUpL = false, handleUpR = false, handleMove = false;
     bool selfScrolling = false;
     bool initResult = true;
+    bool comesBack = false;
 };
 struct TestControl final : cSC4ViewInputControl {
     explicit TestControl(ControlLog& log) : log_(log) {}
@@ -1174,6 +1175,7 @@ struct TestControl final : cSC4ViewInputControl {
     bool OnMouseUpR(int, int, std::uint32_t) override { ++log_.upR; return log_.handleUpR; }
     bool OnMouseMove(int, int, std::uint32_t) override { ++log_.moves; return log_.handleMove; }
     bool OnMouseExit() override { ++log_.mouseExits; return true; }
+    bool ComesBack() override { return log_.comesBack; }
     ControlLog& log_;
 };
 
@@ -1551,6 +1553,35 @@ int main() {
         CHECK(view->RemoveCurrentViewInputControl(false));
         CHECK(mgr.cursors.loadCount == 1 && mgr.cursors.lastLoaded == kView3DCursorId);
         CHECK(logC.shutdowns == 2);
+    }
+
+    {   // port (autosave): the player's save takes every tool away, as the original's; the auto save leaves those that can begin again, as they were
+        ControlLog keptLog, goneLog;
+        keptLog.comesBack = true;
+        cRZMessage2Standard started;
+        started.AddRef();
+        started.SetType(0x26c63343);
+        const auto choose = [&](ControlLog& log) {
+            const cRZAutoRefCount<TestControl> tool(new TestControl(log));
+            CHECK(view->SetCurrentViewInputControl(tool, 0));
+            return static_cast<cSC4ViewInputControl*>(tool);
+        };
+        choose(keptLog);
+        CHECK(view->DoMessage(&started) && View3DWinTestAccess::Tools(*view).empty());
+        keptLog = {};
+        keptLog.comesBack = true;
+        cSC4ViewInputControl* const kept = choose(keptLog);
+        choose(goneLog);
+        const int exits = keptLog.mouseExits;
+        view->PutToolsAside();
+        host.server.posted.clear();
+        CHECK(keptLog.shutdowns == 1 && keptLog.mouseExits == exits + 1 && goneLog.shutdowns == 0);   // nothing of it is there when the save begins
+        CHECK(view->DoMessage(&started) && View3DWinTestAccess::Tools(*view).empty());
+        view->TakeToolsBack();
+        CHECK((View3DWinTestAccess::Tools(*view) == std::vector<cSC4ViewInputControl*>{kept}) && keptLog.inits == 2 && keptLog.activations == 2);
+        CHECK(host.server.posted.empty() || host.server.lastVoid2 != kept);   // the tool that went is told of, as ever
+        view->TakeToolsBack();
+        CHECK(View3DWinTestAccess::Tools(*view).size() == 1 && !view->RemoveAllViewInputControls(false) && keptLog.shutdowns == 3);
     }
 
     // Persistent tools: Init, AddRef, Activate; removal deactivates / shuts down / releases.
