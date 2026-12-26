@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "gz/cIGZPersistResourceManager.h"
+#include "platform/HandOver.h"
 #include "platform/PerfLog.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZSystemService.h"
@@ -120,22 +121,13 @@ public:
 // all took 14 ms: each picture does about a millisecond of it. The cache has forgotten them: a key asked for again is loaded anew.
 class cGZLateReleases {
 public:
-    void Add(cIGZPersistResource* resource) {
-        const std::lock_guard lock(mutex_);
-        waiting_.push_back(resource);
-        waits_.store(true, std::memory_order_relaxed);
-    }
-    // Main thread, in every picture: no lock when none waits, and no wait for the one who adds: the next picture takes them. At least one goes.
+    void Add(cIGZPersistResource* resource) { waiting_.Push(resource); }
+    // Main thread, in every picture. At least one goes.
     void Run(double ms = 1.0, bool all = false) {
-        if (taken_.empty() && !waits_.load(std::memory_order_relaxed)) return;
         const double end = platform::PerfNowMs() + ms;
         do {
             if (taken_.empty()) {
-                std::unique_lock lock(mutex_, std::defer_lock);
-                if (all) lock.lock();
-                else if (!lock.try_lock()) return;
-                taken_.swap(waiting_);
-                waits_.store(false, std::memory_order_relaxed);
+                for (cIGZPersistResource* const resource : waiting_.Take()) taken_.push_back(resource);
                 if (taken_.empty()) return;
             }
             cIGZPersistResource* resource = taken_.front();
@@ -146,9 +138,8 @@ public:
     void Drop() { Run(0, true); }   // the city view goes: all of them, while the driver is there
 
 private:
-    platform::CountedMutex<std::mutex, platform::CountedLockId::Replies> mutex_;   // in the perf log with the tools' replies
-    std::deque<cIGZPersistResource*> waiting_, taken_;   // taken_: main thread only
-    std::atomic<bool> waits_{false};   // waiting_ is not empty; set under the lock
+    platform::HandOver<cIGZPersistResource*> waiting_;
+    std::deque<cIGZPersistResource*> taken_;   // main thread only
 };
 
 inline cGZLateReleases& LateReleases() {

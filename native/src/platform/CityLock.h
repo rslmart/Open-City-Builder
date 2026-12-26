@@ -407,7 +407,7 @@ inline void RunWorker() {
 }
 }  // namespace citylock
 
-// A zoom or a turn waits that a step could make now, or none does (sc4/Render3D.cpp). Any thread, with the lock of what is asked. Nothing where no
+// A zoom or a turn waits that a step could make now, or none does (sc4/Render3D.cpp). Any thread, by which what is asked changes. Nothing where no
 // step comes: the mod off, lockstep, a tutorial city, no city.
 inline void AskCityStep(bool asked) {
     if (!CityRunsAlone()) return;

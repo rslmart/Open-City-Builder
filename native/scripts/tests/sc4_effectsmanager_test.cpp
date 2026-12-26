@@ -5,6 +5,7 @@
 // message dispatch subset, the Init / Shutdown host protocol, the particle pool, the effect-file parse step
 // (ParseEffectsFiles) and the game-data registry's create_effect command (sCreateEffect), plus the exact sequence the
 // region screen uses for its region_global effect (create by name, SetEffectTransform, Start(0)).
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1378,6 +1379,32 @@ void TestRecordAndReplay() {
         tape.Play(e.context, {0, tape.End()});
         e.context.AdoptCamera(&e.camera);
         CHECK(e.Calls().size() >= 4);
+    }
+    {   // steps record while the pictures take: each shows a whole record, never an older one than the last, and in the end the newest
+        cSC4EffectsRecords records;
+        SC4DrawContext::Tape tape;
+        SC4DrawContext recorder, picture;
+        recorder.RecordOn(&tape);
+        records.DrawLater(recorder);
+        recorder.RecordOn(nullptr);
+        int shown = 0, before = 0;
+        std::atomic<bool> over{false};
+        std::thread steps([&] {
+            SC4DrawContext city;
+            for (int i = 1; i <= 20000; ++i) {
+                records.Ask(city);
+                records.Record({}, [&](SC4DrawContext& to) { to.CallLater([&shown, i](SC4DrawContext&) { shown = i; }); });
+            }
+            over = true;
+        });
+        for (bool last = false; !last; before = shown) {
+            last = over;
+            const bool took = records.Take();
+            tape.Play(picture, {0, tape.End()});
+            CHECK(took ? shown > before : shown == before);
+        }
+        steps.join();
+        CHECK(shown == 20000 && !records.Take());
     }
     {   // the view turned: this turn does it, and the record of before is not shown again
         RecordedEffects e;

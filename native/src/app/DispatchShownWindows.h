@@ -11,9 +11,11 @@ namespace native {
 
 class DispatchShownWindows {
 public:
-    // The main thread's. `windows` is taken over; what was there comes back in it, to be filled again.
+    // The main thread's, in every picture: where the simulation's just looks, the next picture tells of them. `windows` is taken over; what was
+    // there comes back in it, to be filled again.
     void Publish(bool shown, const cRZRect& area, std::vector<sc4::DispatchViewChildWindow>& windows) {
-        const std::lock_guard lock(mutex_);
+        const std::unique_lock lock(mutex_, std::try_to_lock);
+        if (!lock) return;
         shown_ = shown;
         area_ = area;
         windows_.swap(windows);

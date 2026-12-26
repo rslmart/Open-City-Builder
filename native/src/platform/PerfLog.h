@@ -38,11 +38,11 @@ inline double PerfNowMs() {
 // What is waited for. City: the other side's hold of the city, by no name. The four behind it are accepted (platform/CityLock.h): the main
 // thread has the city by a name (CityExclusive), the game's end, lockstep, a test script's wait for a day. Then the small locks. A new one: an entry at the end
 // and its name below, the mutex declared as CountedMutex<std::mutex, CountedLockId::X> and taken with `std::lock_guard lock(mutex)`.
-enum class CountedLockId { City, Exclusive, Quit, Lockstep, Script, Messages, Tools, Timers, Wake, Replies, Posts, General, TextureKeys, Effects,
-                          Shown, TextureCounts, Fonts, PerfLog, Services, Com, Sounds, TickLists, Count };
+enum class CountedLockId { City, Exclusive, Quit, Lockstep, Script, Messages, Tools, Timers, Wake, Posts, General, TextureKeys,
+                          Shown, TextureCounts, Fonts, PerfLog, Services, Com, Sounds, Count };
 inline constexpr const char* kCountedLockNames[] = {"city", "excl", "quit", "lockstep", "script", "msg", "tools", "timers", "wake",
-                                                  "replies", "posts", "general", "texkeys", "effects",
-                                                  "shown", "texcount", "fonts", "perflog", "services", "com", "sounds", "ticklists"};
+                                                  "posts", "general", "texkeys",
+                                                  "shown", "texcount", "fonts", "perflog", "services", "com", "sounds"};
 static_assert(std::size(kCountedLockNames) == static_cast<std::size_t>(CountedLockId::Count));
 
 struct CountedLocksTest;   // holds one of them (scripts/tests/platform_countedlocks_test.cpp, platform_waitprobe_test.cpp)

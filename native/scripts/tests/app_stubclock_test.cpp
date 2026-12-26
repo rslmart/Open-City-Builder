@@ -58,6 +58,23 @@ void Threads() {
         assert(window.fired > 3 && window.onMain && !window.withCity);
         assert(city.fired > 3 && !city.onMain && city.withCity);
     }
+    {   // the other side is put aside while it looks at the timers: a picture goes on, and what is due fires in the next
+        const int fired = window.fired;
+        std::atomic<int> at{0};
+        std::thread other([&] {
+            const std::lock_guard lock(g_timersMutex);
+            for (at = 1; at == 1;) Sleep(1);
+        });
+        while (!at) Sleep(1);
+        Sleep(4);
+        PumpTimers(cRZCallbackTimer::kWindow);
+        assert(window.fired == fired);
+        at = 2;
+        other.join();
+        PumpTimers(cRZCallbackTimer::kWindow);
+        for (int i = 0; i < 1000 && window.fired == fired; ++i, Sleep(1)) PumpTimers(cRZCallbackTimer::kWindow);   // (or the simulation's was at them)
+        assert(window.fired > fired);
+    }
     {   // a dialog: the steps are parked and the modal loop, which has the city, pumps every side
         const platform::ParkScope dialog;
         ring.timer.StartPeriodic(2, nullptr);

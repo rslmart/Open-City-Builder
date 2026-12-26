@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "platform/CityLock.h"
+#include "platform/HandOver.h"
 #include "platform/InputKeys.h"
 #include "platform/Painting.h"
 #include "render/scene/MovingRow.h"
@@ -106,10 +107,11 @@ public:
         return true;
     }
     // The city's owner: `change` changes the view that the tools pick with. Not while a mouse event waits: that was made on the view there is.
+    // Nor while one may just be on its way: nobody waits for that here.
     template <class Change>
     void WhileNoMouseWaits(Change&& change) {
-        const std::lock_guard lock(mutex_);
-        if (std::none_of(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.Mouse(); })) change();
+        const std::unique_lock lock(mutex_, std::try_to_lock);
+        if (lock && std::none_of(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.Mouse(); })) change();
     }
     // The city's owner. Each event leaves the queue before it is handled, and may be handled by a call that drains in turn.
     template <class Handle>
@@ -310,6 +312,7 @@ private:
         };
     }
 
+    friend struct CountedLocksTest;
     CountedMutex<std::mutex, CountedLockId::Tools> mutex_;   // the queue and its waits; the last of the lock order
     std::deque<ToolEvent> waiting_;
     std::deque<std::function<Answer()>> asked_;
@@ -370,31 +373,21 @@ public:
     template <class Call>
     void Make(Call&& call, bool stays = false) {   // at once where they do not wait. stays: no save makes it (Run)
         if (!Wait()) return call();
-        const std::lock_guard lock(mutex_);
-        waiting_.push_back({std::forward<Call>(call), stays});
-        waits_.store(true, std::memory_order_relaxed);
+        waiting_.Push({std::forward<Call>(call), stays});
     }
-    // Main thread, in every picture without the city: no lock when none waits. One that comes just after the look is the next picture's.
+    // Main thread, in every picture without the city. One that comes just after the look is the next picture's.
     void Run(bool aheadOfSave = false) {
-        if (!waits_.load(std::memory_order_relaxed)) return;
-        std::deque<Reply> calls;
-        {
-            const std::lock_guard lock(mutex_);
-            calls.swap(waiting_);
-            if (aheadOfSave) {   // those that stay go back, in their order
-                const auto kept = std::stable_partition(calls.begin(), calls.end(), [](const Reply& r) { return !r.stays; });
-                waiting_.assign(std::make_move_iterator(kept), std::make_move_iterator(calls.end()));
-                calls.erase(kept, calls.end());
-            }
-            waits_.store(!waiting_.empty(), std::memory_order_relaxed);
+        std::vector<Reply> calls = std::exchange(kept_, {});
+        for (Reply& reply : waiting_.Take()) calls.push_back(std::move(reply));
+        if (aheadOfSave) {   // those that stay go back, in their order
+            const auto kept = std::stable_partition(calls.begin(), calls.end(), [](const Reply& r) { return !r.stays; });
+            kept_.assign(std::make_move_iterator(kept), std::make_move_iterator(calls.end()));
+            calls.erase(kept, calls.end());
         }
         for (const Reply& reply : calls) reply.call();
     }
     void Drop() {   // the city view goes
-        std::deque<Reply> calls;   // gone after the lock, as the events' (ToolEvents::Drop)
-        const std::lock_guard lock(mutex_);
-        calls.swap(waiting_);
-        waits_.store(false, std::memory_order_relaxed);
+        const std::vector<Reply> calls = waiting_.Take(), kept = std::exchange(kept_, {});
     }
 
 private:
@@ -402,10 +395,8 @@ private:
         std::function<void()> call;
         bool stays;
     };
-    friend struct CountedLocksTest;
-    CountedMutex<std::mutex, CountedLockId::Replies> mutex_;   // as the events'
-    std::deque<Reply> waiting_;
-    std::atomic<bool> waits_{false};   // it is not empty; set under the lock
+    HandOver<Reply> waiting_;
+    std::vector<Reply> kept_;   // the main thread's: a save has left them
 };
 
 inline ToolReplies& ToolReplyQueue() {

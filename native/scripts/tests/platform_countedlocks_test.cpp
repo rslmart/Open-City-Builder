@@ -20,14 +20,6 @@
 #include "platform/ToolEvents.h"
 #include "platform/WaitProbe.h"
 #include "render/scene/TextureRequests.h"
-#include "sc4/AnimationTickManager.h"
-#include "sc4/DBSegment.h"
-#include "sc4/EffectsRecord.h"
-
-// The tick manager's save and load, which nothing here calls (sc4/DBSegment.cpp).
-bool sc4::SC4IsGZSerializable(cIGZUnknown*) { return false; }
-bool sc4::SC4ReadGZSerializable(cIGZIStream&, std::uint32_t, void**, bool) { return false; }
-bool sc4::SC4WriteGZSerializable(cIGZOStream&, const cIGZUnknown*) { return false; }
 
 using namespace platform;
 static int failures = 0;
@@ -38,7 +30,6 @@ struct platform::CountedLocksTest {
     static auto& General(cGZMessageServer2& server) { return server.generalLock_; }
     static auto& Of(auto& owner) { return owner.mutex_; }
     static auto& Lock(auto& owner) { return owner.lock_; }
-    static auto& Noted(auto& owner) { return owner.notedLock_; }
 };
 
 namespace {
@@ -110,17 +101,23 @@ int main() {
     setenv("SC4_PERFLOG", "/dev/null", 1);   // waits are counted with the log on only
     MarkMainThread();
     using Locks = CountedLocksTest;
-    ToolReplies replies;
     int made = 0;
-    const auto run = [&] { replies.Run(); };
-    CHECK(Free(Locks::Of(replies), run));   // nothing waits: a picture takes no lock for it
-    tAheadOfSave = true;
-    replies.Make([&] { ++made; }, true);
-    replies.Make([&] { ++made; });
-    tAheadOfSave = false;
-    replies.Run(true);   // a save's: one stays
-    CHECK(made == 1 && Counts(Locks::Of(replies), CountedLockId::Replies, run) && made == 2);
-    CHECK(Free(Locks::Of(replies), run) && made == 2);
+    {   // the tools' replies need none: in their order, a save's leave what stays, and that comes before what is said after it
+        ToolReplies replies;
+        std::vector<int> order;
+        const auto say = [&](int i, bool stays) { replies.Make([&, i] { order.push_back(i); }, stays); };
+        tAheadOfSave = true;
+        say(1, true);
+        say(2, false);
+        tAheadOfSave = false;
+        replies.Run(true);
+        CHECK(order == std::vector<int>({2}));
+        tAheadOfSave = true;
+        say(3, false);
+        tAheadOfSave = false;
+        replies.Run();
+        CHECK(order == std::vector<int>({2, 1, 3}));
+    }
     {
         cGZMessageServer2 server;
         CHECK(Counts(Locks::Posts(server), CountedLockId::Posts, [&] { server.GetMessageQueueSize(); }));
@@ -128,9 +125,10 @@ int main() {
     }
     scene::TextureRequests requests;
     std::thread([&] { CHECK(Counts(Locks::Of(requests), CountedLockId::TextureKeys, [&] { requests.Set({1, 2}, {}); })); }).join();   // the simulation's side
-    sc4::cSC4EffectsRecords records;
-    CHECK(Free(Locks::Of(records), [&] { CHECK(!records.Take()); }));   // no new record: as the replies
-    CHECK(Counts(Locks::Of(records), CountedLockId::Effects, [&] { records.Clear(); }));
+    ToolEvents events;   // a mouse event may just be on its way: the step leaves the view as it is, and does not wait to see
+    CHECK(Free(Locks::Of(events), [&] { events.WhileNoMouseWaits([&] { ++made; }); }) && made == 0);
+    events.WhileNoMouseWaits([&] { ++made; });
+    CHECK(made == 1);
 
     native::DispatchShownWindows shown;
     std::vector<sc4::DispatchViewChildWindow> windows(2), seen;
@@ -140,6 +138,7 @@ int main() {
     shown.Windows(seen);
     CHECK(seen.size() == 2);
     CHECK(Counts(Locks::Of(shown), CountedLockId::Shown, [&] { shown.Area(area); }));
+    CHECK(Free(Locks::Of(shown), [&] { shown.Publish(false, {}, windows); }) && shown.Area(area));   // a picture does not wait: the next one tells
     native::TextureCounts textures;
     native::TextureCounts::Rows rows{};
     CHECK(!textures.Take(rows));
@@ -159,20 +158,12 @@ int main() {
         CHECK(Counts(Locks::Lock(sounds), CountedLockId::Sounds, [&] { sounds.SystemSndID(1); }));
     }
 
-    struct Window final : cIGZMessageTarget2, platform::TicksWithoutCity {
-        bool QueryInterface(std::uint32_t, void**) override { return false; }
-        std::uint32_t AddRef() override { return 2; }
-        std::uint32_t Release() override { return 1; }
-        bool DoMessage(cIGZMessage2*) override { return true; }
-    } window;
-    sc4::cSC4AnimationTickManager ticks;
     struct Idle final : CityWorkerHooks {
         bool CanTick() override { return false; }
         double MsUntilTick() override { return 0; }
         std::uint32_t Tick(std::uint32_t) override { return 0; }
     } idle;
     CityStartWorker(SimThreadMode::Normal, &idle);
-    CHECK(Counts(Locks::Noted(ticks), CountedLockId::TickLists, [&] { ticks.AddTickableObject(&window, 0xc0); }));
     {   // the simulation thread's fonts have a library of their own: it opens and draws while another thread has the windows' lock, to the same widths and pictures
         const char* game = std::getenv("SC4_TEST_GAME_DIR");
         const std::string file = std::string(game ? game : "") + "/Fonts/Arial MT.mxf";   // hinted otherwise by FreeType's default interpreter, in width too

@@ -127,30 +127,19 @@ bool cSC4AnimationTickManager::NoteChange(Change change, cIGZMessageTarget2* obj
     if (main && city && inTick_) return false;   // the tick skips it (QueueDelayed), and it comes here again behind it
     if (change != Change::Move) platform::AssertMainSide("a window's place in the animation ticks");
     if (change == Change::Add) object->AddRef();
-    {
-        const std::lock_guard lock(notedLock_);
-        forBuckets_.push_back({change, object, priority});
-        forFree_.push_back({change, object, priority});
-        noted_ = true;
-    }
+    forFree_.Push({change, object, priority});   // first: what is out of the buckets is in there by then (ChangeFree)
+    forBuckets_.Push({change, object, priority});
     if (city && !inTick_) ChangeBuckets();
     if (main) ChangeFree();
     return true;
 }
 
 void cSC4AnimationTickManager::ChangeBuckets() {
-    if (!noted_) return;
-    std::vector<Noted> changes;
-    std::vector<cIGZMessageTarget2*> gone;
-    {
-        const std::lock_guard lock(notedLock_);
-        changes.swap(forBuckets_);
-    }
-    for (const Noted& noted : changes) {   // without the lock: the main thread asks for it in every frame
+    for (const Noted& noted : forBuckets_.Take()) {
         Bucket& bucket = buckets_[BucketFor(noted.priority)];
         if (noted.change == Change::Add ? bucket.count(noted.object) != 0 : EraseFromBuckets(noted.object, noted.change == Change::Move ? 0xffffffffu : noted.priority)) {
             if (noted.change != Change::Move) {
-                gone.push_back(noted.object);
+                gone_.Push(noted.object);
                 continue;
             }
         } else if (noted.change != Change::Add) {
@@ -159,21 +148,11 @@ void cSC4AnimationTickManager::ChangeBuckets() {
         bucketRanks_.Add(noted.object);
         bucket.insert(noted.object);
     }
-    if (gone.empty()) return;
-    const std::lock_guard lock(notedLock_);
-    gone_.insert(gone_.end(), gone.begin(), gone.end());
 }
 
 void cSC4AnimationTickManager::ChangeFree() {
-    if (!noted_) return;
-    std::vector<Noted> changes;
-    std::vector<cIGZMessageTarget2*> gone;
-    {
-        const std::lock_guard lock(notedLock_);
-        changes.swap(forFree_);
-        gone.swap(gone_);
-    }
-    for (const Noted& noted : changes) {
+    const std::vector<cIGZMessageTarget2*> gone = gone_.Take();   // before the changes, theirs among them
+    for (const Noted& noted : forFree_.Take()) {
         const auto at = std::find_if(free_.begin(), free_.end(), [&](const FreeTick& f) { return f.object == noted.object; });
         const bool had = at != free_.end();
         if (had == (noted.change == Change::Add)) continue;

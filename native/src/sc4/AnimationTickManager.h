@@ -22,10 +22,10 @@
 #include <atomic>
 #include <cstdint>
 #include <list>
-#include <mutex>
 #include <unordered_set>
 #include <vector>
 
+#include "platform/HandOver.h"
 #include "platform/PerfLog.h"
 #include "platform/StableOrder.h"
 
@@ -139,20 +139,18 @@ private:
     bool EraseFromBuckets(cIGZMessageTarget2* object, std::uint32_t priority);
 
     // Port (built-in mod "simthread"): the buckets are the city's owner's, free_ is the main thread's, and a window that needs no city for its
-    // tick is in both. A change of one is noted for both, in one order, and each owner makes it in its own list: at once if it is the caller,
+    // tick is in both. A change of one is noted for both, and each owner makes it in its own list: at once if it is the caller,
     // else before it next walks the list. The windows' counters are the main thread's: the reference that the buckets have is taken there with
     // the change and let go there, once no noted change is left. The simulation thread changes a priority only,
     // and that of a window that is in no list goes nowhere (the original would put it in one): it may be a window that went meanwhile.
+    // Neither waits for the other: one that comes just as that window is taken out and put back may count in one list and not in the other.
     enum class Change : std::uint8_t { Add, Remove, Move };
     struct Noted { Change change; cIGZMessageTarget2* object; std::uint32_t priority; };
     bool NoteChange(Change change, cIGZMessageTarget2* object, std::uint32_t priority);   // false: no such window, or one thread has both lists
     void ChangeBuckets();   // the city's owner, not in a tick
     void ChangeFree();      // the main thread
-    friend struct platform::CountedLocksTest;
-    platform::CountedMutex<std::mutex, platform::CountedLockId::TickLists> notedLock_;
-    std::vector<Noted> forBuckets_, forFree_;            // under it
-    std::vector<cIGZMessageTarget2*> gone_;              // the same: out of the buckets, their reference not let go yet
-    std::atomic<bool> noted_{false};                     // there was one ever
+    platform::HandOver<Noted> forBuckets_, forFree_;
+    platform::HandOver<cIGZMessageTarget2*> gone_;       // out of the buckets, their reference not let go yet
 
     bool initialized_ = false;                  // +0x40
     bool inTick_ = false;                       // +0x41

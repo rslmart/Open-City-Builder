@@ -6,10 +6,8 @@
 #pragma once
 
 #include <atomic>
-#include <mutex>
 #include <utility>
 
-#include "platform/WaitProbe.h"
 #include "s3d/Camera.h"
 #include "sc4/DrawContext.h"
 
@@ -69,18 +67,14 @@ public:
         context_.RecordOn(nullptr);
         writing_->view = view;
         writing_->valid = true;
-        const std::lock_guard lock(mutex_);
-        std::swap(writing_, latest_);
-        fresh_ = true;
+        writing_ = &records_[latest_.exchange(static_cast<int>(writing_ - records_) | kFresh) & ~kFresh];
     }
 
     // The main thread before it draws, with or without the city. True: a newer record is shown from here on. The textures that it
     // was the first to use are in the driver's queue by now: the caller runs that first.
     bool Take() {
-        if (!fresh_.load(std::memory_order_relaxed)) return false;   // nothing new, so no lock: one that comes now is the next picture's
-        const std::lock_guard lock(mutex_);
-        fresh_ = false;
-        std::swap(latest_, shown_);
+        if (!(latest_.load(std::memory_order_relaxed) & kFresh)) return false;   // one that comes now is the next picture's
+        shown_ = &records_[latest_.exchange(static_cast<int>(shown_ - records_)) & ~kFresh];
         return true;
     }
 
@@ -110,16 +104,14 @@ private:
         if (shown_->valid) shown_->tape.Play(context, shown_->calls);
     }
     void Forget() {
-        const std::lock_guard lock(mutex_);
-        fresh_ = false;
+        latest_ &= ~kFresh;
         shown_->valid = false;
     }
 
     Tape_ records_[3];
-    Tape_ *writing_ = &records_[0], *latest_ = &records_[1], *shown_ = &records_[2];   // the step's, the exchange's, the main thread's
-    friend struct platform::CountedLocksTest;
-    platform::CountedMutex<std::mutex, platform::CountedLockId::Effects> mutex_;   // latest_ and fresh_
-    std::atomic<bool> fresh_ = false;     // set under the lock: latest_ has not been taken
+    Tape_ *writing_ = &records_[0], *shown_ = &records_[2];   // the step's and the main thread's
+    static constexpr int kFresh = 4;
+    std::atomic<int> latest_{1};   // the third, by which they exchange theirs; kFresh: it has not been taken
     bool asked_ = false;     // with the city lock, as the rest
     SC4DrawContext context_;
     s3d::cS3DCamera camera_;
