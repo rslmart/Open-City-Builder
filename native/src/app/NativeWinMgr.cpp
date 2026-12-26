@@ -32,8 +32,9 @@ void WinMgr::PostWinMessage(std::uint32_t type, std::uint64_t p1, std::uint64_t 
             if (target && (*it)->window != target) continue;
             (*it)->done = true;
             (*it)->result = p2;
-            break;
+            return;
         }
+        if (target) earlyEnds_[target] = p2;   // no loop of this window is running
         return;
     }
     if (type >= kGZMsgMouseDownL && type <= kGZMsgMouseWheel) {
@@ -116,6 +117,12 @@ std::uint64_t WinMgr::RunModalLoop(cIGZWin* window, cIGZFrameWork*, std::uint32_
     const platform::PaintScope live(false);   // the dialog's frames are not part of a paint or a handler that opened it
     const platform::ShowScope noPicture(false);
     ++modalCount;
+    if (const auto early = earlyEnds_.find(window); early != earlyEnds_.end()) {   // ended already: nothing of it is painted
+        const std::uint64_t result = early->second;
+        earlyEnds_.erase(early);   // before the window hides: that may run handlers, and theirs a dialog that pumps
+        window->HideWindow();
+        return result;
+    }
     ModalFrame frame;
     frame.window = window;
     frame.result = noResult;
