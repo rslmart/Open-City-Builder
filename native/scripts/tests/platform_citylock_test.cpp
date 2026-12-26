@@ -774,7 +774,7 @@ int main() {
     CityShutdownRelease();                                   // a second call does nothing
 
     // a drag and a wheel that is turned without a pause: with every step comes the next press or zoom. A tick that is due comes between each two
-    // steps, in a drag with slow ones ahead of the work that waits as well, and it runs to its end; but for the one step of the wheel that comes at once
+    // steps, in a drag ahead of the work that waits as well, and it runs to its end; but for the one step of the wheel that comes at once
     struct Hurry final : CityWorkerHooks {
         const bool wheel;
         const double cost;   // a step's: one that leaves time to the next, one over kStepMs, one over half of kStepMaxMs
@@ -791,7 +791,7 @@ int main() {
         }
         bool Behind() override { return true; }
         void HandleToolEvents() override { CityLockData().toolEvents = false, CityLockData().pace.pressed = true; }
-        bool HasWork() override { return !wheel && cost > kStepMs; }
+        bool HasWork() override { return !wheel; }
         void Work() override { Sleep(1); }
         void Step() override {
             bare += std::exchange(ticks, 0) == 0;

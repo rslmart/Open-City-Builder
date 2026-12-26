@@ -90,7 +90,7 @@ constexpr double kStepShare = 0.3;     // of the time, for the steps, while the 
 struct CityPace {
     bool behind = false;
     bool pressed = false;                 // a press or a key is to be seen: the next step comes at the shortest, whatever holds the others (HoldsSteps)
-    bool slow = false, ticked = false;    // the last step took longer than kStepMs (a drag's next is due at once) or showed nothing; a tick has been since
+    bool slow = false, ticked = false;    // the last step took longer than kStepMs (a drag's next is due at once), showed nothing or was followed by work; a tick has been since
     bool served = false;                  // the last step made what was asked for (stepAsked): the next that is asked for waits for its time (StepAtOnce)
     bool left = false;                    // this step could not make it (AskCityStep's caller): it still may come at once
     bool holds = false;                   // the last step's view is not shown yet: the next step comes at the shortest and ahead of a tick
@@ -371,6 +371,7 @@ inline void RunWorker() {
         } else if (!stands && !tickFirst && s.hooks->HasWork()) {   // ahead of the ticks, as when it was one piece; the main thread gets in between two
             s.hooks->Work();
             s.hooks->EndPart();
+            if (s.pace.pressed) s.pace.slow = true;   // it took a drag's time between two steps, which was the tick's
             Give(s);
             continue;
         } else if (!stands && s.hooks->CanTick()) {
