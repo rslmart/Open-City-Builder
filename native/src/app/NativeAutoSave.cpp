@@ -9,6 +9,8 @@
 #include <fstream>
 #include <sstream>
 
+#include <SDL3/SDL_events.h>
+
 #include "app/NativeBoot.h"
 #include "app/NativeCity.h"
 #include "app/NativeCityView.h"
@@ -210,6 +212,8 @@ std::string SaveAutoSave(cSC4App* app, cISC4City* city, sc4::SavePictures pictur
 SaveBeside gBeside;   // port (simthread): the auto save that the simulation thread writes
 enum class Now { No, Beside, OnMain } gNow = Now::No;   // the main thread's: a script wants one at once (AutoSaveNow)
 
+bool gActed = false;   // AutoSaveSawInput, until the next tick
+
 void NoteAutoSave(const SaveBeside::Written& written) {   // main thread
     const char* const thread = written.byMain ? "main" : "simulation";
     platform::PerfNote("autosave: written by the %s thread in %.1f ms, the main thread waited %.1f ms", thread, written.ms, written.waited);
@@ -220,26 +224,41 @@ void NoteAutoSave(const SaveBeside::Written& written) {   // main thread
     ReportFailedAutoSave(written.failed);
 }
 
-void AskAutoSave(cSC4App* app, cISC4City* city) {
+void AskAutoSave(cSC4App* app, cISC4City* city, bool ask) {   // not ask: only kept, for leaving to write
     app->CityHooks().cityCloses = [] {
         if (const auto written = gBeside.Finish()) NoteAutoSave(*written);
     };
-    gBeside.Ask({.may = [always = gNow != Now::No] {   // else not in a pause
-                     const sc4::cSC4Simulator* simulator = CitySimulatorObject();
-                     return always || (simulator && !simulator->IsAnyPaused());
-                 },
-                 .write = [app, city] { return SaveAutoSave(app, city, sc4::SavePictures::AllOfFile); }});
+    SaveBeside::Work work{.may = [always = gNow != Now::No] {   // else not in a pause
+                              const sc4::cSC4Simulator* simulator = CitySimulatorObject();
+                              return always || (simulator && !simulator->IsAnyPaused());
+                          },
+                          .write = [app, city] { return SaveAutoSave(app, city, sc4::SavePictures::AllOfFile); }};
+    ask ? gBeside.Ask(std::move(work)) : gBeside.Keep(std::move(work));
 }
 }  // namespace
 
 void AutoSaveNow(bool onMain) { gNow = onMain ? Now::OnMain : Now::Beside; }
 bool AutoSaveNowWaits() { return gNow != Now::No; }
 
+// Not what scrolls (an arrow key, the right button), nor a mouse that only moves (the screen's edge).
+void AutoSaveSawInput(const SDL_Event& e) {
+    switch (e.type) {
+    case SDL_EVENT_MOUSE_WHEEL: break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: if (e.button.button == SDL_BUTTON_RIGHT) return; break;
+    case SDL_EVENT_MOUSE_MOTION: if (!(e.motion.state & (SDL_BUTTON_LMASK | SDL_BUTTON_MMASK))) return; break;
+    case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: if (e.key.key >= SDLK_RIGHT && e.key.key <= SDLK_UP) return; break;
+    default: return;
+    }
+    gActed = true;
+}
+
 void TickAutoSave(double nowMs, bool mouseHeld, void (*over)()) {
-    static double last = 0, played = 0;
+    constexpr double kQuietMs = 1500, kLatestMs = 30000;
+    static double last = 0, played = 0, acted = -kQuietMs;
     static const cISC4City* city = nullptr;
     const double step = last > 0 ? std::clamp(nowMs - last, 0.0, 1000.0) : 0;   // a long stall (a load, a save) is not play
     last = nowMs;
+    if (std::exchange(gActed, false)) acted = nowMs;
     cSC4App* app = BootApplication();
     cISC4City* current = app ? app->GetCity() : nullptr;
     if (current != city) {   // a new city (or none) starts its own count
@@ -278,14 +297,17 @@ void TickAutoSave(double nowMs, bool mouseHeld, void (*over)()) {
     played += step;
     static const char* testInterval = std::getenv("SC4_AUTOSAVEMS");
     const double interval = testInterval ? std::atof(testInterval) : Settings().minutes * 60000.0;
-    if ((played < interval || mouseHeld) && !now) return;
+    if (played < interval && !now) return;
+    const bool beside = gNow != Now::OnMain && platform::CityRunsAlone();
+    if (beside && !now) AskAutoSave(app, current, false);   // kept before it waits for anything
+    if (!now && (mouseHeld || (beside && nowMs - acted < kQuietMs && played - interval < kLatestMs))) return;
     // Port (simthread): the save comes behind all input made before it. What is still held for the city, and a tool's dialog that has no answer
     // yet, keep it due.
     const platform::CityLockState& lock = platform::CityLockData();
     if (InputHeld() || lock.asking) return;
     static bool saving = false;   // the failure message runs a modal loop: no second autosave from inside it
     if (saving) return;
-    if (gNow != Now::OnMain && platform::CityRunsAlone()) return AskAutoSave(app, current);
+    if (beside) return AskAutoSave(app, current, true);
     const double asked = platform::PerfNowMs();
     const platform::CityExclusive whole("save");   // port (simthread): this is the frame's input boundary; the city is taken for the save
     TakeCameraMail();   // where the drawing's camera went
@@ -294,6 +316,7 @@ void TickAutoSave(double nowMs, bool mouseHeld, void (*over)()) {
     look();   // again, as the city is now: a call may have paused it, or a tool asked for a dialog. The save then stays due.
     if (lock.asking || disabled || (!counts && !now)) return;
     played = 0;
+    gBeside.Forget();
     saving = true;
     const double began = platform::PerfNowMs();
     // Port (simthread): while the city runs by itself only the script word comes here, with the pictures that the simulation thread would write.

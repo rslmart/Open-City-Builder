@@ -16,6 +16,7 @@
 #include <vector>
 
 #include <SDL.h>
+#include <SDL3/SDL_events.h>
 
 #include "app/NativeAutoSave.h"
 #include "app/NativeCitySave.h"
@@ -1068,6 +1069,42 @@ int main() {
         target.city->DisableSave();   // no save is allowed any more, which the figures do not say yet
         tick();
         CHECK(files().empty() && notes(bySim) == 12);
+        {   // a due one waits for 1.5 s without a zoom, turn, click, drag or key, at most 30 s; scrolling does not delay it; leaving writes it
+            leave();
+            next();
+            const SDL_Event wheel{.type = SDL_EVENT_MOUSE_WHEEL};
+            int frames = 0;
+            for (; files().empty() && frames < 100; ++frames) native::AutoSaveSawInput(wheel), tick();
+            CHECK(frames >= 30 && frames <= 31);
+            tick(1);
+            std::filesystem::remove_all(autosaves);
+            native::AutoSaveSawInput(wheel);
+            tick();
+            tick();
+            tick(499);
+            CHECK(files().empty());
+            tick(1);
+            CHECK(files().size() == 1);
+            tick(1);
+            std::filesystem::remove_all(autosaves);
+            SDL_Event arrow{}, right{}, drag{};   // by keys, by the right button's drag, by the edge
+            arrow.key = {.type = SDL_EVENT_KEY_DOWN, .key = SDLK_LEFT};
+            right.button = {.type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = SDL_BUTTON_RIGHT};
+            drag.motion = {.type = SDL_EVENT_MOUSE_MOTION, .state = SDL_BUTTON_RMASK};
+            for (const SDL_Event& e : {arrow, right, drag, SDL_Event{.type = SDL_EVENT_MOUSE_MOTION}}) native::AutoSaveSawInput(e);
+            tick();
+            CHECK(files().size() == 1);
+            tick(1);
+            std::filesystem::remove_all(autosaves);
+            const int written = notes(bySim) + notes(byMain);
+            native::AutoSaveSawInput(wheel);
+            tick();
+            CHECK(files().empty());
+            leave();
+            tick(1);
+            CHECK(files().size() == 1 && notes(bySim) + notes(byMain) == written + 1);
+            next();
+        }
         platform::CityShutdownRelease();
         CHECK(app->CloseCity() && files().empty());
         {   // the mod off: at once, by the main thread, with new pictures; nothing is left for the city's end

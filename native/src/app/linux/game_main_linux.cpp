@@ -2128,6 +2128,7 @@ std::uint32_t ControlCharacter(const SDL_KeyboardEvent& key) {
 }
 
 void HandleEvent(const SDL_Event& e) {
+    native::AutoSaveSawInput(e);
     switch (e.type) {
     case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: Quit(); break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED: case SDL_EVENT_WINDOW_FOCUS_LOST:

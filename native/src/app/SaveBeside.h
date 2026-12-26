@@ -38,10 +38,15 @@ public:
 
     // For the player's own: the city runs by itself and its file has the pictures. Found before anything is asked.
     static bool Can(const cSC4App& app) { return platform::CityRunsAlone() && app.CityFileHasPictures(); }
-    void Ask(Work work) {
+    // Wanted, but not asked for yet: Finish writes it. Not while it is on its way.
+    void Keep(Work work) {
         const platform::CityLockState& lock = platform::CityLockData();
         if (!way_) way_ = std::make_shared<Way>(BootApplication()->GetCity(), lock.switches, lock.mainWaitAllMs);
         way_->work = std::move(work);
+        way_->state = Due;
+    }
+    void Ask(Work work) {
+        Keep(std::move(work));
         way_->state = Asked;
         platform::BehindStep([way = way_] { Write(*way, false); });
     }
