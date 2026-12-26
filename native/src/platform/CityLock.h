@@ -40,6 +40,7 @@
 #include "platform/PerfLog.h"
 #include "platform/SimClock.h"
 #include "platform/WaitProbe.h"
+#include "platform/WakeUp.h"
 
 namespace platform {
 
@@ -127,10 +128,10 @@ struct CityLockState {
     bool cityUp = false;                       // a city is up, else nocity: the main thread's, written with the lock held
     std::uint64_t lockstepRequests = 0;           // lockstep requests (with the lock held) ...
     std::uint32_t lockstepTick = 0;            // ... and the tick number each carries
-    // the worker's sleep, and what the main thread waits for while it is released (under wakeMutex, which is counted after a sleep too)
-    CountedMutex<std::mutex, CountedLockId::Wake> wakeMutex;
-    std::condition_variable_any wake, progress;
-    bool woken = false;
+    WakeUp wake;                               // the worker's sleep
+    // what a test script and the lockstep hand-off wait for (under progressMutex, which is counted after a sleep too)
+    CountedMutex<std::mutex, CountedLockId::Progress> progressMutex;
+    std::condition_variable_any progress;
     std::uint64_t days = 0, lockstepDone = 0;
     std::thread thread;
     std::thread::id mainId, workerId;
@@ -299,13 +300,7 @@ inline double EndMainPart(CityLockState& s) {   // the main thread is about to l
     ++s.mainHeldParts;
     return now;
 }
-inline void Wake(CityLockState& s) {
-    {
-        std::lock_guard lock(s.wakeMutex);
-        s.woken = true;
-    }
-    s.wake.notify_all();
-}
+inline void Wake(CityLockState& s) { s.wake.Wake(); }
 inline void GiveMain(CityLockState& s) {   // nobody takes the lock back
     EndMainPart(s);
     Give(s);
@@ -334,10 +329,7 @@ inline void RunWorker() {
     std::uint32_t number = 0;
     std::uint64_t lockstepSeen = 0;
     for (;;) {
-        {
-            std::lock_guard lock(s.wakeMutex);
-            s.woken = false;   // a wake from here on is seen by the sleep below
-        }
+        s.wake.Forget();   // a wake from here on ends the sleep below
         const double asked = PerfNowMs();
         Take(s);
         s.workerAcquiredAt = PerfNowMs();
@@ -361,7 +353,7 @@ inline void RunWorker() {
                 HandClock(s.mainId);
                 Give(s);
                 {
-                    std::lock_guard lock(s.wakeMutex);
+                    std::lock_guard lock(s.progressMutex);
                     s.lockstepDone = lockstepSeen;
                 }
                 s.progress.notify_all();
@@ -386,7 +378,7 @@ inline void RunWorker() {
                 s.pace.behind = s.hooks->Behind();
                 s.pace.ticked = true;
                 if (days) {   // counted before the lock goes: a later day wait must not see this day as its own
-                    std::lock_guard lock(s.wakeMutex);
+                    std::lock_guard lock(s.progressMutex);
                     s.days += days;
                 }
                 Give(s);
@@ -403,9 +395,7 @@ inline void RunWorker() {
             if (const double due = s.hooks->MsUntilWork(); due >= 0.0 && (sleepMs < 0.0 || due < sleepMs)) sleepMs = std::max(due, 0.1);
         }
         Give(s);
-        std::unique_lock lock(s.wakeMutex);
-        if (sleepMs < 0.0) s.wake.wait(lock, [&] { return s.woken; });
-        else s.wake.wait_for(lock, std::chrono::duration<double, std::milli>(sleepMs), [&] { return s.woken; });
+        s.wake.Sleep(sleepMs);
     }
 }
 }  // namespace citylock
@@ -514,12 +504,12 @@ inline void SetCityUp(bool up) {
 // more than `seen`, or `ms` passed.
 inline std::uint64_t CityDays() {
     CityLockState& s = CityLockData();
-    const std::lock_guard lock(s.wakeMutex);
+    const std::lock_guard lock(s.progressMutex);
     return s.days;
 }
 inline void CityWaitForDay(std::uint64_t seen, double ms) {
     CityLockState& s = CityLockData();
-    std::unique_lock lock(s.wakeMutex);
+    std::unique_lock lock(s.progressMutex);
     if (s.days != seen) return;
     const CountedWait wait(CountedLockId::Script);
     s.progress.wait_for(lock, std::chrono::duration<double, std::milli>(ms), [&] { return s.days != seen; });
@@ -647,7 +637,7 @@ inline bool CityLockstepTick(std::uint32_t number, bool simulatorRegistered) {
     citylock::Give(s);
     citylock::Wake(s);
     {
-        std::unique_lock lock(s.wakeMutex);
+        std::unique_lock lock(s.progressMutex);
         CountedWait wait;
         if (s.lockstepDone < request) wait.Begin(CountedLockId::Lockstep);
         s.progress.wait(lock, [&] { return s.lockstepDone >= request; });

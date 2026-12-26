@@ -1,11 +1,14 @@
-// platform/HandOver.h: what is pushed comes once and in its order, and who holds what both threads change makes nobody wait: the other's
+// platform/HandOver.h and platform/WakeUp.h: what is pushed comes once and in its order, and who holds what both threads change makes nobody wait: the other's
 // changes are made by it, right behind.
 #include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <memory>
 #include <thread>
 #include <vector>
 
 #include "platform/HandOver.h"
+#include "platform/WakeUp.h"
 
 using namespace platform;
 static int failures = 0;
@@ -78,6 +81,37 @@ int main() {
         CHECK(both.See().all.back() % 1000000 == kEach - 1);
         for (const std::vector<int>& mine : order)
             for (std::size_t i = 1; i < mine.size(); ++i) CHECK(mine[i] == mine[i - 1] + 1);
+    }
+    {   // a wake is not lost, whenever it comes: before the sleep, just as it begins or in it; and one that is forgotten ends no later sleep
+        using Clock = std::chrono::steady_clock;
+        const auto slept = [](WakeUp& wake, double ms) {
+            const auto began = Clock::now();
+            wake.Sleep(ms);
+            return std::chrono::duration<double, std::milli>(Clock::now() - began).count();
+        };
+        WakeUp here, there;
+        here.Wake(), here.Wake();
+        CHECK(slept(here, -1) < 5000);
+        here.Wake(), here.Wake();
+        here.Forget();
+        CHECK(slept(here, 20) >= 19 && slept(here, 0) < 1000);
+        constexpr int kRounds = 20000;
+        std::atomic<int> asked{0}, answered{0};
+        int lost = 0;
+        std::thread other([&] {
+            for (int i = 1; i <= kRounds; ++i) {
+                for (there.Forget(); asked < i; there.Forget()) there.Sleep(-1);
+                answered = i;
+                here.Wake();
+            }
+        });
+        for (int i = 1; i <= kRounds; ++i) {
+            asked = i;
+            there.Wake();
+            for (here.Forget(); answered < i; here.Forget()) lost += slept(here, 5000) >= 5000;   // as the simulation thread: it forgets, looks and sleeps
+        }
+        other.join();
+        CHECK(lost == 0);
     }
     std::printf(failures ? "%d failure(s)\n" : "ok\n", failures);
     return failures != 0;

@@ -213,16 +213,16 @@ void City() {
         { const CityExclusive inner("dialog"); }
         CHECK(CityWaitId(s) == Exclusive);
     }
-    {   // the wake mutex counts when a sleep ends and takes it again: the day wait, woken by one who keeps the mutex until that is seen
+    {   // the mutex of the day wait counts when a sleep ends and takes it again: the day wait, woken by one who keeps the mutex until that is seen
         const std::uint64_t before = CityDays();
         WithoutCity window;
         std::atomic<bool> seen{false};
         std::thread waker([&] {
             Until([] { return Waits(Script, true) == 1; });   // the day wait has begun: the mutex is free once it sleeps
-            const std::lock_guard lock(s.wakeMutex);
+            const std::lock_guard lock(s.progressMutex);
             ++s.days;
             s.progress.notify_all();
-            seen = Until([] { return Waits(Wake, true) == 1; });
+            seen = Until([] { return Waits(Progress, true) == 1; });
         });
         CityWaitForDay(before, 20000);
         waker.join();

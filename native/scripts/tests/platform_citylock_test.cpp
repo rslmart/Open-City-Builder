@@ -280,12 +280,8 @@ int main() {
         WithoutCity window;
         const double limit = Now() + 5000;
         {   // the count is held up: the worker keeps the city lock until its day is counted, or the day would fall to a later window
-            std::unique_lock lock(s.wakeMutex);
-            while (fake.ticks == ticks0 && Now() < limit) {   // the worker needs it too on its way to the tick
-                lock.unlock();
-                Sleep(0.5);
-                lock.lock();
-            }
+            const std::lock_guard lock(s.progressMutex);
+            while (fake.ticks == ticks0 && Now() < limit) Sleep(0.5);
             Sleep(300);
             const bool free = s.city.try_lock();
             if (free) s.city.unlock();
