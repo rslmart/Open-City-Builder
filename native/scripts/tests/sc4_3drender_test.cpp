@@ -1343,10 +1343,14 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                         std::ranges::copy(costs, render->wholeMs);
                         return frame(false);
                     };
+                    if (render->ShowsCityView()) {   // else one is shown, and the next is at once
+                        render->AskView({1, 0});
+                        CHECK(frame(false) == kept);
+                    }
                     render->AskView({to, 0});
-                    if (render->ShowsCityView()) late();   // else one is shown: at once
+                    late();
                     const Picture picture = next();
-                    CHECK(picture == kept ? shown() == 1 && render->ShowsCityView() && next() == kept : shown() == to);
+                    CHECK(picture == kept ? shown() == 1 && render->ShowsCityView() && (std::ranges::fill(render->wholeMs, 1.0), frame(false)) == kept : shown() == to);   // (left out for good)
                     if (picture != kept) seenAs(picture, to == 4 ? real4 : real0);
                     return picture == kept;
                 };
@@ -1361,6 +1365,17 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 CHECK(!stays(0, 0.0, 10.0, 1.0));   // 40 ms
                 CHECK(stays(1, 60.0, 10.0, 1.0));
                 cSC43DRender::zoomAheadCostMs = any;
+                std::ranges::fill(render->wholeMs, 0.0);   // a far jump draws all of the view, too: noted
+                render->LookFreely({0.0f, 0.0f, 0.0f});
+                step([&] { render->TakeCameraMail(); render->TakeViewMail(); publish(); });
+                CHECK(takes());
+                frame(false);
+                CHECK(render->wholeMs[1] > 0.0);
+                render->LookFreely(target);
+                step([&] { render->TakeCameraMail(); render->TakeViewMail(); publish(); });
+                CHECK(takes());
+                frame(false);
+                CHECK(rest() == kept);
             }
             cSC43DRender::zoomAheadMs = 1.0e9;
         }

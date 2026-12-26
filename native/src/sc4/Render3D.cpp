@@ -1051,20 +1051,23 @@ void cSC43DRender::ShowAskedZoom(double now) {
         if (ViewMailed()) asked = mailedSwitch_ ? from : LookAfter(asked, mailedView_, mailedCamera_);
         if (mailedAt_ != 0.0) last = mailedAt_, first = first == 0.0 ? last : first;
     }
-    if (first == 0.0) hurries_ = false, leftOut_.reset();
+    if (first == 0.0) hurries_ = false;
     if (first == 0.0 || asked == from || asked.rotation != from.rotation || !ScrollsFreely()) {
         if (preview_) LeavePreview(asked.rotation != from.rotation ? "turn" : "given up");
+        leftOut_.reset();
         return;
     }
+    if (leftOut_ == asked) return;   // for good: the way back to the kept scene may have noted another cost since
     const bool more = preview_ || hurries_;
     if (preview_ ? preview_->look == asked : !more && now - first < zoomAheadMs) return;
     if (const double expected = ExpectedMs(asked); expected > std::max(zoomAheadCostMs, preview_ ? ExpectedMs(from) : 0.0)) {
-        if (leftOut_ != asked && platform::PerfLogOn())
+        if (platform::PerfLogOn())
             platform::PerfNote("zoom not shown ahead: from zoom %d to zoom %d x%.2f, expected %.0f ms", from.zoom, asked.zoom, static_cast<double>(asked.magnification), expected);
         leftOut_ = asked;
         if (preview_) LeavePreview("given up");
         return;
     }
+    leftOut_.reset();
     float low = 0.0f, high = 0.0f;
     if (!quadGrid_ || !Render3DHost()->TerrainHeights(low, high)) return;
     const cS3DVector3 was = drawnControl_->ViewTarget();
@@ -3918,7 +3921,7 @@ bool cSC43DRender::DrawKept() {
     if (enabled != keptStored_) mbBackingStoreEnabled = keptStored_;
     if (!(asked == keptKey_)) drawContext_->SetZoomAndRotation(keptKey_.zoom, keptKey_.rotation);
     Render3DHost()->FollowDrawnView(*this);
-    const bool whole = !keptStored_ || storeStale_ || !backingStoreValid_;
+    drewWhole_ = false;
     const bool level = DrawKeptStatics(takes);
     if (takes) {
         statics_->drawing.Finish();   // what this step's picture replaced: the next Extract frees it (cStaticScene::FreeReplaced)
@@ -3963,7 +3966,7 @@ bool cSC43DRender::DrawKept() {
     cameraView_ = 2;
     SetUICameraView();
     movingStats.drawMs = platform::PerfNowMs() - begin;
-    if (const CameraLook look = drawnControl_->Look(); whole && level) wholeMs[look.zoom] = movingStats.drawMs * look.magnification * look.magnification;
+    if (const CameraLook look = drawnControl_->Look(); drewWhole_ && level) wholeMs[look.zoom] = movingStats.drawMs * look.magnification * look.magnification;
     ApplyViewEffects();
     if (further) drawnControl_->SetViewTargetPosition(*further);
     return true;
@@ -4956,6 +4959,7 @@ void cSC43DRender::DrawStaticPart(bool cleanup, bool dirty) {
     bool restored = false;
     bool savedByRestore = false;
     if (!mbBackingStoreEnabled || !backingStoreValid_) {
+        drewWhole_ = true;
         DrawnView()->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
         viewContainerRectValid_ = false;
         drawContainerRectValid_ = false;

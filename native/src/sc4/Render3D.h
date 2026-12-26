@@ -997,7 +997,8 @@ private:
     std::optional<Preview> preview_;
     bool hurries_ = false;                          // one was shown since a zoom was asked for: the next is shown at once
     bool storeStale_ = false;                       // the store, or the screen, has another camera's picture of the same scene
-    std::optional<CameraLook> leftOut_;             // the zoom that waits and is not shown ahead for its cost, as the log has it
+    std::optional<CameraLook> leftOut_;             // the zoom that waits and is not shown ahead for its cost
+    bool drewWhole_ = false;                        // DrawStaticPart drew all of the view
     double ExpectedMs(const CameraLook& look) const;
     void ShowAskedZoom(double now);
     static void NotePreview(const Preview& p, const char* by);   // the log's line (SC4_PERFLOG)
