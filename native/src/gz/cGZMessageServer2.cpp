@@ -207,7 +207,11 @@ void cGZMessageServer2::ReleaseFree() {
     if (asking_ == 0) gone.swap(retiredCity_);
 }
 
+// Port: every picture without the city comes here, nearly always for nothing, and then takes no lock: a collision can cost either thread many
+// ms. Relaxed is enough: the number only says whether to take the lock, and what it counts is read under that. What is released just after
+// the look is sent by the next picture, which always comes (also paused or hidden): the number stays until its messages are sent or dropped.
 void cGZMessageServer2::SendFree(bool all) {
+    if (!all && released_.load(std::memory_order_relaxed) == 0 && retired_.empty()) return;
     std::vector<cRZAutoRefCount<cIGZMessageTarget2>> gone;   // removed while another thread asked them: they go here, without the lock
     std::unique_lock lock(notificationLock_);
     if (asking_ == 0) gone.swap(retired_);

@@ -15,6 +15,10 @@
 #include "platform/MainThread.h"
 #include "rz/cRZMessage2Standard.h"
 
+struct platform::CountedLocksTest {
+    static auto& Of(cGZMessageServer2& server) { return server.notificationLock_; }
+};
+
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
@@ -353,6 +357,37 @@ int main() {
         CHECK(!slow.gaveUp);   // else the frame waited for the answer
         server->SendFree();
         CHECK(slow.refs == 1);
+        message->Release();
+    }
+
+    // port: a picture with nothing to send does not wait for the lock; what was released is sent by the next one, once
+    {
+        static Bar window;
+        server->HoldForWindows([](cIGZMessageTarget2* target) { return target == &window; });
+        CHECK(server->AddNotification(&window, 35));
+        auto* message = Msg(35);
+        const auto whileHeld = [&](bool sends) {   // false: it waited, until the holder gave up
+            std::atomic<bool> has{false}, back{false}, inTime{false};
+            std::thread holder([&] {
+                const std::lock_guard lock(platform::CountedLocksTest::Of(*server));
+                if (sends) server->MessageSend(message);   // not released: nothing for a picture yet
+                has = true;
+                for (int i = 0; i < 2000 && !back; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                inTime = back.load();
+                if (sends) server->ReleaseFree();
+            });
+            while (!has) std::this_thread::yield();
+            server->SendFree();
+            back = true;
+            holder.join();
+            return inTime.load();
+        };
+        CHECK(whileHeld(false) && whileHeld(true) && window.got.empty());
+        server->SendFree();
+        CHECK(window.got == std::vector<std::uint32_t>{35});
+        CHECK(whileHeld(false) && window.got.size() == 1);   // it was the last
+        CHECK(server->RemoveNotification(&window, 35));
+        server->HoldForWindows(nullptr);
         message->Release();
     }
 

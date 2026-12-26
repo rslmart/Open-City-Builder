@@ -9,6 +9,7 @@
 // A notification added or removed while the table is walked is deferred and applied when the walk ends.
 #pragma once
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <cstdint>
 #include <deque>
@@ -131,11 +132,11 @@ private:
     // meanwhile is kept until the side that removed it, whose counter it has, lets it go: the main thread its windows (SendFree), the city's
     // owner its tools (ReleaseFree).
     int asking_ = 0;
-    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> retired_, retiredCity_;
+    std::vector<cRZAutoRefCount<cIGZMessageTarget2>> retired_, retiredCity_;   // the first: the main thread only
     std::deque<GeneralMessageTargetInfo> general_;
     int generalCounter_ = 0;
     bool (*isWindow_)(cIGZMessageTarget2*) = nullptr;
     Carry carry_ = nullptr;
     std::deque<GeneralMessageTargetInfo> free_;   // no target: the listeners of its type, else posted to it alone; the first released_ may be delivered. Under notificationLock_
-    std::size_t released_ = 0;
+    std::atomic<std::size_t> released_ = 0;       // set under the lock; SendFree looks at it without
 };
