@@ -54,6 +54,8 @@ struct Host final : sc4::IModelBackgroundLoaderHost {
     void SimulatorHiddenResume() override { ++resumes; }
     void PreloadOccupantModels(sc4::cISC4Occupant* occupant, int, int) override { preloaded.push_back(occupant); }
     void ReleasePreloadedModels() override { ++released; }
+    bool preloads = true;
+    bool PreloadsModels() override { return preloads; }
     std::uint64_t NowMicroseconds() override { clock += step; return clock; }
     // for the slices in pieces: `objects` occupants in every cell, `longObjects` in the cell `longCell`; making one's models
     // takes `cost` microseconds
@@ -561,9 +563,49 @@ int main() {
         CHECK((load(1) == List{b}));                           // models dropped in between: asked again
         CHECK((load(2) == List{a, done, b, wide}));            // another view: the filter is set for each load
         loader->Release();
+
+        // port: with a preload hook that does nothing the load's first pass does not list for it: each pass takes the same cells, and the
+        // same models are made in the same order. The passes after it list as ever, and so does the first for a hook that does something.
+        struct Passes { List asked, preloaded; std::vector<std::size_t> cells; int first = 0, later = 0; };   // how often a was asked in the first pass, far in all
+        Box* far = new Box(16 * 38 + 1, 16 * 38 + 15);   // the second pass's
+        far->AddRef();
+        CHECK(city->InsertOccupant(far, 0));
+        const auto drive = [&](bool preloads, std::uint64_t piece) {
+            host = Host();
+            host.step = 0;
+            host.piece = piece;
+            host.preloads = preloads;
+            sc4::g_asked.clear();
+            auto* passes = new cSC4ModelBackgroundLoader();
+            passes->AddRef();
+            passes->Init(&maker);
+            for (Box* box : {a, done, b, wide, far}) box->GetPlaceableObject()->RemoveAll();
+            a->asked = far->asked = 0;
+            passes->StartLoadingForZoomAndRotation(4, 3, SC4RectT<int>{0, 0, 39, 39}, Point{5, 5});
+            Passes out;
+            while (!passes->Tasks().empty()) {
+                passes->RunLoadThreadSlice();
+                out.cells.push_back(passes->PendingCellCount());
+                if (out.cells.size() == 1) out.first = a->asked;
+                passes->ProcessBackgroundThreadToMainThreadCommunications();
+                host.clock += 70000;
+            }
+            out.asked = sc4::g_asked;
+            out.preloaded = host.preloaded;
+            out.later = far->asked;
+            passes->Release();
+            return out;
+        };
+        for (const std::uint64_t piece : {0u, 5000u}) {
+            const Passes hook = drive(true, piece), none = drive(false, piece);
+            CHECK(hook.cells.size() > 1 && hook.cells[0] == 1000 && none.cells == hook.cells);
+            CHECK((hook.asked == List{a, done, b, wide, far}) && none.asked == hook.asked);
+            CHECK(hook.first > 0 && none.first == 0 && none.later == hook.later);
+            CHECK((hook.preloaded == List{a, done, b, wide, wide, far}) && (none.preloaded == List{far}));
+        }
         city->Shutdown();
         city->Release();
-        for (Box* box : {a, done, b, wide}) box->Release();
+        for (Box* box : {a, done, b, wide, far}) box->Release();
     }
 
     if (failures == 0) std::printf("sc4_modelbackgroundloader: all checks passed\n");

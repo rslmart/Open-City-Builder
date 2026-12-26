@@ -57,6 +57,8 @@ public:
     // The load thread's work on one occupant (0x0048d630): its model resources for the zoom and rotation are loaded ahead of
     // the main thread's model creation, unless the occupant has models for them already.
     virtual void PreloadOccupantModels(cISC4Occupant* occupant, int zoom, int rotation) = 0;
+    // Port: false: that does nothing, and a load's first pass, which the picture waits for, need not list the cells' occupants for it.
+    virtual bool PreloadsModels() { return true; }
     // The preloaded resources are let go (0x0048cc30).
     virtual void ReleasePreloadedModels() = 0;
     // The clock, in microseconds.

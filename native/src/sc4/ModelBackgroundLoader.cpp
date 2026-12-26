@@ -324,6 +324,8 @@ std::uint32_t cSC4ModelBackgroundLoader::RunLoadThreadSlice() {
 bool cSC4ModelBackgroundLoader::WorkOnTask(Task& task, float& budget) {
     bool took = false, finished = false;
     cISC4OccupantManager* occupants = owner_ ? owner_->OccupantManager() : nullptr;
+    // Port: the first pass ends with a full waiting list, listed for or not. A later one has a millisecond, and would take more cells in it.
+    const bool lists = preload_ && !(firstSlice_ && g_host && !g_host->PreloadsModels());
     while (0.0f < budget) {
         if (maxPendingCells_ <= pendingCells_.size()) break;
         int x = 0, z = 0;
@@ -332,7 +334,7 @@ bool cSC4ModelBackgroundLoader::WorkOnTask(Task& task, float& budget) {
             finished = true;
             break;
         }
-        if (preload_) {
+        if (lists) {
             OccupantList list;
             const int cell[2] = {x, z};
             if (occupants) occupants->GetOccupantsByStandardCityCells(list, cell, cell, filter_, 0xffffffffu);
