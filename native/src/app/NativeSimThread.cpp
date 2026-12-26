@@ -86,7 +86,8 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         if (SL::spMS2) SL::spMS2->OnTick(16);   // posted to one target
     }
 
-    // The model loader's slice, cut into pieces (sc4/ModelBackgroundLoader.h), then the walk for a changed view filter
+    // First what the first picture of a view left out: behind that picture, ahead of the ticks (cSC43DRender::SendRest). Then
+    // the model loader's slice, cut into pieces (sc4/ModelBackgroundLoader.h), then the walk for a changed view filter
     // (sc4/ModelMaker.h): between two of its pieces a tick that is due goes first. After a turn the walk that takes the old models goes ahead of
     // the loader, but for the slice that the turn's picture waits for.
     // A pass of the loader that has only come due does not follow another before a tick that is due: with a slice as long as the
@@ -96,7 +97,10 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
     bool LoaderHasWork() {
         return NativeModelLoaderPiecesWaiting() && !(passed && NativeModelLoaderMsUntilPass() == 0.0 && CanTick() && MsUntilTick() <= 0.0);
     }
+    bool rests = false;                    // ... too
     bool HasWork() override {
+        rests = CityRenderer() && CityRenderer()->RestWaits();
+        if (rests) return true;
         const sc4::cSC4ModelMaker* maker = CityModelMaker();
         const bool turned = maker && maker->TurnWaits(), holds = NativeModelLoaderHoldsPicture();
         loads = (!turned || holds) && LoaderHasWork();
@@ -104,6 +108,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
     }
     double MsUntilWork() override { return NativeModelLoaderMsUntilPass(); }
     void Work() override {
+        if (rests) return CityRenderer()->SendRest(5.0);
         if (loads) {
             passed = passed || NativeModelLoaderMsUntilPass() == 0.0;
             return NativeModelLoaderPiece();

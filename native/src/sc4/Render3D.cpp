@@ -713,7 +713,7 @@ void cSC43DRender::MailTarget() {
 }
 bool cSC43DRender::ViewWaits(bool scroll) {
     const std::lock_guard lock(mailMutex_);
-    return (scroll && mailed_) || ViewMailed() || cityView_ != shownView_;
+    return (scroll && mailed_) || ViewMailed() || cityView_ != shownView_ || held_;
 }
 bool cSC43DRender::ScrollsFreely() const { return drawnControl_ && kept_ && stepsStatics_ && platform::CityRunsAlone(); }
 
@@ -992,9 +992,27 @@ bool cSC43DRender::ReachesScroll() {
     return true;
 }
 
+// The static view further out than the first picture of a view may look comes with the next one (PublishStatics). Until that is taken a view
+// that goes there, by a fast scroll or a jump, is shown where it was last, as before a view's first picture. The place that it was moved
+// back from, if it was: its own again once this picture is drawn.
+std::optional<cS3DVector3> cSC43DRender::StaysInReach() {
+    if (!drawnControl_ || !quadGrid_) return held_ = false, std::nullopt;
+    const scene::StaticReach& reach = statics_->drawing.link.Current().body.reach;
+    const cS3DVector3 at = drawnControl_->ViewTarget();
+    SC4RectFloat visible;
+    ContainerRectOf(drawnView_, drawnContainerY_, 0.0f, 0.0f, visible);
+    int x0 = 0, z0 = 0, x1 = 0, z1 = 0;
+    quadGrid_->GetQuadrantsOfScreenRect(visible, x0, z0, x1, z1);
+    if (reach.Holds(x0, z0, x1, z1)) return held_ = false, shownAt_ = at, std::nullopt;
+    held_ = true;
+    drawnControl_->SetViewTargetPosition(shownAt_);
+    return at;
+}
+
 // The step's picture that waits is the first one of a view that was asked for, and whole: from here on the drawing has that view.
 void cSC43DRender::ShowStepView() {
     stepView_->refused = 0;
+    shownAt_ = stepView_->control.ViewTarget();
     drawnControl_->Mirror(stepView_->control, pictureCamera_);
     drawnView_ = stepView_->utilities;
     std::copy_n(stepView_->containerY, 4, drawnContainerY_);
@@ -3314,6 +3332,10 @@ SC4DrawContext* cSC43DRender::StaticRecorder() {
 // DrawStaticView from the drawing's own lists and boxes, still with the city lock held.
 void cSC43DRender::DrawStaticThings(int x0, int z0, int x1, int z1, const float* projection) {
     if (!drawsFree_) SyncStatics();
+    else if (x0 <= x1 && z0 <= z1 && !statics_->drawing.link.Current().body.reach.Holds(x0, z0, x1, z1)) {
+        ++statics_->unsent;
+        platform::ThreadCheckFail("a picture looks at the static view further than it was sent");
+    }
     std::vector<scene::StaticDrawing::Entry>& order = statics_->order;
     order.clear();
     statics_->again.clear();
@@ -3746,6 +3768,7 @@ bool cSC43DRender::DrawKept() {
         if (!keptStored_) ShakeDrawnView();
     }
     if (along_) GoAlong(begin);
+    const std::optional<cS3DVector3> further = StaysInReach();
     // The next view may be asked for already (a zoom): the store's switch and the context's zoom are that one's.
     const bool enabled = mbBackingStoreEnabled;
     const scene::ViewKey asked = KeyOf(*drawContext_);
@@ -3783,6 +3806,7 @@ bool cSC43DRender::DrawKept() {
     SetUICameraView();
     movingStats.drawMs = platform::PerfNowMs() - begin;
     ApplyViewEffects();
+    if (further) drawnControl_->SetViewTargetPosition(*further);
     return true;
 }
 
@@ -3856,9 +3880,37 @@ bool cSC43DRender::PublishStatics() {
         DropRedraws();
     }
     inStep_ = true;   // no queue is worked off meanwhile
-    if (statics_->Extract(*quadGrid_, stepContext_->LightingManager(), false, &Recorder(*stepContext_, turnCamera_), true, std::move(news))) sentView_ = cityView_;
+    // A new view's first picture has of the static view what it may look at, as of the moving one; the rest follows at once (SendRest).
+    if (statics_->Extract(*quadGrid_, stepContext_->LightingManager(), false, &Recorder(*stepContext_, turnCamera_), true, std::move(news),
+                          another ? StepReach(true) : scene::StaticReach{}))
+        sentView_ = cityView_;
     inStep_ = false;
     return true;
+}
+
+// Behind that picture, between two steps: with its view and light, else the next step sends the rest as ever.
+bool cSC43DRender::RestWaits() const { return statics_ && statics_->Rest() != 0 && sentView_ == cityView_ && StepsStatics() && stepContext_->LightSent(); }
+void cSC43DRender::SendRest(double ms, std::size_t most) {
+    const double begin = platform::PerfNowMs();
+    if (!modelChanges_.empty()) ProcessModelChangeQueue();   // as PublishStatics: what was taken out is not drawn
+    inStep_ = true;
+    statics_->SendRest(stepContext_->LightingManager(), Recorder(*stepContext_, turnCamera_), [&] { return most != 0 && platform::PerfNowMs() - begin < ms && most-- != 0; });
+    inStep_ = false;
+    if (platform::PerfLogOn()) platform::PerfNote("rest of the view: %.2f ms, %zu left", platform::PerfNowMs() - begin, statics_->Rest());
+}
+
+// The quadrants that a step's picture looks at. The drawing's view goes on before the picture is shown: more than the fastest scroll does in
+// 100 ms (the first picture of a view that was asked for takes longest, and is shown where the view has scrolled to: ReachesScroll).
+scene::StaticReach cSC43DRender::StepReach(bool asked) {
+    SC4RectFloat visible;
+    GetVisibleContainerRect(visible, kFrustumView);
+    if (!platform::OnMainThread()) {
+        const float part = stepMoves_ || asked ? kScrollMargin : 0.03125f, x = (visible.x1 - visible.x0) * part, z = (visible.z1 - visible.z0) * part;
+        visible = {visible.x0 - x, visible.z0 - z, visible.x1 + x, visible.z1 + z};
+    }
+    scene::StaticReach reach;
+    quadGrid_->GetQuadrantsOfScreenRect(visible, reach.x0, reach.z0, reach.x1, reach.z1);
+    return reach;
 }
 
 void cSC43DRender::PublishPicture() {
@@ -3984,22 +4036,13 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
     picture.view = context.ModelDrawView();
     picture.view.transform = context.Camera()->ViewXform();
     picture.viewProjection = viewUtilities_->Projection();
-    SC4RectFloat visible;
-    GetVisibleContainerRect(visible, kFrustumView);
-    if (!platform::OnMainThread()) {   // the drawing's view goes on before the picture is shown: more than the fastest scroll does in 100 ms
-        // (the first picture of a view that was asked for takes longest, and is shown where the view has scrolled to: ReachesScroll)
-        const bool asked = madeView_ != shownView_ && platform::CitySimThreadMode() == platform::SimThreadMode::Normal;
-        const float part = stepMoves_ || asked ? kScrollMargin : 0.03125f, x = (visible.x1 - visible.x0) * part, z = (visible.z1 - visible.z0) * part;
-        visible = {visible.x0 - x, visible.z0 - z, visible.x1 + x, visible.z1 + z};
-    }
     ComputeViewportZProjection(picture.projection, *viewUtilities_);
     highlightElements_.clear();
     std::vector<RecordedModel>(&recorded)[3] = recordedModels_;
     for (std::vector<RecordedModel>& models : recorded) models.clear();
     bool any[3] = {};
     if (quadGrid_) {
-        int x0 = 0, z0 = 0, x1 = 0, z1 = 0;
-        quadGrid_->GetQuadrantsOfScreenRect(visible, x0, z0, x1, z1);
+        const auto [x0, z0, x1, z1] = StepReach(madeView_ != shownView_ && platform::CitySimThreadMode() == platform::SimThreadMode::Normal);
         picture.x0 = picture.madeX0 = x0;
         picture.z0 = picture.madeZ0 = z0;
         picture.x1 = picture.madeX1 = x1;
@@ -4695,7 +4738,7 @@ void cSC43DRender::Draw() {
     } const copy{movers_ && platform::CityRunsAlone()};
     movingStats.open = false;
     if (movers_) TakeCameraMail(), TakeCityView();
-    kept_ = stepsStatics_ = takesStep_ = awaitsStep_ = false;   // until this picture is one
+    kept_ = stepsStatics_ = takesStep_ = awaitsStep_ = held_ = false;   // until this picture is one
     if (statics_) AcquireStatics();   // what a step sent and no picture took
     if (movers_) taken_ = made_.load();   // this one is newer than that
     if (DrawsLevel()) ShakeCamera(0, 0);   // before anything asks where a place is on the screen
