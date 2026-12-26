@@ -3786,6 +3786,7 @@ int main() {
                 }
                 if (next(m, row * 17 + 1, plain)) height(*m, row % 2 == 0 ? 0.0f : 200.0f), told(*m);
                 if (next(m, row * 19 + 2, [&](const FakeModel& f) { return !plain(f); })) {
+                    m->transformBox = true;
                     m->transform.rotation[0][1] = 0.5f;   // tilted: the rebuild puts it upright and takes its box anew
                     height(*m, row % 2 == 0 ? 96.0f : 0.0f);
                     told(*m);

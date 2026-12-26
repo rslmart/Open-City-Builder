@@ -2463,25 +2463,28 @@ void cSC43DRender::ReorderQuadGrid(int rotation) {
             for (SC4GridElement* element : quadGrid_->Quadrant(x, z).elements)
                 if (std::max(element->x0, 0) == x && std::max(element->z0, 0) == z) elements.push_back(element);
     count = static_cast<int>(elements.size());
-    for (int i = 0; i < count; ++i) {   // what has an order or is shared: one thread
+    // What has an order, is shared or asks a model (a getter may keep what it works out: power poles): only the thread that has the
+    // city. Every model is asked, as for a fresh grid: a box may be another one that the renderer was not told of (a turn with
+    // SC4_BACKGROUNDLOAD=off).
+    std::vector<cS3DBoundingBox> boxes(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
         auto* element = static_cast<SC43DGridElement*>(elements[static_cast<std::size_t>(i)]);
+        cS3DBoundingBox& worldBox = boxes[static_cast<std::size_t>(i)];
         element->order = static_cast<std::uint32_t>(i);
-        if (!OrientIcon(element->model, rotation)) continue;   // port
-        cS3DBoundingBox turnedBox;   // a turned icon's old box has its old shape
-        element->model->GetWorldBounds(turnedBox);
-        SetElementBox(element, turnedBox);
+        const bool turned = OrientIcon(element->model, rotation);   // port
+        element->model->GetWorldBounds(worldBox);
+        if (!turned) continue;
+        SetElementBox(element, worldBox);   // a turned icon's old box has its old shape
         if (statics_) statics_->Moved(*element);
     }
-    // The new cells, on several threads (sc4/StepCopy.h). Every model is asked, as for a fresh grid: a box may be another one that
-    // the renderer was not told of (a turn with SC4_BACKGROUNDLOAD=off).
+    // The new cells, on several threads (sc4/StepCopy.h). A box with cells on one axis only goes to the first cells too; the fresh
+    // grid would keep it in no list (no such place is known).
     std::vector<std::array<std::int32_t, 4>> cells(static_cast<std::size_t>(count));
     const int last = dimension - 1;
     sc4::CopyInParts(cells.size(), [&](std::size_t begin, std::size_t end) {
         for (std::size_t i = begin; i < end; ++i) {
-            cS3DBoundingBox worldBox;
-            static_cast<SC43DGridElement*>(elements[i])->model->GetWorldBounds(worldBox);
             SC4RectFloat cellRect;
-            WorldToContainerRect(worldBox.min, worldBox.max, cellRect, rotation);
+            WorldToContainerRect(boxes[i].min, boxes[i].max, cellRect, rotation);
             SC4GridElement placed;
             quadGrid_->SetGridRectForElement(cellRect, &placed);
             if (std::max(placed.x0, 0) > std::min(placed.x1, last) || std::max(placed.z0, 0) > std::min(placed.z1, last))
