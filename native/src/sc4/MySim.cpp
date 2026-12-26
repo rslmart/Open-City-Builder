@@ -2193,6 +2193,7 @@ void cSC4MySim::Find() {
     IMySimHost* host = Host();
     if (!host) return;
     float position[3] = {0.0f, 0.0f, 0.0f};
+    bool known = true;
     if (state_ == 2 && residence_) {
         residence_->AsOccupant()->GetPosition(position);
     } else if (state_ == 3) {
@@ -2213,8 +2214,9 @@ void cSC4MySim::Find() {
     } else if (state_ != 3 && dispatch_) {
         const MySimLocation& location = dispatch_->GetCurrentLocation();
         if (location.occupant) location.occupant->GetPosition(position);
+        else known = GetLocation(position);   // on the way: the original looks at 0,0,0, the map's corner, here
     }
-    host->CameraLookAt(position, true);
+    if (known) host->CameraLookAt(position, true);
     if (dispatch_) dispatch_->SetFollowCamera(true);
 }
 
