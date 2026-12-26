@@ -464,14 +464,14 @@ void cSC4MySimDispatch::StartTracking(int bitmapId, const cRZString& text) {
             const cRZString* label = bitmapId == 0 ? &text : nullptr;
             const int handle = view->TrackOccupant(occupant, 3, trackingBitmapId_, label);
             trackHandle_ = handle == 0 ? -1 : handle;
-            if (handle != 0) {
-                trackedOccupant_ = occupant;
-                if (occupant == automataOccupant_.get() && follow_) {
-                    IMySimDispatchAutomaton* automaton = acquireAutomaton();
-                    if (IMySimDispatchAutomataManager* vehicles = host->AutomataManager(kAutomataGroupVehicleDefault))
-                        vehicles->SetPlayerDriveAutomaton(automaton);   // vslot 0x110, SetCameraFollow: the camera goes with them
-                    if (automaton) automaton->Release();
-                }
+            if (handle != 0) trackedOccupant_ = occupant;
+            // Windows 0x00435716: a sim who is found on the way is followed. Their car or walker goes to the vehicle manager's
+            // SetCameraFollow, which moves the camera to it. Find itself leaves the camera at 0, 0, 0 (0x00429505).
+            if (occupant == automataOccupant_.get() && follow_) {
+                IMySimDispatchAutomaton* automaton = acquireAutomaton();
+                if (IMySimDispatchAutomataManager* vehicles = host->AutomataManager(kAutomataGroupVehicleDefault))
+                    vehicles->SetPlayerDriveAutomaton(automaton);
+                if (automaton) automaton->Release();
             }
         }
     }

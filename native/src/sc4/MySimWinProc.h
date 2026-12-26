@@ -139,6 +139,7 @@ constexpr std::uint32_t kMySimPropertyBitmap = 0xebfc5e5e;     // int, the model
 constexpr std::uint32_t kMySimTransportExemplarIid = 0xa52160f5;   // cISCResExemplar iid
 constexpr std::uint32_t kMySimAdviceIid = 0x8a09f5f5;          // iid of a cISC4Advice in a message payload
 
+
 // Messages the panel subscribes to (Init) and handles (DoMessage).
 constexpr std::uint32_t kMySimMsgAdviceAdded = 0x8a09fa64;
 constexpr std::uint32_t kMySimMsgAdviceChanged = 0x8a09fa65;
@@ -349,7 +350,7 @@ private:
     void RunTransportDialog(cISC4MySim* sim, bool pedestrian);   // port: with the city, ShowChooseTransportDialog's
     gz::cIGZWinGen* panel_ = nullptr;         // +0x20 (referenced)
     cIGZUnknown* unknown28_ = nullptr;        // +0x28 (referenced; never used)
-    cIGZWinAdviceList* adviceList_ = nullptr; // +0x30 (referenced)
+    cIGZWinAdviceList* adviceList_ = nullptr;    // +0x30 (referenced)
     ShownSim sims_[5];                        // +0x38..+0x58 (referenced)
     IPickSimWinProc* pickSim_ = nullptr;      // +0x60 (referenced)
     bool agentSeen_ = false;                  // +0x68 (the original keeps it, referenced; port: asked for at each call)

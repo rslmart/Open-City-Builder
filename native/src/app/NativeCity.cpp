@@ -17,7 +17,6 @@
 #include "app/NativeCitySystems.h"
 #include "app/NativeRuntimeWire.h"
 #include "app/NativeCity.h"
-#include "app/NativeCitySave.h"
 #include "sc4/BudgetSimulator.h"
 #include "sc4/ResidentialSimulator.h"
 #include "sc4/Simulator.h"
@@ -98,6 +97,7 @@ void SaveObliteratedFlora(cIGZPersistDBSegment* segment) {
 // cSC4City::Init subscribes the city to the save-started message 0x26c63343 (with its name/size/established commands); its
 // DoMessage then writes the region view thumbnails into the new file (segment = void1, the final path = void3, data4 = the
 // alternate flag). The port's city is no message target, so this one stands in for that case.
+constexpr std::uint32_t kMessageSaveStarted = 0x26c63343;
 class CitySaveTarget final : public cIGZMessageTarget2 {
 public:
     bool QueryInterface(std::uint32_t iid, void** out) override {
@@ -241,16 +241,20 @@ struct CityHost final : sc4::ICityHost {
     void RegisterCityCommands(sc4::cSC4City* city) override {
         g_cityCommands.city = city;
         if (SL::spMS2) {
+            // First the save-started message (0x0045bd3f). The view's model maker subscribed to it before the city's Init, so at a
+            // save it hears the message first and the pictures are drawn with the whole city's far-zoom models.
+            SL::spMS2->AddNotification(&g_citySave, kMessageSaveStarted);
             for (const CityCommandName& command : kCityCommands) SL::spMS2->AddNotification(&g_cityCommands, command.id);
-            SubscribeCitySave(*SL::spMS2, &g_citySave);
         }
         if (auto* server = static_cast<cIGZCommandServer*>(SL::spCommandServer))
             for (const CityCommandName& command : kCityCommands) server->RegisterCommand(command.id, command.name, nullptr);
     }
     void UnregisterCityCommands(sc4::cSC4City* city) override {
         if (g_cityCommands.city != city) return;
-        if (SL::spMS2)
+        if (SL::spMS2) {
+            SL::spMS2->RemoveNotification(&g_citySave, kMessageSaveStarted);   // cSC4City::Shutdown 0x0045b96d
             for (const CityCommandName& command : kCityCommands) SL::spMS2->RemoveNotification(&g_cityCommands, command.id);
+        }
         if (auto* server = static_cast<cIGZCommandServer*>(SL::spCommandServer))
             for (const CityCommandName& command : kCityCommands) server->UnregisterCommand(command.id);
         g_cityCommands.city = nullptr;

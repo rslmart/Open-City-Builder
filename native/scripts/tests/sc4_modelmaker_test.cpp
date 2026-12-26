@@ -16,7 +16,6 @@
 #include <thread>
 #include <vector>
 
-#include "app/NativeCitySave.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
 #include "rz/cRZVersion.h"
@@ -2842,12 +2841,13 @@ int main() {
         maker->AddRef();   // the view's: the server's references go when the maker shuts down
         pictures.maker = maker;
         pictures.loader = loader;
-        native::SubscribeCitySave(server, &pictures);   // an earlier city's
+        server.AddNotification(&pictures, sc4::kMessageCityLoaded);      // an earlier city's Init
+        server.RemoveNotification(&pictures, sc4::kMessageCityLoaded);   // and its shutdown
         maker->Init();                                  // this city's view makes its model maker,
         maker->DoPostCityInit();
-        native::SubscribeCitySave(server, &pictures);   // then the city's Init
+        server.AddNotification(&pictures, sc4::kMessageCityLoaded);      // then the city's Init
         FakeMessage saveStarted;
-        saveStarted.type = native::kMessageSaveStarted;
+        saveStarted.type = sc4::kMessageCityLoaded;   // the save-started message
         server.MessageSend(&saveStarted);
         CHECK(pictures.drawn == 1);
         CHECK(!pictures.loadLeftToTheBackground);

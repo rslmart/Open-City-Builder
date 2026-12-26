@@ -1149,6 +1149,8 @@ struct FakeHost final : IView3DWinHost {
     bool IsKeyDownNow(std::uint32_t key) override { return key < 0x20 && keysDown[key]; }
     std::function<void()> onCommand;
     void ExecuteCommand(std::uint32_t command) override { commands.push_back(command); if (onCommand) onCommand(); }
+    std::vector<int> dispatchTools;
+    cSC4ViewInputControl* CreateDispatchTool(int type) override { dispatchTools.push_back(type); buttonTools.push_back(type); return toolToCreate; }
     bool ShowEstablishCityDialog() override { ++establishDialogs; return establishDialog; }
     bool DisasterAlertActive() override { return disasterAlert; }
     bool SituationAlertActive() override { return situationAlert; }
@@ -1300,7 +1302,6 @@ struct FakeHost final : IView3DWinHost {
     std::vector<int> buttonTools;   // a network tool's type as 100 + type, a dispatch tool's as it is
     cSC4ViewInputControl* CreateNetworkTool(int type) override { buttonTools.push_back(100 + type); return toolToCreate; }
     cSC4ViewInputControl* CreateQueryTool(int, std::uint32_t) override { return toolToCreate; }
-    cSC4ViewInputControl* CreateDispatchTool(int type) override { buttonTools.push_back(type); return toolToCreate; }
     cSC4ViewInputControl* CreateLabelTool() override { return toolToCreate; }
     cSC4ViewInputControl* CreateSignLabelDemolishTool() override { return toolToCreate; }
     bool CursorOverView(cIGZWin*, int& x, int& y) override { x = 33; y = 44; return true; }
@@ -6261,14 +6262,15 @@ int main() {
         message.type = kGZMsgCommand;
         CHECK(!view->DoMessage(static_cast<cIGZWin*>(budgetText), message));
         budgetText->SetFlag(0x1000, false);
-        // ---- game.tool_button's three values (button_tool_types in the game's scripts): demolish, fire and police dispatch.
+        // ---- game.tool_button's three buttons (bulldozer, fire dispatch, police dispatch) reach the view's message filter.
         host.commands.clear();
-        host.buttonTools.clear();
-        PressViewButton(view->AsIGZWin(), 0xe999c820u);
-        CHECK(host.commands == std::vector<std::uint32_t>{0x6a935d36u} && host.buttonTools.empty());
-        PressViewButton(view->AsIGZWin(), 0x69a30679u);
-        PressViewButton(view->AsIGZWin(), 0x33u);
-        CHECK((host.buttonTools == std::vector<int>{1, 0}) && host.commands.size() == 1);
+        host.dispatchTools.clear();
+        SendViewButtonCommand(view->AsIGZWin(), 0xe999c820u);
+        CHECK(host.commands.size() == 1 && host.commands[0] == 0x6a935d36u);
+        SendViewButtonCommand(view->AsIGZWin(), 0x69a30679u);
+        SendViewButtonCommand(view->AsIGZWin(), 0x33u);
+        CHECK((host.dispatchTools == std::vector<int>{1, 0}));
+        CHECK(host.commands.size() == 1);
         // ---- DoPanelCommandGUI: the panel toggles open / close a panel.
         view->ShowPanel(0);
         View3DWinTestAccess::CurrentPanel(*view) = 0;

@@ -3,7 +3,7 @@
 // The dialog is built in code: UI art strips stacked by GetBudgetSegment (SetupWindowBig), then one row per department
 // line: income rows (name, money) and expense rows (a button, the name, the cost, a funding bar image and a funding slider).
 // Moving a slider sets the department's funding and refreshes the rows (UpdateValues); OK keeps the changes, Cancel
-// restores the funding the dialog opened with, Esc closes and keeps them (as in Windows, 0x0078bcd6..0x0078bd27).
+// restores the funding the dialog opened with, and Esc closes the dialog and keeps them (Windows 0x0078bcfe).
 //
 // It is a cIGZWinProc on the dialog window (DoWinMsg: init 0xa2bf8ad0, shutdown 0xa2bf8ad1, key 5, command 3).
 // The neighbor deal dialog (purpose 2) lists every deal the neighbors simulator proposes or runs, sales as income and

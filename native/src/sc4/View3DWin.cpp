@@ -3406,7 +3406,7 @@ void cSC4View3DWin::HandleAdviceLinkMessage(cGZMessage& message) {
 // tool goes on through the tools' queue, as the menu's), and after a save that waits for the link.
 void cSC4View3DWin::HearLink(cGZMessage message) {
     platform::ToolReplyQueue().Make([this, message]() mutable {
-        if (message.type == kMsgViewCommand && message.param1 == gz::kBtnCmdActivated) PressViewButton(AsIGZWin(), static_cast<std::uint32_t>(message.param2));   // game.tool_button
+        if (message.type == kMsgViewCommand && message.param1 == gz::kBtnCmdActivated) SendViewButtonCommand(AsIGZWin(), static_cast<std::uint32_t>(message.param2));   // game.tool_button
         else DoMessage(message);
     }, true);
 }

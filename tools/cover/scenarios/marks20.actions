@@ -221,7 +221,7 @@ settle 5 30
 input click 260 427
 wait 2
 mark data-views
-shot /run/media/eldritich/20TB_Gamingdrive/Development/Open City Builder/scratch/s123/marks20-placed.png
+shot marks20-placed.png
 input click 148 557
 settle 20 90
 mark grow

@@ -27,14 +27,7 @@ void WinMgr::PostWinMessage(std::uint32_t type, std::uint64_t p1, std::uint64_t 
     cGZMessage message;
     message.type = type;
     if (type == gz::kWinMgrMsgEndModal) {   // EndModal(window, result): the posted words are (window, result, result)
-        auto* target = reinterpret_cast<cIGZWin*>(static_cast<std::uintptr_t>(p1));
-        for (auto it = modalStack_.rbegin(); it != modalStack_.rend(); ++it) {
-            if (target && (*it)->window != target) continue;
-            (*it)->done = true;
-            (*it)->result = p2;
-            return;
-        }
-        if (target) earlyEnds_[target] = p2;   // no loop of this window is running
+        postedEnds_.push_back({reinterpret_cast<cIGZWin*>(static_cast<std::uintptr_t>(p1)), p2});
         return;
     }
     if (type >= kGZMsgMouseDownL && type <= kGZMsgMouseWheel) {
@@ -117,22 +110,34 @@ std::uint64_t WinMgr::RunModalLoop(cIGZWin* window, cIGZFrameWork*, std::uint32_
     const platform::PaintScope live(false);   // the dialog's frames are not part of a paint or a handler that opened it
     const platform::ShowScope noPicture(false);
     ++modalCount;
-    if (const auto early = earlyEnds_.find(window); early != earlyEnds_.end()) {   // ended already: nothing of it is painted
-        const std::uint64_t result = early->second;
-        earlyEnds_.erase(early);   // before the window hides: that may run handlers, and theirs a dialog that pumps
-        window->HideWindow();
-        return result;
+    // Windows 0x009da84f: the loop looks at the posted messages before it idles, so a dialog that was ended before its loop
+    // started ends without being drawn. A WM_QUIT is posted again and answers the abort code, so that the dialogs under this one
+    // end too, then the framework's loop. A dialog that has its answer keeps it.
+    // Known limit: the My Sims vehicle chooser and the label editor take the abort code for an answer, as in the original; the game ends unsaved then.
+    std::uint64_t result = noResult;
+    ++modalDepth_;
+    while (!TakePostedEnd(window, result)) {
+        if (quitting && quitting()) { result = abortCode; break; }
+        modalPump();
     }
-    ModalFrame frame;
-    frame.window = window;
-    frame.result = noResult;
-    modalStack_.push_back(&frame);
-    // Windows 0x009da84f: a WM_QUIT is posted again and answers the abort code, so that the dialogs under this one end too, then the
-    // framework's loop. A dialog that has its answer keeps it.
-    while (!frame.done && !(quitting && quitting())) modalPump();
-    modalStack_.pop_back();
-    // Known limit: the My Sims vehicle chooser and the label editor take this code for an answer, as in the original; the game ends unsaved then.
-    return frame.done ? frame.result : abortCode;
+    --modalDepth_;
+    return result;
+}
+
+bool WinMgr::TakePostedEnd(cIGZWin* window, std::uint64_t& result) {
+    for (auto it = postedEnds_.begin(); it != postedEnds_.end(); ++it) {
+        if (it->window && it->window != window) continue;   // another dialog's: it stays posted (0x009da88f)
+        result = it->result;
+        postedEnds_.erase(it);
+        return true;
+    }
+    return false;
+}
+
+void WinMgr::Pump() {
+    if (modalDepth_ == 0) postedEnds_.clear();   // the main loop takes them off the queue and nothing answers (0x008795bd)
+    DispatchPostedMouse();
+    ProcessPostedMessages();
 }
 
 }  // namespace native

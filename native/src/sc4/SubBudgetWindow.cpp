@@ -65,11 +65,11 @@ std::uint32_t LocalPurposeOf(std::uint32_t departmentId) {
 
 cRZString Text(std::uint32_t instance) { return cSLString(kStringGroup, instance, true); }
 
-// A dialog button under its caption: the button and the frame AddImageButton put round it (id + 0x100), as a click must lie in
-// both (Windows 1.1.641 resizes both, 0x007893b7 / 0x007894cd).
-void WidenButton(cIGZWin* window, std::uint32_t id) {
-    for (std::uint32_t part : {id, id + 0x100})
-        if (cIGZWin* win = window->GetChildWindowFromIDRecursive(part)) win->SetSize(0xb4, 0x1e);
+// Accept and Cancel are 180 x 30, and so is the frame window AddImageButton puts around each (id + 0x100): a click has to lie
+// in both. Windows sizes the pair in every dialog (0x007893a5 / 0x007893c6, 0x0077d33f / 0x0077d35f, 0x007818b6 / 0x007818d7).
+void SizeDialogButton(cIGZWin* window, std::uint32_t id) {
+    if (cIGZWin* button = window->GetChildWindowFromIDRecursive(id)) button->SetSize(0xb4, 0x1e);
+    if (cIGZWin* frame = window->GetChildWindowFromIDRecursive(id + 0x100)) frame->SetSize(0xb4, 0x1e);
 }
 
 void ReleaseItems(std::vector<cSC4LineItem*>& items) {
@@ -925,14 +925,14 @@ bool cSC4SubBudgetWindow::OnInit(cIGZWin* window) {
     }
     // OK and Cancel
     AddImageButton(window, kButtonOk, 0xe, height_ - 0x28, kImageOkCancel, true);
+    SizeDialogButton(window, kButtonOk);
     if (cIGZWin* ok = window->GetChildWindowFromIDRecursive(kButtonOk)) {
-        WidenButton(window, kButtonOk);
         ok->SetCaption(cSLString(0x0a554ae8, 0x2a6cd8fd, true));
         ok->SetNotificationTarget(window);
     }
     AddImageButton(window, kButtonCancel, width_ - 0xc3, height_ - 0x28, kImageOkCancel, true);
+    SizeDialogButton(window, kButtonCancel);
     if (cIGZWin* cancel = window->GetChildWindowFromIDRecursive(kButtonCancel)) {
-        WidenButton(window, kButtonCancel);
         cancel->SetCaption(cSLString(0x6a231eaa, 0x6a56b0bb, true));
         cancel->SetNotificationTarget(window);
     }
@@ -1230,14 +1230,14 @@ void cSC4SubBudgetWindow::InitOrdinanceBudget(cIGZWin* window) {
     }
     // Accept (0xcd) and Cancel
     AddImageButton(window, 0xcd, 0xe, height_ - 0x28, kImageOkCancel, true);
+    SizeDialogButton(window, 0xcd);
     if (cIGZWin* ok = window->GetChildWindowFromIDRecursive(0xcd)) {
-        WidenButton(window, 0xcd);
         ok->SetCaption(cSLString(0x0a554ae8, 0x2a6cd8fd, true));
         ok->SetNotificationTarget(window);
     }
     AddImageButton(window, kButtonCancel, width_ - 0xc3, height_ - 0x28, kImageOkCancel, true);
+    SizeDialogButton(window, kButtonCancel);
     if (cIGZWin* cancel = window->GetChildWindowFromIDRecursive(kButtonCancel)) {
-        WidenButton(window, kButtonCancel);
         cancel->SetCaption(cSLString(0x6a231eaa, 0x6a56b0bb, true));
         cancel->SetNotificationTarget(window);
     }
@@ -1434,14 +1434,14 @@ void cSC4SubBudgetWindow::InitNeighborBudget(cIGZWin* window) {
     LayoutNeighborRows(window, true);
     // OK keeps the deals, the second button restores them (on_button_activated 0xcf -> RestoreDeals)
     AddImageButton(window, kButtonOk, 0xe, height_ - 0x28, kImageOkCancel, true);
+    SizeDialogButton(window, kButtonOk);
     if (cIGZWin* ok = window->GetChildWindowFromIDRecursive(kButtonOk)) {
-        WidenButton(window, kButtonOk);
         ok->SetCaption(cSLString(0x0a554ae8, 0x2a6cd8fd, true));
         ok->SetNotificationTarget(window);
     }
     AddImageButton(window, kButtonDealsCancel, width_ - 0xc3, height_ - 0x28, kImageOkCancel, true);
+    SizeDialogButton(window, kButtonDealsCancel);
     if (cIGZWin* cancel = window->GetChildWindowFromIDRecursive(kButtonDealsCancel)) {
-        WidenButton(window, kButtonDealsCancel);
         cancel->SetCaption(cSLString(0x6a231eaa, 0x6a56b0bb, true));
         cancel->SetNotificationTarget(window);
     }
@@ -1939,8 +1939,8 @@ void cSC4SubBudgetWindow::InitIndividualBudget(cIGZWin* window) {
     AddImageButton(window, kButtonOk, 0xe, height_ - 0x28, 0x144161eb, true);
     AddImageButton(window, kButtonCancel, width_ - 0xc3, height_ - 0x28, 0x144161eb, true);
     for (std::uint32_t id : {kButtonOk, kButtonCancel}) {
+        SizeDialogButton(window, id);
         if (cIGZWin* button = window->GetChildWindowFromIDRecursive(id)) {
-            WidenButton(window, id);
             button->SetNotificationTarget(window);
             button->SetCaption(id == kButtonOk ? cRZString(cSLString(0x0a554ae8, 0x2a6cd8fd, true))
                                                : cRZString(cSLString(0x6a231eaa, 0x6a56b0bb, true)));   // window slot 0x128

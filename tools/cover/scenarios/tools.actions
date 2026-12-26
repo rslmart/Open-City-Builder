@@ -68,9 +68,9 @@ settle 6 40
 mark bulldoze
 input key 0x1B
 wait 1
-shot /run/media/eldritich/20TB_Gamingdrive/Development/Open City Builder/scratch/s119/tools-placed.png
+shot tools-placed.png
 input click 148 557
 settle 20 90
 mark grow
-shot /run/media/eldritich/20TB_Gamingdrive/Development/Open City Builder/scratch/s119/tools-grown.png
+shot tools-grown.png
 end

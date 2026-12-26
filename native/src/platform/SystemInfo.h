@@ -9,7 +9,7 @@ namespace platform {
 const char* BuildVersion();   // "0.1.0", or "dev" when the build script was not given one
 const char* BuildId();        // the source commit, "+changes" when the tree had uncommitted edits; "unknown" without git
 
-std::string OperatingSystemName();   // e.g. "Arch Linux (kernel 7.3.8-arch1-1)", "Windows 10.0.26100"
+std::string OperatingSystemName();   // e.g. "Distribution Name (kernel 6.1.0)", "Windows 10.0.26100"
 std::string ProcessorName();         // the processor's model name, or "" when it cannot be read
 
 }  // namespace platform
