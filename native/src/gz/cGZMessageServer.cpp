@@ -38,19 +38,26 @@ bool cGZMessageServer::Shutdown() {
 
 bool cGZMessageServer::MessageSend(const cGZMessage& message) {
     std::vector<cIGZMessageTarget*> targets;
-    {
+    const auto collect = [&] {
+        if (message.type == 0) return;
+        const auto found = table_.find(message.type);
+        if (found == table_.end()) return;
+        for (cIGZMessageTarget* target : found->second) {
+            target->AddRef();
+            targets.push_back(target);
+        }
+    };
+    bool collected = false;   // port: without the lock, unless some wait to be added or removed
+    lookUps_.Look([&] {
+        if (!delayed_.empty()) return;
+        collect();
+        collected = true;
+    });
+    if (!collected) {
         std::lock_guard<std::recursive_mutex> guard(notificationLock_);
         DoDelayedNotificationAdditionsAndRemovalsImmediately();
         ++walking_;
-        if (message.type != 0) {
-            auto found = table_.find(message.type);
-            if (found != table_.end()) {
-                for (cIGZMessageTarget* target : found->second) {
-                    target->AddRef();
-                    targets.push_back(target);
-                }
-            }
-        }
+        collect();
         --walking_;
     }
     cGZMessage copy = message;
@@ -63,6 +70,7 @@ bool cGZMessageServer::MessageSend(const cGZMessage& message) {
 
 void cGZMessageServer::DoDelayedNotificationAdditionsAndRemovalsImmediately() {
     if (delayed_.empty()) return;
+    const platform::LookUps::Change change(lookUps_);
     for (const DelayedAddOrRemove& op : delayed_) {
         if (op.add) AddNow(op.target, op.messageType);
         else RemoveNow(op.target, op.messageType);
@@ -95,6 +103,7 @@ void cGZMessageServer::RemoveNow(cIGZMessageTarget* target, std::uint32_t messag
 
 bool cGZMessageServer::AddNotification(cIGZMessageTarget* target, std::uint32_t messageType) {
     std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+    const platform::LookUps::Change change(lookUps_);
     if (walking_ != 0) {
         target->AddRef();
         delayed_.push_back({true, target, messageType});
@@ -109,6 +118,7 @@ bool cGZMessageServer::AddNotification(cIGZMessageTarget* target, std::uint32_t 
 
 bool cGZMessageServer::RemoveNotification(cIGZMessageTarget* target, std::uint32_t messageType) {
     std::lock_guard<std::recursive_mutex> guard(notificationLock_);
+    const platform::LookUps::Change change(lookUps_);
     if (walking_ == 0) {
         walking_ = 1;
         RemoveNow(target, messageType);

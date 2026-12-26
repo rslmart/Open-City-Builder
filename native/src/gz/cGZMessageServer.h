@@ -14,6 +14,8 @@
 #include "gz/MessageQueue.h"
 #include "gz/WinInterfaces.h"
 #include "gz/cGZMessageServer2.h"
+#include "platform/HandOver.h"
+#include "platform/PerfLog.h"
 #include "rz/cRZSystemService.h"
 
 constexpr std::uint32_t kGZSID_cGZMessageServer = 0x64063387;
@@ -78,7 +80,9 @@ private:
     void AddNow(cIGZMessageTarget* target, std::uint32_t messageType);
     void RemoveNow(cIGZMessageTarget* target, std::uint32_t messageType);
 
+    friend struct platform::CountedLocksTest;
     std::recursive_mutex notificationLock_, queueLock_, generalLock_;
+    platform::LookUps lookUps_;   // port (built-in mod "simthread"): the listeners are read without notificationLock_: a tip is sent in a picture, the sign tool comes and goes in a step
     gz::cGZMessageQueue queue_;
     std::uint64_t delivered_ = 0;
     int walking_ = 0;

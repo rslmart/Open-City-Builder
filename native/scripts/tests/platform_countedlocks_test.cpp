@@ -15,6 +15,7 @@
 #include "app/TextureCounts.h"
 #include "audio/GZSndMgr.h"
 #include "gz/GZFramework.h"
+#include "gz/cGZMessageServer.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
 #include "platform/ToolEvents.h"
@@ -27,6 +28,7 @@ static int failures = 0;
 struct platform::CountedLocksTest {
     static auto& Posts(cGZMessageServer2& server) { return server.queueLock_; }
     static auto& General(cGZMessageServer2& server) { return server.generalLock_; }
+    static auto& Notifications(cGZMessageServer& server) { return server.notificationLock_; }
     static auto& Of(auto& owner) { return owner.mutex_; }
     static auto& Lock(auto& owner) { return owner.lock_; }
 };
@@ -122,6 +124,23 @@ int main() {
         cGZMessageServer2 server;
         CHECK(Counts(Locks::Posts(server), CountedLockId::Posts, [&] { server.GetMessageQueueSize(); }));
         CHECK(Counts(Locks::General(server), CountedLockId::General, [&] { server.SendGeneralMessages(); }));
+    }
+    {   // the first server: a tip is sent while the other side, put aside there, is adding a listener (the sign tool)
+        struct Listener final : cIGZMessageTarget {
+            std::atomic<int> refs{1}, heard{0};
+            bool QueryInterface(std::uint32_t, void**) override { return false; }
+            std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
+            std::uint32_t Release() override { return static_cast<std::uint32_t>(--refs); }
+            bool DoMessage(cGZMessage&) override { return ++heard > 0; }
+        } tips, tool;
+        cGZMessageServer first;
+        first.AddNotification(&tips, 7);
+        const auto send = [&] { for (int i = 0; i < 1000; ++i) first.MessageSend(cGZMessage{7, 0, 0, 0}); };
+        CHECK(GoesOnWhileHeld(Locks::Notifications(first), send));
+        std::thread comes([&] { for (int i = 0; i < 1000; ++i) first.AddNotification(&tool, 7), first.RemoveNotification(&tool, 7); });
+        send();
+        comes.join();
+        CHECK(tips.heard == 2000 && tips.refs == 2 && tool.refs == 1);
     }
     {   // the shown windows need none: only the last picture's are found, and once it was looked at that one stays
         native::DispatchShownWindows shown;
