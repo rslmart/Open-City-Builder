@@ -7,9 +7,15 @@
 
 #include "gz/Cursor.h"
 #include "rz/cRZString.h"
+#include "gz/GZCOMDirector.h"
+#include "gz/WinBtn.h"
+#include "gz/WinGen.h"
 #include "gz/WinMgrBase.h"
+#include "sc4/EdgeReconcileDialogs.h"
+#include "sc4/ISC4App.h"
 
 static int failures = 0;
+namespace SL { std::uint8_t* spPreferences = nullptr; cISC4App* spSC4 = nullptr; }
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 using namespace gz;
 
@@ -25,7 +31,13 @@ struct FakeFramework final : cIGZFrameWork {
     void OnIdle() override { ++idles; }
     bool AddSystemService(cIGZSystemService*) override { return {}; }
     bool RemoveSystemService(cIGZSystemService*) override { return {}; }
-    bool GetSystemService(std::uint32_t, std::uint32_t, void**) override { return {}; }
+    cIGZUnknown* service = nullptr;   // answers every system service asked for
+    bool GetSystemService(std::uint32_t, std::uint32_t, void** out) override {
+        if (!service) return false;
+        service->AddRef();
+        *out = service;
+        return true;
+    }
     bool EnumSystemServices(cIGZUnknownEnumerator&, cIGZUnknown*, std::uint32_t) override { return {}; }
     bool AddHook(cIGZFrameWorkHooks*) override { return {}; }
     bool RemoveHook(cIGZFrameWorkHooks*) override { return {}; }
@@ -123,6 +135,23 @@ struct CountFilter final : cIGZWinMessageFilter {
     std::uint32_t AddRef() override { return ++refs; }
     std::uint32_t Release() override { return --refs; }
     bool DoMessage(cIGZWin* w, cGZMessage&) override { ++calls; return eat && w == nullptr; }
+};
+
+// The UI script service: every script is one plain dialog window.
+struct OneBoxScript final : sc4::cIGZUIScriptService {
+    cIGZWinMgr* mgr = nullptr;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+    cIGZWin* CreateWindowFromScript(const cGZPersistResourceKey&, cIGZWin* parent, std::uint32_t id) override {
+        auto* box = new cGZWinGen(mgr);
+        box->AddRef();
+        box->SetID(id);
+        box->SetWinGenFlag(gz::kGenDialog, true);   // no title bar: the test draws nothing
+        parent->ChildAdd(box);
+        return box;
+    }
+    bool CreateWindowFromScriptAs(const cGZPersistResourceKey&, cIGZWin*, std::uint32_t, std::uint32_t, void**) override { return false; }
 };
 
 std::uint64_t P(const void* p) { return std::uint64_t(reinterpret_cast<std::uintptr_t>(p)); }
@@ -599,6 +628,37 @@ int main() {
         mgr->ProcessPostedMessages();
         for (Probe* w : pool) { mgr->GetMainWindow()->ChildRemove(w); w->Release(); }
         mgr->ProcessPostedMessages();
+    }
+
+    // ---- the edge reconcile's boxes give the keyboard focus back ----------------------------------------------------------------------------------------
+    {
+        auto* m = new TestMgr(&host);
+        m->AddRef();
+        CHECK(m->Init());
+        OneBoxScript script;
+        script.mgr = m;
+        host.fw.service = &script;
+        SetRZFramework(&host.fw);
+        auto* view = new Probe(m);
+        view->AddRef();
+        view->SetFlag(kWinFlagCanFocus, true);
+        view->SetFlag(kWinEnabled, true);
+        cIGZWin* top = m->GetMainWindow();
+        top->ChildAdd(view);
+        auto* box = new sc4::cSTEEdgeReconcileDialog(sc4::EdgeReconcileDialog::kNoMismatch);
+        box->AddRef();
+        m->GZSetFocus(view);
+        cIGZWin* during = view;
+        m->onModal = [&](cIGZWin*) { during = m->GZGetFocus(); };
+        box->DoDialog(top, nullptr, nullptr);
+        CHECK(during != view && m->GZGetFocus() == view);   // the box had the focus, the window has it again
+        box->Release();
+        top->ChildRemove(view);
+        view->Release();
+        SetRZFramework(nullptr);
+        host.fw.service = nullptr;
+        m->Shutdown();
+        m->Release();
     }
 
     // ---- RunPopup is DoModalWin ----------------------------------------------------------------------------------------------------------------------
