@@ -798,6 +798,9 @@ int main() {
     CHECK(tool->CoverageEffect() == nullptr);
     CHECK(tool->PreviewPropObject() == nullptr && tool->PreviewProps().empty());
     CHECK(tool->Shutdown());   // idempotent
+    // Around an auto save (cSC4View3DWin::TakeToolsBack): the same lot is in hand again, without a question
+    CHECK(tool->ComesBack() && tool->Init());
+    CHECK(host.chooser.lotPicks == 1 && tool->LotConfigurationId() == 0x11111111 && tool->PreviewPropObject() && tool->PreviewProps().size() == 1);
     CHECK(tool->Release() == 0);
     tool = nullptr;
 
@@ -823,7 +826,7 @@ int main() {
     host.boolProperties[0xea2e078b] = true;
     auto* plop = new cSC4ViewInputControlPlaceLot(1, 0, 0x7001, true);
     host.view.topControl = plop;
-    CHECK(plop->Init());
+    CHECK(plop->Init() && !plop->ComesBack());
     CHECK(plop->BuildingType() == 0x7001);
     CHECK(plop->BuildingPrice() == 500);
     CHECK(plop->PreviewBuildingType() == 0x7001);

@@ -71,6 +71,7 @@ public:
     std::uint32_t Release() override { return cSC4ViewInputControl::Release(); }
     bool Init() override;                                                  // 0x002b52b0
     bool Shutdown() override;                                              // 0x002b47f0
+    bool ComesBack() override { return true; }
     bool OnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;   // 0x002b4bea
     bool OnKeyUp(std::uint32_t key, std::uint32_t modifiers) override;     // 0x002b4d58
     bool OnMouseDownL(int x, int y, std::uint32_t modifiers) override;     // 0x002b54d6

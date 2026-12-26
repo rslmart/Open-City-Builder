@@ -70,6 +70,7 @@ public:
 
     bool Init() override;                                                 // 0x002aed7e
     bool Shutdown() override;                                             // 0x002af150
+    bool ComesBack() override { return true; }
     bool OnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;  // 0x002aee1e
     bool OnMouseDownL(int x, int y, std::uint32_t modifiers) override;    // 0x002aefa6
     bool OnMouseUpL(int x, int y, std::uint32_t modifiers) override;      // 0x002aec00

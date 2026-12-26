@@ -1205,6 +1205,30 @@ bool cSC4View3DWin::RemoveAllViewInputControls(bool keepCursor) {           // 0
     return false;                       // the original returns 0
 }
 
+// Port (autosave): a save takes all tools away (0x26c63343), as in the original. Those that can begin again are shut down before it as they are
+// there, so the file and the region's picture have nothing of a preview; nobody is told, for the player's choice has not changed.
+void cSC4View3DWin::PutToolsAside() {
+    platform::FinishToolEvents();
+    if (platform::ToolEventQueue().Captured()) return;   // the city is left under a drag, which goes with the save
+    const auto kept = std::stable_partition(tools_.begin(), tools_.end(), [](cSC4ViewInputControl* tool) { return !tool || !tool->ComesBack(); });
+    aside_.assign(kept, tools_.end());
+    tools_.erase(kept, tools_.end());   // first: a tool's Shutdown may end the one on top
+    for (cSC4ViewInputControl* control : aside_) {
+        control->OnMouseExit();
+        control->Deactivate();
+        control->Shutdown();
+    }
+}
+
+void cSC4View3DWin::TakeToolsBack() {
+    for (cSC4ViewInputControl* control : std::exchange(aside_, {})) {
+        if (!control->Init()) { control->Release(); continue; }
+        tools_.push_back(control);
+        control->Activate();
+        ShowToolCursor(control);
+    }
+}
+
 bool cSC4View3DWin::AddPersistentViewInputControl(cSC4ViewInputControl* control) {   // 0x1007827b8
     if (control && control->Init()) {
         control->SetWindow(static_cast<cIGZWin*>(static_cast<cGZWin*>(this)));

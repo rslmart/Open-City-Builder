@@ -20,6 +20,7 @@
 
 #include "app/NativeAutoSave.h"
 #include "app/NativeCitySave.h"
+#include "app/NativeCitySystems.h"
 #include "city_owner.h"
 #include "app/ShownCity.h"
 #include "gz/cGZMessageServer2.h"
@@ -34,6 +35,7 @@
 #include "sc4/AutoHelpers.h"
 #include "sc4/SC4UI.h"
 #include "sc4/Simulator.h"
+#include "sc4/View3DWin.h"
 #include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
 #include "sc4/ShownAdvice.h"
@@ -175,6 +177,7 @@ struct PictureHost final : sc4::ICityHost {
     int drawn = 0;
 };
 // What the game has between the save's messages and the city (app/NativeCity.cpp, CitySaveTarget).
+int g_toolsAside = 0;   // PutToolsAside and TakeToolsBack below
 struct SaveTarget final : cIGZMessageTarget2 {
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return 1; }
@@ -183,6 +186,7 @@ struct SaveTarget final : cIGZMessageTarget2 {
         auto* m = static_cast<cIGZMessage2Standard*>(message);
         writtenOn = std::this_thread::get_id();
         ++saves;
+        toolsAside = g_toolsAside;
         temporary = static_cast<cIGZString*>(m->GetVoid2())->ToChar();
         if (during) std::exchange(during, nullptr)();
         city->WriteRegionViewThumbnail(*static_cast<cIGZPersistDBSegment*>(m->GetVoid1()), *static_cast<cIGZString*>(m->GetVoid3()), m->GetData4() != 0, m->GetData4() == 2);
@@ -191,6 +195,7 @@ struct SaveTarget final : cIGZMessageTarget2 {
     sc4::cSC4City* city = nullptr;
     std::thread::id writtenOn;
     int saves = 0;   // begun
+    int toolsAside = 0;   // when the last one began
     std::string temporary;   // the last one's file, until it is whole
     std::function<void()> during;   // once, in the middle of a save
 };
@@ -240,8 +245,14 @@ void TakeCameraMail() {
 bool g_inputHeld = false;
 bool InputHeld() { return g_inputHeld; }
 void CityStateReport(const std::string&) {}
+sc4::cSC4View3DWin* CityView3DWin() {   // its address only: the two calls below look at nothing of it
+    alignas(sc4::cSC4View3DWin) static char view[sizeof(sc4::cSC4View3DWin)];
+    return reinterpret_cast<sc4::cSC4View3DWin*>(view);
+}
 ShownCity g_shownCity([](CityFigures& out) { out.city = out.simulator = true; });
 }  // namespace native
+void sc4::cSC4View3DWin::PutToolsAside() { ++g_toolsAside; }
+void sc4::cSC4View3DWin::TakeToolsBack() { --g_toolsAside; }
 int g_dialogs = 0;   // of failed saves, by the main thread
 void nSC4UI::GenericNotificationDialog(const cIGZString&, const cIGZString&) { g_dialogs += platform::OnMainThread() ? 1 : 100; }
 
@@ -768,7 +779,7 @@ int main() {
             sc4::GetGamePauseServices().flushInput = nullptr;
             sc4::GetGamePauseServices().animation = nullptr;
         }
-        {   // the call looks again: a pause, or a tool's dialog, that came before it. It stays due.
+        {   // the call looks again: a pause, a tool's dialog, or a drag, that came before it. It stays due.
             std::filesystem::remove_all(autosaves);
             native::g_simulator->Pause();
             tick();
@@ -778,9 +789,15 @@ int main() {
             tick(1);
             CHECK(files().empty() && platform::CityLockData().asking);
             platform::CityLockData().asking = false;
+            platform::ToolEventQueue().SetCaptured(true);   // or a drag, begun by a click made before the call: what it shows is in the city
+            tick(1);
+            tick(1);
+            CHECK(files().empty());
+            platform::ToolEventQueue().SetCaptured(false);
             tick(1);
             tick(1);
             CHECK(newest() == full && notes(bySim) == 3);
+            CHECK(target.toolsAside == 1 && g_toolsAside == 0);   // the player's tool is put aside for it, and is back
         }
         {   // the script word autosavenow, in a paused city: the files of both ways are the same, record by record
             native::g_simulator->Pause();
@@ -803,6 +820,7 @@ int main() {
             CHECK(app->SaveCity(cRZString(own.c_str()), true) && files().empty() && !platform::ToolEventQueue().Empty());
             target.during = [&] { sim.HandleToolEvents(); };
             CHECK(app->SaveCity(cRZString(own.c_str()), false) && files().empty() && platform::ToolEventQueue().Empty() && host.drawn == 4);
+            CHECK(target.toolsAside == 0);   // the player's own takes the tool away, as the original's
             --platform::CityLockData().parkDepth;
             tick(1);
             tick(1);

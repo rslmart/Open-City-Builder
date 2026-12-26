@@ -35,6 +35,7 @@ public:
     cSC4ViewInputControlLevelTerrain();                                   // i386 0x002d0a46
     bool Init() override;                                                 // i386 0x002d08b6
     bool Shutdown() override;                                             // i386 0x002d09da
+    bool ComesBack() override { return true; }
     bool OnKeyDown(std::uint32_t key, std::uint32_t modifiers) override { return !IsKeyToBePassed(key, modifiers); }   // 0x002d09b4
     bool OnMouseDownL(int x, int y, std::uint32_t modifiers) override;    // i386 0x002d0b3e
     bool OnMouseUpL(int x, int y, std::uint32_t modifiers) override;      // i386 0x002d0a84

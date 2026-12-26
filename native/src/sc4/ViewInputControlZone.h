@@ -112,6 +112,7 @@ public:
 
     bool Init() override;                                          // @ 0x1003c3906
     bool Shutdown() override;                                      // @ 0x1003c3a0a
+    bool ComesBack() override { return true; }
     bool OnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;   // @ 0x1003c4ed6
     bool OnKeyUp(std::uint32_t key, std::uint32_t modifiers) override;     // @ 0x1003c4f54
     void EndInput() override;                                      // @ 0x1003c4fa6

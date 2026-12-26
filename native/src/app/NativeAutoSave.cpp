@@ -14,6 +14,7 @@
 
 #include "app/NativeBoot.h"
 #include "app/NativeCity.h"
+#include "app/NativeCitySystems.h"
 #include "app/NativeCityView.h"
 #include "app/NativeGamePause.h"
 #include "app/NativeInput.h"
@@ -29,6 +30,7 @@
 #include "sc4/SC4UI.h"
 #include "sc4/SLString.h"
 #include "sc4/Simulator.h"
+#include "sc4/View3DWin.h"
 
 namespace native {
 
@@ -205,7 +207,9 @@ SaveBeside::Rest SaveAutoSave(cSC4App* app, cISC4City* city, sc4::SavePictures p
     std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H.%M.%S", &local);
     const std::string target = (std::filesystem::path(folder) / AutoSaveFileName(cityFile, stamp)).string();
     std::function<bool()> rest;
+    if (sc4::cSC4View3DWin* view = CityView3DWin()) view->PutToolsAside();   // the player keeps the tool in hand
     const bool collected = app->SaveCityCopy(cRZString(target.c_str()), pictures, rest);
+    if (sc4::cSC4View3DWin* view = CityView3DWin()) view->TakeToolsBack();
     return [collected, rest = std::move(rest), folder, cityFile, target] {
         const bool saved = collected && (!rest || rest());
         std::error_code failed;
@@ -237,6 +241,7 @@ void KeepAutoSave(cSC4App* app, cISC4City* city) {   // wanted: leaving writes i
     };
     gBeside.Keep({.may = [always = gNow != Now::No] {   // else not in a pause
                       const sc4::cSC4Simulator* simulator = CitySimulatorObject();
+                      if (platform::ToolEventQueue().Captured()) return false;   // nor in a drag, which has its preview in the city
                       return always || (simulator && !simulator->IsAnyPaused());
                   },
                   .write = [app, city] { return SaveAutoSave(app, city, sc4::SavePictures::AllOfFile); }});

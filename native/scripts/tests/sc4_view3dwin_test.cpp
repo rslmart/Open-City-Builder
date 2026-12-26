@@ -1343,7 +1343,7 @@ struct ControlLog {
     bool handleDownL = false, handleDownR = false, handleUpL = false, handleUpR = false, handleMove = false;
     bool selfScrolling = false;
     bool initResult = true;
-    bool captures = false, hearsChars = false, takesRight = false;
+    bool captures = false, hearsChars = false, takesRight = false, comesBack = false;
     std::uint32_t cursor = 0;
     std::string heard;   // of the left button, and from which thread
     std::vector<std::uint32_t> drawn;   // the automaton that was drawn there, with each
@@ -1402,6 +1402,7 @@ struct TestControl final : cSC4ViewInputControl {
     bool OnMouseMove(int x, int y, std::uint32_t) override { ++log_.moves; log_.points.emplace_back(x, y); log_.lastX = x; log_.Hear("move"); return log_.handleMove; }
     bool OnMouseExit() override { if (!platform::OnMainThread()) log_.Hear("exit"); ++log_.mouseExits; return true; }
     bool CapturesOnPress() override { return log_.captures; }
+    bool ComesBack() override { return log_.comesBack; }
     ControlLog& log_;
 };
 
@@ -1728,6 +1729,26 @@ void TestSaveBeside(cSC4View3DWin& view, FakeHost& host) {
     });
     CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }));
     CHECK(sim != std::this_thread::get_id() && saved == sim && depth == 0 && !platform::CityLockData().asking);
+    // ... but the auto save, which puts a tool aside first, leaves it: there too, and not one in the middle of a drag
+    for (const bool drag : {false, true}) {
+        ControlLog kept;
+        kept.comesBack = true;
+        const cRZAutoRefCount<TestControl> chosen(new TestControl(kept));
+        CHECK(view.SetCurrentViewInputControl(chosen, 0));
+        platform::BehindStep([&] {
+            platform::ToolEventQueue().SetCaptured(drag);
+            view.PutToolsAside();
+            cRZMessage2Standard message;
+            message.AddRef();
+            message.SetType(0x26c63343);
+            view.DoMessage(&message);
+            depth = view.ToolsNow().depth;
+            view.TakeToolsBack();
+        });
+        CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }));
+        CHECK(depth == 0 && view.ToolsNow().depth == (drag ? 0 : 1) && kept.inits == (drag ? 1 : 2) && !platform::ToolEventQueue().Captured());
+        view.RemoveAllViewInputControls(false);
+    }
 }
 // The one entry for the tools' events as the app has it (app/NativeToolEvents.cpp), over this view.
 void TestToolEventEntry(cSC4View3DWin& view, ToolThread& hooks) {
@@ -4673,6 +4694,35 @@ int main() {
         CHECK(view->RemoveCurrentViewInputControl(false));
         CHECK(mgr.cursors.loadCount == 1 && mgr.cursors.lastLoaded == kView3DCursorId);
         CHECK(logC.shutdowns == 2);
+    }
+
+    {   // port (autosave): the player's save takes every tool away, as the original's; the auto save leaves those that can begin again, as they were
+        ControlLog keptLog, goneLog;
+        keptLog.comesBack = true;
+        cRZMessage2Standard started;
+        started.AddRef();
+        started.SetType(0x26c63343);
+        const auto choose = [&](ControlLog& log) {
+            const cRZAutoRefCount<TestControl> tool(new TestControl(log));
+            CHECK(view->SetCurrentViewInputControl(tool, 0));
+            return static_cast<cSC4ViewInputControl*>(tool);
+        };
+        choose(keptLog);
+        CHECK(view->DoMessage(&started) && View3DWinTestAccess::Tools(*view).empty());
+        keptLog = {};
+        keptLog.comesBack = true;
+        cSC4ViewInputControl* const kept = choose(keptLog);
+        choose(goneLog);
+        const int exits = keptLog.mouseExits;
+        view->PutToolsAside();
+        host.server.posted.clear();
+        CHECK(keptLog.shutdowns == 1 && keptLog.mouseExits == exits + 1 && goneLog.shutdowns == 0);   // nothing of it is there when the save begins
+        CHECK(view->DoMessage(&started) && View3DWinTestAccess::Tools(*view).empty());
+        view->TakeToolsBack();
+        CHECK((View3DWinTestAccess::Tools(*view) == std::vector<cSC4ViewInputControl*>{kept}) && keptLog.inits == 2 && keptLog.activations == 2);
+        CHECK(host.server.posted.empty() || host.server.lastVoid2 != kept);   // the tool that went is told of, as ever
+        view->TakeToolsBack();
+        CHECK(View3DWinTestAccess::Tools(*view).size() == 1 && !view->RemoveAllViewInputControls(false) && keptLog.shutdowns == 3);
     }
 
     // Persistent tools: Init, AddRef, Activate; removal deactivates / shuts down / releases.

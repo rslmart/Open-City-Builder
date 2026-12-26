@@ -974,6 +974,8 @@ public:
     bool SetCurrentViewInputControl(cSC4ViewInputControl* control, int operation) override;   // @ 0x1007823ae
     bool RemoveCurrentViewInputControl(bool keepCursor) override;  // @ 0x100782660
     bool RemoveAllViewInputControls(bool keepCursor) override;     // @ 0x100782790
+    void PutToolsAside();   // port (autosave): out of the reach of a save that is not the player's, and of its file and picture
+    void TakeToolsBack();
     bool AddPersistentViewInputControl(cSC4ViewInputControl* control) override;      // @ 0x1007827b8
     bool RemovePersistentViewInputControl(cSC4ViewInputControl* control) override;   // @ 0x10078283e
     bool RemoveAllPersistentViewInputControls() override;          // @ 0x1007828c6
@@ -1241,6 +1243,7 @@ protected:
     bool terrainQueryEnabled_ = false;                  // +0x1ca
     INotificationHelper3D* notifications_ = nullptr;    // +0x1d0 (borrowed from the host, like the inline object)
     std::vector<cSC4ViewInputControl*> tools_;           // +0x1e8 (each holds one reference)
+    std::vector<cSC4ViewInputControl*> aside_;           // port: PutToolsAside, with their references
     std::vector<cSC4ViewInputControl*> persistentTools_; // +0x200 (each holds one reference)
     std::list<cRZAutoRefCount<cIGZMessage2>> deferredMessages_;   // +0x218
     double deferredAt_ = 0;                             // port: from then on a paint without the city posts them again (PerfNowMs)

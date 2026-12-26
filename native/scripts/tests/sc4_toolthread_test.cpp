@@ -381,6 +381,24 @@ int main() {
     };
     std::vector<Outcome> expected;
     for (const auto& make : tools) expected.push_back(Try(make, direct));
+    // Around an auto save (cSC4View3DWin::PutToolsAside, TakeToolsBack): the tool that hovered is as one just chosen, and what follows comes to the same
+    for (int i = 0; i < 4; ++i) {
+        bool aside = false;
+        const Outcome got = Try(tools[i], [&](cSC4ViewInputControl& tool, const std::vector<ToolEvent>& events) {
+            if (!std::exchange(aside, true)) {
+                CHECK(tool.ComesBack());
+                Hand(tool, {Move, 40, 40});
+                tool.OnMouseExit();
+                tool.Deactivate();
+                tool.Shutdown();
+                g_log.clear();
+                tool.Init();
+                tool.Activate();
+            }
+            direct(tool, events);
+        });
+        CHECK(got.log == expected[i].log && got.funds == expected[i].funds && got.zones == expected[i].zones);
+    }
     platform::CityStartWorker(platform::SimThreadMode::Normal, &g_hooks);
     for (std::size_t i = 0; i < std::size(tools); ++i) {
         g_hooks.here = 0;
