@@ -53,6 +53,11 @@ bool PlayersSave(bool closes) {
 }
 }  // namespace
 
+bool SavesBeside() {
+    const cSC4App* const app = BootApplication();
+    return app && SaveBeside::Can(*app) && !g_shownCity.Now().saveDisabled;
+}
+
 void SavePlayersCity(bool announce, bool alternate) {
     cSC4App* const app = BootApplication();
     if (!app) return;
@@ -61,7 +66,7 @@ void SavePlayersCity(bool announce, bool alternate) {
         gAgain = Wish{.announce = announce, .alternate = alternate};
         return;
     }
-    if (SaveBeside::Can(*app) && !g_shownCity.Now().saveDisabled) {
+    if (SavesBeside()) {
         app->CityHooks().playersSave = PlayersSave;
         gWish = Wish{.announce = announce, .alternate = alternate};
         gBeside.Ask({.write = [app, alternate, next = gWish->next]() -> SaveBeside::Rest {   // that it failed shows in `next`

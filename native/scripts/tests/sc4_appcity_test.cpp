@@ -935,6 +935,7 @@ int main() {
             const Records old = RecordsOf(host, own);
             const int saves = target.saves;
             rename("one");
+            platform::BehindStep([] { CHECK(platform::OnSimThread() && native::SavesBeside()); });   // as the view asks for a key (cSC4View3DWin::HandOn)
             std::filesystem::remove_all(autosaves);
             writing([&] {
                 native::SavePlayersCity(false, false);

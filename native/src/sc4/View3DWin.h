@@ -729,6 +729,7 @@ public:
     virtual void ShowSnapshotAlbum(cIGZWin* parent) { (void)parent; }                  // cSC4WinSnapshotTaker::ShowSnapshotAlbum @ 0x1003a15f2 + DoModalWin
     virtual void CreateSnapshotTaker(cIGZWin* parent) { (void)parent; }                // cSC4WinSnapshotTaker::CreateWinSnapshotTaker @ 0x1003a0c84
     virtual void RequestSaveCity(bool announce, bool alternate) { (void)announce; (void)alternate; }   // SL::spSC4 vslot 0x48
+    virtual bool SavesBeside() { return false; }   // port: that save is the simulation thread's, and to ask for it needs no city (either thread; that one with the city)
     virtual void RequestGoToRegionView(bool ask) { (void)ask; }                        // SL::spSC4 vslot 0x60
     virtual void RequestQuit(bool ask, bool save) { (void)ask; (void)save; }           // SL::spSC4 vslot 0x50
     virtual bool AnimationSystemPaused() { return false; }                             // SL::ATM() vslot 0x68

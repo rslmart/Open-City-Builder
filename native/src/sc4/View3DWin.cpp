@@ -551,6 +551,7 @@ static bool ZoomsOrTurns(std::uint32_t command) {
 
 constexpr std::uint32_t kCentreOnCursor = 0x6a935ce5u;
 constexpr std::uint32_t kBudgetFailed = 0xaa5cf1e3u;   // a message
+constexpr std::uint32_t kSave = 0x6a935e36u, kSaveAlternate = 0x6a935e37u;
 constexpr std::uint32_t kPlaceLotOfShortcut = 0xec3e82f8u;   // Ctrl+M: the lot is the shortcut's first parameter
 static bool OneOf(std::uint32_t command, std::initializer_list<std::uint32_t> list) { return std::find(list.begin(), list.end(), command) != list.end(); }
 // ... and what the city's owner makes without a tool: the drawing anew, the grid, the contours, the centre on the cursor.
@@ -570,7 +571,7 @@ platform::CityName cSC4View3DWin::TakesCityAs(std::uint32_t command) {
             0x6a935cd8u, 0x6a935cddu, 0x6a935ce0u, 0x6a935ce2u, 0x2a94826bu, 0x2a94826eu, 0x2a948272u, 0x2a948275u, 0x2a9484dau, 0x2a9484f2u, 0x2a9484ffu,
             0x2a94850bu, 0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u, 0x6a935c34u, 0x6a935ca4u, 0x6a935ca8u, 0x6a935cabu, 0x0cbc4f01u, 0x0cbc4f02u,
             0x6aa9fe51u, 0x6a935cd5u, 0x6a935cd1u, kPlaceLotOfShortcut, 0x6a935e4bu, 0x6a9757c2u})) return {};
-    if (in({0x6a935e36u, 0x6a935e37u})) return "save";
+    if (in({kSave, kSaveAlternate})) return "save";   // (but HandOn)
     if (command == 0x6a935e39u) return "leave";
     if (command == 0x6a935e3cu) return "quit";
     if (command == 0x2a9496c9u) return "cheat";
@@ -799,8 +800,8 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
         case 0x6a935e34: options(2); return false;   // audio
         case 0x6a935e45: if (host_) host_->ShowSnapshotAlbum(this); return false;
         case 0x6a935e4b: if (host_) host_->CreateSnapshotTaker(this); return false;
-        case 0x6a935e36: case 0x6a935e37:                               // save (0x37: the alternate save without the key)
-            if (host_) host_->RequestSaveCity(!param0, command == 0x6a935e37 ? true : host_->IsKeyDownNow(0x12));
+        case kSave: case kSaveAlternate:                                // save (0x37: the alternate save without the key)
+            if (host_) host_->RequestSaveCity(!param0, command == kSaveAlternate ? true : host_->IsKeyDownNow(0x12));
             return false;
         case 0x6a935e39: if (host_) host_->RequestGoToRegionView(!param0); return false;
         case 0x6a935e3c:
@@ -1771,7 +1772,9 @@ void cSC4View3DWin::ScriptCommand(std::uint32_t command, bool param0, bool param
 void cSC4View3DWin::HandOn(std::uint32_t command, std::function<void()> step) {
     platform::ToolEvents& events = platform::ToolEventQueue();
     if (OpensDialog(command)) return events.Ask([step = std::move(step)] { step(); return platform::ToolEvents::Answer(); });
-    if (const platform::CityName city = TakesCityAs(command)) return events.AwaitMain(std::move(step), city);
+    // A save that this thread will write is only asked for: in a step with the city the main thread's own drain would come to it at once, and write it all.
+    const bool asks = OneOf(command, {kSave, kSaveAlternate}) && host_ && host_->SavesBeside();
+    if (const platform::CityName city = asks ? platform::CityName{} : TakesCityAs(command)) return events.AwaitMain(std::move(step), city);
     platform::ToolReplyQueue().Make([step = std::move(step), keys = platform::KeysToSend()] {
         const platform::InputScope scope(&keys);
         step();

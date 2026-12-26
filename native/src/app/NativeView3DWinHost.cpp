@@ -788,6 +788,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
     void ShowSnapshotAlbum(cIGZWin* parent) override { native::ShowSnapshotAlbum(parent); }
     void CreateSnapshotTaker(cIGZWin* parent) override { native::CreateSnapshotTaker(parent); }
     void RequestSaveCity(bool announce, bool alternate) override { native::SavePlayersCity(announce, alternate); }
+    bool SavesBeside() override { return native::SavesBeside(); }
     void RequestGoToRegionView(bool ask) override { if (cSC4App* app = BootApplication()) app->RequestGoToRegionView(ask); }
     void RequestQuit(bool ask, bool save) override { if (cSC4App* app = BootApplication()) app->RequestQuit(ask, save); }
     bool AnimationSystemPaused() override { auto* atm = AnimationTickManager(); return atm && atm->IsAnimationSystemPaused(); }

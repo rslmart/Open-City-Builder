@@ -14,6 +14,7 @@ namespace native {
 
 // One that is asked for while another is on its way waits for that, and is made once, however often it was asked for.
 void SavePlayersCity(bool announce, bool alternate);
+bool SavesBeside();            // it would be the simulation thread's now. That thread may ask too, with the city
 void TickPlayersSave();        // once a frame
 bool PlayersSaveWaits();       // one is on its way
 bool PlayersSaveWorked();      // the last one that ended

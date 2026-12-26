@@ -1304,6 +1304,8 @@ struct FakeHost final : IView3DWinHost {
     bool lastSaveAnnounce = false, lastSaveAlternate = false;
     cSC4ViewInputControl* CreateSignTool() override { ++signTools; return toolToCreate; }
     void RequestSaveCity(bool announce, bool alternate) override { ++saves; lastSaveAnnounce = announce; lastSaveAlternate = alternate; }
+    bool savesBeside = false;
+    bool SavesBeside() override { CHECK(platform::OnSimThread() && platform::OwnsCityLock()); return savesBeside; }
     bool lastRegionAsk = true;
     void RequestGoToRegionView(bool ask) override { ++regionRequests; lastRegionAsk = ask; }
     std::uint32_t lastAcceleratorParams[3] = {};
@@ -2184,6 +2186,23 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
             const std::string line = took(log.heard);
             const std::size_t photo = line.find("s:key/0.0 photo "), first = line.find("s:down/0.1 s:move/0.1 s:up/0.0 "), second = line.rfind("s:down/0.1 s:move/0.1 s:up/0.0 ");
             CHECK(first == 0 && photo != std::string::npos && first < photo && photo < second && second != std::string::npos);
+            // Ctrl+S between two clicks: the simulation thread writes the save, behind the first and ahead of the second, and nobody takes the city. For a
+            // save that is the main thread's (a city without pictures) that one has it by its name. (`save`: app/SaveBeside.h's Ask.)
+            const auto save = [&] { platform::BehindStep([&] { log.heard += platform::OnMainThread() ? "main " : "sim "; }); };
+            const auto onCommand = std::exchange(host.onCommand, save);
+            host.onAccelerator = save;
+            for (const std::uint32_t command : {0x6a935e36u, 0x6a935e37u})
+                for (const bool beside : {true, false}) {
+                    host.accelerator.command = command;
+                    host.savesBeside = beside;
+                    takes = 0;
+                    Left(true, 20); Left(false, 20); Key(true, 0x43); Left(true, 23); Left(false, 23); pump();
+                    CHECK(frames(done) && takes == !beside);
+                    const std::string heard = took(log.heard);
+                    const std::size_t at = heard.find(beside ? "s:key/0.0 sim s:down/0.1 " : "s:key/0.0 main s:down/0.1 ");   // (a move may come behind the first)
+                    CHECK((at != std::string::npos && heard.find("s:up/0.0 ") < at) || Same(heard, "the save between the clicks"));
+                }
+            host.onCommand = onCommand;
             takes = host.acceleratorCommands = 1;
             host.onAccelerator = nullptr;
             host.accelerator.command = 0x6a935e4b;   // the photo's frame: windows only
