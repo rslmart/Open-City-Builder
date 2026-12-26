@@ -3560,6 +3560,7 @@ void cSC43DRender::EndMoverEpoch() {
     movers_->BeginEpoch();
     statics_->late.clear();
     drawnControl_.reset();
+    held_ = false;
     glide_.reset();
     along_ = false;
     const std::lock_guard lock(mailMutex_);

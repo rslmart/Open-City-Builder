@@ -133,13 +133,14 @@ public:
         }
         const auto goes = [&reach](int x0, int z0, int x1, int z1) { return reach.Meets(x0, z0, x1, z1); };
         SendLists(goes);
+        if (Parts::open) Parts::open->count[0] -= marked_.size();   // what waits is not among them
         Parts::Lap(sc4::PublishPart::Lists);
         for (const std::uint32_t page : markedPages_) SendPage(page);
         markedPages_.clear();
         Parts::Lap(sc4::PublishPart::Pages);
         const std::size_t draws = changed_.size();
         SendRecords(lighting, liveToo, recorder, step, goes);
-        if (Parts::open) Parts::open->count[1] = draws - std::min(draws, changed_.size());   // what waits is not among them
+        if (Parts::open) Parts::open->count[1] = draws - std::min(draws, changed_.size());
         Parts::Lap(sc4::PublishPart::Draws);
         rest_ = marked_.size() + changed_.size();
         partial_ = reach.x1 < static_cast<int>(dimension) && rest_ != 0;
