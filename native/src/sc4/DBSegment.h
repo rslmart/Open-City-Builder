@@ -23,6 +23,7 @@
 #include "sc4/CommonIIDs.h"
 #include <cstdint>
 #include <map>
+#include <unordered_map>
 #include <vector>
 
 #include "gz/cGZDBSegmentPackedFile.h"
@@ -234,20 +235,28 @@ private:
     struct cClassInfo {
         std::uint32_t expected = 0;   // count in the class table (load) — +0x28
         std::uint32_t actual = 0;     // objects registered this session — +0x2c
-        std::map<std::uint64_t, cRZAutoRefCount<cIGZSerializable>> objects;
+        std::map<std::uint64_t, cRZAutoRefCount<cIGZSerializable>> objects;   // by the file's id; in a save (mode 2) empty
+        // A save's objects, each once, in the order they were first named. That is the order of their ids (WriteIdOf counts up), so of
+        // the original's map. Those from `written` on are still to be written; more may come while one is.
+        struct cNamed {
+            std::uint32_t id;
+            cRZAutoRefCount<cIGZSerializable> object;
+        };
+        std::vector<cNamed> named;
+        std::size_t written = 0;
     };
     void Reset();
     bool GetCRC(cIGZPersistDBSerialRecord* record, std::uint32_t length, std::uint32_t& crc);
-    bool OnSetGZSerializable(const cIGZSerializable* object, std::uint64_t id, std::uint32_t classId);
+    bool OnSetGZSerializable(const cIGZSerializable* object, std::uint32_t id, std::uint32_t classId);
     bool OnGetGZSerializable(cIGZSerializable** out, std::uint64_t id, std::uint32_t classId);
     bool LoadSingleObject(cIGZSerializable* object, std::uint64_t id, std::uint32_t classId);
     // The id an object is saved under. The Windows writers store the object's 32-bit address (0x005d3de0); a 64-bit address
     // does not fit, so each object gets the next number of this save instead (unique and non-zero, all a reader needs).
-    std::uint32_t WriteIdOf(const cIGZSerializable* object);
+    // added: it had none yet.
+    std::uint32_t WriteIdOf(const cIGZSerializable* object, bool& added);
 
-    bool collecting_ = false;                       // +0x18: save pass active
-    std::map<std::uint32_t, cClassInfo> pending_;   // +0x20: objects still to be written
-    std::map<std::uint32_t, cClassInfo> classes_;   // +0x38: every class seen
+    // (the original's +0x18, save pass active, and +0x20, a second map of the objects still to be written: cClassInfo::written)
+    std::map<std::uint32_t, cClassInfo> classes_;   // +0x38: every class seen, in the order they are written
     int mode_ = 0;                                  // +0x50
     int totalObjects_ = 0;                          // +0x54
     bool classesLoaded_ = false;                    // +0x58
@@ -261,7 +270,7 @@ private:
     // made a cycle when the packed file's compaction reopened the segment inside Close, leaking the segment per save.
     cISC4DBSegment* segment_ = nullptr;
     std::vector<unsigned char> crcBuffer_;          // +0x68
-    std::map<const cIGZSerializable*, std::uint32_t> writeIds_;   // the port's save ids (see WriteIdOf)
+    std::unordered_map<const cIGZSerializable*, std::uint32_t> writeIds_;   // the port's save ids (see WriteIdOf); looked up, never walked
     ISerializableFactory* factory_;
     std::uint32_t refCount_ = 0;
 };
