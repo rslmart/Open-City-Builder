@@ -139,6 +139,12 @@ inline CountedMutex<std::mutex, CountedLockId::PerfLog>& PerfLogMutex() {
     return mutex;
 }
 
+// The time this thread has spent on writing the log, with its waits for the lock: a slow disk stands a picture still too.
+inline double& PerfLogMs() {
+    static thread_local double ms = 0;
+    return ms;
+}
+
 // Both threads write notes: each record is made whole first and written under the lock, so none is split by another. A wait for the lock is
 // counted like any other; the frame line's own wait for it comes after its fields were taken and counts in the next line.
 inline void PerfNote(const char* format, ...) {
@@ -156,8 +162,12 @@ inline void PerfNote(const char* format, ...) {
     record.back() = '\n';   // over the terminating zero
     va_end(again);
     va_end(args);
-    const std::lock_guard lock(PerfLogMutex());
-    std::fwrite(record.data(), 1, record.size(), f);
+    const double begin = PerfNowMs();
+    {
+        const std::lock_guard lock(PerfLogMutex());
+        std::fwrite(record.data(), 1, record.size(), f);
+    }
+    PerfLogMs() += PerfNowMs() - begin;
 }
 
 // Notes "<name> took N ms" at its end when the log is on and the scope lasted at least `threshold` ms.

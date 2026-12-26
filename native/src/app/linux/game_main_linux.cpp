@@ -218,6 +218,7 @@ namespace native { sc4::cSC4ViewInputControl* NativeViewCurrentControl(); }   //
 #include "app/NativeRegionExtras.h"
 #include "app/NativeAudio.h"
 #include "app/NativeAudioDirector.h"
+#include "app/PictureParts.h"
 #include "app/PlotWindows.h"
 #include "app/ScriptTick.h"
 #include "app/ToolDialog.h"
@@ -1160,8 +1161,15 @@ struct FrameLaps {
     bool on = toStderr || platform::PerfLogOn();
     double begin = 0, last = 0, previousBegin = 0;
     std::string line;
+    native::PictureParts parts;
+    void Part(const char* name) {   // in no frame line: only a long picture's own
+        if (platform::PerfLogOn()) parts.Part(name);
+    }
     void Start() {
         if (!on) return;
+        if (platform::PerfLogOn()) {
+            if (const std::string longOne = parts.Start(); !longOne.empty()) platform::PerfNote("%s", longOne.c_str());
+        }
         previousBegin = begin;
         begin = last = NowMs();
         line.clear();
@@ -1173,6 +1181,7 @@ struct FrameLaps {
         std::snprintf(part, sizeof part, " %s %.1f", name, now - last);
         line += part;
         last = now;
+        Part(name);
     }
     std::uint32_t draws = 0;
     std::string scene;   // PrepareScene's fields
@@ -1207,6 +1216,7 @@ struct FrameLaps {
                            total - draws, state, int(rightButton), lock, waits.c_str(), scene.c_str());
         scene.clear();
         draws = total;
+        Part("frameline");
     }
 } gLaps;
 
@@ -1365,6 +1375,7 @@ void FrameFree() {
     TickDrawSystem();
     if (gMessages2) gMessages2->SendFree();   // the figures that the windows show
     ReleaseHeld();
+    gLaps.Part("input");
     gMgr->PumpBefore();
     const bool posted = gMgr->MessagesWait();
     PumpTimers(cRZCallbackTimer::kWindow);
@@ -1374,6 +1385,7 @@ void FrameFree() {
     if (app) app->RunMessageServerPump(0, 64, 4);
     if (!posted) gMgr->Pump();
     if (app && IdlePass() && app->IdleWorkDue()) app->OnIdle(0);   // without the city: what it has for the city it calls there
+    gLaps.Part("free");
 }
 
 // The work of a frame that has the city: on it and on everything that is not the picture alone. False: a city was loaded in it and is the
@@ -1420,6 +1432,7 @@ bool FrameWithCity() {
         native::ReleaseUnusedTextures();
         gLaps.Lap("app");
         TickAutoSave();
+        gLaps.Part("autosave");
     }
     if (GiveLoadedCity()) return false;   // before this thread makes the first pass of the animation and the model loader
     TickGlyphs();
@@ -1485,6 +1498,7 @@ void TakeKeysStep() {
 
 void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a script's that stands for it (platform::CityFrameCheck)
     ordinary = ordinary || (gLoopInput && platform::CityLockData().frames == 0 && platform::CityLockData().exclusive == 0);
+    gLaps.Part("between");
     GiveLoadedCity();   // one that was loaded between two frames
     const platform::CityFrameCheck check(ordinary);
     if (!platform::OwnsCityLock()) native::NoteDialogsSafe(), FrameFree();
@@ -1499,13 +1513,18 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
     }
     platform::FixedStepFrame();
     if (platform::DetTraceOn()) { static std::uint64_t frame = 0; platform::DetTrace("frame", ++frame); }
+    gLaps.Part("tools");
     gLaps.Start();
     const bool given = has && !FrameWithCity();
+    if (given) gLaps.Part("handover");
     if (!has) {   // the city view's picture and the windows over it, without the city (a running script takes it for its tick first)
         TickAutoSave();   // behind this frame's input
+        gLaps.Part("autosave");
         if (!AwaitsFirstPicture()) native::TickScriptsWithCity(native::InputHeld(), &native::ScriptsRun, &native::HandleToolEvents, gMessages2, &native::TickScriptServer, &LeaveCity);
+        gLaps.Part("scripts");
         native::PumpToolTicks(16);
         native::TickWindows();
+        gLaps.Part("windows");
         InvalidateTree(gMgr->GetMainWindow());
     }
     if (platform::CityWorkerExists() && gAppWindow && gAppWindow->View3D()) native::PublishDispatchWindows();   // the arrows of the next step's picture avoid them
@@ -1611,6 +1630,7 @@ void PaceFrame() {
         now = NowMs();
     }
     last = now;
+    gLaps.Part("pace");
 }
 
 #ifdef __APPLE__
@@ -1653,6 +1673,8 @@ void WaitForRefresh() {
 
 void Present() {
     if (!gWindow) return;
+    gLaps.Part("between");
+    gLaps.parts.Presented();
     int pw = gW, ph = gH, ww = gW, wh = gH;
     SDL_GetWindowSizeInPixels(gWindow, &pw, &ph);
     SDL_GetWindowSize(gWindow, &ww, &wh);
@@ -1660,12 +1682,16 @@ void Present() {
     const float density = float(pw) / float(std::max(1, ww));   // window points -> pixels
     gDriver->PresentFrame(int(std::lround(p.x * density)), int(std::lround(p.y * density)), int(std::lround(p.w * density)),
                           int(std::lround(p.h * density)), pw, ph);
+    gLaps.Part(gUsingGL ? "blit" : "present");   // Vulkan waits for the display in it
     if (!platform::OwnsCityLock()) RunUploads();   // the wait for the display is most of a frame: what the simulation thread queued is done ahead of it
+    gLaps.Part("uploads");
     if (gUsingGL) {
 #ifdef __APPLE__
         WaitForRefresh();
+        gLaps.Part("refresh");
 #endif
         SDL_GL_SwapWindow(gWindow);
+        gLaps.Part("swap");
         gDriver->FrameSwapped();
     }
     native::NoteFramePresented();
@@ -2249,7 +2275,11 @@ struct InputTimesAtEnd {
 // (native::g_buttons and the wheel's sum follow the handled events, so a handler sees the buttons of its own event.)
 constexpr native::InputPump kInput{[]() -> sc4::cSC4View3DWin* { return gAppWindow ? gAppWindow->View3D() : nullptr; }, &InputMessage, &HandleEvent, &TimeInput};
 void ReleaseHeld() { kInput.Release(); }
-void PumpEvents() { kInput.Pump(); }
+void PumpEvents() {
+    gLaps.Part("between");
+    kInput.Pump();
+    gLaps.Part("events");
+}
 
 // A script's input verbs with the simulation thread (app/ScriptView.h): what they push, pump or command arrives as a player's input does.
 void PlayedFrame() { PumpEvents(); Frame(true); Nap(); }
