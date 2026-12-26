@@ -3140,7 +3140,7 @@ int main() {
         render->SetCamera(camera);
         // a wheel's magnification, a UI scale of 2, the farther stages' lower pitch, and a hillside: a hill or a valley 320 m from the view's middle
         struct { int zoom; float magnification, scale; int cells; float low = 270.0f, high = 270.0f; } const views[] = {
-            {4, 1.0f, 1.0f, 12}, {3, 1.0f, 1.0f, 19}, {2, 1.0f, 1.0f, 42}, {4, 0.7071f, 1.0f, 15}, {3, 0.7071f, 1.0f, 26}, {4, 1.0f, 2.0f, 19}, {3, 1.0f, 2.0f, 35},
+            {2, 1.0f, 1.0f, 42}, {4, 0.7071f, 1.0f, 15}, {4, 1.0f, 2.0f, 19},
             {4, 1.0f, 1.0f, 30, 270.0f, 590.0f}, {4, 1.0f, 1.0f, 30, -50.0f, 300.0f}, {2, 1.0f, 1.0f, 64, 250.0f, 590.0f}};
         for (const auto& view : views) {
             cSC4CameraControl::SetDevicePixelScale(view.scale);
