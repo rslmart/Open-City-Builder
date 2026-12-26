@@ -11,6 +11,7 @@
 #include <cstdint>
 #include "platform/LiveCount.h"
 #include <functional>
+#include <memory>
 #include <set>
 #include <vector>
 
@@ -79,8 +80,28 @@ struct SC4CellRect { std::int32_t x0 = 0, z0 = 0, x1 = 0, z1 = 0; };      // SC4
 
 class cSC4NetworkOccupant;
 
+// Port: what the host makes for one occupant (its views of it), one of each class. The occupant owns them and they go with it,
+// so nothing finds an occupant again by its address. The city's owner alone asks for them, as for the occupant itself.
+struct cOccupantCompanion {
+    virtual ~cOccupantCompanion() = default;   // runs after the occupant's own parts are gone: it must not call into them
+    std::unique_ptr<cOccupantCompanion> next;
+};
+
 class cISC4Occupant : public cIGZUnknown {
 public:
+    template <class T> T* FindCompanion() const {
+        for (cOccupantCompanion* c = companions_.get(); c; c = c->next.get())
+            if (T* found = dynamic_cast<T*>(c)) return found;
+        return nullptr;
+    }
+    template <class T, class... Args> T* Companion(Args&&... args) {   // made on the first ask
+        if (T* found = FindCompanion<T>()) return found;
+        auto made = std::make_unique<T>(std::forward<Args>(args)...);
+        T* out = made.get();
+        made->next = std::move(companions_);
+        companions_ = std::move(made);
+        return out;
+    }
     virtual bool Init() = 0;                                                                   // [3]
     virtual bool Shutdown() = 0;                                                               // [4]
     virtual bool IsInitialized() const = 0;                                                    // [5]
@@ -114,6 +135,9 @@ public:
     virtual std::uint32_t GetFlags() = 0;                                                      // [33]
     virtual ~cISC4Occupant() = default;                                                        // [34],[35]
     virtual cSC4NetworkOccupant* AsNetworkOccupant() { return nullptr; }   // port: the piece itself (the original: QI 0xa821ef94)
+
+private:
+    std::unique_ptr<cOccupantCompanion> companions_;
 };
 
 class cSC4Occupant : public cISC4Occupant, public cIGZSerializable, public cSCExemplarPropertyHolder {

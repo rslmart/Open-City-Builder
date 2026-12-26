@@ -1162,6 +1162,8 @@ void cSC4TrafficSimulator::DoPostCityInit() {
                      loaded_.edgeDensities.size(), switchTraffic);
     }
     ResumeLoadedCycle();
+    // the record's densities are in edgeDensities_ now: the read buffer (84 MB in a 512 city) is not kept for the city's life
+    decltype(loaded_.edgeDensities)().swap(loaded_.edgeDensities);
     // strategy buckets from the lots, in list order
     strategyBuckets_.clear();
     std::vector<std::unique_ptr<ITrafficLot>> lots;

@@ -1408,7 +1408,9 @@ int main() {
             }
             std::remove(wide.c_str());
             CHECK(reloaded.Init());
+            CHECK(reloaded.LoadedDensityCapacityForTest() != 0);
             reloaded.DoPostCityInit();
+            CHECK(reloaded.LoadedDensityCapacityForTest() == 0);   // the record's densities are not held a second time
             for (int type = 0; type < 3; ++type)
                 for (const bool evening : {false, true})
                     CHECK(reloaded.GetTrafficEdgeDensity(300, 310, type, evening).density == 10 * type + evening + 1);

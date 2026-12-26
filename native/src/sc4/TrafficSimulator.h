@@ -667,6 +667,7 @@ public:
     void SetPassTotal(std::uint32_t trips) { passTotal_ = trips; }   // inspection for the tests (the last cycle's trip count)
     std::uint32_t Days() const { return days_; }                      // the search phase's day count (tests)
     // tests: a loaded record holding this cycle position, as Read would keep it for DoPostCityInit
+    std::size_t LoadedDensityCapacityForTest() const { return loaded_.edgeDensities.capacity(); }
     void SetLoadedCycleForTest(std::uint32_t state, std::uint32_t days, std::uint32_t total, std::uint32_t dayIndex, std::uint32_t processed) {
         loaded_.valid = true; loaded_.state = state; loaded_.days = days; loaded_.total = total; loaded_.dayIndex = dayIndex; loaded_.processed = processed;
     }

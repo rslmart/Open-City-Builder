@@ -99,7 +99,7 @@ IAutomataGroupTemplate* ManagerGroupView::Parent() const { GroupPair* p = PairFo
 IAutomatonGroupTemplate* AutomatonGroupView::Parent() const { GroupPair* p = PairFor(group_->parent); return p ? &p->automaton : nullptr; }
 
 // ---- occupant views (any city occupant; an automaton's own is a member of its view) ---------------------------------------
-class OccupantView final : public IAutomataOccupant {
+class OccupantView final : public IAutomataOccupant, public cOccupantCompanion {
 public:
     explicit OccupantView(cISC4Occupant& occupant) : a_(occupant) {}
     cISC4Occupant* CityOccupant() const { return &a_; }
@@ -128,7 +128,6 @@ public:
 private:
     cISC4Occupant& a_;
 };
-std::map<cISC4Occupant*, std::unique_ptr<OccupantView>> g_occupants;   // stateless pass-throughs, per address
 
 class BuildingView final : public IAutomataBuildingOccupant {
 public:
@@ -321,9 +320,7 @@ IAutomataOccupant* CityOccupantView(cISC4Occupant* occupant) {
         auto* view = static_cast<AutomatonViewImpl*>(AutomatonView(automaton));
         return view ? view->Occupant() : nullptr;
     }
-    auto& slot = g_occupants[occupant];
-    if (!slot) slot = std::make_unique<OccupantView>(*occupant);
-    return slot.get();
+    return occupant->Companion<OccupantView>(*occupant);   // a stateless pass-through, the occupant's own
 }
 
 // The city occupant behind a view CityOccupantView made (a dispatch's source station); null for any other view.
