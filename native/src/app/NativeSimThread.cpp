@@ -89,7 +89,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
     // First what the first picture of a view left out: behind that picture, ahead of the ticks (cSC43DRender::SendRest). Then
     // the model loader's slice, cut into pieces (sc4/ModelBackgroundLoader.h), then the walk for a changed view filter
     // (sc4/ModelMaker.h): between two of its pieces a tick that is due goes first. After a turn the walk that takes the old models goes ahead of
-    // the loader, but for the slice that the turn's picture waits for.
+    // the loader, but for the slice that the turn's picture waits for; so does a changed filter's, until the view has it (HoldsPicture).
     // A pass of the loader that has only come due does not follow another before a tick that is due: with a slice as long as the
     // load thread's sleep the loader would else have the thread until the load is over.
     bool walked = false, passed = false;   // since the last tick
@@ -102,9 +102,9 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         rests = CityRenderer() && CityRenderer()->RestWaits();
         if (rests) return true;
         const sc4::cSC4ModelMaker* maker = CityModelMaker();
-        const bool turned = maker && maker->TurnWaits(), holds = NativeModelLoaderHoldsPicture();
-        loads = (!turned || holds) && LoaderHasWork();
-        return loads || (maker && maker->FilterWalkWaiting() && !(turned && holds) && !(walked && CanTick() && MsUntilTick() <= 0.0));
+        const bool first = maker && (maker->TurnWaits() || maker->ViewFilterWaits()), holds = NativeModelLoaderHoldsPicture();
+        loads = (!first || holds) && LoaderHasWork();
+        return loads || (maker && maker->FilterWalkWaiting() && !(first && holds) && !(walked && CanTick() && MsUntilTick() <= 0.0));
     }
     double MsUntilWork() override { return NativeModelLoaderMsUntilPass(); }
     void Work() override {
@@ -116,7 +116,9 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         walked = true;
         if (CityModelMaker()->FilterWalkPiece(20.0) && CityRenderer()) CityRenderer()->ForceFullRedraw();   // as when the walk was one
     }
-    bool HoldsSteps() override { return NativeModelLoaderHoldsPicture(); }
+    // A picture now would show a load's first slice, or a changed view filter, half made: the one from before stays.
+    static bool HoldsPicture() { return NativeModelLoaderHoldsPicture() || (CityModelMaker() && CityModelMaker()->ViewFilterWaits()); }
+    bool HoldsSteps() override { return HoldsPicture(); }
 
     void Step() override {
         const double start = platform::PerfNowMs();
@@ -139,7 +141,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         const double moved = platform::PerfNowMs();
         LoadWantedTextures();   // what the drawing asked for in vain
         g_modelsIn = NativeModelLoaderViewCovered();   // before the picture: who waits for both reads this with it (app/ScriptView.h)
-        if (!NativeModelLoaderHoldsPicture()) {   // a load's first slice is half made: the picture from before stays
+        if (!HoldsPicture()) {
             constexpr int kTowers = 20;   // cells: one that stands below the view may reach into it
             if (sc4::cSC4ModelMaker* maker = CityModelMaker(); maker && maker->TurnWaits() && CityRenderer()) maker->TakeOldModelsAround(CityRenderer()->PictureReach() + kTowers);
             PublishStepPicture();

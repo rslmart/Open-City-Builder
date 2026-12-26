@@ -2265,10 +2265,25 @@ int main() {
                 int count = 0;
                 while (shown(0) && ++count < 1000) CHECK(!maker->FilterWalkPiece(0.0));   // no time: a cell each
                 CHECK(count > 1 && count <= 36 && shown(1) && host.TerrainCellFlags(60, 60) == 3);   // the view's 6 by 6 cells come first
+                const auto viewWhole = [&] {   // no picture until they and the ground are: the piece that ends it says so
+                    while (maker->ViewFilterWaits() && ++count < 1000) CHECK(maker->FilterWalkPiece(0.0) == !maker->ViewFilterWaits());
+                };
+                CHECK(maker->ViewFilterWaits());
+                viewWhole();
+                CHECK(count == 37 && shown(1) && maker->FilterWalkWaiting() && host.TerrainCellFlags(60, 60) != 3);
+                host.networkFlags[made[3]] = 0;
+                change(all);   // a second one before the first is over: the view waits again, then has the ground of the second
+                CHECK(maker->ViewFilterWaits() && !shown(0));
+                count = 0;
+                viewWhole();
+                CHECK(count == 37 && shown(0) && host.TerrainCellFlags(60, 60) == 3);
+                host.networkFlags[made[3]] = 0x4000;
+                change(none);
                 occupants.occupants.erase(occupants.occupants.begin() + 2);
                 CHECK(made[2]->refCount == 1);
-                while (!maker->FilterWalkPiece(0.0) && ++count < 1000) {}
-                CHECK(count >= 624 && count <= 626 && !maker->FilterWalkWaiting() && shown(2));
+                count = 0;
+                while (maker->FilterWalkWaiting() && ++count < 1000) maker->FilterWalkPiece(0.0);
+                CHECK(count == 627 && !maker->ViewFilterWaits() && shown(2));   // 625 cells, the ground, the end
                 change(all);
                 FakeMessage picture;
                 picture.type = sc4::kMessageRegionPictureBegin;

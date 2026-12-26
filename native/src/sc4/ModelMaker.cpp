@@ -1084,6 +1084,7 @@ bool cSC4ModelMaker::StartWalk(Walk walk) {
     filterWalk_.resize(static_cast<std::size_t>(cellsX) * static_cast<std::size_t>(cellsZ));
     for (char& waits : filterWalk_) waits = static_cast<char>(waits | walk);
     walks_ |= walk;
+    if (walk == kFilterWalk) filterViewWaits_ = true;
     filterWaits_ = true;
     return true;
 }
@@ -1141,25 +1142,32 @@ bool cSC4ModelMaker::WalkCells(const SC4RectT<int>& cityCells, int walks, double
 }
 
 // The occupants are listed anew for each cell, so none is kept that goes meanwhile; what comes meanwhile has asked the new filter already.
-// One that lies on several cells is set again, to the same. The terrain comes last, for the whole city as ever
-// (DoTerrainHidingForCells finds the covered cells only so) and as a piece of its own: 13 to 29 ms in a full 512 city.
+// One that lies on several cells is set again, to the same. Behind the cells in view comes the terrain, which goes by the filter and not by
+// what is shown so far: for the whole city as ever (DoTerrainHidingForCells finds the covered cells only so) and as a piece of its own, 13 to
+// 33 ms in a full 512 city. Until then no picture is published (ViewFilterWaits, app/NativeSimThread.cpp): the old view stays, then comes the new.
 bool cSC4ModelMaker::FilterWalkPiece(double maxMs) {
     if (filterWalk_.empty() || !occupantManager_) return false;
     const double start = platform::PerfNowMs();
     constexpr int kBoth = kFilterWalk | kTurnWalk;
     const bool filter = (walks_ & kFilterWalk) != 0;
-    const bool cells = WalkCells(groundRect_, kBoth, start, maxMs) && WalkCells({0, 0, citySizeX_ - 1, citySizeZ_ - 1}, kBoth, start, maxMs);
+    const SC4RectT<int> city{0, 0, citySizeX_ - 1, citySizeZ_ - 1};
+    const bool view = WalkCells(groundRect_, kBoth, start, maxMs), waits = ViewFilterWaits();
+    const bool over = view && !waits && WalkCells(city, kBoth, start, maxMs);
     const double walked = platform::PerfNowMs();
-    const bool over = cells && (!filter || walked - start < 2.0);   // else the next piece finds every cell done
+    const bool ground = view && waits && walked - start < 2.0;   // else the next piece finds the view's cells done
+    if (ground) {
+        DoTerrainHidingForCells(city, false);
+        filterViewWaits_ = false;
+    }
     if (over) {
         filterWalk_.clear();
         walks_ = 0;
         filterWaits_ = false;
-        if (filter) DoTerrainHidingForCells({0, 0, citySizeX_ - 1, citySizeZ_ - 1}, false);
     }
     if (platform::PerfLogOn())
-        platform::PerfNote("model maker: %s piece %.1f ms, terrain hiding %.1f ms%s", filter ? "view filter" : "turn", walked - start, platform::PerfNowMs() - walked, over ? ", the last" : "");
-    return over && filter;
+        platform::PerfNote("model maker: %s piece %.1f ms, terrain hiding %.1f ms%s", filter ? "view filter" : "turn", walked - start, platform::PerfNowMs() - walked,
+                           ground ? ", the view is whole" : over ? ", the last" : "");
+    return ground || (over && filter);
 }
 
 bool cSC4ModelMaker::FinishFilterWalk() {

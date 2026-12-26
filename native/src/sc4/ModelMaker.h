@@ -502,11 +502,14 @@ public:
     // terrain cell anew. A zoom or rotation change must not come while it is held.
     void HoldViewUpdates(bool hold) { deferViewUpdate_ = hold; }
     // Port (mod "simthread"): the walk for a changed view filter in pieces, for the simulation thread between its ticks, and with it the walk that
-    // takes the old models after a turn. True: a filter's last one, all is to be drawn.
+    // takes the old models after a turn. True: the view has the new filter, or a filter's last one: all is to be drawn.
     bool FilterWalkWaiting() const { return filterWaits_.load(std::memory_order_relaxed); }   // any thread
     bool FilterWalkPiece(double maxMs);
+    // Its first part, the cells in view and the ground's hiding, is not over: a picture would show some of the old filter and some of the new. With the city.
+    bool ViewFilterWaits() const { return filterViewWaits_ && (walks_ & kFilterWalk) != 0; }
     // All that is left of both, at once: a save writes the ground's hiding flags. True: as above. Not where the simulation thread writes one
-    // (app/SaveBeside.h): it draws nothing, and its file has the flags of the view before, as a save made just ahead of the change.
+    // (app/SaveBeside.h): it draws nothing, and its file has the flags of the view before or, once the
+    // view is whole, of the new one: as a save made just ahead of the change or behind it.
     bool FinishFilterWalk();
     // After a turn on the simulation thread the old models go in pieces. One rule: models are old when their occupant's marks lack the city's
     // rotation. While they wait, who is about to use, show or make an occupant's models takes its old ones first (TakeOldModels), and no picture
@@ -564,6 +567,7 @@ private:
     std::vector<char> filterWalk_;                  // port: the occupant manager's cells, by x and z: the walks (Walk) their occupants wait for
     int walks_ = 0;                                 // port: ... those that are under way
     std::atomic<bool> filterWaits_{false};          // port: ... one is
+    bool filterViewWaits_ = false;                  // port: ViewFilterWaits, while the filter's is
     bool turned_ = false;                           // port: old models may stand; also after the walk, of who was out of the lists or its message waited
     bool shadowsStale_ = false;                     // port: the render properties changed since the last tick
     std::uint8_t pad5d_[3] = {};                    // +0x5d..+0x5f
