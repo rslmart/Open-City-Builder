@@ -597,11 +597,14 @@ bool cSC4ModelMaker::DoMessage(cIGZMessage2* message) {
     } else if (type == kMessageCityPostInit) {
         DoPostCityInit();
     } else if (type == kMessageBuildingCompletionChanged) {
-        cISC4Occupant* occ = occupant();
+        // The sender's pointer is the building's own interface, not the occupant's (cSC4ConstructionOccupant::SetBuildingCompletion).
+        auto* sent = static_cast<cIGZUnknown*>(msg->GetVoid1());
         void* raw = nullptr;
-        if (occ && occ->QueryInterface(kGZIID_cISC4BuildingOccupant, &raw)) {
-            DoBuildingCompletionChanged(static_cast<cISC4BuildingOccupant*>(raw));
-            static_cast<cISC4BuildingOccupant*>(raw)->Release();
+        if (sent && sent->QueryInterface(kGZIID_cISC4BuildingOccupant, &raw)) {
+            auto* building = static_cast<cISC4BuildingOccupant*>(raw);
+            TakeOldModels(building->AsOccupant());   // port, as in occupant()
+            DoBuildingCompletionChanged(building);
+            building->Release();
         }
     } else if (type == kMessageDeferredOccupantOperations) {
         EnableDeferredOccupantOperations(msg->GetData1() != 0);
