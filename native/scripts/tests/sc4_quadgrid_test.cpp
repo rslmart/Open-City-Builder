@@ -1,5 +1,8 @@
+#include <algorithm>
 #include <cstdio>
+#include <vector>
 
+#include "jobs/ParallelRunner.h"
 #include "sc4/QuadGrid.h"
 
 static int failures = 0;
@@ -8,6 +11,72 @@ static int failures = 0;
 namespace {
 int g_deleted = 0;
 struct Elem : SC4GridElement { ~Elem() override { ++g_deleted; } };
+
+// Refill (built-in mod "simthread"): a grid whose elements all got other cells is as a fresh one they are added to in that order, made by one
+// thread and by several, and says which quadrants have or had an element.
+void Refill() {
+    constexpr int kSide = 64, kCount = 3000;
+    struct Cells { int x0, z0, x1, z1; };
+    std::uint32_t seed = 5;
+    const auto random = [&seed](int n) { seed = seed * 1664525u + 1013904223u; return static_cast<int>((seed >> 8) % static_cast<std::uint32_t>(n)); };
+    std::vector<Cells> before, after;
+    for (int i = 0; i < kCount; ++i)   // most in one corner, so lists are long; some reach over the grid's edge or far over the parts' ends
+        for (std::vector<Cells>* cells : {&before, &after}) {
+            const int far = random(10) == 0 ? kSide : cells == &before ? 24 : 40, wide = random(8) == 0 ? 12 : 2;
+            const int x = random(far) - 1, z = random(far) - 1;
+            cells->push_back({x, z, std::max(x + random(wide), 0), std::max(z + random(wide), 0)});
+        }
+    const auto flagsOf = [](const SC4GridElement& element) -> std::uint32_t { return element.flags; };
+    const auto fill = [&](SC4QuadGrid& grid, const std::vector<Cells>& cells) {
+        std::vector<SC4GridElement*> elements;
+        for (int i = 0; i < kCount; ++i) {
+            const Cells& at = cells[static_cast<std::size_t>(i)];
+            auto* element = new Elem();
+            element->x0 = at.x0, element->z0 = at.z0, element->x1 = at.x1, element->z1 = at.z1;
+            element->flags = static_cast<std::uint16_t>(1u << (i % 11));
+            CHECK(grid.AddElement(element, element->flags));
+            elements.push_back(element);
+        }
+        return elements;
+    };
+    SC4QuadGrid fresh(kSide, 1.0f);
+    const std::vector<SC4GridElement*> wanted = fill(fresh, after);
+    jobs::JobSystem pool(4);
+    for (const bool several : {false, true}) {
+        SC4QuadGrid grid(kSide, 1.0f);
+        const std::vector<SC4GridElement*> elements = fill(grid, before);
+        std::vector<std::uint32_t> told, expected;
+        for (int x = 0; x < kSide; ++x)
+            for (int z = 0; z < kSide; ++z) {
+                SC4QuadGridQuadrant& q = grid.Quadrant(x, z);
+                if (!q.elements.empty() || !fresh.Quadrant(x, z).elements.empty()) expected.push_back(static_cast<std::uint32_t>(x * kSide + z));
+                q.changed = 0;
+            }
+        for (std::size_t i = 0; i < elements.size(); ++i)
+            elements[i]->x0 = after[i].x0, elements[i]->z0 = after[i].z0, elements[i]->x1 = after[i].x1, elements[i]->z1 = after[i].z1;
+        grid.Quadrant(3, 3).changed = 2;   // was told before
+        grid.changes = &told;
+        jobs::SetParallelPool(several ? &pool : nullptr);
+        grid.Refill(elements.data(), kCount, flagsOf);
+        jobs::SetParallelPool(nullptr);
+        bool same = true;
+        for (int x = 0; x < kSide; ++x)
+            for (int z = 0; z < kSide; ++z) {
+                const SC4QuadGridQuadrant &q = grid.Quadrant(x, z), &other = fresh.Quadrant(x, z);
+                same = same && q.flags == other.flags && q.elements.size() == other.elements.size();
+                for (std::size_t i = 0; same && i < q.elements.size(); ++i)   // the same place in the order
+                    same = elements[static_cast<std::size_t>(std::find(wanted.begin(), wanted.end(), other.elements[i]) - wanted.begin())] == q.elements[i];
+            }
+        CHECK(same);
+        for (std::size_t i = 0; i < elements.size(); ++i) same = same && elements[i]->refCount == wanted[i]->refCount;
+        CHECK(same);
+        for (const std::uint32_t at : expected) same = same && grid.Quadrant(static_cast<int>(at / kSide), static_cast<int>(at % kSide)).changed == 3;
+        CHECK(same);
+        std::erase(expected, 3u * kSide + 3u);
+        CHECK(told == expected && expected.size() > 500 && expected.size() < kSide * kSide);
+    }
+    pool.WaitIdle();
+}
 }  // namespace
 
 int main() {
@@ -45,6 +114,7 @@ int main() {
     CHECK(grid.AddElement(c, 0x40) && c->refCount == 16 && grid.Quadrant(3, 3).flags == 0x40);
     grid.RemoveAllElements();
     CHECK(g_deleted == 3 && grid.Quadrant(0, 0).elements.empty());
+    Refill();
     std::printf(failures ? "FAILED\n" : "sc4_quadgrid ok\n");
     return failures != 0;
 }

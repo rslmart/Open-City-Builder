@@ -102,7 +102,7 @@ declare -a TESTS=(
  "sc4_simstreamops:$T/sc4_simstreamops_test.cpp $S/sc4/SimStreamOps.cpp $S/sc4/DBSegment.cpp $S/gz/cGZDBSegmentPackedFile.cpp $S/gz/cGZDBRecords.cpp $S/gz/cGZPersistDBSerialRecord.cpp $S/gz/cGZPersistDBSegment.cpp $S/gz/cGZPersistResourceKeyList.cpp $S/rz/cRZFile.cpp $S/rz/cRZFastCompression3.cpp $S/rz/cRZVariant.cpp $S/sc4/cSC4ResponseCurve.cpp $S/sc4/RandomIterator.cpp $S/rz/nRZHash.cpp $S/rz/cRZMessage2Standard.cpp $S/rz/cRZRandom.cpp $S/gz/StreamOps.cpp $S/rz/cRZDate.cpp $S/rz/cRZTimer.cpp $S/rz/cRZStream.cpp $S/rz/cRZString.cpp $S/platform/MacTools.cpp $S/gz/cGZDate.cpp"
  "gz_filefind:$T/gz_filefind_test.cpp $S/gz/FileFind.cpp $S/rz/cRZString.cpp"
  "gz_winimeserver:$T/gz_winimeserver_test.cpp $S/gz/WinIMEServer.cpp $S/rz/cRZSysServPtr.cpp"
- "sc4_quadgrid:$T/sc4_quadgrid_test.cpp $S/sc4/QuadGrid.cpp"
+ "sc4_quadgrid:$T/sc4_quadgrid_test.cpp $S/sc4/QuadGrid.cpp $S/jobs/ParallelRunner.cpp $S/jobs/JobSystem.cpp -lpthread"
  "sc4_staticscene:$T/sc4_staticscene_test.cpp $S/sc4/QuadGrid.cpp $S/s3d/ModelInstance.cpp $S/sc4/DrawContext.cpp $S/sc4/PackedRenderState.cpp $S/render/gd/GDriverBase.cpp $S/s3d/Camera.cpp $S/s3d/S3DMath.cpp $S/sc4/RenderProperties.cpp $S/rz/cRZRandom.cpp -lpthread"
  "render_primitivepool:$T/render_primitivepool_test.cpp $S/render/PrimitivePool.cpp $S/render/SimGL.cpp"
  "sc4_texutil:$T/sc4_texutil_test.cpp $S/sc4/TexUtil.cpp $S/gz/Buffer.cpp $S/render/gd/GDriverBase.cpp $S/rz/cRZString.cpp -I$T"

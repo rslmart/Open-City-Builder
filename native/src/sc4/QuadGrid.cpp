@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <bit>
 
+#include "sc4/StepCopy.h"
+
 #pragma STDC FP_CONTRACT OFF
 
 void SC4QuadGridQuadrant::AddElement(SC4GridElement* element) {
@@ -49,39 +51,53 @@ void SC4QuadGrid::RemoveAllElements() {
 }
 
 void SC4QuadGrid::Refill(SC4GridElement* const* order, int count, std::uint32_t (*flagsOf)(const SC4GridElement&)) {
-    std::vector<std::uint32_t> filled(static_cast<std::size_t>(dimension_) * static_cast<std::size_t>(dimension_));
-    const auto differs = [this](int x, int z) {
-        grid_[x][z].changed |= 1;
-        Note(x, z);
+    struct Placed {
+        std::uint16_t x0 = 1, z0 = 0, x1 = 0, z1 = 0;   // none
+        std::uint32_t flags = 0;
     };
-    for (int i = 0; i < count; ++i) {
-        SC4GridElement* element = order[i];
-        int xMin, zMin, xMax, zMax;
-        if (!ClampedRange(element, xMin, zMin, xMax, zMax)) continue;
-        element->refCount = static_cast<std::int16_t>((xMax - xMin + 1) * (zMax - zMin + 1));   // one per quadrant holding it
-        const std::uint32_t flags = flagsOf(*element) & 0xffffu;
-        for (int x = xMin; x <= xMax; ++x) {
-            for (int z = zMin; z <= zMax; ++z) {
-                SC4QuadGridQuadrant& q = grid_[x][z];
-                std::vector<SC4GridElement*>& list = q.elements;
-                const std::uint32_t at = filled[static_cast<std::size_t>(x) * static_cast<std::size_t>(dimension_) + static_cast<std::size_t>(z)]++;
-                q.flags = (at == 0 ? q.flags & 0xffff0000u : q.flags) | flags;
-                if (at < list.size() && list[at] == element) continue;
-                if (at < list.size()) list[at] = element;
-                else list.push_back(element);
-                differs(x, z);
+    // The elements once, by one thread each; the lists' parts then read this alone, which is in order.
+    std::vector<Placed> placed(static_cast<std::size_t>(count));
+    sc4::CopyInParts(placed.size(), [&](std::size_t begin, std::size_t end) {
+        for (std::size_t i = begin; i < end; ++i) {
+            int xMin, zMin, xMax, zMax;
+            if (!ClampedRange(order[i], xMin, zMin, xMax, zMax) || zMin > zMax) continue;
+            order[i]->refCount = static_cast<std::int16_t>((xMax - xMin + 1) * (zMax - zMin + 1));   // one per quadrant holding it
+            const auto cell = [](int value) { return static_cast<std::uint16_t>(value); };
+            placed[i] = {cell(xMin), cell(zMin), cell(xMax), cell(zMax), flagsOf(*order[i]) & 0xffffu};
+        }
+    });
+    const auto dimension = static_cast<std::size_t>(dimension_);
+    std::vector<std::vector<std::uint32_t>> told(dimension);   // by the part's first column
+    sc4::CopyInParts(dimension, [&](std::size_t begin, std::size_t end) {
+        std::vector<std::uint32_t> filled((end - begin) * dimension);
+        for (std::size_t i = 0; i < placed.size(); ++i) {
+            const Placed& at = placed[i];
+            for (std::size_t x = std::max<std::size_t>(at.x0, begin); x <= at.x1 && x < end; ++x) {
+                for (std::size_t z = at.z0; z <= at.z1; ++z) {
+                    SC4QuadGridQuadrant& q = grid_[x][z];
+                    const std::uint32_t place = filled[(x - begin) * dimension + z]++;
+                    q.flags = (place == 0 ? q.flags & 0xffff0000u : q.flags) | at.flags;
+                    if (place < q.elements.size()) q.elements[place] = order[i];
+                    else q.elements.push_back(order[i]);
+                }
             }
         }
-    }
-    for (int x = 0; x < dimension_; ++x) {
-        for (int z = 0; z < dimension_; ++z) {
-            const std::uint32_t size = filled[static_cast<std::size_t>(x) * static_cast<std::size_t>(dimension_) + static_cast<std::size_t>(z)];
-            if (size == 0) grid_[x][z].flags &= 0xffff0000u;
-            if (grid_[x][z].elements.size() <= size) continue;
-            grid_[x][z].elements.resize(size);
-            differs(x, z);
+        for (std::size_t x = begin; x < end; ++x) {
+            for (std::size_t z = 0; z < dimension; ++z) {
+                SC4QuadGridQuadrant& q = grid_[x][z];
+                const std::uint32_t size = filled[(x - begin) * dimension + z];
+                if (size == 0) q.flags &= 0xffff0000u;
+                if (q.elements.empty()) continue;
+                q.elements.resize(size);
+                q.changed |= 1;
+                if (!changes || (q.changed & 2) != 0) continue;
+                q.changed |= 2;
+                told[begin].push_back(static_cast<std::uint32_t>(x * dimension + z));
+            }
         }
-    }
+    }, PartColumns());
+    for (const std::vector<std::uint32_t>& part : told)
+        if (changes) changes->insert(changes->end(), part.begin(), part.end());
 }
 
 int SC4QuadGrid::Cell(float value) const {

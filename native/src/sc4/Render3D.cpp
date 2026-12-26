@@ -1905,16 +1905,16 @@ cS3DBoundingBox UnionBox(const cS3DBoundingBox& oldBox, const cS3DBoundingBox& n
 std::uint32_t GridFlags(const SC4GridElement& element) { return ((element.flags >> 7) | ~(element.flags >> 3)) & 1u; }
 
 // SC4_PERFLOG (port): what a view change's grid is made of. Made where the change is handled; no line when the grid was not rebuilt.
-enum class GridPart { Queue, Listing, Boxes, Cells, Flags, Refill, Replace, StaticListing, StaticFlags, Count };
+enum class GridPart { Queue, Listing, Boxes, Cells, Refill, Replace, StaticListing, StaticFlags, Count };
 using GridParts = platform::PerfParts<GridPart>;
 struct GridLine : GridParts {
     explicit GridLine(std::size_t queued) { count[1] = queued; }
     ~GridLine() {
         if (open != this || count[0] == 0) return;
         const double total = platform::PerfNowMs() - began;
-        platform::PerfNote("grid parts: queue %.1f, listing %.1f, boxes %.1f, cells %.1f, flags %.1f, refill %.1f, replace %.1f, static listing %.1f, "
+        platform::PerfNote("grid parts: queue %.1f, listing %.1f, boxes %.1f, cells %.1f, refill %.1f, replace %.1f, static listing %.1f, "
                            "static flags %.1f, rest %.1f ms, elements %zu, models in the queue %zu",
-                           ms[0], ms[1], ms[2], ms[3], ms[4], ms[5], ms[6], ms[7], ms[8], Rest(total), count[0], count[1]);
+                           ms[0], ms[1], ms[2], ms[3], ms[4], ms[5], ms[6], ms[7], Rest(total), count[0], count[1]);
     }
 };
 }  // namespace
@@ -2623,13 +2623,17 @@ void cSC43DRender::ReorderQuadGrid(int rotation, bool staticFlags) {
     if (count <= 0) return;
     // The order a fresh grid is filled in, which is GetAllElements': by first quadrant, then as that one lists them. Without its marks.
     GridParts::Skip();
+    const int dimension = quadGrid_->Dimension();
+    std::vector<std::vector<SC4GridElement*>> columns(static_cast<std::size_t>(dimension));   // listed by several threads (sc4/StepCopy.h)
+    sc4::CopyInParts(columns.size(), [&](std::size_t begin, std::size_t end) {
+        for (int x = static_cast<int>(begin); x < static_cast<int>(end); ++x)
+            for (int z = 0; z < dimension; ++z)
+                for (SC4GridElement* element : quadGrid_->Quadrant(x, z).elements)
+                    if (std::max(element->x0, 0) == x && std::max(element->z0, 0) == z) columns[static_cast<std::size_t>(x)].push_back(element);
+    }, quadGrid_->PartColumns());
     std::vector<SC4GridElement*> elements;
     elements.reserve(static_cast<std::size_t>(count));
-    const int dimension = quadGrid_->Dimension();
-    for (int x = 0; x < dimension; ++x)
-        for (int z = 0; z < dimension; ++z)
-            for (SC4GridElement* element : quadGrid_->Quadrant(x, z).elements)
-                if (std::max(element->x0, 0) == x && std::max(element->z0, 0) == z) elements.push_back(element);
+    for (const std::vector<SC4GridElement*>& column : columns) elements.insert(elements.end(), column.begin(), column.end());
     count = static_cast<int>(elements.size());
     GridParts::Lap(GridPart::Listing);
     // Every model is asked, as for a fresh grid: a box may be another one that the renderer was not told of (a turn with
@@ -2668,32 +2672,22 @@ void cSC43DRender::ReorderQuadGrid(int rotation, bool staticFlags) {
     }
     GridParts::Lap(GridPart::Boxes);
     // The new cells, on several threads (sc4/StepCopy.h). A box with cells on one axis only goes to the first cells too; the fresh
-    // grid would keep it in no list (no such place is known).
-    std::vector<std::array<std::int32_t, 4>> cells(static_cast<std::size_t>(count));
+    // grid would keep it in no list (no such place is known). Refill reports the quadrants an element leaves and those it comes to.
     const int last = dimension - 1;
-    sc4::CopyInParts(cells.size(), [&](std::size_t begin, std::size_t end) {
+    sc4::CopyInParts(boxes.size(), [&](std::size_t begin, std::size_t end) {
         for (std::size_t i = begin; i < end; ++i) {
             SC4RectFloat cellRect;
             WorldToContainerRect(boxes[i].min, boxes[i].max, cellRect, rotation);
             SC4GridElement placed;
             quadGrid_->SetGridRectForElement(cellRect, &placed);
             if (std::max(placed.x0, 0) > std::min(placed.x1, last) || std::max(placed.z0, 0) > std::min(placed.z1, last))
-                cells[i] = {0, 0, 1, 1};   // outside the grid: as ReplaceQuadGrid's second try
-            else
-                cells[i] = {placed.x0, placed.z0, placed.x1, placed.z1};
+                placed.x0 = placed.z0 = 0, placed.x1 = placed.z1 = 1;   // outside the grid: as ReplaceQuadGrid's second try
+            SC4GridElement* element = elements[i];
+            element->x0 = placed.x0, element->z0 = placed.z0, element->x1 = placed.x1, element->z1 = placed.z1;
         }
     });
     GridParts::Lap(GridPart::Cells);
-    for (int i = 0; i < count; ++i) {
-        SC4GridElement* element = elements[static_cast<std::size_t>(i)];
-        const std::array<std::int32_t, 4>& placed = cells[static_cast<std::size_t>(i)];
-        if (placed == std::array<std::int32_t, 4>{element->x0, element->z0, element->x1, element->z1}) continue;
-        // Refill reports the quadrants whose lists are others. Where it stays, a list may still read otherwise: whether it starts there.
-        quadGrid_->SetQuadrantFlagsForElement(element, 0);
-        element->x0 = placed[0], element->z0 = placed[1], element->x1 = placed[2], element->z1 = placed[3];
-    }
     nextGridOrder_ = static_cast<std::uint32_t>(count);
-    GridParts::Lap(GridPart::Flags);
     quadGrid_->Refill(elements.data(), count, GridFlags);
     GridParts::Lap(GridPart::Refill);
 }

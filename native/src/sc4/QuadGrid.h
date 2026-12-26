@@ -7,6 +7,8 @@
 // add-1.5*2^23 trick on single-precision floats so ties and rounding match bit for bit.
 // Layout: +0 element count, +4 size, +8 cell size, +0xc inverse cell size, +0x10 n, +0x18 vector (x) of vector (z) of quadrants.
 #pragma once
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -43,8 +45,9 @@ public:
 
     void RemoveAllElements();                       // @ 0x100366fd4
     // port: every list as a grid of this size would have it that the elements, all of this one's, were added to in `order` with the
-    // cells they have now; in place. A quadrant whose list is another one then is marked and reported (`changes`). Its flags are
-    // those of `flagsOf` over its list, as AddElement gathers them.
+    // cells they have now; in place, on several threads (sc4/StepCopy.h), each with columns of its own. Every quadrant that has or had
+    // an element is marked and reported (`changes`): a new view leaves hardly any as it was. Its flags are those of `flagsOf` over its
+    // list, as AddElement gathers them.
     void Refill(SC4GridElement* const* order, int count, std::uint32_t (*flagsOf)(const SC4GridElement&));
     void Trade(SC4QuadGrid& other) { std::swap(count_, other.count_); grid_.swap(other.grid_); }   // port: the elements, with a grid of this size
     bool AddElement(SC4GridElement* element, std::uint32_t flags);    // @ 0x100367038
@@ -58,6 +61,7 @@ public:
 
     int ElementCount() const { return count_; }
     int Dimension() const { return dimension_; }
+    std::size_t PartColumns() const { return std::max<std::size_t>(static_cast<std::size_t>(dimension_) / 16, 1); }   // port: of a thread's part of it
     float CellSize() const { return cellSize_; }
     SC4QuadGridQuadrant& Quadrant(int x, int z) { return grid_[x][z]; }
     // port: when set, the number (x * Dimension() + z) of every quadrant that changes, once until bit 1 of its `changed` is cleared.

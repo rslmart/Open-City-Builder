@@ -18,9 +18,9 @@ namespace sc4 {
 inline std::size_t stepCopyPart = 512;   // items a part, a tenth of a millisecond or two; the tests use less
 
 template <class Fn>   // fn(begin, end)
-void CopyInParts(std::size_t count, Fn&& fn) {
+void CopyInParts(std::size_t count, Fn&& fn, std::size_t part = stepCopyPart) {
     if (jobs::ParallelWidth() < 3) return fn(std::size_t{0}, count);
-    jobs::ParallelFor(count, stepCopyPart, [&](std::size_t begin, std::size_t end, std::size_t) { fn(begin, end); });
+    jobs::ParallelFor(count, part, [&](std::size_t begin, std::size_t end, std::size_t) { fn(begin, end); });
 }
 
 }  // namespace sc4
