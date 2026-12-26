@@ -23,6 +23,13 @@ public:
     float x0_, z0_, x1_, z1_;
 };
 bool CountCb(cISC4Occupant*, void* ctx) { ++*static_cast<int*>(ctx); return true; }
+int gViews = 0;   // the views alive
+struct View final : cOccupantCompanion {   // as the port's views of an occupant
+    explicit View(cISC4Occupant* occupant) : of(occupant) { ++gViews; }
+    ~View() override { --gViews; }
+    cISC4Occupant* of;
+};
+struct OtherView final : cOccupantCompanion {};
 }  // namespace
 
 int main() {
@@ -282,6 +289,30 @@ int main() {
     }
     a->Release(); b->Release();
     m->Release();
+    {   // what the port makes for an occupant goes with it: at its removal and at city close, never found again by address
+        auto* city = new cSC4OccupantManager();
+        city->AddRef();
+        CHECK(city->SetCitySize(1024, 1024) && city->Init());
+        Box* box = new Box(17, 17, 20, 20, 1);
+        box->AddRef();
+        CHECK(city->InsertOccupant(box, 0) && !box->FindCompanion<View>());
+        View* view = box->Companion<View>(box);
+        box->Companion<OtherView>();
+        CHECK(box->Companion<View>(box) == view && box->FindCompanion<View>() == view && gViews == 1);
+        CHECK(city->RemoveOccupant(box, false, 0));
+        CHECK(box->FindCompanion<View>() == view);   // as long as someone holds the occupant, its view is there
+        box->Release();
+        CHECK(gViews == 0);
+        Box* next = new Box(17, 17, 20, 20, 1);   // may sit where the first one did
+        next->AddRef();
+        CHECK(city->InsertOccupant(next, 0) && !next->FindCompanion<View>());
+        CHECK(next->Companion<View>(next)->of == next && gViews == 1);
+        next->Release();
+        CHECK(gViews == 1);      // the grid holds it
+        CHECK(city->Shutdown());
+        CHECK(gViews == 0);
+        city->Release();
+    }
     std::puts(failures ? "sc4_occupantmanager: FAILED" : "sc4_occupantmanager: ok");
     return failures != 0;
 }

@@ -227,7 +227,7 @@ LandValueHost g_landValue;
 
 
 // A city occupant as the pollution simulator's plant lists keep it.
-class PollutionOccupant final : public IPollutionOccupant {
+class PollutionOccupant final : public IPollutionOccupant, public cOccupantCompanion {
 public:
     explicit PollutionOccupant(cISC4Occupant* occupant) : occupant_(occupant) {}
     cISC4Occupant* Occupant() const { return occupant_; }
@@ -377,9 +377,7 @@ public:
         city->PositionToCell(lo[0], lo[2], out.cellX0, out.cellZ0);
         city->PositionToCell(hi[0], hi[2], out.cellX1, out.cellZ1);
         occupant->GetPosition(out.position);
-        auto& adapter = occupants_[occupant];
-        if (!adapter) adapter = std::make_unique<PollutionOccupant>(occupant);
-        out.occupant = adapter.get();
+        out.occupant = occupant->Companion<PollutionOccupant>(occupant);
         return true;
     }
 
@@ -389,19 +387,13 @@ public:
         if (!object || !object->QueryInterface(kGZIID_cISC4Occupant, &raw) || !raw) return nullptr;
         auto* occupant = static_cast<cISC4Occupant*>(raw);
         occupant->Release();
-        auto& adapter = occupants_[occupant];
-        if (!adapter) adapter = std::make_unique<PollutionOccupant>(occupant);
-        return adapter.get();
+        return occupant->Companion<PollutionOccupant>(occupant);
     }
 
     // the adapter the simulator lists for `occupant` (the query tool's rows), null when the simulator never saw it
     IPollutionOccupant* Adapter(cISC4Occupant* occupant) {
-        auto it = occupants_.find(occupant);
-        return it == occupants_.end() ? nullptr : it->second.get();
+        return occupant ? occupant->FindCompanion<PollutionOccupant>() : nullptr;
     }
-
-private:
-    std::map<cISC4Occupant*, std::unique_ptr<PollutionOccupant>> occupants_;
 };
 
 PollutionHost g_pollution;
@@ -524,7 +516,7 @@ bool StationLotHasRoadAccess(cISC4Occupant* occupant) {
     return !lot || lot->HasRoadAccess();
 }
 
-class FireOccupant final : public IFireOccupant {
+class FireOccupant final : public IFireOccupant, public cOccupantCompanion {
 public:
     explicit FireOccupant(cISC4Occupant* occupant) : occupant_(occupant) {}
     cISC4Occupant* Occupant() const { return occupant_; }
@@ -595,19 +587,14 @@ public:
     const cISCPropertyHolder* SimulatorExemplar() override { return native::SimulatorExemplar(0x68f5524a); }
     IFireOccupant* FireOccupant(void* raw) override {
         auto* occupant = static_cast<cISC4Occupant*>(raw);
-        if (!occupant) return nullptr;
-        auto& adapter = occupants_[occupant];
-        if (!adapter) adapter = std::make_unique<native::FireOccupant>(occupant);
-        return adapter.get();
+        return occupant ? occupant->Companion<native::FireOccupant>(occupant) : nullptr;
     }
-private:
-    std::map<cISC4Occupant*, std::unique_ptr<native::FireOccupant>> occupants_;
 };
 
 FireHost g_fire;
 
 // A city occupant as the police simulator's station list keeps it.
-class PoliceOccupant final : public IPoliceOccupant {
+class PoliceOccupant final : public IPoliceOccupant, public cOccupantCompanion {
 public:
     explicit PoliceOccupant(cISC4Occupant* occupant) : occupant_(occupant) {}
     cISC4Occupant* Occupant() const { return occupant_; }
@@ -688,13 +675,8 @@ public:
     const cISCPropertyHolder* SimulatorExemplar() override { return native::SimulatorExemplar(0x28dfcf89); }
     IPoliceOccupant* PoliceOccupant(void* raw) override {
         auto* occupant = static_cast<cISC4Occupant*>(raw);
-        if (!occupant) return nullptr;
-        auto& adapter = occupants_[occupant];
-        if (!adapter) adapter = std::make_unique<native::PoliceOccupant>(occupant);
-        return adapter.get();
+        return occupant ? occupant->Companion<native::PoliceOccupant>(occupant) : nullptr;
     }
-private:
-    std::map<cISC4Occupant*, std::unique_ptr<native::PoliceOccupant>> occupants_;
 };
 
 PoliceHost g_police;
@@ -776,8 +758,8 @@ private:
 };
 
 // A school, hospital or health-affecting building as the residential simulator's lists keep it (REH 4.1): one adapter per
-// occupant, holding no reference of its own (the lists AddRef the occupant through it).
-class ResidentialOccupant final : public IResidentialOccupant {
+// occupant, the occupant's own, holding no reference (the lists AddRef the occupant through it).
+class ResidentialOccupant final : public IResidentialOccupant, public cOccupantCompanion {
 public:
     explicit ResidentialOccupant(cISC4Occupant* occupant) : occupant_(occupant) {}
     cISC4Occupant* Occupant() const { return occupant_; }
@@ -799,7 +781,7 @@ public:
         else occupant_->GetPosition(xyz);
     }
     void AddRef() override { occupant_->AddRef(); }
-    void Release() override { occupant_->Release(); }
+    void Release() override { occupant_->Release(); }   // the last one takes this adapter too
     cIGZUnknown* Object() override { return occupant_; }
 private:
     cISC4Occupant* occupant_;
@@ -827,9 +809,7 @@ public:
         if (!object->QueryInterface(kGZIID_cISC4Occupant, &raw) || !raw) return nullptr;
         auto* occupant = static_cast<cISC4Occupant*>(raw);
         occupant->Release();
-        auto& adapter = occupants_[occupant];
-        if (!adapter) adapter = std::make_unique<ResidentialOccupant>(occupant);
-        return adapter.get();
+        return occupant->Companion<ResidentialOccupant>(occupant);
     }
     cSC4BudgetSimulator* BudgetSimulator() override { return Component<cSC4BudgetSimulator>(CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator); }
     void EnactedOrdinances(std::vector<const cISCPropertyHolder*>& out) override {
@@ -893,8 +873,6 @@ public:
     float TerrainAltitude(float x, float z) override { cSTETerrain* t = Terrain(); return t ? t->GetAltitude(x, z) : 0.0f; }
     std::uint64_t BeginSlice(std::uint32_t milliseconds) override { return NowMicroseconds() + std::uint64_t{milliseconds} * 1000u; }
     bool SliceExpired(std::uint64_t slice) override { return NowMicroseconds() >= slice; }
-private:
-    std::map<cISC4Occupant*, std::unique_ptr<ResidentialOccupant>> occupants_;
 };
 
 ResidentialHost g_residential;

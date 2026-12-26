@@ -114,8 +114,9 @@ int main() {
     // --- layout and construction -------------------------------------------------------------
     auto* object = NewObject();
     // The original object is 0xe8 bytes with the effect name at +0xb0; the port's prop base carries the original's
-    // cIGZMessageTarget2 and cISC4PropOccupant views as C++ bases: two vptrs, 16 more bytes ahead of the members.
-    constexpr std::size_t kTargetView = 16;
+    // cIGZMessageTarget2 and cISC4PropOccupant views as C++ bases (two vptrs), and every occupant has the pointer to its
+    // companions: 24 more bytes ahead of the members.
+    constexpr std::size_t kTargetView = 24;
 #if defined(_LIBCPP_VERSION)   // the game's library: the size holds with libc++'s 24-byte std::string
     CHECK(sizeof(cSC4PropOccupantVisualEffect) == 0xe8 + kTargetView);
 #endif
