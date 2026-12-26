@@ -29,6 +29,7 @@
 #include "platform/CityLock.h"
 #include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
+#include "rz/cRZOStream.h"
 #include "sc4/App.h"
 #include "sc4/AutoHelpers.h"
 #include "sc4/SC4UI.h"
@@ -1024,6 +1025,37 @@ int main() {
             std::filesystem::remove(own);
             named = own;
             CHECK(app->SaveCity(cRZString(other.c_str()), false) && std::filesystem::exists(own) && !std::filesystem::exists(other));
+        }
+        {   // what the city's file still holds since it was loaded is let go by the thread that writes, not when the file takes its place
+            struct Loaded final : cIGZSerializable {
+                bool QueryInterface(std::uint32_t, void**) override { return false; }
+                std::uint32_t AddRef() override { return ++held; }
+                std::uint32_t Release() override { return letGoOn = std::this_thread::get_id(), --held; }
+                bool Write(cIGZOStream&) const override { return true; }
+                bool Read(cIGZIStream&) override { return true; }
+                std::uint32_t GetGZCLSID() const override { return 0x1234; }
+                std::uint32_t held = 0;
+                std::thread::id letGoOn;
+            } loaded;
+            auto* resources = new cGZPersistResourceManager();
+            resources->AddRef();
+            SL::spRM = resources;
+            CHECK(app->SaveCity(cRZString(own.c_str()), false));   // it is mounted there
+            cIGZPersistDBSegment* file = nullptr;
+            CHECK(resources->FindDBSegment({picture[0], picture[1], picture[2]}, &file));
+            cRZNullOStream nowhere;
+            CHECK(static_cast<sc4::cSC4DBSegment*>(file)->GetCOMSerializer()->WriteGZSerializable(nowhere, &loaded) && loaded.held == 1);   // as a load registers it
+            told.clear();
+            native::SavePlayersCity(true, false);
+            frame();
+            CHECK(loaded.held == 0 && loaded.letGoOn == target.writtenOn && loaded.letGoOn != mainThread);
+            CHECK(told.empty() && std::filesystem::exists(aside) && app->CityFileHasPictures());   // that file is still the city's, and is read
+            frame();
+            CHECK(told == std::vector<std::string>{"saved (City - A.sc4)"} && app->CityFileHasPictures());
+            file->Release();
+            SL::spRM = nullptr;
+            resources->Shutdown();
+            resources->Release();
         }
         host.drawn = 10;
         {   // another save by the main thread stands for the one that waits

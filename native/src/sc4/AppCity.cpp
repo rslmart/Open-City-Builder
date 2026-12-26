@@ -706,7 +706,15 @@ bool cSC4App::WriteCityAside(sc4::SavePictures pictures, sc4::CityAside& out, st
     if (!city_) return false;
     cRZString path;
     city_->GetCitySaveFilePath(path);
-    return path.Strlen() != 0 && SaveCityTo(path, pictures, nullptr, &out, &rest);
+    if (path.Strlen() == 0 || !SaveCityTo(path, pictures, nullptr, &out, &rest)) return false;
+    // The present file, once loaded, holds every object it had (670,000 in a big city): over 100 ms to let go. Here, by whoever has the city, and not when
+    // the main thread closes it (PutCityInPlace). Only the loading asks for them, and a file that is mounted after a save has none.
+    sc4::cISC4DBSegment* loaded = nullptr;
+    if (citySegment_ && citySegment_->QueryInterface(sc4::kGZIID_cISC4DBSegment, reinterpret_cast<void**>(&loaded))) {
+        if (sc4::cISC4COMSerializer* const objects = loaded->GetCOMSerializer()) objects->Close();
+        loaded->Release();
+    }
+    return true;
 }
 
 bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, const cRZString* copyTo, sc4::CityAside* aside, std::function<bool()>* rest, bool hold) {
@@ -944,7 +952,9 @@ void cSC4App::WriteNeighbours() {
 bool cSC4App::ReplaceCityFile(sc4::CityAside& next) {
     cRZString before;
     city_->GetCitySaveFilePath(before);
+    const double start = platform::PerfNowMs();
     UnregisterCityDBSegment();
+    const double closed = platform::PerfNowMs();
     const bool renamed = std::strcmp(before.ToChar(), next.file.ToChar()) != 0;   // ... since: no other city's file is ever replaced
     const bool success = next.written.Strlen() != 0 &&
                          (renamed ? cRZFile::RenameNoReplace(next.written, next.file) : cRZFile::RenameReplacing(next.written, next.file));
@@ -953,7 +963,9 @@ bool cSC4App::ReplaceCityFile(sc4::CityAside& next) {
         city_->SetCitySaveFilePath(next.file);
         if (renamed && cRZFile::FileExists(before)) cRZFile::Remove(before);
     }
+    const double placed = platform::PerfNowMs();
     RegisterCityDBSegment(success ? next.file : before);
+    platform::PerfNote("city: save: the old file closed in %.1f ms, replaced in %.1f ms, the new one opened in %.1f ms", closed - start, placed - closed, platform::PerfNowMs() - placed);
     if (std::getenv("SC4_DEBUG")) std::printf("save: %s put in its place: %s\n", next.file.ToChar(), success ? "done" : "FAILED");
     return success;
 }
