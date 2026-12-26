@@ -525,6 +525,9 @@ void cSC4NetworkManager::Retrofit() {
 // because GetOccupantsByBBox itself does not take references beyond the list's).
 void cSC4NetworkManager::DoViewRotationChange(int oldRotation, int newRotation) {
     if (oldRotation == newRotation) return;
+    // Port (built-in mod "simthread"): the mark (kNetworkFlagLightingDirty) has no reader and a load drops it, but the walk over all
+    // roads holds up the new view, 54 ms in a 512 city. Off, lockstep and tutorial cities (another mode) are marked as before.
+    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) return;
     if (g_host == nullptr) return;
     INetworkManagerOccupantManager* manager = g_host->OccupantManager();
     if (manager == nullptr) return;

@@ -16,6 +16,7 @@
 
 #include <unistd.h>
 
+#include "platform/CityLock.h"
 #include "gz/cIGZMessage2.h"
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
@@ -834,6 +835,15 @@ int main() {
         CHECK(untracked->rotationUpdates == before);
         manager->DoViewRotationChange(0, 2);
         CHECK(untracked->rotationUpdates == before + 1);
+        // port, built-in mod "simthread": with the simulation thread at work nobody is asked or marked; in lockstep as without it
+        const int asked = host.occupants.bboxCalls;
+        platform::CityLockData().mode = platform::SimThreadMode::Normal;
+        manager->DoViewRotationChange(0, 2);
+        CHECK(untracked->rotationUpdates == before + 1 && host.occupants.bboxCalls == asked);
+        platform::CityLockData().mode = platform::SimThreadMode::Lockstep;
+        manager->DoViewRotationChange(0, 2);
+        CHECK(untracked->rotationUpdates == before + 2);
+        platform::CityLockData().mode = platform::SimThreadMode::Off;
 
         // ---- Read / Write -------------------------------------------------------------------------
         // Write: version 1, the tracked count, then every tracked occupant.
