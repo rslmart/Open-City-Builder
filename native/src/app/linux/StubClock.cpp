@@ -3,12 +3,15 @@
 // because the stub's names clash with the real SDL3 the window uses.
 #include <SDL.h>
 
+#include "platform/CityLock.h"
 #include "platform/SimClock.h"
 #include "rz/cRZCallbackTimer.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
 
 namespace linuxapp {
 
@@ -36,37 +39,48 @@ void InstallStubClock() { g_clockNS = &GameClockNs; }
 
 std::uint32_t GameTicks() { return SDL_GetTicks(); }
 
-// Fires every armed timer of these sides whose interval has passed (a timer is armed from the first pump after it was added, of any
-// side). The callback answers the next interval; 0 ends the timer. Callbacks may add or remove timers, so each one is looked up again
-// by id. A side's timers are pumped and removed by one thread at a time: the main thread, or who has the city.
+// The timers of a side, with what was added and removed since the last look. The list is its loop's own: the main thread's, or that of who has the city.
+static std::vector<StubSDLTimer>& Timers(int list) {
+    static std::vector<StubSDLTimer> timers[2];
+    for (const StubSDLTimer& change : g_timerChanges[list].Take()) {
+        if (change.callback) timers[list].push_back(change);
+        else std::erase_if(timers[list], [&](const StubSDLTimer& t) { return t.id == change.id; });
+    }
+    return timers[list];
+}
+
+// Fires every armed timer of these sides whose interval has passed, in the order they were added (a timer is armed from the first pump of its side
+// after it was added). The callback answers the next interval; 0 ends the timer. Callbacks may add or remove timers, so each one is looked up
+// again by id. One that was removed does not fire any more; if the other side removes it, its callback may be under way.
 void PumpTimers(unsigned sides) {
+    if (sides & cRZCallbackTimer::kWindow) platform::AssertMainSide("PumpTimers");
+    if (sides & cRZCallbackTimer::kCity) platform::AssertCityOwner("PumpTimers");
     const double now = GameNowMs();
     std::vector<SDL_TimerID> due;
-    std::unique_lock lock(g_timersMutex, std::try_to_lock);
-    if (!lock) return;   // the other side is at them: these are looked at in the next picture or tick
-    for (StubSDLTimer& t : g_timers) {
-        if (t.armedAt < 0) t.armedAt = now;
-        else if ((t.side & sides) && now - t.armedAt >= t.interval) due.push_back(t.id);
+    for (const int list : {0, 1}) {
+        if (!(sides & (list ? cRZCallbackTimer::kCity : cRZCallbackTimer::kWindow))) continue;
+        for (StubSDLTimer& t : Timers(list)) {
+            if (t.armedAt < 0) t.armedAt = now;
+            else if (now - t.armedAt >= t.interval) due.push_back(t.id);
+        }
     }
-    for (SDL_TimerID id : due) {
-        StubSDLTimer timer{};
-        bool live = false;
-        for (const StubSDLTimer& t : g_timers) if (t.id == id) { timer = t; live = true; break; }
-        if (!live) continue;   // removed by an earlier callback of this pump
-        lock.unlock();
+    std::sort(due.begin(), due.end());
+    for (const SDL_TimerID id : due) {
+        const auto find = [id](std::vector<StubSDLTimer>& timers) { return std::find_if(timers.begin(), timers.end(), [id](const StubSDLTimer& t) { return t.id == id; }); };
+        std::vector<StubSDLTimer>& timers = Timers(StubTimerList(id));
+        auto timer = find(timers);
+        if (timer == timers.end()) continue;   // removed by an earlier callback of this pump
         if (std::getenv("SC4_DEBUG")) std::printf("debug: timer %d fires\n", id);
-        const std::uint32_t next = timer.callback(timer.interval, timer.param);
-        lock.lock();
-        for (auto it = g_timers.begin(); it != g_timers.end(); ++it) {
-            if (it->id != id) continue;
-            if (next == 0) {
-                g_timers.erase(it);
-                if (id == g_activeTimerId) { g_timerCallback = nullptr; g_activeTimerId = 0; }
-            } else {
-                it->interval = next;
-                it->armedAt = GameNowMs();
-            }
-            break;
+        const std::uint32_t next = timer->callback(timer->interval, timer->param);
+        Timers(StubTimerList(id));
+        timer = find(timers);
+        if (timer == timers.end()) continue;
+        if (next == 0) {
+            timers.erase(timer);
+            if (id == g_activeTimerId) { g_timerCallback = nullptr; g_activeTimerId = 0; }
+        } else {
+            timer->interval = next;
+            timer->armedAt = GameNowMs();
         }
     }
 }

@@ -90,9 +90,9 @@ void SmallLocks() {
     StallArm(StallAt::Draw, [] { CHECK(false); });
     StallDisarm(StallAt::Draw);
     StallPoint(StallAt::Draw);
-    LockTally& messages = LockTallyOf(CountedLockId::Messages, true), &timers = LockTallyOf(CountedLockId::Timers, false);
-    messages.End(messages.Begin(0.0), 0.1004), timers.End(timers.Begin(0.0), 0.10001);   // the line: nothing cut off, the rest rounded up
-    CHECK(TakeLockWaitFields() == " mainwait=0/0.0000 simwait=0/0.0000 waitnamed=- contend=msg.main:1/0.1004,timers.sim:1/0.1001");
+    LockTally& messages = LockTallyOf(CountedLockId::Messages, true), &posts = LockTallyOf(CountedLockId::Posts, false);
+    messages.End(messages.Begin(0.0), 0.1004), posts.End(posts.Begin(0.0), 0.10001);   // the line: nothing cut off, the rest rounded up
+    CHECK(TakeLockWaitFields() == " mainwait=0/0.0000 simwait=0/0.0000 waitnamed=- contend=msg.main:1/0.1004,posts.sim:1/0.1001");
     CHECK(TakeLockWaitFields() == " mainwait=0/0.0000 simwait=0/0.0000 waitnamed=- contend=-");
 }
 
@@ -279,14 +279,14 @@ void City() {
     // the game ends: the main thread waits for a tick, by that name, and then for the simulation thread's end
     fake.Start(Quit);
     TakeLockWaitFields();   // the last frame's line
-    LockTally& timers = LockTallyOf(Timers, true);
-    timers.End(timers.Begin(0.0), 2.0);   // since the last frame's line
+    LockTally& posts = LockTallyOf(Posts, true);
+    posts.End(posts.Begin(0.0), 2.0);   // since the last frame's line
     CityShutdownRelease();
     CHECK(fake.seen && s.unnamedTakes == unnamed + 1);
     std::ifstream log(std::getenv("SC4_PERFLOG"));
     std::string last;
     while (std::getline(log, line)) last = line;
-    CHECK(Has(last, "  end mainwait=0/0.0000 simwait=0/0.0000 waitnamed=quit.main:2/") && Has(last, " contend=timers.main:1/2.0000"));
+    CHECK(Has(last, "  end mainwait=0/0.0000 simwait=0/0.0000 waitnamed=quit.main:2/") && Has(last, " contend=posts.main:1/2.0000"));
     CHECK(Has(last, (" unnamed=" + std::to_string(s.unnamedFrames) + '/' + std::to_string(unnamed + 1)).c_str()));
 }
 

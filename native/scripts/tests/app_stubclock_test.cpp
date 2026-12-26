@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdio>
 #include <thread>
+#include <vector>
 namespace linuxapp {
 void InstallStubClock();
 void PumpTimers(unsigned sides = ~0u);
@@ -21,12 +22,14 @@ void Sleep(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms));
 struct Seen {   // where a timer last fired
     std::atomic<int> fired{0};
     std::atomic<bool> onMain{false}, withCity{false};
+    std::atomic<int>* at = nullptr;   // it says 1 there, and goes on when that is 2 (or after 10 s)
     cRZCallbackTimer timer;
     Seen() {
         timer.SetCallbackFunction([](void* self) {
             auto* seen = static_cast<Seen*>(self);
             seen->onMain = platform::OnMainThread();
             seen->withCity = platform::OwnsCityLock();
+            if (seen->at) for (int i = *seen->at = 1; i < 10000 && *seen->at == 1; ++i) Sleep(1);
             ++seen->fired;
         }, this);
     }
@@ -58,22 +61,42 @@ void Threads() {
         assert(window.fired > 3 && window.onMain && !window.withCity);
         assert(city.fired > 3 && !city.onMain && city.withCity);
     }
-    {   // the other side is put aside while it looks at the timers: a picture goes on, and what is due fires in the next
-        const int fired = window.fired;
-        std::atomic<int> at{0};
-        std::thread other([&] {
-            const std::lock_guard lock(g_timersMutex);
-            for (at = 1; at == 1;) Sleep(1);
-        });
-        while (!at) Sleep(1);
-        Sleep(4);
-        PumpTimers(cRZCallbackTimer::kWindow);
-        assert(window.fired == fired);
-        at = 2;
-        other.join();
-        PumpTimers(cRZCallbackTimer::kWindow);
-        for (int i = 0; i < 1000 && window.fired == fired; ++i, Sleep(1)) PumpTimers(cRZCallbackTimer::kWindow);   // (or the simulation's was at them)
-        assert(window.fired > fired);
+    {   // each side is put aside in the middle of its timers: the other fires its own, adds one to them and takes one away. That one never fires.
+        const WithoutCity free;
+        for (const bool main : {true, false}) {
+            Seen stuck, removed, added;
+            std::atomic<int> at{0};
+            stuck.at = &at;
+            for (Seen* one : {&stuck, &removed, &added}) one->timer.SetSide(main ? cRZCallbackTimer::kWindow : cRZCallbackTimer::kCity);
+            const Seen& others = main ? city : window;
+            const auto pump = [&](auto until) {
+                for (int i = 0; i < 5000 && !until(); ++i, Sleep(1)) PumpTimers(cRZCallbackTimer::kWindow);
+                return until();
+            };
+            const auto meanwhile = [&] {
+                const int fired = others.fired;
+                const auto on = [&] { return others.fired > fired + 3; };
+                if (main) for (int i = 0; i < 5000 && !on(); ++i) Sleep(1);
+                const bool went = main ? on() : pump(on);
+                removed.timer.Stop();
+                added.timer.StartOneShot(1, nullptr);
+                const bool still = at == 1;
+                at = 2;
+                assert(went && still);
+            };
+            stuck.timer.StartOneShot(1, nullptr);
+            removed.timer.StartOneShot(1, nullptr);
+            if (main) {
+                std::thread other([&] { while (!at) Sleep(1); meanwhile(); });
+                assert(pump([&] { return added.fired > 0; }));
+                other.join();
+            } else {
+                while (!at) Sleep(1);
+                meanwhile();
+                assert(pump([&] { return added.fired > 0; }));
+            }
+            assert(stuck.fired == 1 && added.fired == 1 && removed.fired == 0 && added.onMain == main);
+        }
     }
     {   // a dialog: the steps are parked and the modal loop, which has the city, pumps every side
         const platform::ParkScope dialog;
@@ -88,6 +111,35 @@ void Threads() {
     ring.timer.Stop();
     platform::CityShutdownRelease();
 }
+// One loop fires the timers of both sides (the mod off): in the order they were added, those that a callback adds not before the next pump, those it
+// takes away not at all, and one that answers an interval is armed anew.
+void OneLoop() {
+    static std::vector<int> order;
+    static cRZCallbackTimer timers[6];
+    static int numbers[6] = {0, 1, 2, 3, 4, 5};
+    for (int i = 0; i < 6; ++i) {
+        timers[i].SetSide(i % 2 ? cRZCallbackTimer::kWindow : cRZCallbackTimer::kCity);
+        timers[i].SetCallbackFunction([](void* number) {
+            const int n = *static_cast<int*>(number);
+            order.push_back(n);
+            if (n == 1) timers[2].Stop(), timers[5].Stop(), timers[5].StartOneShot(1, nullptr);
+        }, &numbers[i]);
+    }
+    for (const int i : {4, 1, 2, 0, 5, 3}) i == 3 ? timers[i].StartPeriodic(1, nullptr) : timers[i].StartOneShot(1, nullptr);
+    linuxapp::PumpTimers();
+    assert(order.empty());
+    Sleep(3);
+    linuxapp::PumpTimers();
+    assert(order == std::vector<int>({4, 1, 0, 3}));
+    linuxapp::PumpTimers();   // arms the new one
+    Sleep(3);
+    linuxapp::PumpTimers();
+    assert(order == std::vector<int>({4, 1, 0, 3, 3, 5}));
+    timers[3].Stop();
+    Sleep(3);
+    linuxapp::PumpTimers();
+    assert(order.size() == 6);
+}
 }  // namespace
 int main() {
     linuxapp::InstallStubClock();
@@ -100,6 +152,7 @@ int main() {
     while (std::chrono::steady_clock::now() < until) {}
     assert(us.GetElapsedTimeU32() >= 3000);
     assert(ms.GetElapsedTimeU32() >= 3);
+    OneLoop();
     Threads();
     std::puts("stub clock ok");
 }

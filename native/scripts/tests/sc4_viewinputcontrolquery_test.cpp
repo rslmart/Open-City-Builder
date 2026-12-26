@@ -3039,9 +3039,10 @@ int main() {
             platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Command, .id = id});
             CHECK(wait(done));
         };
+        g_timerChanges[1].Take();
         hand(1);
         // the tip timer is armed there, on the city's side; the callout waits
-        CHECK(!hooks.tool->CalloutBox() && hooks.tool->TipTimer().IsRunning() && g_timers.back().side == cRZCallbackTimer::kCity);
+        CHECK(!hooks.tool->CalloutBox() && hooks.tool->TipTimer().IsRunning() && !g_timerChanges[1].Empty());
         hand(3);
         {
             const WithoutCity free;

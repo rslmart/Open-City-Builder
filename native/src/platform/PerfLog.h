@@ -38,9 +38,9 @@ inline double PerfNowMs() {
 // What is waited for. City: the other side's hold of the city, by no name. The four behind it are accepted (platform/CityLock.h): the main
 // thread has the city by a name (CityExclusive), the game's end, lockstep, a test script's wait for a day. Then the small locks. A new one: an entry at the end
 // and its name below, the mutex declared as CountedMutex<std::mutex, CountedLockId::X> and taken with `std::lock_guard lock(mutex)`.
-enum class CountedLockId { City, Exclusive, Quit, Lockstep, Script, Messages, Progress, Timers, Posts, General,
+enum class CountedLockId { City, Exclusive, Quit, Lockstep, Script, Messages, Progress, Posts, General,
                           TextureCounts, Fonts, PerfLog, Services, Com, Sounds, Resources, Count };
-inline constexpr const char* kCountedLockNames[] = {"city", "excl", "quit", "lockstep", "script", "msg", "progress", "timers",
+inline constexpr const char* kCountedLockNames[] = {"city", "excl", "quit", "lockstep", "script", "msg", "progress",
                                                   "posts", "general",
                                                   "texcount", "fonts", "perflog", "services", "com", "sounds", "resources"};
 static_assert(std::size(kCountedLockNames) == static_cast<std::size_t>(CountedLockId::Count));
@@ -127,7 +127,7 @@ inline void CheckSmallLock([[maybe_unused]] CountedLockId id) {
 #if defined(OCB_THREADCHECK)
     using enum CountedLockId;
     if (!tWaitsForNone) return;
-    for (const CountedLockId may : {Timers, TextureCounts, Fonts, PerfLog, Services, Com, Sounds, Resources}) if (id == may) return;
+    for (const CountedLockId may : {TextureCounts, Fonts, PerfLog, Services, Com, Sounds, Resources}) if (id == may) return;
     std::fprintf(stderr, "thread check: an ordinary picture or step takes the lock \"%s\"\n", kCountedLockNames[static_cast<int>(id)]);
     std::abort();
 #endif

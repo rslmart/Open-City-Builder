@@ -16,41 +16,34 @@ inline std::uint32_t SDL_GetTicks() { return g_clockNS ? static_cast<std::uint32
 inline std::uint64_t SDL_GetPerformanceCounter() { return 12345; }
 inline std::uint64_t SDL_GetPerformanceFrequency() { return 1'000'000'000ull; }
 
-// Timers are never fired by themselves: tests invoke g_timerCallback (the most recently added timer) by hand; the native game's
-// frame loop fires every armed timer in g_timers when its interval has passed (linuxapp::PumpTimers), on the loop's thread.
+// Timers are never fired by themselves: tests invoke g_timerCallback (the timer this thread added last) by hand; the native game's
+// frame loop fires every armed timer when its interval has passed (linuxapp::PumpTimers).
 // A callback's return value is the next interval, 0 removes the timer (SDL's contract).
-// side: whose loop fires it (rz/cRZCallbackTimer.h, Side); taken from g_timerSide of the thread that adds it. Two loops may fire timers,
-// so the list has a lock.
-#include <mutex>
-#include <vector>
+// side: whose loop fires it (rz/cRZCallbackTimer.h, Side); taken from g_timerSide of the thread that adds it. Each loop has a list of its
+// own; what any thread adds or removes is handed over to it (no callback: removed), so nobody waits for the other's loop.
+#include <atomic>
 
-#include "platform/WaitProbe.h"
+#include "platform/HandOver.h"
 using SDL_TimerID = int;
 using SDL_TimerCallback = std::uint32_t (*)(std::uint32_t, void*);
-struct StubSDLTimer { SDL_TimerID id; SDL_TimerCallback callback; void* param; std::uint32_t interval; double armedAt; unsigned side = 2; };
-inline std::vector<StubSDLTimer> g_timers;
-inline platform::CountedMutex<std::mutex, platform::CountedLockId::Timers> g_timersMutex;
+struct StubSDLTimer { SDL_TimerID id; SDL_TimerCallback callback = nullptr; void* param = nullptr; std::uint32_t interval = 0; double armedAt = -1.0; };
+inline platform::HandOver<StubSDLTimer> g_timerChanges[2];   // the windows' (side 2), the city's (4)
+inline int StubTimerList(SDL_TimerID id) { return id & 1; }
 inline thread_local unsigned g_timerSide = 2;
-inline SDL_TimerCallback g_timerCallback = nullptr;
-inline void* g_timerParam = nullptr;
-inline std::uint32_t g_timerInterval = 0;
-inline SDL_TimerID g_nextTimerId = 1;
-inline SDL_TimerID g_activeTimerId = 0;
+inline thread_local SDL_TimerCallback g_timerCallback = nullptr;
+inline thread_local void* g_timerParam = nullptr;
+inline thread_local std::uint32_t g_timerInterval = 0;
+inline std::atomic<SDL_TimerID> g_timersAdded{0};
+inline thread_local SDL_TimerID g_activeTimerId = 0;
 inline bool g_timerCreationFails = false;
 inline SDL_TimerID SDL_AddTimer(std::uint32_t interval, SDL_TimerCallback cb, void* param) {
     if (g_timerCreationFails) return 0;
-    const std::lock_guard lock(g_timersMutex);
     g_timerCallback = cb; g_timerParam = param; g_timerInterval = interval;
-    g_activeTimerId = g_nextTimerId++;
-    g_timers.push_back({g_activeTimerId, cb, param, interval, -1.0, g_timerSide});
+    g_activeTimerId = 2 * ++g_timersAdded + (g_timerSide == 4 ? 1 : 0);   // in the order they were added
+    g_timerChanges[StubTimerList(g_activeTimerId)].Push({g_activeTimerId, cb, param, interval});
     return g_activeTimerId;
 }
-inline bool SDL_RemoveTimer(SDL_TimerID id) {
-    const std::lock_guard lock(g_timersMutex);
-    bool found = false;
-    for (auto it = g_timers.begin(); it != g_timers.end(); ++it) {
-        if (it->id == id) { g_timers.erase(it); found = true; break; }
-    }
-    if (id == g_activeTimerId) { g_timerCallback = nullptr; g_activeTimerId = 0; found = true; }
-    return found;
+inline void SDL_RemoveTimer(SDL_TimerID id) {
+    g_timerChanges[StubTimerList(id)].Push({id});
+    if (id == g_activeTimerId) { g_timerCallback = nullptr; g_activeTimerId = 0; }
 }
