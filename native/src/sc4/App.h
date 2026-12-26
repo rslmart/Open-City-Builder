@@ -401,6 +401,7 @@ public:
     // SaveCity's body; copyTo: SaveCityCopy; aside: WriteCityAside. hold: false, the simulation thread does all at once too (SaveTwice)
     bool SaveCityTo(const cRZString& path, sc4::SavePictures pictures, const cRZString* copyTo, sc4::CityAside* aside = nullptr,
                     std::function<bool()>* rest = nullptr, bool hold = true);
+    void SaveTwice(const cRZString& path, sc4::SavePictures pictures);   // SC4_SAVETWICE: is a held save the file a direct one is
     // Port (simthread): the player's save in two steps. The simulation thread writes all of it beside the city's file, which stays as it is. Then the main
     // thread, with the city, lets the old file go, gives the new one its name (one rename, which replaces the old one), opens it and
     // writes the neighbor cities' records. rest: as SaveCityCopy's; `out` is its own until it has been called.

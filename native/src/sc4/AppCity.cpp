@@ -11,13 +11,20 @@
 #include "platform/CityLock.h"
 #include "platform/PerfLog.h"
 #include "platform/ToolEvents.h"
+#include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "gz/RZServices.h"
+#include "gz/cGZPersistResourceKeyList.h"
 #include "platform/Unwired.h"
 #include "gz/WinInterfaces.h"
 #include "rz/cRZFile.h"
@@ -723,7 +730,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
         ~Inside() { --depth; }
     } inside(saving_);
     // Port (simulation thread): what the tools posted has not reached the city yet, as it has when a frame pumps
-    if (platform::CityRunsAlone()) RunMessageServer2Pump(0, 64, 4);
+    if (platform::CityRunsAlone() && saving_ == 1) RunMessageServer2Pump(0, 64, 4);
     sc4::cSC4AutoGamePause pause(false, !beside, true, true);
     std::optional<sc4::cSC4AutoFlushInputMessageQueue> flush;
     if (!beside) flush.emplace(1000);
@@ -731,6 +738,8 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
     (void)switchBlock;
     BusyScope busy(cityHooks_);
     if (!city_) return false;
+    static const bool twice = std::getenv("SC4_SAVETWICE") != nullptr;
+    if (twice && hold && saving_ == 1) SaveTwice(path, pictures);
 
     cRZString cityName;
     city_->GetCityName(cityName);
@@ -868,6 +877,59 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
         WriteNeighbours();
     }
     return success;
+}
+
+// A test switch: before the real save the city, which stands, is written three times beside its file: twice directly, once held. The files are
+// compared but for the header's two dates, then record by record; what differs between the two direct ones is no fault of holding.
+// They stay if any two differ.
+void cSC4App::SaveTwice(const cRZString& path, sc4::SavePictures pictures) {
+    using Key = std::array<std::uint32_t, 3>;
+    std::string bytes[3];
+    std::map<Key, std::vector<std::uint8_t>> records[3];
+    cRZString names[3];
+    bool all = true;
+    for (int i = 0; i < 3; ++i) {
+        constexpr const char* kKinds[] = {".direct1", ".direct2", ".held"};
+        names[i] = cRZString((std::string(path.ToChar()) + kKinds[i]).c_str());
+        std::function<bool()> rest;
+        bool ok = SaveCityTo(path, pictures, &names[i], nullptr, &rest, i == 2) && (!rest || rest());
+        std::ifstream file(names[i].ToChar(), std::ios::binary);
+        bytes[i].assign(std::istreambuf_iterator<char>(file), {});
+        if (bytes[i].size() >= 0x60) std::fill_n(bytes[i].begin() + 0x18, 8, '\0');   // created, modified
+        cRZAutoRefCount<sc4::cSC4DBSegment> segment(new sc4::cSC4DBSegment());
+        cRZAutoRefCount<cGZPersistResourceKeyList> keys(new cGZPersistResourceKeyList());
+        ok = ok && segment->Init() && segment->SetPath(names[i]) && segment->Open(true, false) && segment->GetResourceKeyList(*keys);
+        for (std::uint32_t k = 0; ok && k < keys->Size(); ++k) {
+            const cGZPersistResourceKey key = *keys->GetKey(k);
+            std::uint32_t size = segment->GetRecordSize(key);
+            std::vector<std::uint8_t>& record = records[i][{key.type, key.group, key.instance}];
+            record.resize(size);
+            ok = segment->ReadRecord(key, record.data(), size) == record.size();
+        }
+        segment->Close();
+        if (!ok) std::printf("savetwice: %s could not be written and read\n", names[i].ToChar());
+        all = all && ok;
+    }
+    std::set<Key> unsteady;   // differ between the two direct ones
+    bool equal = all;
+    for (int i = 1; all && i < 3; ++i) {
+        std::set<Key> differ;
+        for (const int from : {0, i})
+            for (const auto& [key, record] : records[from]) {
+                const auto other = records[i - from].find(key);
+                if (other == records[i - from].end() || other->second != record) differ.insert(key);
+            }
+        if (i == 1) unsteady = differ;
+        else std::erase_if(differ, [&](const Key& key) { return unsteady.count(key) != 0; });
+        const bool same = bytes[0] == bytes[i];
+        std::printf("savetwice: direct/%s: files %s, %zu bytes, %zu records, %zu of them differ%s", i == 1 ? "direct" : "held", same ? "equal" : "NOT equal",
+                    bytes[i].size(), records[i].size(), differ.size(), i == 2 && !unsteady.empty() ? " beyond those above" : "");
+        for (const Key& key : differ) std::printf(" %08x-%08x-%08x", key[0], key[1], key[2]);
+        std::printf("\n");
+        equal = equal && same;
+    }
+    std::fflush(stdout);
+    if (equal) for (const cRZString& name : names) cRZFile::Remove(name);
 }
 
 void cSC4App::WriteNeighbours() {
