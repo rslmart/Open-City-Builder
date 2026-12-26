@@ -1729,24 +1729,32 @@ void TestSaveBeside(cSC4View3DWin& view, FakeHost& host) {
     });
     CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }));
     CHECK(sim != std::this_thread::get_id() && saved == sim && depth == 0 && !platform::CityLockData().asking);
-    // ... but the auto save, which puts a tool aside first, leaves it: there too, and not one in the middle of a drag
-    for (const bool drag : {false, true}) {
+    // ... but the auto save, which puts a tool aside first, leaves it: there too, and not one in the middle of a drag. A drag whose release was lost
+    // outside the window is over at the first move without the button, also for a tool that does not look for that
+    enum class Drag { None, Held, Lost };
+    for (const Drag drag : {Drag::None, Drag::Held, Drag::Lost}) {
         ControlLog kept;
-        kept.comesBack = true;
+        kept.comesBack = kept.captures = true;
         const cRZAutoRefCount<TestControl> chosen(new TestControl(kept));
         CHECK(view.SetCurrentViewInputControl(chosen, 0));
         platform::BehindStep([&] {
-            platform::ToolEventQueue().SetCaptured(drag);
-            view.PutToolsAside();
+            if (drag != Drag::None) {
+                view.ToolsHandle({platform::ToolEventKind::DownL, 10, 10, 0x10});
+                view.ToolsHandle({platform::ToolEventKind::Move, 20, 10, 0x10});
+                CHECK(platform::ToolEventQueue().Captured());
+            }
+            if (drag == Drag::Lost) view.ToolsHandle({platform::ToolEventKind::Move, 30, 10});
+            CHECK(platform::ToolEventQueue().Captured() == (drag == Drag::Held));
+            const std::vector<cSC4ViewInputControl*> aside = view.PutToolsAside();
             cRZMessage2Standard message;
             message.AddRef();
             message.SetType(0x26c63343);
             view.DoMessage(&message);
             depth = view.ToolsNow().depth;
-            view.TakeToolsBack();
+            view.TakeToolsBack(aside);
         });
         CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }));
-        CHECK(depth == 0 && view.ToolsNow().depth == (drag ? 0 : 1) && kept.inits == (drag ? 1 : 2) && !platform::ToolEventQueue().Captured());
+        CHECK(depth == 0 && view.ToolsNow().depth == (drag == Drag::Held ? 0 : 1) && kept.inits == (drag == Drag::Held ? 1 : 2) && !platform::ToolEventQueue().Captured());
         view.RemoveAllViewInputControls(false);
     }
 }
@@ -4714,15 +4722,14 @@ int main() {
         cSC4ViewInputControl* const kept = choose(keptLog);
         choose(goneLog);
         const int exits = keptLog.mouseExits;
-        view->PutToolsAside();
+        const std::vector<cSC4ViewInputControl*> aside = view->PutToolsAside();
         host.server.posted.clear();
         CHECK(keptLog.shutdowns == 1 && keptLog.mouseExits == exits + 1 && goneLog.shutdowns == 0);   // nothing of it is there when the save begins
         CHECK(view->DoMessage(&started) && View3DWinTestAccess::Tools(*view).empty());
-        view->TakeToolsBack();
+        view->TakeToolsBack(aside);
         CHECK((View3DWinTestAccess::Tools(*view) == std::vector<cSC4ViewInputControl*>{kept}) && keptLog.inits == 2 && keptLog.activations == 2);
         CHECK(host.server.posted.empty() || host.server.lastVoid2 != kept);   // the tool that went is told of, as ever
-        view->TakeToolsBack();
-        CHECK(View3DWinTestAccess::Tools(*view).size() == 1 && !view->RemoveAllViewInputControls(false) && keptLog.shutdowns == 3);
+        CHECK(!view->RemoveAllViewInputControls(false) && keptLog.shutdowns == 3);
     }
 
     // Persistent tools: Init, AddRef, Activate; removal deactivates / shuts down / releases.

@@ -15,7 +15,7 @@ struct FakeCursors final : cIGZCursorManager {
     void SetCursor(cIGZCursor*) override {}
 };
 
-struct FakeMgr final : cIGZWinMgr {
+struct FakeMgr : cIGZWinMgr {
     std::set<cIGZWin*> valid;
     cIGZWin *focus = nullptr, *capture = nullptr, *mouseWin = nullptr;
     std::vector<cGZMessage> posted;

@@ -86,7 +86,8 @@ void cSC4ViewInputControlNetworkIntxTool::StopPreview() {
 
 bool cSC4ViewInputControlNetworkIntxTool::Shutdown() {
     if (!initialized_) return true;
-    initialized_ = false;
+    // The original drops its flag here (Windows 0x00660d44), so the base keeps the view, the window manager and the cursor: once for each tool. Ours
+    // begins again after every auto save, so the flag is the base's to drop.
     if (cISC4View3DWin* view = View()) {
         view->ClearCursorText(kNetworkIntxToolCursorText);
         view->ClearCostIndicator(false);

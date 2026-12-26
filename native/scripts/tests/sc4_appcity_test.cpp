@@ -22,6 +22,7 @@
 #include "app/NativeCitySave.h"
 #include "app/NativeCitySystems.h"
 #include "city_owner.h"
+#include "tool_in_hand.h"
 #include "app/ShownCity.h"
 #include "gz/cGZMessageServer2.h"
 #include "gz/cGZPersistResourceKeyList.h"
@@ -38,6 +39,7 @@
 #include "sc4/View3DWin.h"
 #include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
+#include "sc4/Lot.h"
 #include "sc4/ShownAdvice.h"
 #include "sc4/cSC4City.h"
 
@@ -177,7 +179,8 @@ struct PictureHost final : sc4::ICityHost {
     int drawn = 0;
 };
 // What the game has between the save's messages and the city (app/NativeCity.cpp, CitySaveTarget).
-int g_toolsAside = 0;   // PutToolsAside and TakeToolsBack below
+ToolInHand* g_tool = nullptr;
+constexpr std::array<std::uint32_t, 3> kUnderTool{0x70011, 1, 1};   // the record of the building under it
 struct SaveTarget final : cIGZMessageTarget2 {
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return 1; }
@@ -186,16 +189,16 @@ struct SaveTarget final : cIGZMessageTarget2 {
         auto* m = static_cast<cIGZMessage2Standard*>(message);
         writtenOn = std::this_thread::get_id();
         ++saves;
-        toolsAside = g_toolsAside;
         temporary = static_cast<cIGZString*>(m->GetVoid2())->ToChar();
         if (during) std::exchange(during, nullptr)();
         city->WriteRegionViewThumbnail(*static_cast<cIGZPersistDBSegment*>(m->GetVoid1()), *static_cast<cIGZString*>(m->GetVoid3()), m->GetData4() != 0, m->GetData4() == 2);
+        std::vector<std::uint8_t> building = g_tool->Record();
+        static_cast<cIGZPersistDBSegment*>(m->GetVoid1())->WriteRecord({kUnderTool[0], kUnderTool[1], kUnderTool[2]}, building.data(), static_cast<std::uint32_t>(building.size()));
         return true;
     }
     sc4::cSC4City* city = nullptr;
     std::thread::id writtenOn;
     int saves = 0;   // begun
-    int toolsAside = 0;   // when the last one began
     std::string temporary;   // the last one's file, until it is whole
     std::function<void()> during;   // once, in the middle of a save
 };
@@ -251,8 +254,9 @@ sc4::cSC4View3DWin* CityView3DWin() {   // its address only: the two calls below
 }
 ShownCity g_shownCity([](CityFigures& out) { out.city = out.simulator = true; });
 }  // namespace native
-void sc4::cSC4View3DWin::PutToolsAside() { ++g_toolsAside; }
-void sc4::cSC4View3DWin::TakeToolsBack() { --g_toolsAside; }
+std::vector<sc4::cSC4ViewInputControl*> sc4::cSC4View3DWin::PutToolsAside() { return g_tool->PutAside(); }
+void sc4::cSC4View3DWin::TakeToolsBack(const std::vector<cSC4ViewInputControl*>& aside) { ToolInHand::TakeBack(aside); }
+void sc4::cSC4Lot::GetBoundingRect(std::int32_t*) const {}   // no lot is under it
 int g_dialogs = 0;   // of failed saves, by the main thread
 void nSC4UI::GenericNotificationDialog(const cIGZString&, const cIGZString&) { g_dialogs += platform::OnMainThread() ? 1 : 100; }
 
@@ -669,6 +673,8 @@ int main() {
         const std::string own = (region / "City - A.sc4").string();
         PictureHost host;
         SaveTarget target;
+        ToolInHand tool;   // the auto saves come while it hovers: the file is as the player's own, which is made without a mark
+        g_tool = &tool;
         auto* messages = new cGZMessageServer2();
         messages->AddRef();
         messages->AddNotification(&target, 0x26c63343);
@@ -716,8 +722,11 @@ int main() {
             CHECK(all.size() == 1);
             return all.empty() ? Records() : RecordsOf(host, all.back());
         };
+        const std::vector<std::uint8_t> unmarked = tool.Record();
         const auto autoSave = [&] {   // one that is due
             std::filesystem::remove_all(autosaves);
+            tool.Hover();
+            CHECK(tool.Record() != unmarked);
             tick();
             tick(1);
             return newest();
@@ -726,10 +735,11 @@ int main() {
         const char* const byMain = "autosave: written by the main thread";
         const int before = notes(byMain);
         const std::array<std::uint32_t, 3> picture{0x8a2482b9, 0x4a2482bb, 0};
-        CHECK(autoSave().at(picture)[0] == 1);   // the mod off: the city is drawn, each time, also one that has no file yet
+        const Records fresh = autoSave();
+        CHECK(fresh.at(picture)[0] == 1 && fresh.at(kUnderTool) == unmarked);   // the mod off: the city is drawn, each time, also one that has no file yet
         CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 2);
         const Records full = RecordsOf(host, own);
-        CHECK(full.count(picture) == 1 && autoSave().at(picture) != full.at(picture) && host.drawn == 3);
+        CHECK(full.count(picture) == 1 && full.at(kUnderTool) == unmarked && autoSave().at(picture) != full.at(picture) && host.drawn == 3);
         SimHooks sim;
         platform::CityLockData().quit = false;
         platform::CityLockData().parkDepth = 0;
@@ -797,12 +807,12 @@ int main() {
             tick(1);
             tick(1);
             CHECK(newest() == full && notes(bySim) == 3);
-            CHECK(target.toolsAside == 1 && g_toolsAside == 0);   // the player's tool is put aside for it, and is back
         }
         {   // the script word autosavenow, in a paused city: the files of both ways are the same, record by record
             native::g_simulator->Pause();
             const auto nowBy = [&](bool onMain) {
                 std::filesystem::remove_all(autosaves);
+                tool.Hover();
                 native::AutoSaveNow(onMain);
                 tick(1);
                 tick(1);
@@ -820,7 +830,6 @@ int main() {
             CHECK(app->SaveCity(cRZString(own.c_str()), true) && files().empty() && !platform::ToolEventQueue().Empty());
             target.during = [&] { sim.HandleToolEvents(); };
             CHECK(app->SaveCity(cRZString(own.c_str()), false) && files().empty() && platform::ToolEventQueue().Empty() && host.drawn == 4);
-            CHECK(target.toolsAside == 0);   // the player's own takes the tool away, as the original's
             --platform::CityLockData().parkDepth;
             tick(1);
             tick(1);

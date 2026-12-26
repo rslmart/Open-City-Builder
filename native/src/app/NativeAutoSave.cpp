@@ -207,9 +207,10 @@ SaveBeside::Rest SaveAutoSave(cSC4App* app, cISC4City* city, sc4::SavePictures p
     std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H.%M.%S", &local);
     const std::string target = (std::filesystem::path(folder) / AutoSaveFileName(cityFile, stamp)).string();
     std::function<bool()> rest;
-    if (sc4::cSC4View3DWin* view = CityView3DWin()) view->PutToolsAside();   // the player keeps the tool in hand
+    sc4::cSC4View3DWin* const view = CityView3DWin();
+    const auto aside = view ? view->PutToolsAside() : std::vector<sc4::cSC4ViewInputControl*>();   // the player keeps the tool in hand
     const bool collected = app->SaveCityCopy(cRZString(target.c_str()), pictures, rest);
-    if (sc4::cSC4View3DWin* view = CityView3DWin()) view->TakeToolsBack();
+    if (view) view->TakeToolsBack(aside);
     return [collected, rest = std::move(rest), folder, cityFile, target] {
         const bool saved = collected && (!rest || rest());
         std::error_code failed;
