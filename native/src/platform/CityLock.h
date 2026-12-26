@@ -160,7 +160,7 @@ inline bool SimThreadActive() { return CitySimThreadMode() != SimThreadMode::Off
 // The step that is asked for comes now, whatever the pace and the loader say. Only one does: while each step finds another asked for (a turning wheel,
 // a held key) they come at the pace, and the ticks keep their share. With the city.
 inline bool StepAtOnce(const CityLockState& s) { return s.stepAsked.load(std::memory_order_relaxed) && !s.pace.served; }
-// The tick's early end (rule H): inline relaxed loads of flags that are only ever set while a worker exists.
+// The tick's early end (rule H): inline relaxed loads of flags that are only ever set while a worker exists. Asked by who has the city (StepAtOnce).
 inline bool CityLockWanted() {
     const CityLockState& s = CityLockData();
     return s.wanted.load(std::memory_order_relaxed) || s.toolEvents.load(std::memory_order_relaxed) || StepAtOnce(s);
@@ -179,7 +179,7 @@ inline bool CityHasSteps() { return CityWorkerExists() && CitySimThreadMode() ==
 inline bool CityRunsAlone() { return CityHasSteps() && CityLockData().cityUp; }
 // ... and makes them now. (Main thread, or the city's owner.)
 inline bool CityStepsNow() { return CityRunsAlone() && CityLockData().parkDepth == 0; }
-// ... and how long it is until the next is due, for a tick's budget; without end where none comes (the mod off, lockstep, a tutorial city).
+// ... and how long it is until the next is due, for a tick's budget (with the city); without end where none comes (the mod off, lockstep, a tutorial city).
 inline double MsUntilCityStep() { return CityStepsNow() ? CityLockData().pace.Next() - PerfNowMs() : std::numeric_limits<double>::infinity(); }
 // Whether a window's tick does its work on the city itself: in a step, and where none comes (the mod off, lockstep, a tutorial city).
 inline bool TickHasCity() { return OwnsCityLock() && !(CityRunsAlone() && OnMainThread()); }

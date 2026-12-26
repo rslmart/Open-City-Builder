@@ -324,11 +324,11 @@ int main() {
         const WithoutCity free;
         const int from = fake.ticks;
         for (const double limit = Now() + 5000; fake.ticks == from && Now() < limit;) Sleep(0.5);
-        const int steps = fake.steps;
+        const int steps = fake.steps, cuts = fake.cutByWanted;
         const double began = Now();
         AskCityStep(true);
         while (fake.steps == steps && Now() < began + 5000) Sleep(0.5);
-        CHECK(fake.steps == steps + 1 && Now() - began < 500.0);
+        CHECK(fake.steps == steps + 1 && fake.cutByWanted == cuts + 1 && Now() - began < 500.0);
     }
     // the city's steps come by themselves, at their own pace, also while the simulation is paused; one that is due goes before the next tick
     {
