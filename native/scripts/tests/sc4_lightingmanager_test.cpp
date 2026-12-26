@@ -929,8 +929,11 @@ void TestDrawingLight() {
             host.properties.SetIntValue(12, quality);
             Send(manager, kLightingMessageRenderPropertiesChanged);
             for (int rotation = 0; rotation < 4; ++rotation) {
+                const std::uint32_t turns = manager.Turns();
                 manager.DoZoomAndRotationChange(2, rotation);
-                CHECK(manager.Rotation() == rotation);   // what the pieces' light is kept by
+                manager.DoZoomAndRotationChange(3, rotation);
+                CHECK(rotation == 0 || manager.Turns() == turns + 1);   // what the pieces' light is kept by: turns, not zooms
+                manager.DoZoomAndRotationChange(2, rotation);
                 manager.SetTimeOfDay(rotation == 0 ? 12.0f : rotation == 1 ? 19.5f : rotation == 2 ? 20.5f : 0.0f);
                 if (rotation == 2) manager.SetLightingTint(cS3DVector3{1.0f, 1.0f, 0.0f}, 0.1f);
                 CHECK(next() && compare(100));

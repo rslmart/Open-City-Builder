@@ -695,6 +695,7 @@ void cSC4LightingManager::DoZoomAndRotationChange(int zoom, int rotation) {
         }
     }
     zoomRotationValid_ = true;
+    if (rotation_ != rotation) ++turns_;
     rotation_ = rotation;
     NoteLight();
     // The six directional light colours. The original's -Y direction is the same (0, 1, 0) as +Y (the compiler

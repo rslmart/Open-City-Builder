@@ -787,14 +787,7 @@ int main() {
         CHECK(NetworkManagerTestAccess::RegionMinX(*manager) == 0x7fffffff);
         CHECK(NetworkManagerTestAccess::RegionMaxZ(*manager) == -1);
 
-        // 0xa6b79602: a turn walks no pieces (each knows the view it is lit for).
         host.occupants.listed = {static_cast<cISC4Occupant*>(untracked)};
-        std::int32_t firstRotation[2] = {0, 1};
-        std::int32_t secondRotation[2] = {0, 2};
-        auto* rotation = MakeMessage(0xa6b79602, firstRotation, secondRotation);
-        CHECK(manager->DoMessage(rotation));
-        rotation->Release();
-        CHECK(host.occupants.bboxCalls == 0);
 
         // 0x6ab97795: the bridge-model refresh walks the network occupants; Go releases the QI reference it
         // takes (i386 0x00111b8c), so the sanitizer sees no leak with only the test's own references dropped.

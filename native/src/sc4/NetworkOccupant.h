@@ -111,7 +111,7 @@ public:
     virtual ~INetworkOccupantLighting() = default;
     virtual void TerrainLighting(const float position[3], std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) = 0;      // 0x30
     virtual void SurfaceLighting(const float* triangle, const float normal[3], std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) = 0;   // 0x60
-    virtual int View() { return 0; }   // port: the view rotation the light above is worked out for
+    virtual std::uint32_t Turns() { return 0; }   // port: grows at each turn of the view the light above is worked out for
 };
 
 class cSC4NetworkOccupant : public cSC4Occupant {   // not final: cSC4UndergroundOccupant derives from it
@@ -212,10 +212,10 @@ public:
     }
     void MarkLightingUpdateNeeded() { ClearNetworkFlag(kNetworkFlagLightingDone); }
     void UpdateLighting(INetworkOccupantLighting& lighting);   // i386 0x001344b2 (vslot 0x188)
-    // Port: lit again if due: flag 0x8000 clear (an added part), or lit for another view than the light's now. (The original clears
-    // every piece's flag at a turn, 0x619540, and the next draw lights it, 0x61a850.)
+    // Port: lit again if due: flag 0x8000 clear (an added part), or the view has turned since. (The original clears every piece's
+    // flag at a turn, 0x619540, and the next draw lights it, 0x61a850.)
     void LightForView(INetworkOccupantLighting& lighting) {
-        if (!HasNetworkFlag(kNetworkFlagLightingDone) || litView_ != lighting.View()) UpdateLighting(lighting);
+        if (!HasNetworkFlag(kNetworkFlagLightingDone) || litTurn_ != lighting.Turns()) UpdateLighting(lighting);
     }
     bool IsLit() const { return HasNetworkFlag(kNetworkFlagLit); }
     virtual bool CanBeLit() const { return false; }   // the bridge piece answers true
@@ -296,7 +296,7 @@ protected:
     std::int64_t costOfDemolition_ = 0;          // +0x1c8
     std::uint32_t modelStateFlags_ = 0;          // +0x84 (inside the +0x68 cS3DModelInstanceBasic)
     std::uint8_t modelFlags_ = 0;                // +0x88 model instance word
-    std::uint8_t litView_ = 0xff;                // port: the view the corner colours are lit for (not saved)
+    std::uint32_t litTurn_ = 0;                  // port: the light's Turns() when the corners were lit (not saved)
     s3d::SC4DrawAttributes drawAttributes_;      // the model instance's draw attributes (flag 2 = translucent)
 };
 

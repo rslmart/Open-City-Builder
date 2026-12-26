@@ -695,8 +695,8 @@ bool cRefreshBridgeModels::Go(cISC4Occupant* occupant, void* context) {
 //   0x99ef1142 / 0x99ef1143  track the network occupants that answer IsManagedGlobally (+0x28); the tracked
 //                            vector owns the QI reference and drops it on removal (removal swaps the entry
 //                            with the last one, exactly like the original).
-//   0xa6b79602               view changed. At a turn the original marks every piece here for relighting (0x1001700d8); the
-//                            port's pieces know the view they are lit for (cSC4NetworkOccupant::LightForView): nothing to do.
+//   0xa6b79602               view changed: nothing. At a turn the original marks every piece here for relighting (0x1001700d8);
+//                            the port's pieces see it for themselves (cSC4NetworkOccupant::LightForView).
 //   0xc9da96e8 / 0xc9da96e9  lights off / on: every tracked occupant that supports lighting (+0x1f0) gets
 //                            SetLit(false/true, +0x1e8).
 //   0x26d31ec1               Retrofit(), then — when the 24-hour clock answers "night" (+0xe0) — SetLit(true).

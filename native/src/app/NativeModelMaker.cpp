@@ -801,9 +801,9 @@ public:
         if (dot > 1.0f) dot = 1.0f;
         r = g = b = static_cast<std::uint8_t>(dot * 255.0f);
     }
-    int View() override {
+    std::uint32_t Turns() override {
         const sc4::cSC4LightingManager* lighting = LightingManager();
-        return lighting ? lighting->Rotation() : 4;   // 4: the fixed sun above, no view's
+        return lighting ? lighting->Turns() : 0;   // 0: the fixed sun above, no view's
     }
 };
 

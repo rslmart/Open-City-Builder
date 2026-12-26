@@ -42,7 +42,9 @@ struct Lighting final : INetworkOccupantLighting {
 // A light that turns with the view: ground above 1 m is as a slope, the ground at 1 m is as bright from every side.
 struct ViewLighting final : INetworkOccupantLighting {
     int view = 0, asked = 0;
-    int View() override { return view; }
+    std::uint32_t turns = 1;
+    std::uint32_t Turns() override { return turns; }
+    void Turn(int to) { view = to, ++turns; }
     void TerrainLighting(const float* at, std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) override {
         ++asked;
         r = g = b = static_cast<std::uint8_t>(at[1] > 1.0f ? 100 + 10 * view + static_cast<int>(at[1]) : 90);
@@ -191,8 +193,12 @@ int main() {
         const int asked = sun.asked;
         sc4test::Calls(*sloped, zoom, false);
         CHECK(sc4test::KeptState(*sloped, context) != 0 && sun.asked == asked);   // the same view: nothing to do
-        CHECK(sc4test::Moves(*sloped, context, [&] { sun.view = 1; }) && lit());   // a record made after a turn
-        sun.view = 2;
+        CHECK(sc4test::Moves(*sloped, context, [&] { sun.Turn(1); }) && lit());   // a record made after a turn
+        sun.Turn(0), sun.Turn(1);   // away and back, not drawn meanwhile: due again (a hill beside it may be another)
+        const int unlit = sun.asked;
+        sc4test::Calls(*sloped, zoom, false);
+        CHECK(sun.asked > unlit);
+        sun.Turn(2);
         sc4test::Calls(*sloped, zoom, false);   // a draw after a turn
         CHECK(lit());
         CHECK(sc4test::Calls(*sloped, zoom, false) == sc4test::Calls(*sloped, zoom, true));
@@ -205,7 +211,7 @@ int main() {
         SC4TileCorner before[4];
         sc4test::Calls(*open, zoom, false);
         std::memcpy(before, &flat->Corner(0), sizeof before);
-        sun.view = 3;
+        sun.Turn(3);
         sc4test::Calls(*open, zoom, false);
         CHECK(std::memcmp(before, &flat->Corner(0), sizeof before) == 0);
         host.lighting = nullptr;
