@@ -40,6 +40,8 @@ public:
     ~cSC4WinText() override;                                       // @ 0x1005c3a90 (+0x1005c3a9a deleting)
 
     bool GZPaint() override;                                       // @ 0x1005c333c
+    // port: it only paints differently, so a key is as in cGZWinText (which speaks for itself alone)
+    bool KeyFree(const cGZMessage& m) const override { return PassesKeyFree(m, (textFlags_ & gz::kTextPassThrough) ? parent_ : nullptr); }
 
 private:
     // One element of the 0x10-byte vector the wrapped path builds (text + the number of bytes that fit).

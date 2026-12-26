@@ -43,6 +43,7 @@ public:
     bool Init() override;
     bool Shutdown() override;
     bool GZPaint() override;
+    bool InputFree(const cGZMessage& m) const override { return IsMouse(m); }   // port: it has no handler for the mouse (gz/Win.h, TakesFree)
 
     cIGZWin* AsIGZWin() override { return this; }
     void SetKnobImage(cIGZBuffer* image) override;

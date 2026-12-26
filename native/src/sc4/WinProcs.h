@@ -26,7 +26,7 @@ public:
 };
 void SetWinProcDirector(IWinProcDirector* director);
 
-class cGZDummyWinProc final : public gz::cIGZWinProc {
+class cGZDummyWinProc final : public gz::cIGZWinProc, public platform::HearsInput {
 public:
     bool QueryInterface(std::uint32_t iid, void** out) override;
     std::uint32_t AddRef() override;
@@ -36,6 +36,8 @@ public:
     bool DoWinMsg(cIGZWin*, std::uint32_t type, std::uint64_t, std::uint64_t, std::uint64_t) override {
         return (type & 0xfffffffeu) == 0xa2bf8ad0u;
     }
+    // port: it does nothing with any input, so the window's other filters and its class answer for the message
+    bool HearsFree(const cGZMessage&) const override { return true; }
 
 private:
     std::uint32_t refCount_ = 0;   // +8
