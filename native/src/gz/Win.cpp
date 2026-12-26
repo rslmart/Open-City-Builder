@@ -604,12 +604,12 @@ bool cGZWin::DoMessage(cGZMessage& m) {
         case kGZMsgCharacter: return GZOnCharacter(static_cast<char>(m.param1));
         case kGZMsgKeyDown: {
             const bool handled = GZOnKeyDown(a, b);
-            if (accelerator_ && !handled) return AccelerateKeyboardMsg(m);
+            if (!handled && accelerator_) return AccelerateKeyboardMsg(m);   // handled: the window may be gone (the photo frame's Escape)
             return handled;
         }
         case kGZMsgKeyUp: {
             const bool handled = GZOnKeyUp(a, b);
-            if (accelerator_ && !handled) return AccelerateKeyboardMsg(m);
+            if (!handled && accelerator_) return AccelerateKeyboardMsg(m);
             return handled;
         }
         case kGZMsgMouseDownL: return GZOnMouseDownL(sa, sb, flags16);

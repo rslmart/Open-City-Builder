@@ -253,8 +253,9 @@ int main() {
             CHECK(host.captures == 2 && !host.withoutCity && mgr.posted.empty() && taker->IsVisible() && !platform::OwnsCityLock());
         }
         platform::CityShutdownRelease();
-        // Esc closes it
-        taker->GZOnKeyDown(0x1b, 0);
+        // Esc closes it, and the message's way back does not read it any more (SAN=address)
+        cGZMessage escape{kGZMsgKeyDown, 0x1b, 0, 0};
+        CHECK(taker->DoMessage(escape));
         CHECK(parent.GetChildWindowFromID(sc4::kSnapshotTakerId) == nullptr);
     }
 
