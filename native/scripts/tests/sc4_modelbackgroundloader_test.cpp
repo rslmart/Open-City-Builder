@@ -217,6 +217,7 @@ int main() {
         loader->ProcessBackgroundThreadToMainThreadCommunications();     // main: the 1000 cells (the slice's time is not up)
         CHECK(loader->PendingCellCount() == 0 && loader->SimulatorPaused() && host.pauses == 1 && host.resumes == 0);
         CHECK(!loader->Idle());
+        host.cuts = true;   // port: the answer changes under the pause: it ends all the same
         // the next pass comes when the thread's sleep is over
         loader->ProcessBackgroundThreadToMainThreadCommunications();
         CHECK(loader->Tasks().size() == 1);
@@ -224,6 +225,10 @@ int main() {
         loader->ProcessBackgroundThreadToMainThreadCommunications();
         CHECK(loader->Tasks().empty() && loader->PendingCellCount() == 0 && loader->Idle());
         CHECK(host.pauses == 1 && host.resumes == 1);
+        // ... and a load of the main thread's, in a city whose other loads come in pieces (built-in mod "simthread"), pauses nothing
+        loader->StartLoadingForZoomAndRotation(4, 1, SC4RectT<int>{0, 0, 9, 9}, Point{5, 5});
+        loader->ProcessBackgroundThreadToMainThreadCommunications();
+        CHECK(loader->Idle() && host.pauses == 1 && host.resumes == 1 && !loader->SimulatorPaused());
         loader->Release();
     }
 
@@ -275,7 +280,7 @@ int main() {
         CHECK(whole.made.size() == 400 && pieces.made == whole.made);
         CHECK(whole.longest >= 400000 && pieces.longest <= 5000 + 2000);
         CHECK(whole.firstSlice == 201 && pieces.firstSlice == whole.firstSlice);
-        CHECK(pieces.pauses == 1 && pieces.resumes == 1);
+        CHECK(whole.pauses == 1 && whole.resumes == 1 && pieces.pauses == 0 && pieces.resumes == 0);   // port: in pieces the city runs on
         // the picture is held while the first slice is in pieces, and not beyond it
         CHECK(pieces.heldInFirst && !pieces.heldAfterFirst && !whole.heldAfterFirst);
 

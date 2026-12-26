@@ -924,6 +924,9 @@ void cSC4View3DWin::DoScrollEnd() {                                         // 0
 }
 
 void cSC4View3DWin::DoTemporarySimHiddenPause() {                           // 0x1007819e0
+    // Port (built-in mod "simthread"): beside the simulation thread the city runs on while the view moves. A pause from before still ends in
+    // its time.
+    if (platform::CityHasSteps()) return;
     if (!simHiddenPaused_ && simulatorToPause_) {
         simHiddenPaused_ = true;
         simulatorToPause_->Pause();

@@ -267,14 +267,16 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          kCity, {}, {}, nullptr, true},
         {"simthread", "Simulation Thread",
          "The city's simulation runs on its own processor core, so pictures, scrolling, zooming and turning no longer wait "
-         "for it, nor it for them; saving still stops the picture. In a very large city at high speed the cars may move in "
-         "fewer steps. Smoother Frames does nothing while this is on, and tutorial cities run as before. "
+         "for it, nor it for them: the city keeps running while you move the view, follow a car or fly. Save City and Auto "
+         "Save no longer stop the picture, except for the first save of a new city. Smoother Frames does nothing while this "
+         "is on, and tutorial cities run as before. "
          "Experimental: tested on macOS and Windows, and off with the Vulkan renderer. Takes effect when the game starts.",
          kCity, {}, {}, nullptr, true},
         {"viewmovesim", "City Keeps Running While the View Moves",
          "The shipped game stops the city's clock while the view keeps moving, until the buildings in view have been drawn "
          "for it: holding a scroll or flying the U-Drive-It helicopter stops time. With this on the city keeps running while "
-         "the view moves; zooming and rotating still wait for the buildings.",
+         "the view moves; zooming and rotating still wait for the buildings. With Simulation Thread at work the city runs "
+         "on through every move of the view anyway, and this adds nothing.",
          kCity, {}, {}, nullptr, true},
         {"moderncamera", "Modern Camera",
          "The mouse wheel zooms the city view smoothly instead of in six steps, and dragging with the middle mouse button "

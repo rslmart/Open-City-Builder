@@ -65,7 +65,7 @@ public:
     // main thread waits for the city, which ends a call's work early.
     virtual std::uint64_t PieceMicroseconds() { return 0; }
     virtual bool InputWaiting() { return false; }
-    // ... and whether some caller's calls are in pieces at all: a new load is then to be waited for before its first call.
+    // ... and whether some caller's calls are in pieces at all: a new load is then to be waited for before its first call, and pauses no simulator.
     virtual bool CutsSlices() { return PieceMicroseconds() != 0; }
     // ... and how far from its middle the view's next picture may look, in cells (cSC43DRender::PictureReach); 0: not known.
     virtual int PictureReach() { return 0; }

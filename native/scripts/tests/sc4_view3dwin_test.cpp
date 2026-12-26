@@ -2604,8 +2604,10 @@ void TestLineOfInput(ToolThread& hooks, FakeHost& host) {
     platform::ToolReplyQueue().Drop();
     tool->Release();
 }
-// The end of the view's hidden pause with the game's own simulator and its seam (app/SimulatorView.h): a paint asks the simulation thread for it
-// and takes nothing. While a dialog is up it waits: behind a parked one until that is gone, behind a tool's one until its answer is in.
+// The view's hidden pause with the game's own simulator and its seam (app/SimulatorView.h). Beside the simulation thread a turn, a zoom or a
+// scroll makes none. One from before (here of a hidden worker, as in a tutorial city) still ends in its time, also when the view moves meanwhile:
+// a paint asks the simulation thread for it and takes nothing. While a dialog is up it waits: behind a parked one until that is gone, behind a
+// tool's one until its answer is in.
 void TestHiddenPauseEnds(cSC4View3DWin& view, ToolThread& hooks, FakeHost& host) {
     view.DoTemporarySimHiddenResume();   // of before
     cSC4Simulator simulator;   // never started: paused by nobody
@@ -2620,8 +2622,11 @@ void TestHiddenPauseEnds(cSC4View3DWin& view, ToolThread& hooks, FakeHost& host)
     static int takes;
     platform::CityLockData().beforeHook = [] { takes += platform::OnMainThread(); };
     const auto held = [&] {
+        platform::CityHideWorker(true);
         view.DoTemporarySimHiddenPause();
+        platform::CityHideWorker(false);
         g_ticks += 2100;
+        view.RotateLeft();   // does not hold it longer
         CHECK(simulator.IsHiddenPaused());
     };
     const auto paint = [&] {
@@ -2630,6 +2635,19 @@ void TestHiddenPauseEnds(cSC4View3DWin& view, ToolThread& hooks, FakeHost& host)
         CHECK(view.GZPaint() && !View3DWinTestAccess::SimHidden(view));
     };
     const auto done = [&] { return LetTheOwner([&] { return queue.Empty(); }); };
+    CHECK(view.RotateLeft() && view.SetZoom(1) && !simulator.IsHiddenPaused() && !View3DWinTestAccess::SimHidden(view));   // the city runs on
+    const bool scrollsFreely = std::exchange(host.freeScroll, true);
+    host.freeScrolls.clear();
+    view.SetScrolling(true, 0.0f, 2.0f);
+    g_ticks += 20;
+    {
+        const WithoutCity free;
+        paint();   // it checks that no pause is left
+    }
+    CHECK(done() && host.freeScrolls.size() == 1 && !simulator.IsHiddenPaused());   // ... after a scroll
+    View3DWinTestAccess::Scrolling(view) = false;
+    host.freeScrolls.clear();
+    host.freeScroll = scrollsFreely;
     held();
     {
         const WithoutCity free;
