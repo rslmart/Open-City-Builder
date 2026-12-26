@@ -2366,6 +2366,27 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             wanted.insert({125, 4});
             CHECK(things(frame(false)) == wanted && !held());
             CHECK(statics.unsent == 0 && statics.missing == 0 && statics.stayed == 4);
+            // A view scrolls too far for its first picture, which is left out, and more of the rest than may wait is sent behind it, before the
+            // drawing comes for that picture or after: the next step makes one all the same.
+            for (const bool after : {false, true}) {
+                const int zoom = after ? 4 : 3;
+                const unsigned deferred = statics.deferred;
+                zoomTo(zoom);
+                render->LookFreely(after ? there : here);
+                if (after) CHECK(!takes());
+                step([&] {
+                    render->SendRest(1e9);
+                    statics.drawing.link.Remove(statics.drawing.link.Insert(new scene::StaticRedraws, 9u << 20));   // a large city's
+                });
+                if (!after) CHECK(!takes());
+                CHECK(!frame(false).empty() && held());
+                int steps = 1;
+                for (next(); !takes() && steps < 20; ++steps) next();
+                CHECK(steps == 1 && statics.deferred == deferred && render->GetCameraControl()->Zoom() == zoom);
+                wanted = after ? all(14, 24, zoom) : all(1, 12, zoom);
+                wanted.insert({after ? 125 : 124, zoom});
+                CHECK(things(frame(false)) == wanted && !held());
+            }
             host.settings.maxZoomBuildings = maxZoom;
             city([&] {
                 for (FakeModel& m : models)

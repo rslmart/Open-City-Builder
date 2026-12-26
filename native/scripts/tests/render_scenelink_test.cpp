@@ -218,6 +218,11 @@ int main() {
         elsewhere(50);
         CHECK(link.Unread() && link.Acquire(1) && !link.Unread() && Draw(link));
         elsewhere(50);
+        CHECK(link.Unread());
+        link.HoldNext();   // left out: it is read, and still the one that waits; what comes after it is no part of it
+        CHECK(!link.Unread() && link.Next().mark == link.Published());
+        for (int n = 0; n < 50; ++n) city.Step();
+        CHECK(!link.Unread() && link.WaitingBytes() > 0);
         link.Drop();
         link.BeginEpoch(2);
         city.alive.clear();

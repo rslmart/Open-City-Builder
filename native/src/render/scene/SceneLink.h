@@ -221,7 +221,9 @@ public:
     }
     std::uint64_t Published() const { return published_; }   // the newest packet's mark
     bool Lost() const { return lost_; }
-    bool Unread() const { return slots_.Waiting(); }   // the drawing has not come for the last packet
+    // The drawing has not come for the last packet. One that it left out (HoldNext) stays in its slot and is read all the same: what was sent
+    // after that waits for the next packet, which this must not hold back.
+    bool Unread() const { return slots_.Waiting() && stream_.Read() < published_; }
     std::uint32_t Epoch() const { return epoch_; }
     std::size_t WaitingBytes() const { return stream_.WaitingBytes(); }
     std::uint64_t Resets() const { return resets_; }
