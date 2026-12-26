@@ -5,7 +5,9 @@
 #include <map>
 #include <vector>
 
+#include "gz/cIGZMessage2.h"
 #include "sc4/ComplexViewOccupantFilter.h"
+#include "sc4/DBSegment.h"
 #include "sc4/LotBaseTextureOccupant.h"
 #include "sc4/NetworkOccupant.h"
 #include "sc4/PipeOccupant.h"
@@ -124,6 +126,28 @@ struct ViewHost final : IUndergroundCustomViewHost {
     cIGZMessageServer2* MessageServer() override { return nullptr; }
 };
 
+// Counts the messages each occupant posts.
+struct CountingServer final : cIGZMessageServer2 {
+    std::map<void*, int> changed;
+    bool MessageSend(cIGZMessage2* message) override { return MessagePost(message, false); }
+    bool MessagePost(cIGZMessage2* message, bool) override {
+        if (message->GetType() == kMessageOccupantChanged) ++changed[static_cast<cIGZMessage2Standard*>(message)->GetVoid1()];
+        return true;
+    }
+    bool AddNotification(cIGZMessageTarget2*, std::uint32_t) override { return true; }
+    bool RemoveNotification(cIGZMessageTarget2*, std::uint32_t) override { return true; }
+    bool GeneralMessagePostToTarget(cIGZMessage2*, cIGZMessageTarget2*) override { return true; }
+    bool CancelGeneralMessagePostsToTarget(cIGZMessageTarget2*) override { return true; }
+    bool OnTick(std::uint32_t) override { return true; }
+    std::uint32_t GetMessageQueueSize() override { return 0; }
+    void SetAlwaysClearQueueOnTick(bool) override {}
+    std::uint32_t GetRefCount() const override { return 1; }
+    bool CreateMessage(std::uint32_t, std::uint32_t, void**) override { return false; }
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+};
+
 void TestUndergroundCustomView() {
     ViewHost host;
     SetUndergroundCustomViewHost(&host);
@@ -137,7 +161,12 @@ void TestUndergroundCustomView() {
     CHECK(view != nullptr);
     CHECK(CreateCustomView(0x12345678) == nullptr);
     if (view) {
+        CountingServer server;
+        SetDBSegmentMessageServer(&server);
         CHECK(view->InitCustomView());
+        SetDBSegmentMessageServer(nullptr);
+        CHECK(server.changed.size() == 2);
+        for (const auto& [occupant, count] : server.changed) CHECK(count == 1);   // not three times: each has the model built again
         CHECK(road->HasNetworkFlag(0x4000));
         CHECK(road->Corner(0).color[3] == 0x40);        // SetTranslucency(true, 0x40) after the flag's 0x80
         CHECK(building->HasNetworkFlag(0x4000));
