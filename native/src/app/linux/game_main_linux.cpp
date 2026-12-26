@@ -3063,6 +3063,7 @@ int RunScenario(const std::string& path) {
             if (ctx.found == 0) std::printf("dataview %x: no map view\n", view);
             const auto walks = [] { const sc4::cSC4ModelMaker* maker = native::CityModelMaker(); return maker && maker->FilterWalkWaiting(); };
             for (int i = 0; platform::CityStepsNow() && i < 2000 && (PlayedWaits() || walks()); ++i) PlayedFrame();
+            if (walks()) std::printf("dataview %x: not over after 2000 pictures\n", view);
         } else if (command == "cityview") {   // cityview: the city view's compass, alert border and other parts as they stand
             native::NativeCityViewReport();
         } else if (command == "registry") {   // registry: the game-data registry's entry tree

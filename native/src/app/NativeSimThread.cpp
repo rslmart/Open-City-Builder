@@ -114,7 +114,11 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
             return NativeModelLoaderPiece();
         }
         walked = true;
-        if (CityModelMaker()->FilterWalkPiece(20.0) && CityRenderer()) CityRenderer()->ForceFullRedraw();   // as when the walk was one
+        if (CityModelMaker()->FilterWalkPiece(20.0, WalkReach()) && CityRenderer()) CityRenderer()->ForceFullRedraw();   // as when the walk was one
+    }
+    static int WalkReach() {
+        constexpr int kTowers = 20;   // cells: one that stands below the view may reach into it
+        return CityRenderer() ? CityRenderer()->PictureReach() + kTowers : 0;
     }
     // A picture now would show a load's first slice, or a changed view filter, half made: the one from before stays.
     static bool HoldsPicture() { return NativeModelLoaderHoldsPicture() || (CityModelMaker() && CityModelMaker()->ViewFilterWaits()); }
@@ -142,8 +146,7 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         LoadWantedTextures();   // what the drawing asked for in vain
         g_modelsIn = NativeModelLoaderViewCovered();   // before the picture: who waits for both reads this with it (app/ScriptView.h)
         if (!HoldsPicture()) {
-            constexpr int kTowers = 20;   // cells: one that stands below the view may reach into it
-            if (sc4::cSC4ModelMaker* maker = CityModelMaker(); maker && maker->TurnWaits() && CityRenderer()) maker->TakeOldModelsAround(CityRenderer()->PictureReach() + kTowers);
+            if (sc4::cSC4ModelMaker* maker = CityModelMaker(); maker && maker->FilterWalkWaiting()) maker->WalkAroundView(WalkReach());
             PublishStepPicture();
         }
         ReleaseTexturesInStep();

@@ -1103,12 +1103,18 @@ void cSC4ModelMaker::TakeOldModels(cISC4Occupant* occupant) {
     placeable->Release();
 }
 
-void cSC4ModelMaker::TakeOldModelsAround(int reach) {
+// The cells within reach of the view's middle as it is now; those of the last load where that is not known.
+SC4RectT<int> cSC4ModelMaker::CellsAroundView(int reach) const {
     float x = 0, z = 0, rect[4] = {};
-    if (!TurnWaits() || !g_host || !g_host->ViewGroundRectangle(x, z, rect)) return;
-    const double start = platform::PerfNowMs();
+    if (reach <= 0 || !g_host || !g_host->ViewGroundRectangle(x, z, rect)) return groundRect_;
     const int cellX = RoundMagic(x * 0.0625f), cellZ = RoundMagic(z * 0.0625f);
-    WalkCells({cellX - reach, cellZ - reach, cellX + reach, cellZ + reach}, kTurnWalk, start, -1.0);
+    return {cellX - reach, cellZ - reach, cellX + reach, cellZ + reach};
+}
+
+void cSC4ModelMaker::WalkAroundView(int reach) {
+    if (!FilterWalkWaiting()) return;
+    const double start = platform::PerfNowMs();
+    WalkCells(CellsAroundView(reach), kFilterWalk | kTurnWalk, start, -1.0);
     if (platform::PerfLogOn()) platform::PerfNote("model maker: old models within %d cells %.1f ms", reach, platform::PerfNowMs() - start);
 }
 
@@ -1145,13 +1151,13 @@ bool cSC4ModelMaker::WalkCells(const SC4RectT<int>& cityCells, int walks, double
 // One that lies on several cells is set again, to the same. Behind the cells in view comes the terrain, which goes by the filter and not by
 // what is shown so far: for the whole city as ever (DoTerrainHidingForCells finds the covered cells only so) and as a piece of its own, 13 to
 // 33 ms in a full 512 city. Until then no picture is published (ViewFilterWaits, app/NativeSimThread.cpp): the old view stays, then comes the new.
-bool cSC4ModelMaker::FilterWalkPiece(double maxMs) {
+bool cSC4ModelMaker::FilterWalkPiece(double maxMs, int reach) {
     if (filterWalk_.empty() || !occupantManager_) return false;
     const double start = platform::PerfNowMs();
     constexpr int kBoth = kFilterWalk | kTurnWalk;
     const bool filter = (walks_ & kFilterWalk) != 0;
     const SC4RectT<int> city{0, 0, citySizeX_ - 1, citySizeZ_ - 1};
-    const bool view = WalkCells(groundRect_, kBoth, start, maxMs), waits = ViewFilterWaits();
+    const bool view = WalkCells(CellsAroundView(reach), kBoth, start, maxMs), waits = ViewFilterWaits();
     const bool over = view && !waits && WalkCells(city, kBoth, start, maxMs);
     const double walked = platform::PerfNowMs();
     const bool ground = view && waits && walked - start < 2.0;   // else the next piece finds the view's cells done

@@ -504,7 +504,7 @@ public:
     // Port (mod "simthread"): the walk for a changed view filter in pieces, for the simulation thread between its ticks, and with it the walk that
     // takes the old models after a turn. True: the view has the new filter, or a filter's last one: all is to be drawn.
     bool FilterWalkWaiting() const { return filterWaits_.load(std::memory_order_relaxed); }   // any thread
-    bool FilterWalkPiece(double maxMs);
+    bool FilterWalkPiece(double maxMs, int reach = 0);   // reach: as in WalkAroundView, for the cells that come first
     // Its first part, the cells in view and the ground's hiding, is not over: a picture would show some of the old filter and some of the new. With the city.
     bool ViewFilterWaits() const { return filterViewWaits_ && (walks_ & kFilterWalk) != 0; }
     // All that is left of both, at once: a save writes the ground's hiding flags. True: as above. Not where the simulation thread writes one
@@ -513,10 +513,10 @@ public:
     bool FinishFilterWalk();
     // After a turn on the simulation thread the old models go in pieces. One rule: models are old when their occupant's marks lack the city's
     // rotation. While they wait, who is about to use, show or make an occupant's models takes its old ones first (TakeOldModels), and no picture
-    // is published with old ones in its reach (TakeOldModelsAround). All others stand until the walk comes. With the city.
+    // is published with old ones, or with the filter before, in its reach (WalkAroundView: the view may have moved since the walk was there). All others stand until the walk comes. With the city.
     bool TurnWaits() const { return (walks_ & kTurnWalk) != 0; }
     bool HasOldModels(cISC4Occupant* occupant) const;
-    void TakeOldModelsAround(int reach);   // in cells, from the view's middle as it is now
+    void WalkAroundView(int reach);   // in cells, from the view's middle as it is now
     IModelAnimationCoordinator* AnimationCoordinator() const { return animationCoordinator_; }
     bool IsInitialized() const { return initialized_; }
     bool BackgroundLoadingEnabled() const { return backgroundLoading_; }
@@ -543,6 +543,7 @@ private:
     void ReleaseViewFilter();
     // port: the walk in pieces
     enum Walk : char { kFilterWalk = 1, kTurnWalk = 2 };
+    SC4RectT<int> CellsAroundView(int reach) const;
     bool StartWalk(Walk walk);   // false: it is to be made whole
     bool WalkCells(const SC4RectT<int>& cityCells, int walks, double start, double maxMs);
     void TakeOldModels(cISC4Occupant* occupant);

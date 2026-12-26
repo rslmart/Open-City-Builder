@@ -2285,6 +2285,16 @@ int main() {
                 while (maker->FilterWalkWaiting() && ++count < 1000) maker->FilterWalkPiece(0.0);
                 CHECK(count == 627 && !maker->ViewFilterWaits() && shown(2));   // 625 cells, the ground, the end
                 change(all);
+                viewWhole();
+                CHECK(!shown(1));
+                host.focusX = host.focusZ = 40.0f;   // the view goes to the cell 2, 2 before the walk was there
+                maker->WalkAroundView(4);
+                CHECK(shown(1) && !shown(4));
+                change(none);
+                while (maker->ViewFilterWaits()) maker->FilterWalkPiece(0.0, 4);
+                CHECK(!shown(1) && shown(0));   // and a walk begins where the view is
+                CHECK(maker->FinishFilterWalk());
+                change(all);
                 FakeMessage picture;
                 picture.type = sc4::kMessageRegionPictureBegin;
                 maker->DoMessage(&picture);
@@ -2412,7 +2422,7 @@ int main() {
                     maker->DoMessage(&message);
                 });
             }
-            void Around(int reach) { Do([&] { maker->TakeOldModelsAround(reach); }); }
+            void Around(int reach) { Do([&] { maker->WalkAroundView(reach); }); }
             int Pieces(int most) {   // no time: a cell each
                 int count = 0;
                 Do([&] { while (maker->FilterWalkWaiting() && count < most) ++count, maker->FilterWalkPiece(0.0); });
