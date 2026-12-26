@@ -36,6 +36,7 @@ void TestWithoutCity(const std::string& log) {
         }
     }
     CHECK(runs == 5 && with == 4);
+    platform::PerfLogWrite();
     std::ifstream in(log);
     std::string names;
     for (std::string word; in >> word;)

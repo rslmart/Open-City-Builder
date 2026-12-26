@@ -405,7 +405,7 @@ int main() {
         }
         platform::CityLockData().beforeHook = nullptr;
         platform::CityShutdownRelease();
-        std::fflush(platform::PerfLogFile());
+        platform::PerfLogWrite();
         std::ifstream notes(log);
         int saves = 0;
         for (std::string line; std::getline(notes, line);) saves += line.find("excl=save") != std::string::npos;
@@ -690,9 +690,9 @@ int main() {
         CHECK(app->RequestNewCity(&holder) && app->GetCity() == target.city);
         target.city->SetCitySaveFilePath(cRZString(own.c_str()));
         double now = 1e6;
-        std::fflush(platform::PerfLogFile());
+        platform::PerfLogWrite();
         const auto notes = [&, from = std::filesystem::file_size(log)](const char* text) {   // lines of the perf log, from here on
-            std::fflush(platform::PerfLogFile());
+            platform::PerfLogWrite();
             std::ifstream in(log);
             in.seekg(static_cast<std::streamoff>(from));
             int count = 0;
@@ -913,6 +913,7 @@ int main() {
                 leave();
             }
             CHECK(newest() == RecordsOf(host, own) && notes(bySim) == 10 && notes(byMain) == before + 5);
+            platform::PerfLogWrite();
             std::ifstream in(log);
             double took = 0, waited = 0;
             for (std::string line; std::getline(in, line);)

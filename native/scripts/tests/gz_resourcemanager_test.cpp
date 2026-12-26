@@ -268,6 +268,7 @@ static void LoadsSideBySide(const std::string& path, const std::string& log, con
         lister.join();
     }
     CHECK(platform::TakeLockWait(platform::CountedLockId::Resources, true).count > 0);   // ... and counted
+    platform::PerfLogWrite();
     std::ifstream file(log);
     std::stringstream text;
     text << file.rdbuf();
@@ -660,6 +661,7 @@ int main() {
         CHECK(left.size() == 20);
         left.insert({0, 199, 201});
         CHECK(WhatACollectionLeaves(true) == left);
+        platform::PerfLogWrite();
         std::stringstream text;
         text << std::ifstream(log).rdbuf();
         CHECK(text.str().find("resource collection: 220 looks in 2 passes, 180 released, ") != std::string::npos);

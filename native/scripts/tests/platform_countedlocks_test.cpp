@@ -166,7 +166,6 @@ int main() {
     CHECK(Counts(Locks::Of(textures), CountedLockId::TextureCounts, [&] { textures.Take(rows); }));
     native::FreeTypeFontHost fonts;
     CHECK(fonts.Ok() && Counts(native::g_freeType, CountedLockId::Fonts, [&] { CHECK(!fonts.NewFace("/no/such/font.ttf")); }));
-    CHECK(Counts(PerfLogMutex(), CountedLockId::PerfLog, [] { PerfNote("counted"); }));
     {
         cGZFramework framework;
         CHECK(Counts(Locks::Lock(framework), CountedLockId::Services, [&] { framework.AddRef(); }));

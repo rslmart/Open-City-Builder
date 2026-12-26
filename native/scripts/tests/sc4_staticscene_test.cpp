@@ -261,6 +261,7 @@ void Replaced() {
 
 std::vector<std::string> Lines(const std::string& log) {
     std::vector<std::string> lines;
+    platform::PerfLogWrite();
     std::ifstream in(log);
     for (std::string line; std::getline(in, line);)
         if (line.find("scene memory:") != std::string::npos) lines.push_back(line);

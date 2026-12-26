@@ -3,6 +3,7 @@
 // the text is written with write(2), and numbers are formatted by hand. glibc's backtrace() is loaded once at install
 // (its first call can allocate); on a C library without <execinfo.h> (musl) the report has no backtrace, the rest stays.
 #include "platform/CrashLog.h"
+#include "platform/PerfLog.h"
 #include "platform/SystemInfo.h"
 
 #include <dlfcn.h>
@@ -163,6 +164,7 @@ void Handler(int sig, siginfo_t* info, void*) {
         Put(STDERR_FILENO, gReportPath);
         Put(STDERR_FILENO, "\n");
     }
+    PerfLogWrite(true);   // last: it may wait for the disk
     // SA_RESETHAND put the default action back: raising again ends the process with the core dump as before.
     raise(sig);
 }

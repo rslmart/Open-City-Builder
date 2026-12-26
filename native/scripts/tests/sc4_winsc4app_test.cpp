@@ -649,6 +649,7 @@ int main() {
         }
         CHECK(window->DoMessage(unhandled) && f.host.executed.size() == executed + 2);
         f.host.onCommand = nullptr;
+        platform::PerfLogWrite();
         std::ifstream in(log);
         int named = 0;
         for (std::string line; std::getline(in, line);) named += line.find("excl=photo") != std::string::npos;

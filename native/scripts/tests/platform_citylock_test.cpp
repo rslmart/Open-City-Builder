@@ -134,7 +134,7 @@ int main() {
     // ... and one that takes a small lock which is not on the list; with the city, and between two frames, it may
     CHECK(stops("takes the lock \"msg\"", [frame] { frame([] { CountedMutex<std::mutex, CountedLockId::Messages>().lock(); }); }));
     CHECK(Beside([frame] {
-        frame([] { CountedMutex<std::mutex, CountedLockId::PerfLog>().lock(); });
+        frame([] { CountedMutex<std::mutex, CountedLockId::Resources>().lock(); });
         frame([] { const CityExclusive whole("save"); CountedMutex<std::mutex, CountedLockId::Messages>().lock(); });
         CountedMutex<std::mutex, CountedLockId::Messages>().lock();
     }).empty());

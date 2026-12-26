@@ -53,7 +53,7 @@ int main() {
         asksNothing = LetTheOwner([&] { return pumped.load(); }) && asksNothing;
         server->SendFree();
     };
-    const auto taken = [&] { std::ifstream in(log); return std::string(std::istreambuf_iterator<char>(in), {}).find("excl=command") != std::string::npos; };
+    const auto taken = [&] { platform::PerfLogWrite(); std::ifstream in(log); return std::string(std::istreambuf_iterator<char>(in), {}).find("excl=command") != std::string::npos; };
     CityStartWorker(SimThreadMode::Normal, &idle);
     bool quiet = false, took = false;
     {

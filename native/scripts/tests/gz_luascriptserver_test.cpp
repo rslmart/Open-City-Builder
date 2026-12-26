@@ -695,6 +695,7 @@ int main() {
         platform::CityShutdownRelease();
         platform::SetCityReacquireHook(nullptr);
         g_messages->Release();
+        platform::PerfLogWrite();
         std::ifstream log(perf);
         int named = 0, dialogs = 0;
         for (std::string line; std::getline(log, line);) {

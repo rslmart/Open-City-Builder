@@ -1,8 +1,9 @@
 // SC4_PERFLOG=<file>: a timing log for chasing stalls on a player's machine. The frame loop writes one line per frame; anything
 // else can add a note with PerfNote (stamped with the same clock). Off (one cached getenv) when the variable is not set. Here too: the locks
-// whose waits are counted for that log (built-in mod "simthread"), of which the log's own is one.
+// whose waits are counted for that log (built-in mod "simthread").
 #pragma once
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdarg>
 #include <cstdint>
@@ -11,22 +12,64 @@
 #include <iterator>
 #include <mutex>
 #include <string>
+#include <thread>
+#include <utility>
 
+#include "platform/HandOver.h"
 #include "platform/MainThread.h"
 
 namespace platform {
 
-inline std::FILE* PerfLogFile() {
-    static std::FILE* file = [] {
+// Who notes a line hands it over and goes on: a small thread of the log's own writes them, in the order they came, so no picture and no step writes to the
+// file or waits for who does. Never destroyed: notes come while the process exits too, and are written at once then.
+class PerfLog {
+public:
+    explicit PerfLog(std::FILE* file) : file_(file) {
+        std::thread([this] {
+            for (;; std::this_thread::sleep_for(std::chrono::milliseconds(20))) Write();
+        }).detach();
+    }
+    void Add(std::string line) {
+        lines_.Push(std::move(line));
+        if (ends_) Write();
+    }
+    void Write(bool crash = false) {   // what there is, by this thread. The other one that writes is waited for, at most 2 s.
+        for (int i = 0; writing_.exchange(true) && i < 2000; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        lines_.Each([this](const std::string& line) { std::fwrite(line.data(), 1, line.size(), file_); }, crash);
+        std::fflush(file_);
+        writing_ = false;
+    }
+    void End() {
+        ends_ = true;
+        Write();
+    }
+
+private:
+    friend struct CountedLocksTest;
+    std::FILE* const file_;
+    HandOver<std::string> lines_;
+    std::atomic<bool> writing_{false}, ends_{false};
+};
+inline std::atomic<PerfLog*> perfLogOpen{nullptr};   // for a crash, which opens none
+
+inline PerfLog* TheLog() {
+    static PerfLog* const log = [] {
         const char* path = std::getenv("SC4_PERFLOG");
         std::FILE* f = path && *path ? std::fopen(path, "w") : nullptr;
-        if (f) std::setvbuf(f, nullptr, _IOLBF, 1 << 16);
-        return f;
+        if (!f) return static_cast<PerfLog*>(nullptr);
+        std::setvbuf(f, nullptr, _IOLBF, 1 << 16);
+        perfLogOpen = new PerfLog(f);
+        std::atexit([] { perfLogOpen.load()->End(); });
+        return perfLogOpen.load();
     }();
-    return file;
+    return log;
 }
 
-inline bool PerfLogOn() { return PerfLogFile() != nullptr; }
+inline bool PerfLogOn() { return TheLog() != nullptr; }
+// Every line noted so far is in the file when it comes back. crash: called by the handler of a fatal signal (platform/CrashLog.h).
+inline void PerfLogWrite(bool crash = false) {
+    if (PerfLog* const log = perfLogOpen) log->Write(crash);
+}
 
 // Milliseconds since the first call.
 inline double PerfNowMs() {
@@ -39,10 +82,10 @@ inline double PerfNowMs() {
 // thread has the city by a name (CityExclusive), the game's end, lockstep, a test script's wait for a day. Then the small locks. A new one: an entry at the end
 // and its name below, the mutex declared as CountedMutex<std::mutex, CountedLockId::X> and taken with `std::lock_guard lock(mutex)`.
 enum class CountedLockId { City, Exclusive, Quit, Lockstep, Script, Messages, Progress, Posts, General,
-                          TextureCounts, Fonts, PerfLog, Services, Com, Sounds, Resources, Count };
+                          TextureCounts, Fonts, Services, Com, Sounds, Resources, Count };
 inline constexpr const char* kCountedLockNames[] = {"city", "excl", "quit", "lockstep", "script", "msg", "progress",
                                                   "posts", "general",
-                                                  "texcount", "fonts", "perflog", "services", "com", "sounds", "resources"};
+                                                  "texcount", "fonts", "services", "com", "sounds", "resources"};
 static_assert(std::size(kCountedLockNames) == static_cast<std::size_t>(CountedLockId::Count));
 
 struct CountedLocksTest;   // holds one of them (scripts/tests/platform_countedlocks_test.cpp, platform_waitprobe_test.cpp)
@@ -122,16 +165,16 @@ private:
 
 // Set in an ordinary picture without the city and in a step (platform/CityLock.h): neither may wait for the other side there. A thread-check build
 // stops at the take of a small lock that is not one of these. A new one is not: hand over (HandOver.h).
-//   PerfLog, TextureCounts   with SC4_PERFLOG only
-//   Resources                a look-up in the instant in which a load, a leave or a save changes the list of files; packages open for writing
-//   Fonts                    the main thread's: the simulation's fonts are a library of their own
-//   Com, Sounds              the simulation's: the number of a new lot; its sounds. The main thread looks up without them
+//   TextureCounts   with SC4_PERFLOG only
+//   Resources       a look-up in the instant in which a load, a leave or a save changes the list of files; packages open for writing
+//   Fonts           the main thread's: the simulation's fonts are a library of their own
+//   Com, Sounds     the simulation's: the number of a new lot; its sounds. The main thread looks up without them
 inline thread_local bool tWaitsForNone = false;
 inline void CheckSmallLock([[maybe_unused]] CountedLockId id) {
 #if defined(OCB_THREADCHECK)
     using enum CountedLockId;
     if (!tWaitsForNone) return;
-    for (const CountedLockId may : {PerfLog, TextureCounts, Resources}) if (id == may) return;
+    for (const CountedLockId may : {TextureCounts, Resources}) if (id == may) return;
     if (OnMainThread() ? id == Fonts : id == Com || id == Sounds) return;
     std::fprintf(stderr, "thread check: an ordinary picture or step takes the lock \"%s\"\n", kCountedLockNames[static_cast<int>(id)]);
     std::abort();
@@ -154,23 +197,16 @@ private:
     Mutex mutex_;
 };
 
-// The log's own lock: one record, one write. Never destroyed: notes come while the process exits too.
-inline CountedMutex<std::mutex, CountedLockId::PerfLog>& PerfLogMutex() {
-    static auto& mutex = *new CountedMutex<std::mutex, CountedLockId::PerfLog>;
-    return mutex;
-}
-
-// The time this thread has spent on writing the log, with its waits for the lock: a slow disk stands a picture still too.
+// The time this thread has spent on handing lines to the log.
 inline double& PerfLogMs() {
     static thread_local double ms = 0;
     return ms;
 }
 
-// Both threads write notes: each record is made whole first and written under the lock, so none is split by another. A wait for the lock is
-// counted like any other; the frame line's own wait for it comes after its fields were taken and counts in the next line.
+// Both threads write notes: each record is made whole first and handed over, so none is split by another.
 inline void PerfNote(const char* format, ...) {
-    std::FILE* f = PerfLogFile();
-    if (!f) return;
+    PerfLog* const log = TheLog();
+    if (!log) return;
     char stamp[32];
     const int head = std::snprintf(stamp, sizeof stamp, "%10.1f  ", PerfNowMs());
     va_list args, again;
@@ -184,10 +220,7 @@ inline void PerfNote(const char* format, ...) {
     va_end(again);
     va_end(args);
     const double begin = PerfNowMs();
-    {
-        const std::lock_guard lock(PerfLogMutex());
-        std::fwrite(record.data(), 1, record.size(), f);
-    }
+    log->Add(std::move(record));
     PerfLogMs() += PerfNowMs() - begin;
 }
 

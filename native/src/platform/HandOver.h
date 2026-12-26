@@ -1,7 +1,6 @@
 // What one thread has for another (built-in mod "simthread", port), without a lock: who brings something never waits for who takes it, nor the
 // other way round, also where one of the two is put aside in the middle of it.
 #pragma once
-#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -27,10 +26,21 @@ public:
     }
     std::vector<T> Take() {
         std::vector<T> all;
-        if (Empty()) return all;
-        for (Node* node = newest_.exchange(nullptr); node; delete std::exchange(node, node->next)) all.push_back(std::move(node->value));
-        std::reverse(all.begin(), all.end());
+        if (!Empty()) Each([&](T& value) { all.push_back(std::move(value)); });
         return all;
+    }
+    template <class Fn>
+    void Each(Fn&& fn, bool keep = false) {   // the same one by one; keep: no memory is taken or given back (a crash)
+        Node* first = nullptr;
+        for (Node* node = newest_.exchange(nullptr); node;) {
+            Node* const older = std::exchange(node->next, first);
+            first = std::exchange(node, older);
+        }
+        while (first) {
+            Node* const node = std::exchange(first, first->next);
+            fn(node->value);
+            if (!keep) delete node;
+        }
     }
     bool Empty() const { return !newest_.load(); }
 

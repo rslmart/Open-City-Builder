@@ -2,6 +2,7 @@
 // waited for goes on only when it has seen the other one's wait. And the count of frames that had the city (platform/CityLock.h), the log's
 // records from two threads and the verb `stall`'s count of frames.
 #include <atomic>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -12,6 +13,7 @@
 #include <string>
 #include <thread>
 
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "platform/WaitProbe.h"   // with its test stalls
@@ -24,6 +26,7 @@ static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
 struct platform::CountedLocksTest {
+    static auto& Writing(PerfLog& log) { return log.writing_; }
     static bool Free(LockTally& tally) {   // another thread would get the tally's lock now
         bool free = false;
         std::thread([&] {
@@ -108,6 +111,7 @@ void Notes() {
     std::thread other(write, 'b');
     write('a');
     other.join();
+    PerfLogWrite();
     std::ifstream log(std::getenv("SC4_PERFLOG"));
     std::string line;
     int next[2] = {}, broken = 0;
@@ -122,6 +126,42 @@ void Notes() {
         else ++broken;
     }
     CHECK(broken == 0 && next[0] == kNotes && next[1] == kNotes);
+}
+
+// Who writes the log is put aside in the middle of it, as on a busy disk: both threads note and go on, and all of it comes in its order. So do the
+// notes of a process that ends or crashes before the log's thread comes to them (a child has not even got one).
+void NobodyWaitsForTheLog() {
+    const auto lines = [] {
+        std::ifstream log(std::getenv("SC4_PERFLOG"));
+        std::string all;
+        for (std::string line; std::getline(log, line);) if (const std::size_t at = line.find("say "); at == 12) all += line.substr(16) + ' ';
+        return all;
+    };
+    PerfLogWrite();
+    std::atomic<bool>& writing = CountedLocksTest::Writing(*TheLog());
+    while (writing.exchange(true)) std::this_thread::yield();
+    const double began = PerfNowMs();
+    PerfNote("say %d", 1);
+    std::thread([] { PerfNote("say %d", 2); }).join();
+    PerfNote("say %d", 3);
+    CHECK(PerfNowMs() - began < 1000 && lines().empty());
+    writing = false;
+    PerfLogWrite();
+    CHECK(lines() == "1 2 3 ");
+    for (const bool crash : {false, true}) {
+        std::fflush(nullptr);
+        const pid_t child = fork();
+        if (child == 0) {
+            std::signal(SIGABRT, [](int) { PerfLogWrite(true); _exit(0); });
+            PerfNote("say %s", crash ? "crash" : "end");
+            PerfNote("say %d", 4);
+            if (crash) std::abort();
+            std::exit(0);
+        }
+        int status = -1;
+        CHECK(waitpid(child, &status, 0) == child && status == 0);
+    }
+    CHECK(lines() == "1 2 3 end 4 crash 4 ");
 }
 
 void StallScript() {
@@ -267,6 +307,7 @@ void City() {
     { const CityExclusive outer("picture"); const CityExclusive inner("picture"); }
     CHECK(s.pictures == 1 && Has(CityAllWaitFields(), " pictures=1"));
     {
+        PerfLogWrite();
         std::ifstream log(std::getenv("SC4_PERFLOG"));
         double wait = -1, hold = -1;
         int photos = 0, pictures = 0;
@@ -283,6 +324,7 @@ void City() {
     posts.End(posts.Begin(0.0), 2.0);   // since the last frame's line
     CityShutdownRelease();
     CHECK(fake.seen && s.unnamedTakes == unnamed + 1);
+    PerfLogWrite();
     std::ifstream log(std::getenv("SC4_PERFLOG"));
     std::string last;
     while (std::getline(log, line)) last = line;
@@ -310,6 +352,7 @@ int main() {
     MarkMainThread();
     SmallLocks();
     Notes();
+    NobodyWaitsForTheLog();
     StallScript();
     City();
     Lockstep();

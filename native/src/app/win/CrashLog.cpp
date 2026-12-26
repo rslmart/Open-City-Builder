@@ -4,6 +4,7 @@
 // minidump next to it (MiniDumpWriteDump, the format Windows debuggers read); then the default handling (Windows Error
 // Reporting) goes on. The newest 10 reports are kept.
 #include "platform/CrashLog.h"
+#include "platform/PerfLog.h"
 #include "platform/SystemInfo.h"
 
 #include "ocb_windows.h"
@@ -110,6 +111,7 @@ LONG WINAPI Filter(EXCEPTION_POINTERS* pointers) {
         if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
     }
     std::fprintf(stderr, "crash report: %ls\n", logPath.c_str());
+    PerfLogWrite(true);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
