@@ -108,7 +108,9 @@ bool cSC4PoliceSimulator::DoMessage(cIGZMessage2* message) {
     };
     switch (message->GetType()) {
     case 0x99ef1142: if (IPoliceOccupant* o = station()) DoOccupantInserted(o); break;
-    case 0x99ef1143: if (IPoliceOccupant* o = station()) DoOccupantRemoved(o); break;
+    case 0x99ef1143:   // whatever its exemplar says today: a listed station (a city file's too) must leave the lists
+        if (IPoliceOccupant* o = host_->PoliceOccupant(standard->GetVoid1())) DoOccupantRemoved(o);
+        break;
     case 0xc8dac052: if (IPoliceOccupant* o = station()) DoOccupantChanged(o); break;
     case 0xe94671ec: case 0xe94671ed:   // a dispatch became active / inactive
         if (static_cast<std::uint32_t>(standard->GetData1()) == 0u) protection_.DoDispatchActivated(static_cast<std::uint32_t>(standard->GetData2()));

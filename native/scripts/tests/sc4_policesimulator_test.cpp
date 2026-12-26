@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include "gz/cIGZSerializable.h"
+#include "rz/cRZMessage2Standard.h"
 #include "rz/cRZString.h"
 #include "sc4/AircraftDispatchSource.h"
 #include "sc4/CommonIIDs.h"
@@ -277,7 +278,7 @@ int main() {
         CHECK(sim.GetJailDepartmentBudget() == 0x1122334455667788ull && sim.GetPolicePowerGrid() == 0x99);
     }
     {   // a jail is funded only when its budget item's department exists
-        Host plain;
+        struct : Host { IPoliceOccupant* PoliceOccupant(void* raw) override { return static_cast<Building*>(raw); } } plain;
         plain.department = false;
         cSC4PoliceSimulator bare(&plain);
         Building lone(10, 10);
@@ -288,6 +289,14 @@ int main() {
         plain.department = true;
         bare.DoOccupantInserted(&lone);
         CHECK(bare.Jails().size() == 1 && bare.FundedJails().size() == 1);
+        // its exemplar became exempt after it was listed: the jail still leaves both lists
+        cSCPropertyHelp::SetPropertyValue(&lone.props, 0x029244db, true);
+        cRZMessage2Standard removed;
+        removed.AddRef();
+        removed.SetType(0x99ef1143);
+        removed.SetVoid1(&lone);
+        bare.DoMessage(&removed);
+        CHECK(bare.Jails().empty() && bare.FundedJails().empty());
     }
     {   // A city file. Both jail lists are the buildings themselves after a load (the capacity is counted again, the jail
         // can be demolished), and a save writes the lists as they are then: a jail built after the load is in it, a
