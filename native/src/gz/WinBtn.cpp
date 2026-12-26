@@ -677,7 +677,10 @@ bool cGZWinBtn::GZOnKeyDown(std::uint32_t key, std::uint32_t modifiers) {
 bool cGZWinBtn::GZOnKeyUp(std::uint32_t key, std::uint32_t modifiers) {
     if (key == 0x20) {                                   // Windows 0x009b1722: both forms return the message's answer
         btnFlags_ &= ~kBtnKeyPressed;
-        return SendMsg(this, kGZMsgMouseUpL, 1, 1, modifiers);
+        AddRef();   // the click may close the window that the button is in; for the mouse the manager keeps the button (WinMgrBase.cpp, ProcessMouseMessage)
+        const bool handled = SendMsg(this, kGZMsgMouseUpL, 1, 1, modifiers);
+        Release();
+        return handled;
     }
     return SendMsg(notify_, kGZMsgKeyUp, key, modifiers, 0);
 }

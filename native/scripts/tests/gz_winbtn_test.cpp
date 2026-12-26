@@ -43,7 +43,12 @@ struct Host final : IWinButtonHost {
 struct Target final : cGZWin {
     using cGZWin::cGZWin;
     std::vector<cGZMessage> got;
-    bool DoMessage(cGZMessage& m) override { got.push_back(m); return true; }
+    cIGZWin* closes = nullptr;   // the child that a click deletes
+    bool DoMessage(cGZMessage& m) override {
+        got.push_back(m);
+        if (closes && m.type == kGZMsgCommand && m.param1 == kBtnCmdActivated) { ChildDeleteAbsolute(closes); closes = nullptr; }
+        return true;
+    }
 };
 struct Button final : cGZWinBtn {
     using cGZWinBtn::cGZWinBtn;
@@ -151,6 +156,17 @@ int main() {
         check->GZOnMouseDownL(1, 1, 0);
         check->GZOnMouseUpL(1, 1, 0);
         CHECK(check->IsChecked());
+    }
+    // the space bar on a button that closes its own window (Game Options' OK): the button is deleted only after its click
+    {
+        auto* const ok = new Button(&mgr);
+        ok->SetID(7);
+        ok->SetArea(100, 40, 164, 64);
+        ok->Init();
+        target->ChildAdd(ok);
+        target->closes = ok;
+        CHECK(ok->GZOnKeyDown(0x20, 0) && ok->GZOnKeyUp(0x20, 0));
+        CHECK(!target->closes && !mgr.IsWindowValid(ok) && !mgr.capture);
     }
     strip->Release();
     target->Release();
