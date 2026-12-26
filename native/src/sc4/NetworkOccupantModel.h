@@ -4,7 +4,8 @@
 // GetTexture (0x10019d976) resolving the network textures {0x7ab50e44, 0x1abe787d, id + zoom}. The port's occupant is not
 // a model instance, so cSC4NetworkOccupantModel stands in for that subobject: a model instance that draws its occupant.
 //
-// Not ported: the lighting refresh (UpdateLighting, flag 0x8000: the saved vertex colours are used as they are).
+// A piece whose flag 0x8000 is clear (after a turn of the view or a new add-on part) is lit again where it is drawn
+// (Windows 0x0061a850).
 #pragma once
 #include <cstdint>
 
@@ -21,6 +22,7 @@ class INetworkModelHost {
 public:
     virtual ~INetworkModelHost() = default;
     virtual std::uint32_t NetworkTexture(std::uint32_t instance) = 0;
+    virtual INetworkOccupantLighting* Lighting() { return nullptr; }   // SL::spLightingManager; null: the colours stay
     // SL::spTerrain vslot 0x14c GetWaterSurfaceDisplayState / vslot 0x7c GetWaterLevel(x, z): the add-on parts' water test
     virtual bool WaterShown() { return false; }
     virtual float WaterLevel(float x, float z) { (void)x; (void)z; return 0.0f; }

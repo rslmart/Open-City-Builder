@@ -35,7 +35,7 @@ constexpr std::uint32_t kNetworkFlagUsable = 0x10000000;
 constexpr std::uint32_t kNetworkFlagLit = 0x20000000;
 constexpr std::uint32_t kNetworkFlagSupportPylon = 0x40000000;
 constexpr std::uint32_t kNetworkFlagGeometryDirty = 0x00002000;
-constexpr std::uint32_t kNetworkFlagLightingDirty = 0x00008000;
+constexpr std::uint32_t kNetworkFlagLightingDone = 0x00008000;
 
 // property ids kept on the occupant's property holder
 constexpr std::uint32_t kNetworkPropEdgeTypes = 0x4835c6a7;       // u32[2]
@@ -201,7 +201,7 @@ public:
     virtual void GetNormal(float x, float z, float out[3]) const;
     void GetOccupiedCell(std::uint32_t& x, std::uint32_t& z) const;
     virtual void SetTranslucency(bool on, std::uint8_t alpha);
-    void MarkLightingUpdateNeeded() { SetNetworkFlag(kNetworkFlagLightingDirty); }
+    void MarkLightingUpdateNeeded() { ClearNetworkFlag(kNetworkFlagLightingDone); }   // Windows 0x00619540; the next draw lights it
     void UpdateLighting(INetworkOccupantLighting& lighting);   // i386 0x001344b2 (vslot 0x188)
     bool IsLit() const { return HasNetworkFlag(kNetworkFlagLit); }
     virtual bool CanBeLit() const { return false; }   // the bridge piece answers true

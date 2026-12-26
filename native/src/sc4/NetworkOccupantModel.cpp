@@ -83,6 +83,9 @@ std::uint32_t cSC4NetworkOccupantModel::GetTexture(std::uint32_t id, std::uint32
 
 int cSC4NetworkOccupantModel::Draw(SC4DrawContext* context, bool highlight) {
     if (!context) return 1;
+    if (!occupant_.HasNetworkFlag(kNetworkFlagLightingDone)) {
+        if (INetworkOccupantLighting* lighting = g_host ? g_host->Lighting() : nullptr) occupant_.UpdateLighting(*lighting);
+    }
     const int zoom = context->Zoom();
     // Pieces with a support pylon and an opaque first corner, and every piece with flag 0x80000, choose their state
     // from the edge configuration; the rest draw blended.

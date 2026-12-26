@@ -734,6 +734,7 @@ namespace {
 class NetworkModelHost final : public sc4::INetworkModelHost {
 public:
     std::uint32_t NetworkTexture(std::uint32_t instance) override { return TextureRecord(kModelTextureGroup, instance)->id; }
+    sc4::INetworkOccupantLighting* Lighting() override { return &NativeNetworkLighting(); }
     bool WaterShown() override {
         sc4::cSTETerrain* terrain = native::Terrain();
         return terrain && terrain->GetWaterSurfaceDisplayState();
