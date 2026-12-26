@@ -268,7 +268,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
         {"simthread", "Simulation Thread",
          "The city's simulation runs on its own processor core, so pictures, scrolling, zooming and turning no longer wait "
          "for it, nor it for them: the city keeps running while you move the view, follow a car or fly. Auto Save no longer "
-         "stops the picture, nor does Save City once the city's file has a region picture. Smoother Frames does nothing while this "
+         "stops the picture while you play, nor does Save City once the city's file has a region picture. Smoother Frames does nothing while this "
          "is on, and tutorial cities run as before. "
          "Experimental: tested on macOS and Windows, and off with the Vulkan renderer. Takes effect when the game starts.",
          kCity, {}, {}, nullptr, true},

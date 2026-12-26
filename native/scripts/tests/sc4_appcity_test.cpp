@@ -823,7 +823,7 @@ int main() {
         --platform::CityLockData().parkDepth;
         CHECK(stock(newest()) && host.drawn == 4 && target.writtenOn == mainThread && notes(byMain) == before + 5);
         next();
-        {   // the player's first save, while such a one is being written: it waits for that, and is drawn as ever
+        {   // the player's first save, asked for behind such a one, is drawn as ever
             std::atomic<bool> inside{false};
             target.during = [&] {
                 inside = true;
