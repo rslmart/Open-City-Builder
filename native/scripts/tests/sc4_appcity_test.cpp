@@ -420,8 +420,8 @@ int main() {
     second->saveDisabled = true;
     CHECK(!app->RequestSaveCity(true, false));
 
-    // "yes" at the quit prompt: the save is tried (this city has no save path, so it fails) and the quit goes on, as in the
-    // original (a 1024-cell city is saved like any other; nothing is refused for its size)
+    // "yes" at the quit prompt: this city has no save path, so there is nothing to save it to and the quit goes on (a
+    // 1024-cell city is saved like any other; nothing is refused for its size)
     g_events.clear();
     modalAnswer = static_cast<int>(0x8a921f5b);
     second->saveDisabled = false;
@@ -552,6 +552,8 @@ int main() {
         const char* file = "sc4_appcity_test_save.sc4";
         hooks.createSavePathForCity = [&](const cRZString&, std::uint32_t, cRZString& out) { out.AssignFromCString(file); };
         hooks.writeLoadSaveVersion = [&](cIGZPersistDBSegment*) { written.push_back(funding); return true; };
+        bool writes = true;            // ... and whether that succeeds
+        hooks.writeRegionalCity = [&](cIGZPersistDBSegment*, cISC4RegionalCity*) { return writes; };
         const auto change = [&](int to) {
             ++platform::CityLockData().parkDepth;   // the thread takes nothing yet
             {
@@ -572,6 +574,19 @@ int main() {
         change(2);   // Save and Exit
         CHECK(app->RequestQuit(false, true));
         CHECK(written.size() == 2 && written.back() == 2);
+        {   // port: a save that fails ends "save and quit" and "save and leave", and the city stays; after a good one they go on
+            const auto quitPosted = [] { return std::any_of(g_events.begin(), g_events.end(), [](const Event& e) { return e.how == "target"; }); };
+            modalAnswer = static_cast<int>(0x8a921f5b);   // yes, save
+            writes = false;
+            g_events.clear();
+            CHECK(!app->RequestQuit(true, false) && !quitPosted());
+            CHECK(!app->RequestGoToRegionView(true) && app->GetCity() == city && city->shutdowns == 0);
+            writes = true;
+            CHECK(app->RequestQuit(true, false) && quitPosted());
+            CHECK(app->RequestGoToRegionView(true) && app->GetCity() == nullptr);
+            newCity();
+            written.resize(2);   // (the saves of this block)
+        }
         // a save that an event being handled asks for: the change that waits is in it, the click before the change is not made inside it
         ++platform::CityLockData().parkDepth;
         {

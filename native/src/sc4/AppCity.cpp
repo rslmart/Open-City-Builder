@@ -6,6 +6,7 @@
 //  * DoLoadCityUI fetches the application directory and then overwrites it: the default load path is "SavedCity.sc4".
 //  * RequestQuit / RequestGoToRegionView show a different dialog when saving is disabled, and only the "OK" answer
 //    (0xea57da59) of that dialog goes on.
+//  * Port: a save that fails ends them. The original ignores the result, and the city goes with all since the last save.
 //  * Quit and the "go to region" request flush the graphics system twice before the city is closed.
 //  * PartialCloseCity pauses the game (all but graphics) and never resumes it itself.
 #include "platform/CityLock.h"
@@ -68,6 +69,12 @@ struct BusyScope {
 };
 
 void SendMessage(cIGZMessage2& message) { if (SL::spMS2) SL::spMS2->MessageSend(&message); }
+// A city without a file has nothing a save could have written it to: RequestSaveCity answers false, and nothing failed.
+bool HasSaveFile(const cISC4City* city) {
+    cRZString path;
+    if (city) city->GetCitySaveFilePath(path);
+    return path.Strlen() != 0;
+}
 }  // namespace
 
 // ---- messages ---------------------------------------------------------------------------------------------------
@@ -268,7 +275,7 @@ bool cSC4App::RequestQuit(bool askPlayer, bool saveFirst) {
             if (answer != kDialogYes) return false;
             RunMessageServerPump(100, 500, 5000);
             RunMessageServer2Pump(100, 500, 5000);
-            RequestSaveCity(false, cRZKeyboard::IsKeyDownNowStatic(kKeyMenu));
+            if (!RequestSaveCity(false, cRZKeyboard::IsKeyDownNowStatic(kKeyMenu)) && HasSaveFile(city_)) return false;   // port (Windows 0x0045476a)
         }
     } else if (askPlayer) {
         if (static_cast<std::uint32_t>(scripted(0x4a89b3f2, 0x2a96ed21)) != kDialogOk) return false;
@@ -311,7 +318,7 @@ bool cSC4App::RequestGoToRegionView(bool askPlayer) {
                 if (answer != kDialogYes) return false;
                 RunMessageServerPump(100, 500, 5000);
                 RunMessageServer2Pump(100, 500, 5000);
-                RequestSaveCity(false, cRZKeyboard::IsKeyDownNowStatic(kKeyMenu));
+                if (!RequestSaveCity(false, cRZKeyboard::IsKeyDownNowStatic(kKeyMenu)) && HasSaveFile(city_)) return false;   // port (Windows 0x0045445e)
             }
         } else if (scripted(0x4a89b3f2, 0x2a96ed21) != kDialogOk) {
             return false;
