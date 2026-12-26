@@ -663,7 +663,20 @@ bool cSC4App::SaveCityCopy(const cRZString& destination, sc4::SavePictures pictu
     cRZString path;
     city_->GetCitySaveFilePath(path);
     if (path.Strlen() == 0) return false;
-    return SaveCityTo(path, pictures, &destination, nullptr, &rest);
+    const bool saved = SaveCityTo(path, pictures, &destination, nullptr, &rest);
+    if (platform::OnSimThread()) LetLoadedObjectsGo();   // (the main thread's copy mounts the city's file anew instead)
+    return saved;
+}
+
+// What the city's file holds since it was loaded: its table of every object it had (670,000 in a big city, 82 MB, and the only reference to those
+// demolished since), over 100 ms to let go; after the first time there is nothing. By whoever has the city, and not when the main thread closes the
+// file (PutCityInPlace). That thread mounts the file and closes it with the city only, and its reads of records do not come to the table: only the
+// loading asks for objects, and a file that is mounted after a save has none.
+void cSC4App::LetLoadedObjectsGo() {
+    sc4::cISC4DBSegment* loaded = nullptr;
+    if (!citySegment_ || !citySegment_->QueryInterface(sc4::kGZIID_cISC4DBSegment, reinterpret_cast<void**>(&loaded))) return;
+    if (sc4::cISC4COMSerializer* const objects = loaded->GetCOMSerializer()) objects->Close();
+    loaded->Release();
 }
 
 bool cSC4App::CityFileHasPictures() const { return citySegment_ && citySegment_->TestForRecord({0x8a2482b9, 0x4a2482bb, 0}); }
@@ -716,13 +729,7 @@ bool cSC4App::WriteCityAside(sc4::SavePictures pictures, sc4::CityAside& out, st
     cRZString path;
     city_->GetCitySaveFilePath(path);
     if (path.Strlen() == 0 || !SaveCityTo(path, pictures, nullptr, &out, &rest)) return false;
-    // The present file, once loaded, holds every object it had (670,000 in a big city): over 100 ms to let go. Here, by whoever has the city, and not when
-    // the main thread closes it (PutCityInPlace). Only the loading asks for them, and a file that is mounted after a save has none.
-    sc4::cISC4DBSegment* loaded = nullptr;
-    if (citySegment_ && citySegment_->QueryInterface(sc4::kGZIID_cISC4DBSegment, reinterpret_cast<void**>(&loaded))) {
-        if (sc4::cISC4COMSerializer* const objects = loaded->GetCOMSerializer()) objects->Close();
-        loaded->Release();
-    }
+    LetLoadedObjectsGo();
     return true;
 }
 

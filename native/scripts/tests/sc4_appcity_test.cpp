@@ -1096,6 +1096,15 @@ int main() {
             frame();
             CHECK(told == std::vector<std::string>{"saved (City - A.sc4)"} && app->CityFileHasPictures());
             file->Release();
+            // ... and by an auto save, which leaves the city's file mounted: the table of a loaded city is not kept until the player saves
+            CHECK(app->SaveCity(cRZString(own.c_str()), false) && resources->FindDBSegment({picture[0], picture[1], picture[2]}, &file));
+            CHECK(static_cast<sc4::cSC4DBSegment*>(file)->GetCOMSerializer()->WriteGZSerializable(nowhere, &loaded) && loaded.held == 1);
+            const Records city = RecordsOf(host, own), first = autoSave();
+            CHECK(loaded.held == 0 && loaded.letGoOn == target.writtenOn && loaded.letGoOn != mainThread);
+            CHECK(static_cast<sc4::cSC4DBSegment*>(file)->GetCOMSerializer()->GetMode() == 0 && app->CityFileHasPictures());
+            CHECK(autoSave() == first && RecordsOf(host, own) == city);   // the next one has the same records, and the city's file is as it was
+            std::filesystem::remove_all(autosaves);
+            file->Release();
             SL::spRM = nullptr;
             resources->Shutdown();
             resources->Release();
@@ -1178,7 +1187,7 @@ int main() {
         CHECK(app->SaveCity(cRZString(own.c_str()), false));
         target.city->DisableSave();   // no save is allowed any more, which the figures do not say yet
         tick();
-        CHECK(files().empty() && notes(bySim) == 12);
+        CHECK(files().empty() && notes(bySim) == 14);
         {   // a due one waits for 1.5 s without a zoom, turn, click, drag or key, at most 30 s; scrolling does not delay it; leaving writes it
             leave();
             next();
