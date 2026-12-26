@@ -128,6 +128,8 @@ void Notes() {
     CHECK(broken == 0 && next[0] == kNotes && next[1] == kNotes);
 }
 
+bool g_child = false;   // a forked child has not got the log's thread: what that thread owned would count there as leaked
+
 // Who writes the log is put aside in the middle of it, as on a busy disk: both threads note and go on, and all of it comes in its order. So do the
 // notes of a process that ends or crashes before the log's thread comes to them (a child has not even got one).
 void NobodyWaitsForTheLog() {
@@ -154,6 +156,7 @@ void NobodyWaitsForTheLog() {
         const pid_t child = fork();
         writing = false;
         if (child == 0) {
+            g_child = true;
             std::signal(SIGABRT, [](int) { PerfLogWrite(true); _exit(0); });
             PerfNote("say %s", crash ? "crash" : "end");
             PerfNote("say %d", 4);
@@ -357,6 +360,8 @@ void Lockstep() {   // both sides wait, and no wait is an ordinary one
     CHECK(Has(TakeLockWaitFields(), " mainwait=0/0.0000 simwait=0/0.0000 waitnamed=lockstep.main:"));
 }
 }  // namespace
+
+extern "C" int __lsan_is_turned_off() { return g_child; }   // asked by the leak check at a process's end
 
 int main() {
     const std::string log = (std::filesystem::temp_directory_path() / ("ocb-waitprobe-" + std::to_string(getpid()) + ".log")).string();
