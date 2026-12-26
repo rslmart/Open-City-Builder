@@ -1329,7 +1329,7 @@ bool cSC4Automaton::StartSFX(std::uint32_t sfx) {
     auto* message = new cRZMessage2Standard();
     message->AddRef();
     message->SetType(kSfxStartMessage);
-    message->SetVoid1(this);
+    message->SetIGZUnknown(AsOccupant());   // Windows 1.1.641 0x509950: the handler asks it where to place the sound
     message->SetData1(sfx);
     message->SetData2(soundInstanceId_);
     Host()->PostMessage(message);

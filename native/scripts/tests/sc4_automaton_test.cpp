@@ -225,7 +225,17 @@ struct FakeHost final : IAutomatonHost {
     float SimSpeedModifier() override { return simSpeed; }
     float MaxSpeedUnits() override { return maxSpeedUnits; }
     float FadeDurationSeconds() override { return fadeSeconds; }
-    void PostMessage(cIGZMessage2* message) override { ++posted; messageTypes.push_back(message->GetType()); }
+    cRZMessage2Standard* kept = nullptr;   // the next message, held for the test that asks for it
+    bool keepNext = false;
+    void PostMessage(cIGZMessage2* message) override {
+        ++posted;
+        messageTypes.push_back(message->GetType());
+        if (keepNext) {
+            kept = static_cast<cRZMessage2Standard*>(message);
+            kept->AddRef();
+            keepNext = false;
+        }
+    }
     std::uint32_t GenerateSoundInstanceId() override { return ++soundIds; }
     void StopSoundLoop(std::uint32_t handle) override { ++stoppedLoops; loopEvents.push_back({'-', 0, handle, 0, 0, 0}); }
     // the active sound loop's services
@@ -1009,9 +1019,31 @@ int main() {
         FakeHost host;
         cSC4Automaton* automaton = MakeAutomaton(host);
         CHECK(!automaton->StartSFX(0));
+        const float where[3] = {40.0f, 5.0f, 72.0f};
+        automaton->SetPosition(where);
+        host.keepNext = true;
         CHECK(automaton->StartSFX(0x1234));
         CHECK(host.messageTypes.size() == 1);
         CHECK(host.messageTypes[0] == 0x8a385dd8);
+        // Windows 1.1.641 0x509950: the unknown is the automaton (the audio handler asks it for cISC4Occupant and
+        // places the sound at its position), Data1 the sound, Data2 the instance.
+        CHECK(host.kept != nullptr);
+        if (host.kept) {
+            CHECK(host.kept->GetData1() == 0x1234);
+            CHECK(host.kept->GetData2() == static_cast<std::uint64_t>(host.soundIds));
+            cISC4Occupant* occupant = nullptr;
+            cIGZUnknown* unknown = host.kept->GetIGZUnknown();
+            CHECK(unknown && unknown->QueryInterface(0x26bb767e, reinterpret_cast<void**>(&occupant)) && occupant);
+            if (occupant) {
+                CHECK(occupant == automaton->AsOccupant());
+                float position[3] = {0.0f, 0.0f, 0.0f};
+                occupant->GetPosition(position);
+                CHECK(position[0] == 40.0f && position[1] == 5.0f && position[2] == 72.0f);
+                occupant->Release();
+            }
+            host.kept->Release();
+            host.kept = nullptr;
+        }
         CHECK(automaton->StopSFX(0x1234));
         CHECK(host.messageTypes.size() == 2);
         CHECK(host.messageTypes[1] == 0xaa396960);

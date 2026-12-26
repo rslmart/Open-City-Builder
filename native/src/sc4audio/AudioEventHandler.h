@@ -99,7 +99,6 @@ namespace sc4audio {
 
 // ---- interface / service ids ---------------------------------------------------------------
 constexpr std::uint32_t kGZIID_cSC4AudioEventHandler = 0xbb523bb2;   // the primary view (also cIGZSndEventHandler)
-constexpr std::uint32_t kGZIID_cISC4AutomatonAudio = 0xa9b40f05;      // cISC4Automaton, for GetPosition
 constexpr std::uint32_t kGZIID_cISC4NetworkOccupantAudio = 0xa821ef94;   // cISC4NetworkOccupant
 constexpr std::uint32_t kGZIID_cISC4OccupantAudio = 0x26bb767e;       // cISC4Occupant
 constexpr std::uint32_t kGZIID_cISC4FireOccupantAudio = 0x69d25c60;   // cISC4FireOccupant (sc4/FireOccupant.h)
@@ -203,17 +202,6 @@ constexpr std::size_t kPrefsAudioResetFlag = 0x06a;    // u8, 1 = apply the defa
 // The two slider defaults Init converts (GetVolumeFromSliderValue(0x2d0, music) / (0x400, effects)).
 constexpr std::uint32_t kMusicSliderDefault = 0x2d0;
 constexpr std::uint32_t kEffectsSliderDefault = 0x400;
-
-// cISC4Automaton (iid 0xa9b40f05) as this handler uses it: only [7] GetPosition is called, but the two
-// AsOccupant slots in front of it have to be declared to keep the offset. cSC4Automaton vtable 0x100a73b30.
-class cISC4AutomatonAudio : public cIGZUnknown {
-public:
-    virtual bool Init() = 0;                         // [3] +0x18
-    virtual bool Shutdown() = 0;                     // [4] +0x20
-    virtual sc4::cISC4Occupant* AsOccupant() const = 0;   // [5] +0x28
-    virtual sc4::cISC4Occupant* AsOccupant() = 0;         // [6] +0x30
-    virtual void GetPosition(float* xyz) = 0;        // [7] +0x38
-};
 
 // What cSC4AudioEventHandler needs from neighbours that are outside src (see the AEH-* to-do rows): the original
 // reaches them through cSC4AudioPreferencesWinProc's static service (SC4AudioPreferences.cpp), the graphics system

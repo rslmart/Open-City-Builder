@@ -550,30 +550,6 @@ struct FakeOccupant : sc4::cISC4Occupant {
     std::uint32_t GetFlags() override { return 0; }
 };
 
-struct FakeAutomaton final : sc4audio::cISC4AutomatonAudio {
-    float position[3] = {10.0f, 20.0f, 30.0f};
-    int refs = 1;
-    bool QueryInterface(std::uint32_t iid, void** out) override {
-        if (iid == 1 || iid == sc4audio::kGZIID_cISC4AutomatonAudio) {
-            *out = static_cast<sc4audio::cISC4AutomatonAudio*>(this);
-            ++refs;
-            return true;
-        }
-        return false;
-    }
-    std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
-    std::uint32_t Release() override { return static_cast<std::uint32_t>(--refs); }
-    bool Init() override { return true; }
-    bool Shutdown() override { return true; }
-    sc4::cISC4Occupant* AsOccupant() const override { return nullptr; }
-    sc4::cISC4Occupant* AsOccupant() override { return nullptr; }
-    void GetPosition(float* xyz) override {
-        xyz[0] = position[0];
-        xyz[1] = position[1];
-        xyz[2] = position[2];
-    }
-};
-
 // The payload object the network-occupant seam is asked about: it answers iid 0xa821ef94 and hands the host a
 // position. The host's NetworkOccupantPosition models cISC4NetworkOccupant vslot 0x180 -> occupant [8].
 struct FakeNetworkOccupant final : FakeOccupant {
@@ -1264,7 +1240,6 @@ void TestConstructionAndAutomataSounds() {
 
     // 0xea3ada33 creates a soundscape instance with a fresh id; Data1 / Data2 pick the layer.
     scape.inserted.clear();
-    FakeAutomaton automaton;
     TestMessage create;
     create->SetType(0xea3ada33);
     create->SetIGZUnknown(&occupant);   // 0xea3ada33 QIs the occupant interface for the position
@@ -1286,19 +1261,22 @@ void TestConstructionAndAutomataSounds() {
     CHECK(handler.DoMessage(create));
     CHECK(scape.inserted.size() == 1 && scape.inserted[0].layer == 0x6a5e8088);
 
-    // 0x8a385dd8: a positional one-shot sound on the automaton, with the retrigger timer.
+    // 0x8a385dd8: a positional one-shot sound at the sender, with the retrigger timer. The unknown is an automaton's
+    // cISC4Occupant (sc4_automaton_test checks the message the automaton posts).
     sndSys.postedIds.clear();
+    const int refsBefore = occupant.refs;
     TestMessage effect;
     effect->SetType(0x8a385dd8);
     effect->SetData1(0x1234);
     effect->SetData2(0x5678);
-    effect->SetIGZUnknown(&automaton);
+    effect->SetIGZUnknown(&occupant);
     CHECK(handler.DoMessage(effect));
+    CHECK(occupant.refs == refsBefore + 1);   // the message's reference only
     CHECK(sndSys.postedIds.size() == 2);
     CHECK(sndSys.postedIds[0].id == 0xea451903 && sndSys.postedIds[0].data1 == 0x1234 &&
           sndSys.postedIds[0].data2 == 0x5678 && sndSys.postedIds[0].data3 == 1);
     CHECK(sndSys.postedIds[1].id == 0xca45190f && sndSys.postedIds[1].data1 == 0x5678);
-    CHECK(sndSys.postedIds[1].data2 == 10 && sndSys.postedIds[1].data3 == 20 && sndSys.postedIds[1].data4 == 30);
+    CHECK(sndSys.postedIds[1].data2 == 4 && sndSys.postedIds[1].data3 == 5 && sndSys.postedIds[1].data4 == 6);
     // The throttled sound id: the second call within the random delay posts nothing, after it posts again.
     g_ticks = 1000;
     sndSys.postedIds.clear();
