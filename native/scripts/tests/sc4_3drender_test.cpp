@@ -3770,6 +3770,7 @@ int main() {
                 m.id = static_cast<int>(i) + 1;
                 m.properties = 2 | 0x80;
                 m.pickHit = true;
+                m.owner = &g_building;
                 m.SetLook(i % 2 == 0 ? FakeModel::kPlain : FakeModel::kCalls);
                 m.worldBox.min[0] = x - 4.0f; m.worldBox.min[1] = 0.0f; m.worldBox.min[2] = z - 4.0f;
                 m.worldBox.max[0] = x + 4.0f; m.worldBox.max[1] = 8.0f; m.worldBox.max[2] = z + 4.0f;
