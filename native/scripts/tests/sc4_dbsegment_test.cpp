@@ -11,6 +11,7 @@
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZString.h"
 #include "rz/cRZVariant.h"
+#include "rz/nRZHash.h"
 #include "sc4/DBSegment.h"
 
 static int failures = 0;
@@ -91,6 +92,17 @@ std::uint32_t PlainCRC32(const unsigned char* data, std::size_t length) {
     return crc;
 }
 
+void TestChecksum() {
+    std::vector<std::uint32_t> lengths{249999};
+    for (std::uint32_t n = 0; n <= 70; ++n) lengths.push_back(n);
+    for (const std::uint32_t n : lengths)
+        for (std::uint32_t skip = 0; skip < 4; ++skip) {   // every alignment; the block ends with the data: a read behind it is an address error
+            const std::unique_ptr<unsigned char[]> block(new unsigned char[skip + n]);
+            for (std::uint32_t i = 0; i < skip + n; ++i) block[i] = static_cast<unsigned char>((i * 2654435761u) >> 23);
+            CHECK(nRZHash::CRC32(block.get() + skip, n) == PlainCRC32(block.get() + skip, n));
+        }
+}
+
 // The bytes of a save are the same as before its collecting was made cheaper: the checksum below is that of the file which commit 34a47740
 // wrote for this graph (its two dates left out). In it: objects referred to several times, before and after they were written; a class met
 // only while a higher one is written, and one met again after its record was closed (three rounds); objects whose Write fails, one of them
@@ -156,6 +168,7 @@ int main() {
     SetSerializableFactory(&factory);
     std::string path = "/tmp/sc4_dbsegment_test_" + std::to_string(getpid()) + ".sc4";
     const cGZPersistResourceKey rootKey{0x10101010, 0x20202020, 7};
+    TestChecksum();
     TestSameFile(path + ".same");
 
     std::uint32_t leafId = 0;

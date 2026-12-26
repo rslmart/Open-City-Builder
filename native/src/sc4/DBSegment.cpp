@@ -368,7 +368,7 @@ bool cSC4COMSerializer::Close() {
 bool cSC4COMSerializer::GetCRC(cIGZPersistDBSerialRecord* record, std::uint32_t length, std::uint32_t& crc) {
     if (length >= kMaxCrcBuffer) return false;
     const std::uint32_t position = record->GetPosition();
-    crcBuffer_.resize(static_cast<std::size_t>(length) + 1);
+    if (crcBuffer_.size() <= length) crcBuffer_.resize(static_cast<std::size_t>(length) + 1);   // port: never smaller again, each growth writes zeros
     const bool ok = record->GetFieldVoid(crcBuffer_.data(), length);
     if (ok) {
         crcBuffer_[length] = 0;
