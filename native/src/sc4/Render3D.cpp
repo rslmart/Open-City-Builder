@@ -866,7 +866,7 @@ void cSC43DRender::TakeViewMail() {
         mailedTurns_ = 0;
         const double askedAt = std::exchange(mailedAt_, 0.0);
         const auto idle = [zoom](const moderncamera::Ask& ask) {   // a key's step at the end of the range, while nothing came before it
-            return ask.zoomBy != 0 && std::max(ask.zoomMin, std::min(zoom + ask.zoomBy, ask.zoomMax)) == zoom;
+            return ask.zoomBy != 0 && !ask.ZoomFrom(zoom);
         };
         if (view.zoom == zoom) asks.erase(asks.begin(), std::find_if_not(asks.begin(), asks.end(), idle));
         another = whole || view.zoom != zoom || view.rotation != rotation || !asks.empty() || switched;
@@ -891,8 +891,7 @@ void cSC43DRender::TakeViewMail() {
             continue;
         }
         if (ask.level >= 0 || ask.zoomBy != 0) {
-            const int now = cameraControl_->GetVirtualZoom(), to = std::max(ask.zoomMin, std::min(ask.level >= 0 ? ask.level : now + ask.zoomBy, ask.zoomMax));
-            if (to != now || ask.level >= 0) cameraControl_->SetZoom(static_cast<float>(to));   // a level puts the magnification back to 1
+            if (const auto to = ask.ZoomFrom(cameraControl_->GetVirtualZoom())) cameraControl_->SetZoom(static_cast<float>(*to));   // a level puts the magnification back to 1
             continue;
         }
         if (ask.settle || !moderncamera::On()) continue;

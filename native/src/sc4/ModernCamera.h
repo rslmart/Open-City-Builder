@@ -173,6 +173,11 @@ struct Ask {
     int zoomMin = 0, zoomMax = 5;        // the view's limits
     bool settle = false;
     std::optional<bool> on = {};
+    // The shipped level that a key's ask leads to from zoom `now`; none: there is nothing to set.
+    std::optional<int> ZoomFrom(int now) const {
+        const int to = std::max(zoomMin, std::min(level >= 0 ? level : now + zoomBy, zoomMax));
+        return to != now || level >= 0 ? std::optional(to) : std::nullopt;
+    }
 };
 // GetOnScreenZoomLevel: the doublings of on-screen size from stage 0 at magnification 1. `stagePixels` is
 // kViewportCellPixelWidth (the mod's kZoomStageLevels are the same ratios, measured). The mod also subtracts its ortho

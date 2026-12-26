@@ -174,8 +174,7 @@ CameraLook LookAfter(CameraLook look, const std::optional<CameraZoomRotation>& v
         if (ask.turnBy != 0) {
             look.rotation = (look.rotation + ask.turnBy) & 3;
         } else if (ask.level >= 0 || ask.zoomBy != 0) {
-            const int now = look.VirtualZoom(), to = std::max(ask.zoomMin, std::min(ask.level >= 0 ? ask.level : now + ask.zoomBy, ask.zoomMax));
-            if (to != now || ask.level >= 0) level(to);
+            if (const auto to = ask.ZoomFrom(look.VirtualZoom())) level(*to);
         } else if (!ask.settle && moderncamera::On()) {
             look.pitch = moderncamera::SanitizePitch(moderncamera::SanitizePitch(look.pitch) + ask.tilt);
             look.tilted = true;
