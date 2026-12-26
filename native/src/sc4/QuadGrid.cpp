@@ -48,7 +48,7 @@ void SC4QuadGrid::RemoveAllElements() {
         for (int z = 0; z < dimension_; ++z) grid_[x][z].RemoveAllElements();
 }
 
-void SC4QuadGrid::Refill(SC4GridElement* const* order, int count) {
+void SC4QuadGrid::Refill(SC4GridElement* const* order, int count, std::uint32_t (*flagsOf)(const SC4GridElement&)) {
     std::vector<std::uint32_t> filled(static_cast<std::size_t>(dimension_) * static_cast<std::size_t>(dimension_));
     const auto differs = [this](int x, int z) {
         grid_[x][z].changed |= 1;
@@ -59,10 +59,13 @@ void SC4QuadGrid::Refill(SC4GridElement* const* order, int count) {
         int xMin, zMin, xMax, zMax;
         if (!ClampedRange(element, xMin, zMin, xMax, zMax)) continue;
         element->refCount = static_cast<std::int16_t>((xMax - xMin + 1) * (zMax - zMin + 1));   // one per quadrant holding it
+        const std::uint32_t flags = flagsOf(*element) & 0xffffu;
         for (int x = xMin; x <= xMax; ++x) {
             for (int z = zMin; z <= zMax; ++z) {
-                std::vector<SC4GridElement*>& list = grid_[x][z].elements;
+                SC4QuadGridQuadrant& q = grid_[x][z];
+                std::vector<SC4GridElement*>& list = q.elements;
                 const std::uint32_t at = filled[static_cast<std::size_t>(x) * static_cast<std::size_t>(dimension_) + static_cast<std::size_t>(z)]++;
+                q.flags = (at == 0 ? q.flags & 0xffff0000u : q.flags) | flags;
                 if (at < list.size() && list[at] == element) continue;
                 if (at < list.size()) list[at] = element;
                 else list.push_back(element);
@@ -73,6 +76,7 @@ void SC4QuadGrid::Refill(SC4GridElement* const* order, int count) {
     for (int x = 0; x < dimension_; ++x) {
         for (int z = 0; z < dimension_; ++z) {
             const std::uint32_t size = filled[static_cast<std::size_t>(x) * static_cast<std::size_t>(dimension_) + static_cast<std::size_t>(z)];
+            if (size == 0) grid_[x][z].flags &= 0xffff0000u;
             if (grid_[x][z].elements.size() <= size) continue;
             grid_[x][z].elements.resize(size);
             differs(x, z);

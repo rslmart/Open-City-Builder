@@ -82,8 +82,6 @@ public:
     virtual void SetDrawAttributes(const SC4DrawAttributes& attributes) = 0;   // [16]
     virtual void GetSortValue(std::uint32_t& out) const = 0;                 // [17]
     virtual cIS3DResModel* GetResModel() const = 0;                          // [18]
-    // Port: the model works its box out anew from the view it is drawn in, and tells nobody (cSC43DRender::ReorderQuadGrid).
-    virtual bool BoundsFollowView() const { return false; }
 };
 
 // Port (built-in mod "simthread", else null): told by whoever changes what a model draws, with the city held, because the drawing keeps

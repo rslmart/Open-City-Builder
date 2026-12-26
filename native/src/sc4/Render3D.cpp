@@ -22,6 +22,7 @@ static inline int RenderRefBacktrace(void**, int) { return 0; }
 #include "platform/Unwired.h"
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <cassert>
 #include <cmath>
@@ -50,6 +51,7 @@ static inline int RenderRefBacktrace(void**, int) { return 0; }
 #include "sc4/RenderProperties.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/SimStreamOps.h"
+#include "sc4/StepCopy.h"
 #include "render/scene/GroundDrawing.h"
 #include "sc4/MotionLog.h"
 #include "sc4/StaticScene.h"
@@ -1774,6 +1776,9 @@ cS3DBoundingBox UnionBox(const cS3DBoundingBox& oldBox, const cS3DBoundingBox& n
     }
     return merged;
 }
+
+// The quadrant flag is 1 unless the element is both not-highlighted and static.
+std::uint32_t GridFlags(const SC4GridElement& element) { return ((element.flags >> 7) | ~(element.flags >> 3)) & 1u; }
 }  // namespace
 
 SC43DGridElement* cSC43DRender::CreateGridElement() {
@@ -1930,7 +1935,6 @@ bool cSC43DRender::InsertModel(s3d::cIS3DModelInstance* model) {
         WorldToContainerRect(&element->boundsMinX, &element->boundsMaxX, cellRect, viewUtilities_->Rotation());
         quadGrid_->SetGridRectForElement(cellRect, element);
         element->model = model;
-        element->followsView = model->BoundsFollowView();   // port
         element->order = nextGridOrder_++;   // port: appended to its quadrants (ReplaceQuadGrid)
         element->flags = 0;
         UpdateGridElementObjectFlags(model, element);
@@ -2315,10 +2319,7 @@ bool cSC43DRender::MoveGridElement(SC43DGridElement* element, s3d::cIS3DModelIns
     SetElementBox(element, box);
     SC4RectFloat cellRect;
     WorldToContainerRect(&element->boundsMinX, &element->boundsMaxX, cellRect, viewUtilities_->Rotation());
-    // The quadrant flag is 1 unless the element is both not-highlighted and static:
-    // ((flags >> 7) | ~(flags >> 3)) & 1.
-    const std::uint16_t flags = element->flags;
-    const std::uint32_t gridFlags = ((flags >> 7) | ~(flags >> 3)) & 1u;
+    const std::uint32_t gridFlags = GridFlags(*element);
     const std::int32_t cells[4] = {element->x0, element->z0, element->x1, element->z1};
     if (statics_) statics_->Moved(*element);
     ++element->refCount;   // port: until its numbers are given back
@@ -2345,7 +2346,6 @@ void cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, in
     // 0x100765592: only a zoom or rotation change matters; every element is re-created and re-inserted into a fresh
     // grid (the old grid's cell metrics are still used for the cell rectangle, see the header quirk).
     if (newZoom == oldZoom && newRotation == oldRotation) return;
-    const float pitchBefore = gridPitch_;                      // port
     const bool classic = moderncamera::PitchGeneration() == 0;   // port: asked before the block below ends a wait for it
     if (viewUtilities_) {
         gridPitch_ = viewUtilities_->PitchAngle();   // port: what Draw compares the camera's pitch with
@@ -2367,10 +2367,10 @@ void cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, in
             if (!moderncamera::On() && gridPitch_ == kSC4PitchViewAngle[viewUtilities_->Zoom()]) moderncamera::ResetPitchGeneration();
         }
     }
-    // Port (built-in mod "simthread"): between two zooms of one pitch every element keeps its cells, so only the lists' order is
-    // another one in a fresh grid. That is put right in place, in a fraction of the time the step would hold the city.
-    // (A grid in a tilted one's order, gridTilted_, is one whose pitch wait has not ended: `classic` is false.)
-    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal && classic && newRotation == oldRotation && gridPitch_ == pitchBefore)
+    // Port (built-in mod "simthread"): a fresh grid has the same elements with other cells and lists, so it is made in place, in a
+    // fraction of the time the step would hold the city. Off, lockstep and tutorial cities (another mode) and a tilted Modern Camera
+    // (`classic`; a grid in a tilted one's order, gridTilted_, is one whose pitch wait has not ended) rebuild as before.
+    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal && classic)
         ReorderQuadGrid(newRotation);
     else
         ReplaceQuadGrid(newRotation);
@@ -2428,7 +2428,6 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
         element->flags = old->flags;
         element->model = model;
         element->order = gridTilted_ ? old->order : static_cast<std::uint32_t>(i);
-        element->followsView = old->followsView;
         element->mover = old->mover;
         element->thing = old->thing;
         const bool turned = OrientIcon(model, newRotation);   // port
@@ -2444,7 +2443,7 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
         WorldToContainerRect(worldBox.min, worldBox.max, cellRect, newRotation);
         quadGrid_->SetGridRectForElement(cellRect, element);   // quirk: the old grid's cell size
         model->SetCustomData(element);
-        const std::uint32_t gridFlags = ((element->flags >> 7) | ~(element->flags >> 3)) & 1u;
+        const std::uint32_t gridFlags = GridFlags(*element);
         if (!newGrid->AddElement(element, gridFlags)) {
             // The original retries with the cell rectangle (0, 0)-(1, 1) and gives up on the model's element.
             element->x0 = 0;
@@ -2483,23 +2482,46 @@ void cSC43DRender::ReorderQuadGrid(int rotation) {
             for (SC4GridElement* element : quadGrid_->Quadrant(x, z).elements)
                 if (std::max(element->x0, 0) == x && std::max(element->z0, 0) == z) elements.push_back(element);
     count = static_cast<int>(elements.size());
+    // What has an order, is shared or asks a model (a getter may keep what it works out: power poles): only the thread that has the
+    // city. Every model is asked, as for a fresh grid: a box may be another one that the renderer was not told of (a turn with
+    // SC4_BACKGROUNDLOAD=off).
+    std::vector<cS3DBoundingBox> boxes(static_cast<std::size_t>(count));
     for (int i = 0; i < count; ++i) {
         auto* element = static_cast<SC43DGridElement*>(elements[static_cast<std::size_t>(i)]);
+        cS3DBoundingBox& worldBox = boxes[static_cast<std::size_t>(i)];
         element->order = static_cast<std::uint32_t>(i);
-        if (!element->followsView) continue;   // every other model tells when its box is another one (MoveModel)
-        cS3DBoundingBox worldBox;
+        const bool turned = OrientIcon(element->model, rotation);   // port
         element->model->GetWorldBounds(worldBox);
-        SC4RectFloat cellRect;
-        WorldToContainerRect(worldBox.min, worldBox.max, cellRect, rotation);
-        SC43DGridElement placed;
-        quadGrid_->SetGridRectForElement(cellRect, &placed);
-        if (placed.x0 == element->x0 && placed.z0 == element->z0 && placed.x1 == element->x1 && placed.z1 == element->z1) continue;
-        // Refill reports the quadrants it leaves and enters. Where it stays, a list may still read otherwise: whether it starts there.
+        if (!turned) continue;
+        SetElementBox(element, worldBox);   // a turned icon's old box has its old shape
+        if (statics_) statics_->Moved(*element);
+    }
+    // The new cells, on several threads (sc4/StepCopy.h). A box with cells on one axis only goes to the first cells too; the fresh
+    // grid would keep it in no list (no such place is known).
+    std::vector<std::array<std::int32_t, 4>> cells(static_cast<std::size_t>(count));
+    const int last = dimension - 1;
+    sc4::CopyInParts(cells.size(), [&](std::size_t begin, std::size_t end) {
+        for (std::size_t i = begin; i < end; ++i) {
+            SC4RectFloat cellRect;
+            WorldToContainerRect(boxes[i].min, boxes[i].max, cellRect, rotation);
+            SC4GridElement placed;
+            quadGrid_->SetGridRectForElement(cellRect, &placed);
+            if (std::max(placed.x0, 0) > std::min(placed.x1, last) || std::max(placed.z0, 0) > std::min(placed.z1, last))
+                cells[i] = {0, 0, 1, 1};   // outside the grid: as ReplaceQuadGrid's second try
+            else
+                cells[i] = {placed.x0, placed.z0, placed.x1, placed.z1};
+        }
+    });
+    for (int i = 0; i < count; ++i) {
+        SC4GridElement* element = elements[static_cast<std::size_t>(i)];
+        const std::array<std::int32_t, 4>& placed = cells[static_cast<std::size_t>(i)];
+        if (placed == std::array<std::int32_t, 4>{element->x0, element->z0, element->x1, element->z1}) continue;
+        // Refill reports the quadrants whose lists are others. Where it stays, a list may still read otherwise: whether it starts there.
         quadGrid_->SetQuadrantFlagsForElement(element, 0);
-        element->x0 = placed.x0, element->z0 = placed.z0, element->x1 = placed.x1, element->z1 = placed.z1;
+        element->x0 = placed[0], element->z0 = placed[1], element->x1 = placed[2], element->z1 = placed[3];
     }
     nextGridOrder_ = static_cast<std::uint32_t>(count);
-    quadGrid_->Refill(elements.data(), count);
+    quadGrid_->Refill(elements.data(), count, GridFlags);
 }
 
 void cSC43DRender::DoViewRotationChange2(int oldZoom, int oldRotation, int newZoom, int newRotation) {
