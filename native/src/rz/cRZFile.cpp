@@ -761,7 +761,12 @@ bool cRZFile::RenameReplacing(const cIGZString& from, const cIGZString& to) {
 #if defined(_WIN32)
     return MoveFileExA(NativePath(from), NativePath(to), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 #else
-    return ::rename(NativePath(from), NativePath(to)) == 0;
+    // macOS frees the file that goes inside the rename: 10 to 40 ms for 100 MB, far more on a busy disk. While it is open it only loses its
+    // name there, and the last close is short (2 ms). If it cannot be opened, the rename is as before.
+    const int old = ::open(NativePath(to), O_RDONLY | O_CLOEXEC);
+    const bool ok = ::rename(NativePath(from), NativePath(to)) == 0;
+    if (old != -1) ::close(old);
+    return ok;
 #endif
 }
 
