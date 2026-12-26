@@ -766,8 +766,8 @@ private:
 };
 
 // A school, hospital or health-affecting building as the residential simulator's lists keep it (REH 4.1): one adapter per
-// occupant, holding no reference of its own (the lists AddRef the occupant through it).
-class ResidentialOccupant final : public IResidentialOccupant {
+// occupant, the occupant's own, holding no reference (the lists AddRef the occupant through it).
+class ResidentialOccupant final : public IResidentialOccupant, public cOccupantCompanion {
 public:
     explicit ResidentialOccupant(cISC4Occupant* occupant) : occupant_(occupant) {}
     cISC4Occupant* Occupant() const { return occupant_; }
@@ -789,7 +789,7 @@ public:
         else occupant_->GetPosition(xyz);
     }
     void AddRef() override { occupant_->AddRef(); }
-    void Release() override { occupant_->Release(); }
+    void Release() override { occupant_->Release(); }   // the last one takes this adapter too
     cIGZUnknown* Object() override { return occupant_; }
 private:
     cISC4Occupant* occupant_;
@@ -817,9 +817,7 @@ public:
         if (!object->QueryInterface(kGZIID_cISC4Occupant, &raw) || !raw) return nullptr;
         auto* occupant = static_cast<cISC4Occupant*>(raw);
         occupant->Release();
-        auto& adapter = occupants_[occupant];
-        if (!adapter) adapter = std::make_unique<ResidentialOccupant>(occupant);
-        return adapter.get();
+        return occupant->Companion<ResidentialOccupant>(occupant);
     }
     cSC4BudgetSimulator* BudgetSimulator() override { return Component<cSC4BudgetSimulator>(CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator); }
     void EnactedOrdinances(std::vector<const cISCPropertyHolder*>& out) override {
@@ -883,8 +881,6 @@ public:
     float TerrainAltitude(float x, float z) override { cSTETerrain* t = Terrain(); return t ? t->GetAltitude(x, z) : 0.0f; }
     std::uint64_t BeginSlice(std::uint32_t milliseconds) override { return NowMicroseconds() + std::uint64_t{milliseconds} * 1000u; }
     bool SliceExpired(std::uint64_t slice) override { return NowMicroseconds() >= slice; }
-private:
-    std::map<cISC4Occupant*, std::unique_ptr<ResidentialOccupant>> occupants_;
 };
 
 ResidentialHost g_residential;
