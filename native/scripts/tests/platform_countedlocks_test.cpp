@@ -101,7 +101,6 @@ int main() {
     setenv("SC4_PERFLOG", "/dev/null", 1);   // waits are counted with the log on only
     MarkMainThread();
     using Locks = CountedLocksTest;
-    int made = 0;
     {   // the tools' replies need none: in their order, a save's leave what stays, and that comes before what is said after it
         ToolReplies replies;
         std::vector<int> order;
@@ -125,11 +124,6 @@ int main() {
     }
     scene::TextureRequests requests;
     std::thread([&] { CHECK(Counts(Locks::Of(requests), CountedLockId::TextureKeys, [&] { requests.Set({1, 2}, {}); })); }).join();   // the simulation's side
-    ToolEvents events;   // a mouse event may just be on its way: the step leaves the view as it is, and does not wait to see
-    CHECK(Free(Locks::Of(events), [&] { events.WhileNoMouseWaits([&] { ++made; }); }) && made == 0);
-    events.WhileNoMouseWaits([&] { ++made; });
-    CHECK(made == 1);
-
     native::DispatchShownWindows shown;
     std::vector<sc4::DispatchViewChildWindow> windows(2), seen;
     shown.Publish(true, cRZRect{1, 2, 3, 4}, windows);

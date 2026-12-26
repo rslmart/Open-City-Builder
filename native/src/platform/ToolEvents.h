@@ -12,6 +12,7 @@
 // it is finished (Unfinished), wherever that one went: this queue, its later step on the main thread, a window. So who hears an event is
 // decided with all before it done. app/NativeWinMgr.h's InputMayGo is the one gate. Which keys and buttons were down goes with each (InputKeys.h).
 // The tools' answers for the windows (texts at the pointer, the cost, the cursor, the capture) go the other way through ToolReplies.
+// The queue is the city's owner's. Who sends hands over (HandOver.h) and the owner takes what came (Fetch): neither waits for the other.
 #pragma once
 
 #include <algorithm>
@@ -22,7 +23,6 @@
 #include <functional>
 #include <iterator>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -86,32 +86,32 @@ public:
     struct Waits { double longestMs = 0; std::uint32_t count = 0; };
 
     // The main thread, which does not have the city (a Call also with it: CityCall). `seen`, a mouse event's: false, it is not sent. Asked
-    // under the queue's lock, so that the city's view cannot change between the answer and the event's place in the queue (WhileNoMouseWaits).
+    // once the event counts as one that waits, so that the city's view cannot change between the answer and the event's place in the queue
+    // (WhileNoMouseWaits). Where it changes just then, the answer may be of either view: the event goes, and is of no place there (On).
     bool Push(ToolEvent event, const std::function<bool()>& seen = {}) {
         event.at = PerfNowMs();
         event.keys = KeysToSend();
-        {
-            const std::lock_guard lock(mutex_);
-            if (seen && !seen()) return false;
-            // The view under a mouse that rests: the last says it all (the first may be in Drain's hands).
-            if (event.resting && waiting_.size() > 1 && waiting_.back().resting) {
-                open_.fetch_sub(waiting_.back().Weight(), std::memory_order_relaxed);
-                waiting_.pop_back();
-            }
-            open_.fetch_add(event.Weight(), std::memory_order_relaxed);
-            waiting_.push_back(std::move(event));
-            event.call = nullptr;   // moved, it may be a copy (Return): gone before the city's owner can let go of the other
-            CityLockData().toolEvents.store(true, std::memory_order_relaxed);
+        const bool changes = event.Mouse() && (mice_.fetch_add(1) & kViewChanges) != 0;
+        if (seen && !changes && !seen()) {
+            if (event.Mouse()) mice_.fetch_sub(1);
+            return false;
         }
-        citylock::Wake(CityLockData());
+        open_.fetch_add(event.Weight(), std::memory_order_relaxed);
+        queued_.fetch_add(1, std::memory_order_relaxed);
+        auto sent = std::make_unique<ToolEvent>(std::move(event));
+        event.call = nullptr;   // moved, it may be a copy (Return): gone before the city's owner can let go of the other
+        sent_.Push(std::move(sent));
+        ToSee();
         return true;
     }
     // The city's owner: `change` changes the view that the tools pick with. Not while a mouse event waits: that was made on the view there is.
-    // Nor while one may just be on its way: nobody waits for that here.
+    // Nor while one is just on its way: nobody waits for that here.
     template <class Change>
     void WhileNoMouseWaits(Change&& change) {
-        const std::unique_lock lock(mutex_, std::try_to_lock);
-        if (lock && std::none_of(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.Mouse(); })) change();
+        std::uint32_t none = 0;
+        if (!mice_.compare_exchange_strong(none, kViewChanges)) return;
+        change();
+        mice_.fetch_sub(kViewChanges);
     }
     // The city's owner. Each event leaves the queue before it is handled, and may be handled by a call that drains in turn.
     template <class Handle>
@@ -120,29 +120,25 @@ public:
         for (;;) {
             ToolEvent event;
             Answer answer;
-            {
-                const std::lock_guard lock(mutex_);
-                if (!answers_.empty()) {   // looked for under the lock that clears the flag: one that comes now sets it again
-                    answer = std::move(answers_.front());
-                    answers_.pop_front();
-                } else if (AwaitsMain() && OnMainThread() && !CityLockData().asking) {   // a question that waits, and its answer, come first
-                    awaitsMain_.store({}, std::memory_order_relaxed);
-                    answer = std::exchange(mainStep_, {});
-                } else {
-                    CityLockData().toolEvents.store(false, std::memory_order_relaxed);
-                    if (waiting_.empty() || CityLockData().asking || AwaitsMain()) return;
-                    event = std::move(waiting_.front());
-                    waiting_.pop_front();
-                    CityLockData().toolEvents.store(!waiting_.empty(), std::memory_order_relaxed);
-                    waits_.longestMs = std::max(waits_.longestMs, PerfNowMs() - event.at);
-                    ++waits_.count;
-                }
+            Fetch();
+            if (!answers_.empty()) {
+                answer = std::move(answers_.front());
+                answers_.pop_front();
+            } else if (AwaitsMain() && OnMainThread() && !CityLockData().asking) {   // a question that waits, and its answer, come first
+                awaitsMain_.store({}, std::memory_order_relaxed);
+                answer = std::exchange(mainStep_, {});
+            } else {
+                if (waiting_.empty() || CityLockData().asking || AwaitsMain()) return;
+                event = Next(waiting_.begin());
+                if (!waiting_.empty()) CityLockData().toolEvents.store(true);
+                const double waited = PerfNowMs() - event.at;
+                if (waited > longestMs_) longestMs_ = waited;
+                ++count_;
             }
             if (answer) {
                 answer();
                 continue;
             }
-            AssertCityOwner("the tools' events");
             const std::uint32_t view = drops_;
             const InputScope keys(&event.keys);
             const PaintScope city(false);   // a paint may have opened the dialog whose loop this is
@@ -157,16 +153,11 @@ public:
     void DrainCalls() {
         const Handled scope(handling_);
         for (;;) {
-            ToolEvent event;
-            {
-                const std::lock_guard lock(mutex_);
-                const auto next = std::find_if(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.kind == ToolEventKind::Call && !e.stays; });
-                if (next == waiting_.end()) return;
-                event = std::move(*next);
-                waiting_.erase(next);
-                if (waiting_.empty() && answers_.empty()) CityLockData().toolEvents.store(false, std::memory_order_relaxed);
-            }
-            AssertCityOwner("a call for the city");
+            Fetch();
+            const auto next = std::find_if(waiting_.begin(), waiting_.end(), [](const ToolEvent& e) { return e.kind == ToolEventKind::Call && !e.stays; });
+            if (!waiting_.empty() || !answers_.empty()) CityLockData().toolEvents.store(true);
+            if (next == waiting_.end()) return;
+            const ToolEvent event = Next(next);
             const InputScope keys(&event.keys);
             const PaintScope city(false);
             event.call();
@@ -178,15 +169,13 @@ public:
     // event that asked, which is finished with the answer.
     using Answer = std::function<void()>;
     void Ask(std::function<Answer()> show) {
-        {
-            const std::lock_guard lock(mutex_);
-            open_.fetch_add(1, std::memory_order_relaxed);
-            asked_.push_back([this, show = std::move(show), keys = KeysToSend()] {
-                const InputScope scope(&keys);
-                return Rest(show(), keys);
-            });
-            CityLockData().asking = true;
-        }
+        AssertCityOwner("a tool's question");
+        open_.fetch_add(1, std::memory_order_relaxed);
+        asked_.push_back([this, show = std::move(show), keys = KeysToSend()] {
+            const InputScope scope(&keys);
+            return Rest(show(), keys);
+        });
+        CityLockData().asking = true;
     }
     std::atomic<bool> dialogWaits{false};   // the main thread's, for the simulation thread: a button of the mouse is held or a dialog is open, so none may open
     int pointerX = 0, pointerY = 0;   // the city's owner's: where the mouse was at the last event that the view heard
@@ -197,41 +186,27 @@ public:
         if (std::exchange(showing_, true)) return;   // a dialog's loop: the next one comes after it
         const std::uint32_t view = drops_;
         while (!quit && view == drops_) {   // the player may close the game under a dialog
-            std::function<Answer()> show;
-            {
-                const std::lock_guard lock(mutex_);
-                if (asked_.empty()) break;
-                show = std::move(asked_.front());
-                asked_.pop_front();
-            }
+            if (asked_.empty()) break;
+            const std::function<Answer()> show = std::move(asked_.front());
+            asked_.pop_front();
             Answer answer = show();
-            const std::lock_guard lock(mutex_);
             if (view == drops_) answers_.push_back(std::move(answer));   // else the city view went under the dialog
-            CityLockData().toolEvents.store(true, std::memory_order_relaxed);
         }
         showing_ = false;
-        {
-            const std::lock_guard lock(mutex_);
-            CityLockData().asking = !asked_.empty();   // what is not shown after `quit` waits for Drop, as if it had come later
-        }
-        citylock::Wake(CityLockData());
+        CityLockData().asking = !asked_.empty();   // what is not shown after `quit` waits for Drop, as if it had come later
+        ToSee();
     }
     // A reply (ToolReplies) hands a call back to the city's owner. Also what it holds is let go there: the call is made in its place in the
     // queue, for a moved std::function may copy what it holds, and the copy would be let go here.
     template <class Call>
     void Return(Call call) {
         if (!CityWorkerExists() || OwnsCityLock()) return call();
-        {
-            const std::lock_guard lock(mutex_);
-            answers_.emplace_back(std::move(call));
-            CityLockData().toolEvents.store(true, std::memory_order_relaxed);
-        }
-        citylock::Wake(CityLockData());
+        returned_.Push(std::make_unique<Answer>(std::move(call)));
+        ToSee();
     }
     // The rest of the event now handled is the main thread's, with the city, which it takes by the name `city`: its next
     // Drain makes `step`, and those behind it wait for that. The city's owner, in Drain's handle.
     void AwaitMain(Answer step, CityName city) {
-        const std::lock_guard lock(mutex_);
         open_.fetch_add(1, std::memory_order_relaxed);
         mainStep_ = Rest(std::move(step), KeysToSend());
         awaitsMain_.store(city, std::memory_order_relaxed);
@@ -243,10 +218,7 @@ public:
         return (open_.load(std::memory_order_acquire) & (move ? ToolEvent::kDragMove - 1 : ~0u)) != 0;
     }
     double FinishedAt() const { return finishedAt_.load(std::memory_order_relaxed); }   // SC4_PERFLOG: when something here last became finished
-    bool Empty() {   // a panel's call (CityCallsAtOnce), tests and a test script's input verbs
-        const std::lock_guard lock(mutex_);
-        return waiting_.empty();
-    }
+    bool Empty() const { return queued_.load() == 0; }   // any thread: no event waits
     bool Handling() const { return handling_ != 0; }   // the city's owner: inside Drain
     const std::vector<scene::MovingPlace>* Drawn() const { return drawn_; }   // the city's owner: ToolEvent::drawn of the event being handled; null: none
     // The mouse's capture. The window manager has it, on the main thread, which takes it at a press if the tools will and gives it back at the
@@ -256,13 +228,14 @@ public:
     std::uint32_t NextPress() { return ++press_; }   // main thread only
     std::uint32_t LastPress() const { return press_; }
     void (*dropInput)() = nullptr;   // the input that has not come here yet (app/NativeInput.h)
-    void Drop() {   // the city view goes (with the city)
-        std::deque<ToolEvent> waiting;   // they hold tools and counted things, whose end may come to this queue: gone after the lock
+    void Drop() {   // the city view goes (with the city; the main thread, which sends)
+        AssertMainSide("the end of the tools' events");
+        std::deque<ToolEvent> waiting;   // they hold tools and counted things, whose end may come to this queue: gone last
         std::deque<std::function<Answer()>> asked;
         std::deque<Answer> answers;
         Answer step;
         if (dropInput) dropInput();
-        const std::lock_guard lock(mutex_);
+        Fetch();
         waiting.swap(waiting_);
         asked.swap(asked_);
         answers.swap(answers_);
@@ -271,15 +244,12 @@ public:
         step = std::exchange(mainStep_, {});
         awaitsMain_.store({}, std::memory_order_relaxed);
         open_.store(0, std::memory_order_relaxed);
-        CityLockData().toolEvents.store(false, std::memory_order_relaxed);
+        mice_ = queued_ = 0;
         handled_ = 0;
         pointerX = pointerY = 0;   // the next city's view has heard of none
         Publish({});
     }
-    Waits TakeWaits() {   // since the last call
-        const std::lock_guard lock(mutex_);
-        return std::exchange(waits_, {});
-    }
+    Waits TakeWaits() { return {longestMs_.exchange(0), count_.exchange(0)}; }   // since the last call
 
     // One word, so what is read is of one moment. Published by the city's owner before it lets the city go.
     void Publish(const ToolState& s) {
@@ -303,6 +273,30 @@ private:
         ~Handled() { --depth; }
     };
 
+    void ToSee() {   // it is there already
+        CityLockData().toolEvents.store(true);
+        citylock::Wake(CityLockData());
+    }
+    // The city's owner: what was sent since, in its order. The flag goes first: who sends just then sets it again, or is seen here.
+    void Fetch() {
+        AssertCityOwner("the tools' events");
+        CityLockData().toolEvents.store(false);
+        for (const auto& answer : returned_.Take()) answers_.push_back(std::move(*answer));
+        for (const auto& sent : sent_.Take()) {
+            // The view under a mouse that rests: the last says it all (what is first in the queue stays).
+            if (sent->resting && waiting_.size() > 1 && waiting_.back().resting)
+                open_.fetch_sub(Next(std::prev(waiting_.end())).Weight(), std::memory_order_relaxed);
+            waiting_.push_back(std::move(*sent));
+        }
+    }
+    ToolEvent Next(std::deque<ToolEvent>::iterator at) {   // out of the queue
+        ToolEvent event = std::move(*at);
+        waiting_.erase(at);
+        if (event.Mouse()) mice_.fetch_sub(1);
+        queued_.fetch_sub(1);
+        return event;
+    }
+
     // What is left of an event, one more in open_: made with the event's keys, and then finished as an event is.
     Answer Rest(Answer call, InputKeys keys) {
         return [this, view = drops_, call = std::move(call), keys] {
@@ -312,15 +306,18 @@ private:
         };
     }
 
-    friend struct CountedLocksTest;
-    CountedMutex<std::mutex, CountedLockId::Tools> mutex_;   // the queue and its waits; the last of the lock order
-    std::deque<ToolEvent> waiting_;
+    static constexpr std::uint32_t kViewChanges = 0x80000000;
+    HandOver<std::unique_ptr<ToolEvent>> sent_;
+    HandOver<std::unique_ptr<Answer>> returned_;
+    std::atomic<std::uint32_t> mice_{0}, queued_{0};   // the mouse's events that wait or are on their way (kViewChanges: WhileNoMouseWaits is at it); all that wait
+    std::deque<ToolEvent> waiting_;   // these four with the city lock
     std::deque<std::function<Answer()>> asked_;
     std::deque<Answer> answers_;
     Answer mainStep_;
     bool showing_ = false;      // main thread only
     std::uint32_t drops_ = 0;   // with the city lock
-    Waits waits_;
+    std::atomic<double> longestMs_{0};   // Waits
+    std::atomic<std::uint32_t> count_{0};
     std::atomic<CityName> awaitsMain_{};
     std::atomic<std::uint32_t> open_{0};   // the weights of the events that are not finished, 1 for each Rest ...
     std::atomic<std::uint64_t> state_{0};

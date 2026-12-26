@@ -269,13 +269,60 @@ int main() {
         CHECK((drawn == std::vector<std::size_t>{3, 0, 0, 3, 0}));
     }
 
+    {   // the main thread is put aside just as it asks whether an event is to go: the simulation goes on with those before it, and leaves the
+        // view that the event is made on. No other is changed while the event waits.
+        int views = 0;
+        std::atomic<bool> before{false};
+        const auto change = [&] { line.WhileNoMouseWaits([&] { ++views; }); };
+        {
+            const WithoutCity window;
+            line.Push({.kind = ToolEventKind::Call, .call = [&] { before = true; }});
+            CHECK(!line.Push({ToolEventKind::Move, 1, 0, 0}, [&] { CHECK(Wait([&] { return before.load(); })); change(); return false; }));
+        }
+        CHECK(views == 0);
+        change();
+        CHECK(views == 1);
+        Push(97);
+        change();
+        CHECK(views == 1);
+        fake.Hand();
+        change();
+        CHECK(views == 2 && fake.seen.back() == 97);
+        // the simulation is put aside in the middle of a change: the event goes, whatever is seen, and what is sent keeps its order
+        std::atomic<bool> stands{false}, sent{false};
+        {
+            const WithoutCity window;
+            line.Push({.kind = ToolEventKind::Call, .call = [&] {
+                line.WhileNoMouseWaits([&] {
+                    stands = true;
+                    CHECK(Wait([&] { return sent.load(); }));
+                    ++views;
+                });
+            }});
+            CHECK(Wait([&] { return stands.load(); }));
+            for (int x = 1000; x < 1100; ++x) CHECK(line.Push({ToolEventKind::DownL, x, 0, 0}, [] { CHECK(false); return false; }));
+            CHECK(!line.Empty() && line.Unfinished(true));
+            sent = true;
+            CHECK(Wait([&] { return !line.Unfinished(); }) && line.Empty());
+        }
+        CHECK(views == 3);
+        for (int x = 0; x < 100; ++x) CHECK(fake.seen[fake.seen.size() - 100 + static_cast<std::size_t>(x)] == 1000 + x);
+    }
+    {   // of a mouse that rests while the view moves only the last behind the first is handed on
+        for (int x = 1; x < 5; ++x) line.Push({.x = x, .mods = 0x10, .resting = true});
+        Push(5);
+        fake.Hand();
+        CHECK((std::vector<int>(fake.seen.end() - 3, fake.seen.end()) == std::vector<int>{1, 4, 5}) && !line.Unfinished() && line.Empty());
+    }
+
     // the view goes: nothing is handed on, and the tools are not known to take anything
+    const int handled = fake.handled;
     Push(54);
     ToolEventQueue().pointerX = 300, ToolEventQueue().pointerY = 200;
     ToolEventQueue().Drop();
     CHECK(ToolEventQueue().pointerX == 0 && ToolEventQueue().pointerY == 0);   // nor where the mouse was over it
     { const WithoutCity window; Sleep(20); }
-    CHECK(fake.handled == 66 && !CityLockWanted() && ToolEventQueue().State() == ToolState{});
+    CHECK(fake.handled == handled && !CityLockWanted() && ToolEventQueue().State() == ToolState{});
 
     CityShutdownRelease();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "all tool events tests passed", failures);

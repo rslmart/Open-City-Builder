@@ -625,7 +625,7 @@ int main() {
             platform::CityLockData().asking = false;
             CHECK(g_takes == 5 && server->HasScriptToGoOn());
             // the next frame shows it, in a take of its own, and the script goes on behind it
-            std::thread([&] { platform::AskPlayer([&] { g_order += "d"; return open = true; }, [&](bool) { open = false; }); }).join();
+            std::thread([&] { const AsTheOwner steps; platform::AskPlayer([&] { g_order += "d"; return open = true; }, [&](bool) { open = false; }); }).join();
             frame();
             CHECK(g_order == "qcsd" && !open && !platform::CityLockData().asking);
             frame();
@@ -637,6 +637,7 @@ int main() {
             const auto ask = [&](std::shared_ptr<int> kept) {
                 std::thread([&] {
                     says();
+                    const AsTheOwner steps;
                     platform::AskPlayer([kept] { g_order += platform::OnMainThread() && platform::OwnsCityLock() && platform::CityLockData().parkDepth ? "d" : "!"; return *kept; },
                                         [](int answer) { g_order += std::to_string(answer); });
                 }).join();
@@ -673,7 +674,7 @@ int main() {
             platform::ToolEventQueue().quit = true;
             CHECK(!dialogs(false) && platform::CityLockData().asking);
             platform::ToolEventQueue().quit = false;
-            platform::ToolEventQueue().Drop();
+            { const AsTheOwner leaves; platform::ToolEventQueue().Drop(); }
             g_messages->DropFree();
             CHECK(seven.use_count() == 1 && !platform::CityLockData().asking);
             CHECK(!dialogs(false) && g_order.empty() && g_takes == 10);

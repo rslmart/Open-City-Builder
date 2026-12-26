@@ -6383,7 +6383,7 @@ int main() {
                 CHECK(host.graphsProc->graphTypes == before + 2 && mayorMode->GetBtnFlag(gz::kBtnOn) && !platform::OwnsCityLock());
                 CHECK(!platform::ToolEventQueue().Empty() && mgr.posted == posted);   // the tool's
                 // game.tool_button: pressed on the view's own list of buttons, its tool made by the tools' queue
-                platform::ToolEventQueue().Drop();
+                { const platform::CityExclusive whole("script"); platform::ToolEventQueue().Drop(); }
                 host.buttonTools.clear();
                 std::thread([&] { view->HearLink({kGZMsgCommand, gz::kBtnCmdActivated, 0x69a30679u, 0}); }).join();
                 CHECK(platform::ToolEventQueue().Empty());

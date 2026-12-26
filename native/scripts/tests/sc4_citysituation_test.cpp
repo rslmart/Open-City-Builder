@@ -1753,7 +1753,7 @@ int main() {
                 message->Release();
             });
             CHECK(asked() && manager->Shutdown());
-            if (viewGoes) platform::ToolEventQueue().Drop();
+            if (viewGoes) { const AsTheOwner leaves; platform::ToolEventQueue().Drop(); }
             else show();
             CHECK(host.dialogs.size() == dialogs && !asked());
             if (!viewGoes) CHECK(manager->Init());
@@ -1788,6 +1788,7 @@ int main() {
         const std::uint32_t refs = automaton.refs;
         const auto choose = [&] { CHECK(manager->InitiateSituationByAutomataGroup(1, true, true)); };
         if (how == kSaved) {
+            const AsTheOwner saves;
             platform::tAheadOfSave = true;
             choose();
             cRZMessage2Standard* popup = MakeMessage(kSituationMsgPopupWithoutSituation);
@@ -1809,7 +1810,7 @@ int main() {
             choose();   // at once here
             CHECK(host.drives.size() == 2);
         }
-        platform::ToolEventQueue().Drop();
+        { const AsTheOwner leaves; platform::ToolEventQueue().Drop(); }
         CHECK(manager->Shutdown());
         manager->Release();
         platform::CityLockData().worker = false;
