@@ -1357,10 +1357,12 @@ int main() {
             for (auto& m : host.lots) m.clear();
             host.listed.clear();
             host.allConnections.clear();
+            CHECK(back.LoadedDensityCapacityForTest() != 0);
             back.DoPostCityInit();
             // the damaged and intact cells are the record's: nothing repairs a road because the city was loaded
             CHECK(back.HealthyRoadCells().Size() == 3 && back.DamagedRoadCells().Size() == 1 && back.IsRoadDamaged(2, 3));
             CHECK(back.DamagedRailCells().Size() == 1 && back.DamagedRailCells().Contains(CellKey(3, 5)));
+            CHECK(back.LoadedDensityCapacityForTest() == 0);   // the record's densities are not held a second time
             // its connections pass marked the whole city for the intersection data; the record keeps the last rectangle, so the
             // comparison below takes the fresh city's
             int x0 = 0, z0 = 0, x1 = 0, z1 = 0;
