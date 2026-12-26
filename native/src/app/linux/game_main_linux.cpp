@@ -90,6 +90,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #include "rz/cRZSysServPtr.h"
 #include "sc4/Simulator.h"
 #include "sc4/RegionDialogs.h"
+#include "sc4/ModelMaker.h"
 #include "app/NativeConstruction.h"
 #include "app/NativeExemplarPatches.h"
 #include "app/NativeAutoSave.h"
@@ -2579,7 +2580,7 @@ bool MoveViewAsAPlayer(std::function<void()> move, std::function<void()> held, i
 // runs frames takes no such use: the simulation would stand still under it.
 bool ScriptCityVerb(const std::string& command) {
     static const std::set<std::string> kVerbs = {
-        "accidentcheck", "adlink", "advisorpopups", "alua", "bridgechoose", "brushtool", "cheat", "citydetail", "cmdtext", "command", "dataview",
+        "accidentcheck", "adlink", "advisorpopups", "alua", "bridgechoose", "brushtool", "cheat", "citydetail", "cmdtext", "command",
         "daynight", "defaultbrush", "demolish", "disaster", "disasterat", "dispatch", "dispatchat", "dispatchfigure", "establish", "floratool", "follow",
         "funding", "globaleffect", "growtract", "hour", "hover", "ignite", "levelcells", "lua", "mysimchangehouse", "mysimmovein", "mysimpanel",
         "mysimtool", "netline", "netlotpothole", "netlotsverify", "netpreview", "open-city", "open-region", "pipeburst", "placelot",
@@ -2593,7 +2594,7 @@ bool ScriptCityVerb(const std::string& command) {
 // The verbs that push input or press windows: each is played (app/ScriptView.h PlayedInput) from its start to its end. (The
 // `input` verb's words and the older SDL verbs do it themselves.)
 bool ScriptInputVerb(const std::string& command) {
-    static const std::set<std::string> kVerbs = {"basecheck", "click", "focus", "holdpause", "modalsweep", "move", "presssweep", "rdrag",
+    static const std::set<std::string> kVerbs = {"basecheck", "click", "dataview", "focus", "holdpause", "modalsweep", "move", "presssweep", "rdrag",
                                                  "tap", "tapat", "tapid", "tapin", "tapvia", "type", "unwind"};
     return kVerbs.count(command) != 0;
 }
@@ -3044,19 +3045,24 @@ int RunScenario(const std::string& path) {
             cIGZWin* window = id ? gMgr->GetMainWindow()->GetChildWindowFromIDRecursive(id) : nullptr;
             if (window) window->HideWindow();
             std::printf("winhide %08x: %s\n", id, window ? "hidden" : "not found");
-        } else if (command == "dataview") {   // dataview HEX: every map view window's SetDataView (0xf3 = the transportation map)
+        } else if (command == "dataview") {   // dataview HEX: every map view window's SetDataView (0xf3 = the transportation map), by the way a button's
+            // goes (sc4/WinMapView.cpp, WithCity); played until the whole city has the view's filter
             std::string text; words >> text;
             const std::uint32_t view = static_cast<std::uint32_t>(std::strtoul(text.c_str(), nullptr, 16));
             struct Ctx { std::uint32_t view; int found; static void Walk(cIGZWin* w, Ctx* c) {
                 if (auto* map = dynamic_cast<sc4::cSC4WinMapView*>(w)) {
                     ++c->found;
-                    std::printf("dataview %x: map view %08x visible %d -> %s\n", c->view, w->GetID(), w->IsVisible(), map->SetDataView(c->view) ? "set" : "refused");
+                    platform::CityCall([map, view = c->view, id = w->GetID(), visible = w->IsVisible()] {
+                        std::printf("dataview %x: map view %08x visible %d -> %s\n", view, id, visible, map->SetDataView(view) ? "set" : "refused");
+                    });
                 }
                 w->EnumChildren(0x22ba0121, [](cIGZWin*, std::uint32_t, void* child, void* x) { Walk(static_cast<cIGZWin*>(child), static_cast<Ctx*>(x)); return true; }, c);
             } };
             Ctx ctx{view, 0};
             Ctx::Walk(gMgr->GetMainWindow(), &ctx);
             if (ctx.found == 0) std::printf("dataview %x: no map view\n", view);
+            const auto walks = [] { const sc4::cSC4ModelMaker* maker = native::CityModelMaker(); return maker && maker->FilterWalkWaiting(); };
+            for (int i = 0; platform::CityStepsNow() && i < 2000 && (PlayedWaits() || walks()); ++i) PlayedFrame();
         } else if (command == "cityview") {   // cityview: the city view's compass, alert border and other parts as they stand
             native::NativeCityViewReport();
         } else if (command == "registry") {   // registry: the game-data registry's entry tree
