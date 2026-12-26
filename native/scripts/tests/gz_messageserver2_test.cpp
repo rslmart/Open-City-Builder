@@ -404,7 +404,8 @@ int main() {
             std::thread([&] { server->MessageSend(message); server->ReleaseFree(); }).join();
             tool.asked = tool.go = false;
             std::thread owner([&] {
-                while (!tool.asked) std::this_thread::yield();
+                for (int i = 0; !tool.asked && i < 3000; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                CHECK(tool.asked);
                 server->RemoveNotification(&tool, 33);
                 server->ReleaseFree();   // still asked
                 tool.go = true;
