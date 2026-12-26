@@ -2498,6 +2498,7 @@ int main() {
                 building.occupant = city.made[City::kFar];
                 building.completion = 0.5f;
                 CHECK(city.Old(City::kFar) == pieces);
+                city.Object(City::kFar).overlaysVisible = true;
                 city.Do([&] {
                     FakeMessage message;
                     message.type = sc4::kMessageBuildingCompletionChanged;
@@ -2505,6 +2506,7 @@ int main() {
                     city.maker->DoMessage(&message);
                 });
                 CHECK(city.Models(City::kFar) == 0 && building.refs == 1);
+                CHECK(!city.Object(City::kFar).overlaysVisible);   // unfinished: none, with the mod off as with it
                 ends.push_back(city.State());
             }
             for (bool turnFirst : {false, true}) {   // the view's filter changes too
