@@ -968,6 +968,8 @@ private:
     std::optional<sc4::moderncamera::Ask> mailedSwitch_;   // the mod goes on or off, before all of them
     std::uint32_t mailedSwitched_ = 0;              // moderncamera::State::switched when they were asked
     bool ViewMailed() const { return mailedView_ || !mailedCamera_.empty() || mailedSwitch_; }
+    bool StepMailed() const;                        // a zoom or a turn waits
+    void AskStep();
     void NoteAsk();
     void DropOldAsks();
     sc4::CameraZoomRotation takenView_;             // (its last)
@@ -1067,6 +1069,7 @@ private:
     double deferredSince_ = 0.0;   // the city's: the first step in a row that made none
     bool PublishStatics();
     void LeaveOut();
+    void PictureWaits(bool made);  // one more is made, or it is taken
     scene::GroundDrawing* ground_ = nullptr;   // SetSceneLight's
 
     // ---- port-only helpers (the original inlines these at every call site) -----------------------
