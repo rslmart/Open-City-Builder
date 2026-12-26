@@ -15,6 +15,7 @@
 #include "gz/cGZDBSegmentPackedFile.h"
 #include "gz/cGZPersistDBSegment.h"
 #include "gz/cIGZPersistDBSegmentMultiPackedFiles.h"
+#include "rz/cRZAutoRefCount.h"
 
 class cGZPersistDBSegmentMultiPackedFiles : public cGZPersistDBSegment,
                                             public cIGZPersistDBSegmentMultiPackedFiles {
@@ -37,7 +38,7 @@ public:
     std::uint32_t GetSegmentID() const override { return segmentId_; }
     bool SetSegmentID(const std::uint32_t& id) override { segmentId_ = id; return true; }
     std::uint32_t GetRecordCount(cIGZPersistResourceKeyFilter*) override {
-        return static_cast<std::uint32_t>(resources_.size());
+        return static_cast<std::uint32_t>(packages_.Now().byKey.size());
     }
     std::uint32_t GetResourceKeyList(cIGZPersistResourceKeyList* list, cIGZPersistResourceKeyFilter* filter) override;
     using cGZPersistDBSegment::GetResourceKeyList;
@@ -51,10 +52,11 @@ public:
     int ConsolidateDatabaseRecords(cIGZPersistDBSegment* destination, cIGZPersistResourceKeyFilter* filter) override;
     std::uint32_t ConsolidateDatabaseRecords(const cIGZString& path, cIGZPersistResourceKeyFilter* filter) override;
     bool FindDBSegment(const cGZPersistResourceKey& key, cIGZPersistDBSegment** segment) override;
-    std::uint32_t GetSegmentCount() override { return static_cast<std::uint32_t>(segments_.size()); }
-    cIGZPersistDBSegment* GetSegmentByIndex(std::uint32_t index) override { return segments_[index]; }
+    std::uint32_t GetSegmentCount() override { return static_cast<std::uint32_t>(packages_.Now().all.size()); }
+    cIGZPersistDBSegment* GetSegmentByIndex(std::uint32_t index) override { return packages_.Now().all[index]; }
+    // (nobody calls these two; each copies the table)
     void AddedResource(const cGZPersistResourceKey& key, cIGZPersistDBSegment* segment) override;
-    void RemovedResource(const cGZPersistResourceKey& key, cIGZPersistDBSegment*) override { resources_.erase(key); }
+    void RemovedResource(const cGZPersistResourceKey& key, cIGZPersistDBSegment*) override;
 
 protected:
     ~cGZPersistDBSegmentMultiPackedFiles() override = default;
@@ -69,13 +71,20 @@ protected:
     bool DoWriteRecord(const cGZPersistResourceKey&, void*, std::uint32_t) override { return false; }
 
 private:
-    cIGZPersistDBSegment* SegmentFor(const cGZPersistResourceKey& key) const;
+    friend struct platform::CountedLocksTest;
+    struct Packages {
+        std::vector<cRZAutoRefCount<cIGZPersistDBSegment>> all;
+        std::map<cGZPersistResourceKey, cIGZPersistDBSegment*, cGZPersistResourceKeyOrder> byKey;   // each one of those
+        cIGZPersistDBSegment* For(const cGZPersistResourceKey& key) const {
+            const auto it = byKey.find(key);
+            return it == byKey.end() ? nullptr : it->second;
+        }
+    };
 
     bool initialized_ = false;
     std::uint32_t segmentId_ = 0;
     cRZString rootPath_;
     cRZString filter_{"*.dat"};
     bool open_ = false;
-    std::vector<cIGZPersistDBSegment*> segments_;   // owned references
-    std::map<cGZPersistResourceKey, cIGZPersistDBSegment*, cGZPersistResourceKeyOrder> resources_;
+    platform::Published<Packages> packages_;   // empty while it is closed
 };

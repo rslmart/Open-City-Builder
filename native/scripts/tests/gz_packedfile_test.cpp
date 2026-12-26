@@ -21,9 +21,17 @@
 #include "gz/cGZDBSegmentPackedFile.h"
 #include "gz/cGZPersistDBSegmentMultiPackedFiles.h"
 #include "gz/cGZPersistResourceKeyList.h"
+#include "held_look.h"
 #include "held_read.h"
 #include "platform/CityLock.h"
 #include "rz/cRZString.h"
+
+struct platform::CountedLocksTest {
+    static auto& Lock(auto& segment) { return segment.mutex_; }
+    static auto& List(cGZDBSegmentPackedFile& package) { return package.readable_; }
+    static auto& List(cGZPersistDBSegmentMultiPackedFiles& folder) { return folder.packages_; }
+};
+using Locks = platform::CountedLocksTest;
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -89,19 +97,19 @@ static void ReadsSideBySide(const std::filesystem::path& root) {
     folder->SetPath(cRZString(root.string().c_str()));
     CHECK(folder->Open(true, false) && folder->GetSegmentCount() == 1);
 
+    const auto whole = [](cIGZPersistDBSegment& of, const cGZPersistResourceKey& key) {
+        std::vector<std::uint8_t> out(5000);
+        std::uint32_t size = 5000;
+        return of.ReadRecord(key, out.data(), size) == 5000 ? out : std::vector<std::uint8_t>();
+    };
     for (cIGZPersistDBSegment* one : {static_cast<cIGZPersistDBSegment*>(seg), static_cast<cIGZPersistDBSegment*>(folder)}) {
-        const auto whole = [&](const cGZPersistResourceKey& key) {
-            std::vector<std::uint8_t> out(5000);
-            std::uint32_t size = 5000;
-            return one->ReadRecord(key, out.data(), size) == 5000 ? out : std::vector<std::uint8_t>();
-        };
         for (const auto& key : {packed, plain})   // one thread is held in the read of a record: the other gets another one, and the same
             for (const bool opened : {true, false}) {
                 std::vector<std::uint8_t> theirs;
                 HeldRead held;
-                std::thread reader([&] { theirs = opened ? Bytes(*one, key) : whole(key); });
+                std::thread reader([&] { theirs = opened ? Bytes(*one, key) : whole(*one, key); });
                 CHECK(held.Reading());
-                CHECK(Bytes(*one, other) == data.at(2) && (opened ? whole(key) : Bytes(*one, key)) == data.at(key.instance));
+                CHECK(Bytes(*one, other) == data.at(2) && (opened ? whole(*one, key) : Bytes(*one, key)) == data.at(key.instance));
                 CHECK(held.Go());
                 reader.join();
                 CHECK(theirs == data.at(key.instance));
@@ -132,7 +140,7 @@ static void ReadsSideBySide(const std::filesystem::path& root) {
         CHECK(beside);
         int turn = 0;   // interrupted, and in pieces
         beforeRead = [&](std::size_t count) { return ++turn % 2 ? -1 : static_cast<ssize_t>(std::min<std::size_t>(count, 100)); };
-        CHECK(Bytes(*one, packed) == data.at(1) && whole(plain) == data.at(3) && turn > 50);
+        CHECK(Bytes(*one, packed) == data.at(1) && whole(*one, plain) == data.at(3) && turn > 50);
         beforeRead = nullptr;
 
         // with the simulation beside the drawing nothing that a load asks for takes the lock, which another thread has all the time
@@ -154,7 +162,7 @@ static void ReadsSideBySide(const std::filesystem::path& root) {
             std::uint32_t left = 1;
             CHECK(Bytes(*one, {0x20, 1, id}, &left) == bytes && left == 0);
         }
-        CHECK(whole(packed) == data.at(1) && whole(plain) == data.at(3));
+        CHECK(whole(*one, packed) == data.at(1) && whole(*one, plain) == data.at(3));
         CHECK(one->CloseRecord(twice));
         CHECK(!late);
         go = true;
@@ -175,6 +183,14 @@ static void ReadsSideBySide(const std::filesystem::path& root) {
     };
     CHECK(folder->GetResourceKeyList(nullptr, &filter) == 4);
     reader.join();
+
+    // a package and a folder are closed and opened while another thread stands in a look at them, and asked while one stands in a change of them
+    const auto nobodyWaits = [&](auto& one) {
+        return NobodyWaits(Locks::Lock(one), Locks::List(one), [&] { CHECK(one.TestForRecord(packed) && whole(one, packed) == data.at(1)); }, [&] {
+            CHECK(one.Close() && !one.TestForRecord(packed) && one.Open(true, false) && whole(one, packed) == data.at(1));
+        });
+    };
+    CHECK(nobodyWaits(*seg) && nobodyWaits(*folder));
     folder->Close();
     folder->Shutdown();
     folder->Release();

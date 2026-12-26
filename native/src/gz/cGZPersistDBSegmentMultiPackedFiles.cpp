@@ -105,8 +105,8 @@ bool cGZPersistDBSegmentMultiPackedFiles::Open(bool read, bool write) {
     CollectFiles(rootPath_.ToChar(), filter_.ToChar(), files);
 
     const std::lock_guard guard(mutex_);
-    const platform::LookUps::Change change(looks_);
     bool any = false;
+    Packages next = packages_.Now();
     for (const std::string& file : files) {
         auto* segment = new cGZDBSegmentPackedFile();
         segment->AddRef();
@@ -115,44 +115,42 @@ bool cGZPersistDBSegmentMultiPackedFiles::Open(bool read, bool write) {
         std::uint32_t id = segmentId_;
         segment->SetSegmentID(id);
         if (segment->Init() && segment->Open(true, false)) {
-            segment->AddRef();
-            segments_.push_back(segment);
+            next.all.emplace_back(segment);
             auto* keys = new cGZPersistResourceKeyList();
             keys->AddRef();
             segment->GetResourceKeyList(keys, nullptr);
-            for (std::uint32_t i = 0; i < keys->Size(); ++i) AddedResource(*keys->GetKey(i), segment);
+            for (std::uint32_t i = 0; i < keys->Size(); ++i) next.byKey[*keys->GetKey(i)] = segment;   // the latest package to supply a key wins
             keys->Release();
             any = true;
         }
         segment->Release();
     }
+    packages_.Put(std::move(next));
     open_ = any;
     return any;
 }
 
 bool cGZPersistDBSegmentMultiPackedFiles::Close() {
     const std::lock_guard guard(mutex_);
-    const platform::LookUps::Change change(looks_);
-    for (cIGZPersistDBSegment* segment : segments_) {
+    const auto all = packages_.Now().all;
+    packages_.Put({});
+    for (const auto& segment : all) {
         segment->Close();
         segment->Shutdown();
-        segment->Release();
     }
-    segments_.clear();
-    resources_.clear();
     open_ = false;
     return true;
 }
 
 void cGZPersistDBSegmentMultiPackedFiles::AddedResource(const cGZPersistResourceKey& key,
                                                         cIGZPersistDBSegment* segment) {
-    if (segment) resources_[key] = segment;   // the latest package to supply a key wins
+    const std::lock_guard guard(mutex_);
+    if (segment) packages_.Change([&](Packages& now) { now.byKey[key] = segment; });
 }
 
-cIGZPersistDBSegment* cGZPersistDBSegmentMultiPackedFiles::SegmentFor(const cGZPersistResourceKey& key) const {
-    if (!open_) return nullptr;
-    auto it = resources_.find(key);
-    return it == resources_.end() ? nullptr : it->second;
+void cGZPersistDBSegmentMultiPackedFiles::RemovedResource(const cGZPersistResourceKey& key, cIGZPersistDBSegment*) {
+    const std::lock_guard guard(mutex_);
+    packages_.Change([&](Packages& now) { now.byKey.erase(key); });
 }
 
 bool cGZPersistDBSegmentMultiPackedFiles::TestForRecord(const cGZPersistResourceKey& key) {
@@ -164,12 +162,12 @@ bool cGZPersistDBSegmentMultiPackedFiles::TestForRecord(const cGZPersistResource
 }
 
 bool cGZPersistDBSegmentMultiPackedFiles::DoTestForRecord(const cGZPersistResourceKey& key) {
-    cIGZPersistDBSegment* s = SegmentFor(key);
+    cIGZPersistDBSegment* s = packages_.Now().For(key);
     return s && s->TestForRecord(key);
 }
 
 std::uint32_t cGZPersistDBSegmentMultiPackedFiles::DoGetRecordSize(const cGZPersistResourceKey& key) {
-    cIGZPersistDBSegment* s = SegmentFor(key);
+    cIGZPersistDBSegment* s = packages_.Now().For(key);
     return s ? s->GetRecordSize(key) : 0;   // (sic) 0, not 0xffffffff, for unknown keys
 }
 
@@ -184,13 +182,13 @@ bool cGZPersistDBSegmentMultiPackedFiles::OpenRecord(const cGZPersistResourceKey
 
 bool cGZPersistDBSegmentMultiPackedFiles::DoCloseRecord(cIGZPersistDBRecord* record) {
     if (!open_) return false;
-    cIGZPersistDBSegment* s = SegmentFor(record->GetKey());
+    cIGZPersistDBSegment* s = packages_.Now().For(record->GetKey());
     return s && s->CloseRecord(record);
 }
 
 bool cGZPersistDBSegmentMultiPackedFiles::DoAbortRecord(cIGZPersistDBRecord* record) {
     if (!open_) return false;
-    cIGZPersistDBSegment* s = SegmentFor(record->GetKey());
+    cIGZPersistDBSegment* s = packages_.Now().For(record->GetKey());
     return s && s->AbortRecord(record);
 }
 
@@ -205,24 +203,17 @@ std::uint32_t cGZPersistDBSegmentMultiPackedFiles::ReadRecord(const cGZPersistRe
 
 bool cGZPersistDBSegmentMultiPackedFiles::FindDBSegment(const cGZPersistResourceKey& key,
                                                         cIGZPersistDBSegment** segment) {
-    cIGZPersistDBSegment* s = nullptr;
-    const auto look = [&] { if ((s = SegmentFor(key))) s->AddRef(); };
-    if (!looks_.Look(look)) {
-        const NotedLock guard(mutex_, "a segment", key);
-        look();
-    }
-    if (s) *segment = s;
-    return s != nullptr;
+    return packages_.Look([&](const Packages& now) {
+        cIGZPersistDBSegment* const s = now.For(key);
+        if (s) (*segment = s)->AddRef();
+        return s != nullptr;
+    });
 }
 
 std::uint32_t cGZPersistDBSegmentMultiPackedFiles::GetResourceKeyList(cIGZPersistResourceKeyList* list,
                                                                       cIGZPersistResourceKeyFilter* filter) {
-    std::vector<cRZAutoRefCount<cIGZPersistDBSegment>> segments;   // port: the filter is asked for every key without the lock (nobody closes a
-                                                                   // package meanwhile: the main thread alone does, with the city taken)
-    {
-        const std::lock_guard guard(mutex_);
-        segments.assign(segments_.begin(), segments_.end());
-    }
+    const auto segments = packages_.Look([](const Packages& now) { return now.all; });   // port: the filter is asked for every key without the lock (nobody
+                                                                                         // closes a package meanwhile: the main thread alone does, with the city taken)
     std::uint32_t total = 0;
     for (const auto& s : segments) total += s->GetResourceKeyList(list, filter);
     return total;

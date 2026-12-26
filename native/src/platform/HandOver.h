@@ -4,7 +4,6 @@
 #include <atomic>
 #include <functional>
 #include <memory>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -67,34 +66,41 @@ private:
     std::atomic<T*> newest_{nullptr};
 };
 
-// What many look something up in and hardly anybody changes, a change with a mutex of its own: a look takes no lock. While a change is made a look is
-// refused: with the mutex, then. The change waits for the looks under way. A look is a few instructions, changes nothing and takes no lock.
-class LookUps {
+// What many look something up in and few change: what is there now never changes, a change brings a new one. Nobody waits: a look goes on in the one it
+// began with. Only who changes it takes a mutex, the owner's. The old one goes when no look is under way, at this change or a later one, so what it
+// names has to live that long (it holds the references). A look may be long, throw, and change the list it looks in.
+template <class T>
+class Published {
 public:
+    Published() = default;
+    ~Published() { delete now_.load(); }
+    Published(const Published&) = delete;
+    Published& operator=(const Published&) = delete;
     template <class Fn>
-    bool Look(Fn&& look) {
-        ++looks_;
-        const bool free = changes_ == 0;
-        if (free) look();
-        --looks_;
-        return free;
+    auto Look(Fn&& look) const {
+        struct Count {
+            std::atomic<int>& looks;
+            explicit Count(std::atomic<int>& of) : looks(of) { ++looks; }
+            ~Count() { --looks; }
+        } const count(looks_);   // before the pointer is read
+        return look(*now_.load());
     }
-    class Change {   // with the mutex
-    public:
-        explicit Change(LookUps& of) : of_(of) {
-            ++of_.changes_;
-            while (of_.looks_ != 0) std::this_thread::yield();
-        }
-        ~Change() { --of_.changes_; }
-        Change(const Change&) = delete;
-        Change& operator=(const Change&) = delete;
-
-    private:
-        LookUps& of_;
-    };
+    const T& Now() const { return *now_.load(); }   // with the mutex, until the next change
+    void Put(T next) {                              // with the mutex
+        old_.emplace_back(now_.exchange(new T(std::move(next))));
+        if (looks_ == 0) std::exchange(old_, {}).clear();   // who looks from here on has the new one. Out of the list first: what goes may change it again
+    }
+    template <class Fn>
+    void Change(Fn&& change) {   // with the mutex; change(copy) calls nothing that could change it too
+        T next = Now();
+        change(next);
+        Put(std::move(next));
+    }
 
 private:
-    std::atomic<int> looks_{0}, changes_{0};
+    std::atomic<const T*> now_{new T()};
+    std::vector<std::unique_ptr<const T>> old_;
+    mutable std::atomic<int> looks_{0};
 };
 
 // What the main thread and the simulation's both read and change. One at a time is at it, and the other does not wait: a change that comes

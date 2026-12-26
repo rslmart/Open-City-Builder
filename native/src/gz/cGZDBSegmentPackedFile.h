@@ -18,13 +18,14 @@
 //  * a record open for write cannot be opened again (read or write); several readers may share one;
 //  * ReallocateSpace is unimplemented (returns false).
 //
-// Port: a package open for reading only changes when it is opened and closed: it is asked without the segment's lock (LookUp), and a record is
+// Port: a package open for reading only changes when it is opened and closed: it is asked without the segment's lock (Readable), and a record is
 // read from the file and unpacked without it (Stored), by several threads side by side. A package open for writing is asked and reads with the lock.
 #pragma once
 #include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -162,6 +163,7 @@ protected:
 
 private:
     friend class cGZDBWriteRecordPackedFile;
+    friend struct platform::CountedLocksTest;
     struct Header {
         std::uint32_t identifier = 0, major = 0, minor = 0, userMajor = 0, userMinor = 0, flags = 0;
         std::uint32_t created = 0, modified = 0, indexMajor = 0, indexCount = 0, indexOffset = 0, indexSize = 0;
@@ -194,19 +196,25 @@ private:
     const HeldWrite* NewestHeld(const cGZPersistResourceKey& key) const;
     bool Exists(const cGZPersistResourceKey& key) const;   // held or in the file
     bool HoldClosed(cGZPersistDBSerialRecord* record, const cGZPersistResourceKey& key);
+    using Index = std::map<cGZPersistResourceKey, RecordDataInfo, cGZPersistResourceKeyOrder>;
+    using Sizes = std::map<cGZPersistResourceKey, std::uint32_t, cGZPersistResourceKeyOrder>;   // key -> uncompressed size
+    struct Readable {   // what is asked without the lock
+        bool locked = false;                                // open for writing: with it
+        std::shared_ptr<const Index> index{};                // null: closed, or being opened
+        std::shared_ptr<const Sizes> compressed{};
+        std::weak_ptr<const cRZFile::ReadHandle> file{};    // Close closes it: on Windows nobody could replace the file otherwise
+        std::uint32_t start = 0;
+    };
+    platform::Published<Readable> readable_;
     struct Stored {   // where a record of a package open for reading only lies: good without the lock, and after a Close
         std::shared_ptr<const cRZFile::ReadHandle> file;
         std::uint64_t at = 0;
         std::uint32_t offset = 0, size = 0;   // the offset in the package
         bool packed = false;
     };
-    bool FindStored(const cGZPersistResourceKey& key, Stored& out);   // with the lock, or in a look
-    template <class Fn>
-    bool LookUp(Fn&& look) {   // false: not open for reading only, or being opened or closed: with the lock, then
-        bool readOnly = false;
-        looks_.Look([&] { if ((readOnly = openFlags_ == kOpenRead)) look(); });
-        return readOnly;
-    }
+    static bool FindStored(const Readable& in, const cGZPersistResourceKey& key, Stored& out);
+    std::optional<bool> FindFree(const cGZPersistResourceKey& key, Stored& out) const;   // without the lock: is it there? None: with the lock
+    static std::uint32_t SizeIn(const Index& index, const Sizes& compressed, const cGZPersistResourceKey& key);
     bool ReadStored(const Stored& stored, std::vector<std::uint8_t>& plain);   // without
     bool DecompressRecord(std::uint32_t offset, std::uint32_t storedSize, std::vector<std::uint8_t>& out);
     bool DecompressRecord(const cGZPersistResourceKey& key, std::vector<std::uint8_t>& out);
@@ -216,7 +224,7 @@ private:
     void IncrementTypeAndGroupUse(std::uint32_t type, std::uint32_t group, bool increment);
     bool CopyDatabaseRecord(cIGZPersistDBSegment* other, const cGZPersistResourceKey& key, bool intoThis,
                             bool keepSource);
-    void RemoveIndexedRecord(const cGZPersistResourceKey& key, std::map<cGZPersistResourceKey, RecordDataInfo, cGZPersistResourceKeyOrder>::iterator it);
+    void RemoveIndexedRecord(const cGZPersistResourceKey& key, Index::iterator it);
 
     bool initialized_ = false;
     std::uint32_t segmentId_ = 0;
@@ -224,7 +232,7 @@ private:
     std::atomic<std::uint32_t> fileGeneration_{0};
     void FileChanged() { fileGeneration_.fetch_add(1, std::memory_order_acq_rel); }
     bool recordWriteFailed_ = false;   // a record closed for writing could not be written; Close reports it
-    std::map<cGZPersistResourceKey, RecordDataInfo, cGZPersistResourceKeyOrder> index_;
+    std::shared_ptr<Index> index_ = std::make_shared<Index>();
     bool indexDirty_ = false;
     bool holding_ = false;
     std::vector<HeldWrite> held_;   // oldest first
@@ -252,5 +260,5 @@ private:
     bool compressedSetDirty_ = false;
     bool compressAll_ = true;
     std::unordered_set<std::uint32_t> compressTypes_, compressGroups_;
-    std::map<cGZPersistResourceKey, std::uint32_t, cGZPersistResourceKeyOrder> compressed_;  // key -> uncompressed size
+    std::shared_ptr<Sizes> compressed_ = std::make_shared<Sizes>();
 };

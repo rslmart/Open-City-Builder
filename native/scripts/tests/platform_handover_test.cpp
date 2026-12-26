@@ -8,6 +8,7 @@
 #include <thread>
 #include <vector>
 
+#include "held_look.h"
 #include "platform/HandOver.h"
 #include "platform/WakeUp.h"
 
@@ -126,43 +127,42 @@ int main() {
         other.join();
         CHECK(lost == 0);
     }
-    {   // LookUps: a look during a change is refused at once; a change waits for the look under way; no look sees half of one
-        LookUps ups;
-        std::mutex mutex;
-        int a = 0, b = 0;
+    {   // Published: neither who looks nor who changes waits; a look keeps what it began with, whole; the old ones go, each once, when nobody looks
+        static std::atomic<int> alive{0};
+        struct Thing {
+            Thing() { ++alive; }
+            Thing(const Thing& other) : a(other.a), b(other.b) { ++alive; }
+            ~Thing() { --alive; }
+            int a = 0, b = 0;
+        };
         {
-            const LookUps::Change change(ups);
-            const LookUps::Change nested(ups);
-            CHECK(!ups.Look([&] { ++failures; }));
+            Published<Thing> thing;
+            std::mutex mutex;
+            const auto change = [&] {
+                const std::lock_guard lock(mutex);
+                thing.Change([](Thing& next) { ++next.a, ++next.b; });
+            };
+            const auto torn = [&] { return thing.Look([](const Thing& now) { return now.a != now.b; }); };
+            CHECK(!torn() && alive == 1);
+            change();
+            CHECK(!torn() && alive == 1 && thing.Now().a == 1);   // one thread: the old one goes at once
+            CHECK(thing.Look([&](const Thing& now) { change(); return now.a == 1 && thing.Now().a == 2; }) && alive == 2);   // a look that changes it
+            try { thing.Look([](const Thing&) { throw 1; }); } catch (int) {}
+            change();
+            CHECK(alive == 1);
+            CHECK(NobodyWaits(mutex, thing, [&] { CHECK(!torn()); }, [&] { for (int i = 0; i < 100; ++i) change(); CHECK(alive == 101); }));
+            CHECK(thing.Now().a == 103 && alive == 1);
+            std::atomic<bool> done{false};
+            std::atomic<int> bad{0}, looks{0};
+            std::vector<std::thread> lookers;
+            for (int i = 0; i < 3; ++i) lookers.emplace_back([&] { while (!done) bad += torn(), ++looks; });
+            for (int i = 0; i < 2000 || looks < 1000; ++i) change();
+            done = true;
+            for (auto& one : lookers) one.join();
+            change();
+            CHECK(bad == 0 && alive == 1);
         }
-        CHECK(ups.Look([] {}));
-        std::atomic<bool> looking{false}, go{false}, changed{false}, done{false};
-        std::thread looker([&] { ups.Look([&] { for (looking = true; !go;) std::this_thread::yield(); }); });
-        while (!looking) std::this_thread::yield();
-        std::thread changer([&] { const LookUps::Change change(ups); changed = true; });
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        CHECK(!changed);
-        go = true;
-        looker.join(), changer.join();
-        std::atomic<int> torn{0}, looks{0};
-        std::vector<std::thread> lookers;
-        for (int i = 0; i < 3; ++i) lookers.emplace_back([&] {
-            while (!done) {
-                const auto look = [&] { torn += a != b, ++looks; };
-                if (!ups.Look(look)) {
-                    const std::lock_guard lock(mutex);
-                    look();
-                }
-            }
-        });
-        for (int i = 0; i < 2000 || looks < 1000; ++i) {
-            const std::lock_guard lock(mutex);
-            const LookUps::Change change(ups);
-            ++a, ++b;
-        }
-        done = true;
-        for (auto& one : lookers) one.join();
-        CHECK(torn == 0);
+        CHECK(alive == 0);
     }
     std::printf(failures ? "%d failure(s)\n" : "ok\n", failures);
     return failures != 0;

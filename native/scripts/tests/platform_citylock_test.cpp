@@ -142,11 +142,12 @@ int main() {
     const auto inStep = [](auto body) { std::thread([&] { tWaitsForNone = true; body(); }).join(); };
     CHECK(Beside([=] {
         frame([] { CountedMutex<std::mutex, CountedLockId::Fonts>().lock(); });
-        inStep([] { CountedMutex<std::mutex, CountedLockId::Com>().lock(), CountedMutex<std::mutex, CountedLockId::Sounds>().lock(); });
+        inStep([] { CountedMutex<std::mutex, CountedLockId::Com>().lock(), CountedMutex<std::mutex, CountedLockId::Sounds>().lock(), CountedMutex<std::mutex, CountedLockId::Listeners>().lock(); });
     }).empty());
     CHECK(stops("takes the lock \"com\"", [frame] { frame([] { CountedMutex<std::mutex, CountedLockId::Com>().lock(); }); }));
     CHECK(stops("takes the lock \"sounds\"", [frame] { frame([] { CountedMutex<std::mutex, CountedLockId::Sounds>().lock(); }); }));
     CHECK(stops("takes the lock \"fonts\"", [inStep] { inStep([] { CountedMutex<std::mutex, CountedLockId::Fonts>().lock(); }); }));
+    CHECK(stops("takes the lock \"images\"", [inStep] { inStep([] { CountedMutex<std::mutex, CountedLockId::Images>().lock(); }); }));
     CHECK(stops("takes the lock \"services\"", [inStep] { inStep([] { CountedMutex<std::mutex, CountedLockId::Services>().lock(); }); }));
 
     // the pace, on a counted clock: ticks of 15 ms and steps that cost what is given. While the simulation is behind, the steps get 30 % of the

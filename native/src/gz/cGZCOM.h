@@ -75,7 +75,6 @@ public:
 
     void FreeAllLibraries();
     bool UpdateClassRegistry(cGZCOMLibrary& library);
-    static void AddEntryCallback(std::uint32_t clsid, std::uint32_t version, void* context);
     bool GetLibObject(cGZCOMLibrary& library, std::uint32_t clsid, std::uint32_t iid, void** out);
 
     // test / engine hooks: register a library whose director is already present
@@ -87,11 +86,11 @@ private:
     IGZCOMHost* host_;
     friend struct platform::CountedLocksTest;
     platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Com> lock_;
-    platform::LookUps lookUps_;                   // port: classes_ is looked up without lock_
     bool initialised_ = false;                    // +0x41
-    std::map<std::uint32_t, ClassEntry> classes_; // +0x48
+    using Classes = std::map<std::uint32_t, ClassEntry>;
+    platform::Published<Classes> classes_;        // +0x48; port: looked up without lock_
     std::map<std::string, std::unique_ptr<cGZCOMLibrary>> libraries_;   // +0x60 (path order)
-    cGZCOMLibrary* registering_ = nullptr;        // +0x78
+    void AddClasses(cIGZCOMDirector& director, cGZCOMLibrary& library);   // with lock_
     cIGZUnknown* framework_ = nullptr;            // +0x80
     cIGZCOMDirector* director_ = nullptr;         // +0x88
     cRZRandom random_;                            // +0x90

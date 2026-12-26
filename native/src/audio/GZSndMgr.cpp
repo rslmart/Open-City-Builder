@@ -46,10 +46,7 @@ bool cGZSndMgr::Shutdown() {
     // Move the contents out first so releases that re-enter the manager see consistent state.
     auto autoPlay = std::move(autoPlay_);
     autoPlay_.clear();
-    {
-        const platform::LookUps::Change change(lookUps_);
-        systemSounds_.clear();
-    }
+    systemSounds_.Put({});
     auto sounds = std::move(sounds_);
     sounds_.clear();
     auto soundCreators = std::move(soundCreators_);
@@ -67,19 +64,15 @@ bool cGZSndMgr::GetResource(const cGZPersistResourceKey& key, std::uint32_t iid,
 }
 
 std::uint32_t cGZSndMgr::SystemSndID(std::int32_t index) {
-    std::uint32_t id = 0;
-    const auto look = [&] { if (const auto it = systemSounds_.find(index); it != systemSounds_.end()) id = it->second; };
-    if (!lookUps_.Look(look)) {
-        const std::lock_guard guard(lock_);
-        look();
-    }
-    return id;
+    return systemSounds_.Look([&](const auto& sounds) {
+        const auto it = sounds.find(index);
+        return it != sounds.end() ? it->second : 0u;
+    });
 }
 
 bool cGZSndMgr::SetSystemSndID(std::int32_t index, std::uint32_t id) {
     std::lock_guard guard(lock_);
-    const platform::LookUps::Change change(lookUps_);
-    systemSounds_[index] = id;
+    systemSounds_.Change([&](auto& sounds) { sounds[index] = id; });
     return true;
 }
 

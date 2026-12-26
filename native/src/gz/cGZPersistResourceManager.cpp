@@ -331,13 +331,11 @@ bool cGZPersistResourceManager::QueryInterface(std::uint32_t iid, void** out) {
 
 bool cGZPersistResourceManager::Shutdown() {
     std::scoped_lock guard(cacheMutex_, factoryMutex_, segmentMutex_);
-    const platform::LookUps::Change change(lookUps_);
     for (auto& strategy : strategies_) strategy->Shutdown();
-    factories_.clear();
-    typeToClass_.clear();
+    factories_.Put({});
     for (cIGZPersistDBSegment* segment : segments_) segment->Release();
     segments_.clear();
-    asked_.reset();
+    asked_.Put(nullptr);
     for (const auto& [key, resource] : drawings_) resource->Release();
     drawings_.clear();
     return true;
@@ -357,8 +355,7 @@ bool cGZPersistResourceManager::OnIdle(std::uint32_t elapsed) {
 void cGZPersistResourceManager::SegmentsChanged() {
     std::shared_ptr<const SegmentList> next;
     if (platform::CitySimBeside()) next = std::make_shared<const SegmentList>(segments_.begin(), segments_.end());
-    const platform::LookUps::Change change(lookUps_);
-    asked_.swap(next);
+    asked_.Put(std::move(next));
 }
 
 bool cGZPersistResourceManager::TakeOut(cIGZPersistDBSegment& segment) {
@@ -400,16 +397,10 @@ bool cGZPersistResourceManager::TestDBSegment(cIGZPersistDBSegment& segment) {
 }
 
 std::shared_ptr<const cGZPersistResourceManager::SegmentList> cGZPersistResourceManager::Segments(const cGZPersistResourceKey& key) {
-    std::shared_ptr<const SegmentList> now;
-    lookUps_.Look([&] { now = asked_; });
-    if (now) return now;
+    if (auto now = asked_.Look([](const auto& list) { return list; })) return now;
     const NotedLock guard(segmentMutex_, "the segments", key);
-    if (!asked_) {
-        now = std::make_shared<const SegmentList>(segments_.begin(), segments_.end());
-        const platform::LookUps::Change change(lookUps_);
-        asked_ = now;
-    }
-    return asked_;
+    if (!asked_.Now()) asked_.Put(std::make_shared<const SegmentList>(segments_.begin(), segments_.end()));
+    return asked_.Now();
 }
 
 bool cGZPersistResourceManager::FindDBSegment(const cGZPersistResourceKey& key, cIGZPersistDBSegment** out) {
@@ -496,50 +487,40 @@ void cGZPersistResourceManager::SetClassCreator(ClassCreator creator) { g_classC
 bool cGZPersistResourceManager::RegisterObjectFactory(std::uint32_t classId, std::uint32_t type,
                                                       cIGZPersistResourceFactory* factory) {
     const std::lock_guard guard(factoryMutex_);
-    const platform::LookUps::Change change(lookUps_);
-    if (!factory) {
-        if (factories_.find(classId) == factories_.end()) {
-            void* raw = nullptr;
-            if (!g_classCreator || !g_classCreator(classId, kGZIID_cIGZPersistResourceFactory, &raw) || !raw) return false;
-            auto* created = static_cast<cIGZPersistResourceFactory*>(raw);
-            factories_[classId] = cRZAutoRefCount<cIGZPersistResourceFactory>(created);
-            created->Release();   // the creator's reference
-        }
-        typeToClass_[type] = classId;
-        return true;
+    cRZAutoRefCount<cIGZPersistResourceFactory> its(factory);
+    if (!factory && !factories_.Now().byClass.contains(classId)) {
+        void* raw = nullptr;
+        if (!g_classCreator || !g_classCreator(classId, kGZIID_cIGZPersistResourceFactory, &raw) || !raw) return false;
+        its = static_cast<cIGZPersistResourceFactory*>(raw);
+        its->Release();   // the creator's reference
     }
-    typeToClass_[type] = classId;
-    factories_[classId] = cRZAutoRefCount<cIGZPersistResourceFactory>(factory);
+    factories_.Change([&](Factories& all) {
+        all.typeToClass[type] = classId;
+        if (its) all.byClass[classId] = its;
+    });
     return true;
 }
 
 bool cGZPersistResourceManager::UnregisterObjectFactory(std::uint32_t classId) {
     const std::lock_guard guard(factoryMutex_);
-    const platform::LookUps::Change change(lookUps_);
-    auto it = factories_.find(classId);
-    if (it == factories_.end()) return false;
-    factories_.erase(it);
-    for (auto t = typeToClass_.begin(); t != typeToClass_.end();)
-        t = (t->second == classId) ? typeToClass_.erase(t) : std::next(t);
+    if (!factories_.Now().byClass.contains(classId)) return false;
+    factories_.Change([&](Factories& all) {
+        all.byClass.erase(classId);
+        std::erase_if(all.typeToClass, [&](const auto& entry) { return entry.second == classId; });
+    });
     return true;
 }
 
 bool cGZPersistResourceManager::FindObjectFactory(std::uint32_t type, cIGZPersistResourceFactory** out) {
-    bool found = false;
-    const auto look = [&] {
-        const auto t = typeToClass_.find(type);
-        if (t == typeToClass_.end()) return;
-        const auto f = factories_.find(t->second);
-        if (f == factories_.end()) return;
+    return factories_.Look([&](const Factories& all) {
+        const auto t = all.typeToClass.find(type);
+        if (t == all.typeToClass.end()) return false;
+        const auto f = all.byClass.find(t->second);
+        if (f == all.byClass.end()) return false;
         *out = f->second.get();
         (*out)->AddRef();
-        found = true;
-    };
-    if (!lookUps_.Look(look)) {
-        const std::lock_guard guard(factoryMutex_);
-        look();
-    }
-    return found;
+        return true;
+    });
 }
 
 void cGZPersistResourceManager::FindObjectFactory(cIGZPersistResource& resource, cIGZPersistResourceFactory** out) {
@@ -552,13 +533,13 @@ void cGZPersistResourceManager::FindObjectFactory(const cGZPersistResourceKey& k
 
 std::uint32_t cGZPersistResourceManager::GetFactoryCount() {
     const std::lock_guard guard(factoryMutex_);
-    return static_cast<std::uint32_t>(factories_.size());
+    return static_cast<std::uint32_t>(factories_.Now().byClass.size());
 }
 
 cIGZPersistResourceFactory* cGZPersistResourceManager::GetFactoryByIndex(std::uint32_t index) {
     const std::lock_guard guard(factoryMutex_);
-    if (index >= factories_.size()) return nullptr;
-    auto it = factories_.begin();
+    if (index >= factories_.Now().byClass.size()) return nullptr;
+    auto it = factories_.Now().byClass.begin();
     std::advance(it, index);
     return it->second.get();
 }

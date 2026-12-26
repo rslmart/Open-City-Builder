@@ -2,14 +2,6 @@
 
 #include <algorithm>
 
-cGZMessageServer::~cGZMessageServer() {
-    std::lock_guard<std::recursive_mutex> guard(notificationLock_);
-    walking_ = 0;
-    for (auto& entry : table_)
-        for (cIGZMessageTarget* target : entry.second) target->Release();
-    table_.clear();
-}
-
 bool cGZMessageServer::QueryInterface(std::uint32_t iid, void** out) {
     if (iid == kGZIID_cIGZMessageServer) {
         *out = static_cast<cIGZMessageServer*>(this);
@@ -37,115 +29,35 @@ bool cGZMessageServer::Shutdown() {
 // ---- sending ------------------------------------------------------------------------------------------
 
 bool cGZMessageServer::MessageSend(const cGZMessage& message) {
-    std::vector<cIGZMessageTarget*> targets;
-    const auto collect = [&] {
-        if (message.type == 0) return;
-        const auto found = table_.find(message.type);
-        if (found == table_.end()) return;
-        for (cIGZMessageTarget* target : found->second) {
-            target->AddRef();
-            targets.push_back(target);
-        }
-    };
-    bool collected = false;   // port: without the lock, unless some wait to be added or removed
-    lookUps_.Look([&] {
-        if (!delayed_.empty()) return;
-        collect();
-        collected = true;
-    });
-    if (!collected) {
-        std::lock_guard<std::recursive_mutex> guard(notificationLock_);
-        DoDelayedNotificationAdditionsAndRemovalsImmediately();
-        ++walking_;
-        collect();
-        --walking_;
-    }
+    std::vector<std::shared_ptr<cIGZMessageTarget>> targets;
+    if (message.type != 0) listeners_.Look([&](const Listeners& all) { if (const auto found = all.find(message.type); found != all.end()) targets = found->second; });
     cGZMessage copy = message;
-    for (cIGZMessageTarget* target : targets) {
+    for (auto& target : targets) {
         target->DoMessage(copy);
-        target->Release();
+        target.reset();
     }
     return true;
 }
 
-void cGZMessageServer::DoDelayedNotificationAdditionsAndRemovalsImmediately() {
-    if (delayed_.empty()) return;
-    const platform::LookUps::Change change(lookUps_);
-    for (const DelayedAddOrRemove& op : delayed_) {
-        if (op.add) AddNow(op.target, op.messageType);
-        else RemoveNow(op.target, op.messageType);
-        op.target->Release();
-    }
-    delayed_.clear();
-}
-
-void cGZMessageServer::AddNow(cIGZMessageTarget* target, std::uint32_t messageType) {
-    std::list<cIGZMessageTarget*>& list = table_[messageType];
-    for (cIGZMessageTarget* existing : list)
-        if (existing == target) return;
-    list.push_back(target);
-    target->AddRef();
-}
-
-void cGZMessageServer::RemoveNow(cIGZMessageTarget* target, std::uint32_t messageType) {
-    auto found = table_.find(messageType);
-    if (found == table_.end()) return;
-    auto& list = found->second;
-    for (auto it = list.begin(); it != list.end(); ++it) {
-        if (*it == target) {
-            list.erase(it);
-            target->Release();
-            if (list.empty()) table_.erase(found);
-            return;
-        }
-    }
-}
-
 bool cGZMessageServer::AddNotification(cIGZMessageTarget* target, std::uint32_t messageType) {
-    std::lock_guard<std::recursive_mutex> guard(notificationLock_);
-    const platform::LookUps::Change change(lookUps_);
-    if (walking_ != 0) {
-        target->AddRef();
-        delayed_.push_back({true, target, messageType});
-        return true;
-    }
-    walking_ = 1;
-    AddNow(target, messageType);
-    --walking_;
-    DoDelayedNotificationAdditionsAndRemovals();
+    const std::lock_guard guard(notificationLock_);
+    const auto found = listeners_.Now().find(messageType);
+    if (found != listeners_.Now().end())
+        for (const auto& existing : found->second) if (existing.get() == target) return true;
+    target->AddRef();
+    listeners_.Change([&](Listeners& all) { all[messageType].emplace_back(target, [](cIGZMessageTarget* gone) { gone->Release(); }); });
     return true;
 }
 
 bool cGZMessageServer::RemoveNotification(cIGZMessageTarget* target, std::uint32_t messageType) {
-    std::lock_guard<std::recursive_mutex> guard(notificationLock_);
-    const platform::LookUps::Change change(lookUps_);
-    if (walking_ == 0) {
-        walking_ = 1;
-        RemoveNow(target, messageType);
-        --walking_;
-        DoDelayedNotificationAdditionsAndRemovals();
-    } else {
-        target->AddRef();
-        delayed_.push_back({false, target, messageType});
-    }
+    const std::lock_guard guard(notificationLock_);
+    if (!listeners_.Now().contains(messageType)) return true;
+    listeners_.Change([&](Listeners& all) {
+        auto& list = all[messageType];
+        std::erase_if(list, [&](const auto& one) { return one.get() == target; });
+        if (list.empty()) all.erase(messageType);
+    });
     return true;
-}
-
-void cGZMessageServer::DoDelayedNotificationAdditionsAndRemovals() {
-    std::lock_guard<std::recursive_mutex> guard(notificationLock_);
-    static bool alreadyHere = false;
-    if (alreadyHere) return;
-    alreadyHere = true;
-    if (walking_ == 0) {
-        while (!delayed_.empty()) {
-            const DelayedAddOrRemove op = delayed_.front();
-            if (op.add) AddNotification(op.target, op.messageType);
-            else RemoveNotification(op.target, op.messageType);
-            op.target->Release();
-            delayed_.pop_front();
-        }
-    }
-    alreadyHere = false;
 }
 
 // ---- posting ------------------------------------------------------------------------------------------

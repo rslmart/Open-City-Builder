@@ -17,6 +17,7 @@
 #include "gz/GZFramework.h"
 #include "gz/cGZMessageServer.h"
 #include "gz/cGZMessageServer2.h"
+#include "held_look.h"
 #include "platform/CityLock.h"
 #include "platform/ToolEvents.h"
 #include "platform/WaitProbe.h"
@@ -29,6 +30,10 @@ struct platform::CountedLocksTest {
     static auto& Posts(cGZMessageServer2& server) { return server.queueLock_; }
     static auto& General(cGZMessageServer2& server) { return server.generalLock_; }
     static auto& Notifications(cGZMessageServer& server) { return server.notificationLock_; }
+    static auto& List(cGZMessageServer& server) { return server.listeners_; }
+    static auto& List(cGZFramework& framework) { return framework.listed_; }
+    static auto& List(cGZCOM& com) { return com.classes_; }
+    static auto& List(cGZSndMgr& sounds) { return sounds.systemSounds_; }
     static auto& Of(auto& owner) { return owner.mutex_; }
     static auto& Lock(auto& owner) { return owner.lock_; }
 };
@@ -125,7 +130,7 @@ int main() {
         CHECK(Counts(Locks::Posts(server), CountedLockId::Posts, [&] { server.GetMessageQueueSize(); }));
         CHECK(Counts(Locks::General(server), CountedLockId::General, [&] { server.SendGeneralMessages(); }));
     }
-    {   // the first server: a tip is sent while the other side, put aside there, is adding a listener (the sign tool)
+    {   // the first server: a tip is sent while the other side, put aside there, is adding a listener (the sign tool), and the other way round
         struct Listener final : cIGZMessageTarget {
             std::atomic<int> refs{1}, heard{0};
             bool QueryInterface(std::uint32_t, void**) override { return false; }
@@ -136,10 +141,14 @@ int main() {
         cGZMessageServer first;
         first.AddNotification(&tips, 7);
         const auto send = [&] { for (int i = 0; i < 1000; ++i) first.MessageSend(cGZMessage{7, 0, 0, 0}); };
-        CHECK(GoesOnWhileHeld(Locks::Notifications(first), send));
+        CHECK(NobodyWaits(Locks::Notifications(first), Locks::List(first), send, [&] {
+            CHECK(first.AddNotification(&tool, 7) && first.RemoveNotification(&tool, 7) && tool.refs == 2);   // let go with the first change behind the look
+        }));
+        CHECK(tool.refs == 1);
         std::thread comes([&] { for (int i = 0; i < 1000; ++i) first.AddNotification(&tool, 7), first.RemoveNotification(&tool, 7); });
         send();
         comes.join();
+        first.AddNotification(&tips, 8), first.RemoveNotification(&tips, 8);
         CHECK(tips.heard == 2000 && tips.refs == 2 && tool.refs == 1);
     }
     {   // the shown windows need none: only the last picture's are found, and once it was looked at that one stays
@@ -204,12 +213,16 @@ int main() {
             framework.TickService(kPicture);
         }));
         CHECK(service->ticks == 1001 && steps->ticks == 1000 && service->last == 2000 && service->idles > 0);
+        CHECK(NobodyWaits(Locks::Lock(framework), Locks::List(framework), [&] { framework.TickServices(&kStep, 1), look(); }, [&] {
+            CHECK(framework.RemoveFromTick(steps) && framework.AddToTick(steps));
+        }));
         std::atomic<bool> stop{false};
         std::thread ticks([&] { while (!stop) framework.TickServices(&kStep, 1); });
         for (int i = 0; i < 200; ++i) {   // one comes and goes while the other side goes through the list
             auto* const comes = new Service(80);
             comes->AddRef();
-            CHECK(framework.AddToTick(comes) && framework.RemoveFromTick(comes) && comes->Release() == 0);
+            CHECK(framework.AddToTick(comes) && framework.RemoveFromTick(comes));
+            comes->Release();   // goes now or, if the other one looks, with a later change
         }
         stop = true;
         ticks.join();
@@ -228,7 +241,7 @@ int main() {
             Maker(std::uint32_t first, int count) {
                 for (int i = 0; i < count; ++i) AddCls(first + static_cast<std::uint32_t>(i), +[](std::uint32_t, void** out) { *out = &made; return ++made > 0; });
             }
-        } first(1000, 100), more(2000, 3000);
+        } first(1000, 100), more(2000, 3000), empty(1000, 0);
         com.AddLoadedLibrary(cRZString("one"), &first);
         const auto make = [&] {
             for (std::uint32_t i = 0; i < 20000; ++i) {
@@ -237,7 +250,7 @@ int main() {
             }
             return true;
         };
-        CHECK(GoesOnWhileHeld(Locks::Lock(com), [&] { CHECK(make()); }));
+        CHECK(NobodyWaits(Locks::Lock(com), Locks::List(com), [&] { CHECK(make()); }, [&] { com.AddLoadedLibrary(cRZString("none"), &empty); }));
         std::atomic<bool> theirs{false};
         std::thread other([&] { theirs = make(); });
         std::thread registers([&] { com.AddLoadedLibrary(cRZString("two"), &more); });
@@ -248,7 +261,8 @@ int main() {
         CHECK(theirs && made == 60000 && com.GetClassObject(4999, 1, &object) && object == &made);
         cGZSndMgr sounds;
         CHECK(Counts(Locks::Lock(sounds), CountedLockId::Sounds, [&] { sounds.SetSystemSndID(1, 5); }));
-        CHECK(GoesOnWhileHeld(Locks::Lock(sounds), [&] { CHECK(sounds.SystemSndID(1) == 5 && sounds.SystemSndID(2) == 0); }));   // a button's
+        CHECK(NobodyWaits(Locks::Lock(sounds), Locks::List(sounds), [&] { CHECK(sounds.SystemSndID(1) == 5 && sounds.SystemSndID(2) == 0); },   // a button's
+                          [&] { sounds.SetSystemSndID(1, 5); }));
         std::thread sets([&] { for (std::int32_t i = 2; i < 3000; ++i) sounds.SetSystemSndID(i, 5); });
         for (std::int32_t i = 1; i < 3000; ++i) CHECK((sounds.SystemSndID(i) | 5) == 5);
         sets.join();

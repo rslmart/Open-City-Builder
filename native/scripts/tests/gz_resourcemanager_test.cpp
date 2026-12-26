@@ -15,11 +15,18 @@
 #include "gz/cGZPersistResourceKeyList.h"
 #include "gz/cGZPersistResourceManager.h"
 #include "city_owner.h"
+#include "held_look.h"
 #include "held_read.h"
 #include "platform/ToolEvents.h"
 #include "render/scene/SceneLink.h"
 #include "rz/cRZString.h"
 #include "waiting_factory.h"
+
+struct platform::CountedLocksTest {
+    static auto& Lock(cGZPersistResourceManager& manager) { return manager.factoryMutex_; }
+    static auto& List(cGZPersistResourceManager& manager) { return manager.factories_; }
+};
+using Locks = platform::CountedLocksTest;
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -301,6 +308,11 @@ static void SegmentsComeAndGo(const std::filesystem::path& dir) {
     auto* factory = new WaitingFactory();
     factory->AddRef();
     mgr->RegisterObjectFactory(0x4321, kWaitingType, factory);
+    CHECK(NobodyWaits(Locks::Lock(*mgr), Locks::List(*mgr), [&] {
+        cIGZPersistResourceFactory* found = nullptr;
+        CHECK(mgr->FindObjectFactory(kWaitingType, &found) && found == factory);
+        if (found) found->Release();
+    }, [&] { CHECK(mgr->UnregisterObjectFactory(0x4321) && mgr->RegisterObjectFactory(0x4321, kWaitingType, factory)); }));
     const auto owner = [&](const cGZPersistResourceKey& key) {
         cIGZPersistDBSegment* seg = nullptr;
         const std::uint32_t id = mgr->FindDBSegment(key, &seg) ? seg->GetSegmentID() : 0;

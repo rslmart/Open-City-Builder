@@ -52,7 +52,6 @@ protected:
     virtual bool DoWriteRecord(const cGZPersistResourceKey& key, void* buffer, std::uint32_t size) = 0;
 
     cGZResourceMutex mutex_;
-    platform::LookUps looks_;   // port: what is asked without mutex_
 
 private:
     std::atomic<std::uint32_t> refCount_{0};

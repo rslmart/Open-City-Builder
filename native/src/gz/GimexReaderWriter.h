@@ -12,6 +12,7 @@
 #include <mutex>
 
 #include "gz/GimexFactory.h"
+#include "platform/PerfLog.h"
 
 // The image library's module numbers (GIMEX_set): the native library's are these (Targa and GIF only read). They differ per build: the
 // Windows library's table (0x00b16160) is 1 FSH, 2 JPG, 3 IJL JPG, 4 PNG, 5 BMP, 6 TGA, 7 GIF, 8 JP2, and its
@@ -36,7 +37,7 @@ public:
 };
 IGimexLibrary* GimexLibrary();
 void SetGimexLibrary(IGimexLibrary* library);
-std::recursive_mutex& GimexModuleLock();              // sGimexCurModuleCriticalSection
+platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Images>& GimexModuleLock();              // sGimexCurModuleCriticalSection
 
 constexpr std::uint32_t kGZCLSID_cGZGimexReader = 0x2a316c02, kGZIID_cIGZGimexReader = 0xca316beb;
 constexpr std::uint32_t kGZCLSID_cGZGimexWriter = 0xca316c55, kGZIID_cIGZGimexWriter = 0x2a316c43;

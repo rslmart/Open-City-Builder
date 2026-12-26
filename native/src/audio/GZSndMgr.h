@@ -93,13 +93,12 @@ public:
 private:
     friend struct platform::CountedLocksTest;
     mutable platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Sounds> lock_;   // +0xb0 critical section
-    platform::LookUps lookUps_;                                  // port: systemSounds_ is read without it: a button asks for its sound without the city
     bool initialised_ = false;                                   // +0x38
     cRZAutoRefCount<cIGZSndSys> soundSystem_;                    // +0x40
     cRZAutoRefCount<cIGZPersistRecordService> persist_;          // +0x48
     std::int32_t systemSndVolume_ = 0x400;                       // +0x50
     std::unordered_map<std::uint32_t, cRZAutoRefCount<cIGZSnd>> sounds_;   // +0x58
-    std::unordered_map<std::int32_t, std::uint32_t> systemSounds_;         // +0x88
+    platform::Published<std::unordered_map<std::int32_t, std::uint32_t>> systemSounds_;   // +0x88; port: read without lock_: a button asks for its sound without the city
     std::list<cRZAutoRefCount<cIGZSoundCreator>> soundCreators_;           // +0xb8
     std::list<cRZAutoRefCount<cIGZSnd>> autoPlay_;                         // +0xd8
     std::map<std::uint32_t, cRZAutoRefCount<cIGZSndDataSourceCreator>> dataSourceCreators_;   // +0xf8

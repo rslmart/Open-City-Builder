@@ -2,11 +2,11 @@
 // 0x10005a0fe..0x10005bcdc, service id 0x64063387 priority 5,000,000, interface iid 0xc1085722 at +0x28). It is the
 // predecessor of cGZMessageServer2 and works the same way, with these differences: listeners are plain target
 // pointers (the server takes a reference), message type 0 is never delivered and a type-0 listener hears
-// nothing, and the walk/defer flag is +0xb0 while "always clear" is +0xb4.
+// nothing, and "always clear" is +0xb4.
 #pragma once
 #include <cstdint>
 #include <deque>
-#include <list>
+#include <memory>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -45,7 +45,6 @@ public:
 class cGZMessageServer final : public cRZSystemService, public cIGZMessageServer {
 public:
     cGZMessageServer() : cRZSystemService(kGZSID_cGZMessageServer, 5000000) {}
-    ~cGZMessageServer() override;
 
     bool QueryInterface(std::uint32_t iid, void** out) override;
     std::uint32_t AddRef() override { return cRZSystemService::AddRef(); }
@@ -63,32 +62,25 @@ public:
     std::uint32_t GetMessageQueueSize() override;
     void SetAlwaysClearQueueOnTick(bool value) override { alwaysClearQueue_ = value; }
 
-    void DoDelayedNotificationAdditionsAndRemovals();
-    void DoDelayedNotificationAdditionsAndRemovalsImmediately();
     void SendGeneralMessages();
 
 private:
-    struct DelayedAddOrRemove {
-        bool add;
-        cIGZMessageTarget* target;     // holds a reference
-        std::uint32_t messageType;
-    };
     struct GeneralMessageTargetInfo {
         cIGZMessageTarget* target;
         cGZMessage message;
     };
-    void AddNow(cIGZMessageTarget* target, std::uint32_t messageType);
-    void RemoveNow(cIGZMessageTarget* target, std::uint32_t messageType);
+    // port: read without a lock (built-in mod "simthread": a tip is sent in a picture, the sign tool comes and goes in a step). One reference to each
+    // listener, given back by the last that names it: not all count theirs for two threads. The original defers a change made during a walk; here
+    // that changes nothing a walk has.
+    using Listeners = std::unordered_map<std::uint32_t, std::vector<std::shared_ptr<cIGZMessageTarget>>>;
 
     friend struct platform::CountedLocksTest;
-    std::recursive_mutex notificationLock_, queueLock_, generalLock_;
-    platform::LookUps lookUps_;   // port (built-in mod "simthread"): the listeners are read without notificationLock_: a tip is sent in a picture, the sign tool comes and goes in a step
+    platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Listeners> notificationLock_;   // who changes them
+    std::recursive_mutex queueLock_, generalLock_;                                                        // the main thread's
+    platform::Published<Listeners> listeners_;
     gz::cGZMessageQueue queue_;
     std::uint64_t delivered_ = 0;
-    int walking_ = 0;
     bool alwaysClearQueue_ = true;
-    std::list<DelayedAddOrRemove> delayed_;
-    std::unordered_map<std::uint32_t, std::list<cIGZMessageTarget*>> table_;
     std::deque<GeneralMessageTargetInfo> general_;
     int generalCounter_ = 0;
 };

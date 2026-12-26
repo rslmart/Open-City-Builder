@@ -181,7 +181,12 @@ private:
     void MakeHookListCopy(HookList& out);   // @ 0x10002c806
     bool RunHooks(int phase);
     cIGZDebugStream* GetDebugStreamSlot() { return debugStream_; }
-    bool AddToServiceList(ServiceList& list, ServiceList& pending, bool& locked, int& depth, cIGZSystemService* service);
+    struct Listed {   // port: read without lock_
+        std::unordered_map<std::uint32_t, cRZAutoRefCount<cIGZSystemService>> byId;   // +0xf8
+        ServiceList tick;                                                // +0x150
+        ServiceList idle;                                                // +0x120
+    };
+    bool AddToServiceList(ServiceList Listed::*list, bool& locked, cIGZSystemService* service);
 
     static cGZFramework* sFrameWork;
     static cGZFramework* sSavedFrameWork;
@@ -194,10 +199,8 @@ private:
     std::uint32_t refCount_ = 0;                                         // +0xc0
     HookList hooks_;                                                     // +0xc8
     std::multimap<int, cRZAutoRefCount<cIGZSystemService>> services_;    // +0xe0 (by priority)
-    std::unordered_map<std::uint32_t, cRZAutoRefCount<cIGZSystemService>> servicesById_;   // +0xf8
-    ServiceList idleList_;                                               // +0x120
+    platform::Published<Listed> listed_;                                 // +0xf8, +0x120, +0x150
     ServiceList idlePending_;                                            // +0x138 removed during an idle pass
-    ServiceList tickList_;                                               // +0x150
     ServiceList tickPending_;                                            // +0x168 removed during a tick pass
     bool tickEnabled_ = false;                                           // +0x180
     int idleInterval_ = 4;                                               // +0x184
@@ -209,13 +212,6 @@ private:
     bool servicesLocked_ = false, idMapLocked_ = false, idleLocked_ = false, tickLocked_ = false, hooksLocked_ = false;   // +0x198..0x19c
     int idleDepth_ = 0, tickDepth_ = 0;                                  // +0x1a0, +0x1a4
     platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Services> lock_;   // +0x1a8 (a critical section)
-    platform::LookUps lookUps_;                                          // port: these are read without lock_: servicesById_, tickList_, idleList_
-    template <class Fn>
-    void LookUp(Fn&& look) {
-        if (lookUps_.Look(look)) return;
-        const std::lock_guard guard(lock_);
-        look();
-    }
     cRZCmdLine commandLine_{"X"};                                        // +0x1b8
     bool installArgument_ = false;                                       // +0x230
     cIGZDebugStream* debugStream_ = nullptr;                             // +0x238

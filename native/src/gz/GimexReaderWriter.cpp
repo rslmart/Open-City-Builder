@@ -25,8 +25,8 @@ public:
 
 IGimexLibrary* GimexLibrary() { return g_library; }
 void SetGimexLibrary(IGimexLibrary* library) { g_library = library; }
-std::recursive_mutex& GimexModuleLock() {
-    static std::recursive_mutex lock;
+platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Images>& GimexModuleLock() {
+    static platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Images> lock;
     return lock;
 }
 
@@ -88,7 +88,7 @@ bool cGZGimexReader::BeginRead(std::uint32_t format, std::uint32_t& imageCount) 
         if (format - 0x31 < 2) {                               // by the extension of the file's name
             const std::string extension = ExtensionOf(file_);
             if (!extension.empty()) {
-                std::lock_guard<std::recursive_mutex> guard(GimexModuleLock());
+                std::lock_guard guard(GimexModuleLock());
                 if (lib->Find(extension.c_str()) != 0) {
                     module_ = lib->Get();
                     found = true;
@@ -98,7 +98,7 @@ bool cGZGimexReader::BeginRead(std::uint32_t format, std::uint32_t& imageCount) 
         if ((format | 2) == 0x32 && !found) {                  // ask every module how well it knows the file
             int best = 0, bestScore = 0;
             for (int candidate = 1; candidate != 0x30; ++candidate) {
-                std::lock_guard<std::recursive_mutex> guard(GimexModuleLock());
+                std::lock_guard guard(GimexModuleLock());
                 lib->Set(candidate);
                 const int score = lib->Is(file_);
                 if (bestScore < score) {
@@ -114,7 +114,7 @@ bool cGZGimexReader::BeginRead(std::uint32_t format, std::uint32_t& imageCount) 
     } else {
         module_ = static_cast<int>(format);
     }
-    std::lock_guard<std::recursive_mutex> guard(GimexModuleLock());
+    std::lock_guard guard(GimexModuleLock());
     lib->Set(module_);
     imageCount = lib->Open(&stream_, file_);
     reading_ = true;
@@ -124,7 +124,7 @@ bool cGZGimexReader::BeginRead(std::uint32_t format, std::uint32_t& imageCount) 
 bool cGZGimexReader::BeginRead(const char* extension, std::uint32_t& imageCount) {
     IGimexLibrary* lib = g_library;
     if (reading_ || !file_ || !lib) return false;
-    std::lock_guard<std::recursive_mutex> guard(GimexModuleLock());
+    std::lock_guard guard(GimexModuleLock());
     const int module = lib->Find(extension);
     if (module == 0) return false;
     module_ = module;
@@ -137,7 +137,7 @@ bool cGZGimexReader::EndRead() {
     if (!reading_) return false;
     bool ok = false;
     if (stream_) {
-        std::lock_guard<std::recursive_mutex> guard(GimexModuleLock());
+        std::lock_guard guard(GimexModuleLock());
         if (g_library) {
             g_library->Set(module_);
             ok = g_library->Close(stream_);
@@ -151,14 +151,14 @@ bool cGZGimexReader::EndRead() {
 
 cGZGimexInfo* cGZGimexReader::GetFrameInfo(std::uint32_t index) {
     if (!g_library) return nullptr;
-    std::lock_guard<std::recursive_mutex> guard(GimexModuleLock());
+    std::lock_guard guard(GimexModuleLock());
     g_library->Set(module_);
     return g_library->Info(stream_, index);
 }
 
 bool cGZGimexReader::GetFramePixels(cGZGimexInfo* info, void* pixels, std::uint32_t bytes) {
     if (!reading_ || !g_library) return false;
-    std::lock_guard<std::recursive_mutex> guard(GimexModuleLock());
+    std::lock_guard guard(GimexModuleLock());
     g_library->Set(module_);
     return g_library->Read(stream_, info, pixels, bytes) != 0;
 }
@@ -218,7 +218,7 @@ bool cGZGimexWriter::SetOutput(cIGZPersistDBSerialRecord* record) {
 }
 
 bool cGZGimexWriter::DoBeginWrite(std::uint32_t flags) {
-    std::lock_guard<std::recursive_mutex> guard(GimexModuleLock());
+    std::lock_guard guard(GimexModuleLock());
     g_library->Set(module_);
     writing_ = g_library->WriteOpen(&stream_, file_, flags);
     return writing_;
@@ -230,19 +230,19 @@ bool cGZGimexWriter::BeginWrite(std::uint32_t format, std::uint32_t flags) {
         if (format - 0x31 > 1) return false;                   // 0x30 (auto) cannot be used to write
         const std::string extension = ExtensionOf(file_);
         if (extension.empty()) return false;
-        std::lock_guard<std::recursive_mutex> guard(GimexModuleLock());
+        std::lock_guard guard(GimexModuleLock());
         if (g_library->Find(extension.c_str()) == 0) return false;
         module_ = g_library->Get();
     } else {
         module_ = static_cast<int>(format);
     }
-    std::lock_guard<std::recursive_mutex> guard(GimexModuleLock());
+    std::lock_guard guard(GimexModuleLock());
     return DoBeginWrite(flags);
 }
 
 bool cGZGimexWriter::BeginWrite(const char* extension, std::uint32_t flags) {
     if (writing_ || !file_ || !g_library) return false;
-    std::lock_guard<std::recursive_mutex> guard(GimexModuleLock());
+    std::lock_guard guard(GimexModuleLock());
     module_ = g_library->Find(extension);
     if (module_ == 0) return false;
     return DoBeginWrite(flags);
@@ -252,7 +252,7 @@ bool cGZGimexWriter::EndWrite() {
     if (!writing_) return false;
     bool ok = false;
     if (stream_ && g_library) {
-        std::lock_guard<std::recursive_mutex> guard(GimexModuleLock());
+        std::lock_guard guard(GimexModuleLock());
         g_library->Set(module_);
         ok = g_library->WriteClose(stream_);
     }
@@ -264,7 +264,7 @@ bool cGZGimexWriter::EndWrite() {
 
 bool cGZGimexWriter::PutFramePixels(const cGZGimexInfo* info, const void* pixels, std::uint32_t bytes) {
     if (!writing_ || !g_library) return false;
-    std::lock_guard<std::recursive_mutex> guard(GimexModuleLock());
+    std::lock_guard guard(GimexModuleLock());
     g_library->Set(module_);
     return g_library->Write(stream_, info, pixels, bytes) != 0;
 }
