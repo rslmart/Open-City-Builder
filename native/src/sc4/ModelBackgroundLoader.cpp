@@ -220,7 +220,10 @@ void cSC4ModelBackgroundLoader::RefocusLoadToNewViewLocation(const SC4RectT<int>
             MakeModelsForPendingCells();
             finishing_ = false;
         }
-        if (!cellMade_.empty()) sliceEnded_ = false;   // still cut: the new place's first slice holds the picture
+        if (!cellMade_.empty()) {   // still cut: the new place's first slice comes at once and holds the picture
+            sliceEnded_ = false;
+            nextSliceAt_ = 0;
+        }
         pendingCells_.clear();
         DropPieces();
         firstSlice_ = true;

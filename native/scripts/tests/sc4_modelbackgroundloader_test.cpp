@@ -467,8 +467,7 @@ int main() {
         host.shows = false;
         loader->RefocusLoadToNewViewLocation(city, Point{12, 20});
         host.shows = true;
-        CHECK(host.made.size() % 8 != 0);
-        host.clock += 70000;
+        CHECK(host.made.size() % 8 != 0 && loader->HoldsPicture());
         piece();
         loader->FinishCell();
         CHECK(loader->HoldsPicture());   // it was not made: the picture waits for the new place's first slice
