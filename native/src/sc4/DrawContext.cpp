@@ -1166,7 +1166,7 @@ void SC4DrawContext::RecordOn(Tape* tape, bool withCamera) {
     if (!camera_ || !withCamera) return;
     // The calls are made with copies of the cameras: a depth offset is written to the camera.
     const std::size_t at = tape_->Keep(camera_, sizeof *camera_);
-    tape_->Put([=](SC4DrawContext& c, Tape::Data data) { c.camera_ = std::launder(reinterpret_cast<s3d::cS3DCamera*>(data + at)); });
+    tape_->Put([=](SC4DrawContext& c, Tape::Data data) { c.camera_ = c.TapeCamera(data + at); });
 }
 
 bool SC4DrawContext::ShadeAhead(const cS3DVector3& normal, const cS3DVector3* position, const cS3DVector3& tint) {
@@ -1236,7 +1236,15 @@ void SC4DrawContext::RecordCamera() {
     static_assert(std::is_trivially_copyable_v<s3d::cS3DCamera>);
     if (!camera_) return tape_->Put([](SC4DrawContext& c, Tape::Data) { c.SetCamera(nullptr); });
     const std::size_t at = tape_->Keep(camera_, sizeof *camera_);
-    tape_->Put([=](SC4DrawContext& c, Tape::Data data) { c.SetCamera(std::launder(reinterpret_cast<s3d::cS3DCamera*>(data + at))); });
+    tape_->Put([=](SC4DrawContext& c, Tape::Data data) { c.SetCamera(c.TapeCamera(data + at)); });
+}
+
+s3d::cS3DCamera* SC4DrawContext::TapeCamera(std::byte* taped) {
+    auto* camera = std::launder(reinterpret_cast<s3d::cS3DCamera*>(taped));
+    if (!seenBy_) return camera;
+    seenBy_->own = seenBy_->camera;
+    if (std::memcmp(camera->ViewXform().rotation, seenBy_->made.rotation, sizeof seenBy_->made.rotation) != 0) seenBy_->own.SetViewportOffset({1.0e6f, 0.0f});
+    return &seenBy_->own;
 }
 
 void SC4DrawContext::NoteMaterial(const s3d::cS3DMaterial& material) {   // what ApplyMaterial reads: not the record's count and its gaps

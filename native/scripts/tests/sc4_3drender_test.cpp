@@ -1220,6 +1220,86 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             return now;
         };
         for (const sc4::CameraZoomRotation& view : kAskedViews) pictures.push_back(ask(view));
+        {   // A zoom that no step has made after 0.15 s is shown ahead of it: the kept scene, seen by the camera that the zoom will have.
+            using Picture = std::vector<std::string>;
+            const std::vector<std::string> scene = {"texture " + std::to_string(10000 + fixed.id * 20) + " ", "texture " + std::to_string(10000 + moving.id * 20) + " ", "texture 802 "};
+            const auto rest = [&] { step(publish); CHECK(takes()); return frame(false); };   // all of the static view is sent
+            const auto shown = [&] { return render->GetCameraControl()->GetVirtualZoom(); };
+            const auto late = [] { std::this_thread::sleep_for(std::chrono::milliseconds(160)); };
+            const auto draws = [&](const Picture& picture, const std::string& thing) {
+                Picture found;
+                std::ranges::copy_if(picture, std::back_inserter(found), [&](const std::string& call) { return call.starts_with(thing); });
+                return found;
+            };
+            // the same draws by the same camera as in the real picture, but for the flat one, which is off the screen
+            const auto seenAs = [&](const Picture& ahead, const Picture& real) {
+                for (const std::string& thing : scene) {
+                    const Picture a = draws(ahead, thing), b = draws(real, thing);
+                    CHECK(!a.empty() && a.size() == b.size() && a.back() == b.back());
+                }
+            };
+            const auto made = [&] { step([&] { render->TakeViewMail(); publish(); }); };
+            const cS3DVector3 target = control->ViewTarget();
+            const float pitch = control->PitchAngle();
+            const Picture real4 = ask({4, 0});
+            render->AskView({0, 0});
+            late();
+            CHECK(frame(false) == real4 && shown() == 4 && render->ShowsCityView());   // the farther part is not sent yet: the old picture stays
+            render->AskView({4, 0});
+            const Picture real0 = (rest(), ask({0, 0}));
+            rest();
+            ask({1, 0});
+            const Picture kept = rest();
+            cSC43DRender::zoomAheadMs = 150.0;
+            for (const int to : {4, 0}) {
+                const double asked = platform::PerfNowMs();
+                render->AskView({to, 0});
+                const bool old = frame(false) == kept;
+                CHECK(old || platform::PerfNowMs() - asked >= 150.0);
+                late();
+                const std::uint32_t stepped = render->Statics()->stepped;
+                const Picture ahead = frame(false);
+                CHECK(shown() == to && render->GetViewUtilities()->Zoom() == 1);   // the textures' zoom is the scene's
+                seenAs(ahead, to == 4 ? real4 : real0);
+                CHECK(frame(false) == ahead && render->Statics()->stepped == stepped + (withStore ? 1 : 0));   // it stands still: the store has it
+                CHECK(!render->ShowsCityView() && render->ViewWaits(false) && render->ViewPlace().second == ~0u);
+                CHECK(render->AskedView().zoom == to);
+                step([&] {
+                    CHECK(control->GetVirtualZoom() == 1 && control->PitchAngle() == pitch && control->ViewTarget().x == target.x && control->ViewTarget().z == target.z);
+                    CHECK(render->ViewPlace().second != ~0u);
+                });
+                if (to == 4) step([&] { render->TakeViewMail(); });   // a step has it, and makes no picture yet
+                CHECK(frame(false) == ahead);
+                made();
+                CHECK(frame(false) == ahead && takes() && frame(false) == (to == 4 ? real4 : real0) && render->ShowsCityView());
+                rest();
+                ask({1, 0});
+                CHECK(rest() == kept);
+            }
+            render->AskView({4, 1});   // a turn too: the old picture stays
+            late();
+            CHECK(frame(false) == kept && shown() == 1);
+            render->AskView({2, 0});
+            CHECK(frame(false) != kept && shown() == 2);
+            render->AskView({4, 0});   // another one: at once
+            seenAs(frame(false), real4);
+            CHECK(shown() == 4);
+            render->AskView({1, 0});   // back at where the city is: nothing is to come
+            CHECK(frame(false) == kept && shown() == 1 && render->ShowsCityView());
+            step([&] { render->TakeViewMail(); publish(); });
+            CHECK(takes() && frame(false) == kept && !render->ViewWaits(false));
+            render->AskView({4, 0});   // the main thread has the city by a name meanwhile: its picture is of the city's view, and then it is shown ahead again
+            late();
+            seenAs(frame(false), real4);
+            CHECK(frame(true) == kept);
+            city([&] { render->LeaveView(); });
+            seenAs(frame(false), real4);
+            render->AskView({1, 0});
+            CHECK(frame(false) == kept);
+            made();
+            CHECK(takes() && frame(false) == kept);
+            cSC43DRender::zoomAheadMs = 1.0e9;
+        }
         // A step that cannot make the view, for the last picture is not taken or a mouse event waits, leaves it: it is asked for again when one can, and
         // that one still may come at once (platform::CityPace::left). The other way it is back at the view of before.
         for (const bool mouse : {false, true}) {
@@ -1742,6 +1822,11 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                     CHECK(takes());
                     shows(2);
                     render->AskView({to, zoomed.rotation});
+                    cSC43DRender::zoomAheadMs = 0.0;   // (shown ahead of its step, the car stays as far from the view's middle)
+                    before.reset();
+                    shows(2);
+                    CHECK(render->GetCameraControl()->GetVirtualZoom() == to && render->GetViewUtilities()->Zoom() != render->GetCameraControl()->Zoom());
+                    cSC43DRender::zoomAheadMs = 1.0e9;
                     drive(8.0f);
                     CHECK(takes() && render->GetCameraControl()->GetVirtualZoom() == to);
                     before.reset();
@@ -2248,6 +2333,8 @@ struct FakeColorBuffer final : IWinAnimationColorBuffer {
 
 int main() {
     setenv("SC4_PERFLOG", "/dev/null", 1);   // the waits are counted (the stall tests)
+    const double aheadMs = std::exchange(cSC43DRender::zoomAheadMs, 1.0e9);   // however long a test takes to its step
+    CHECK(aheadMs == 150.0);
     // ---- construction defaults -----------------------------------------------------------------
     {
         FakeHost host;

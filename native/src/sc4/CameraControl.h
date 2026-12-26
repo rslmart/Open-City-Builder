@@ -32,6 +32,7 @@
 #pragma once
 #include <cfloat>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "gz/StreamOps.h"
@@ -55,6 +56,18 @@ constexpr std::uint32_t kMsgCameraMagnificationChanged = 0xa6b79621;
 constexpr std::uint32_t kMsgCameraChangedBy = 0x4a9f2ffe;           // carries the controller itself
 
 struct CameraZoomRotation { int zoom = 0, rotation = 0; };   // the messages carry pointers to two of these: before, now
+
+// Port (built-in mod "simthread"): how a control looks at the city, but for the place.
+namespace moderncamera { struct Ask; }
+struct CameraLook {
+    int zoom = 0, rotation = 0;
+    float magnification = 1.0f, pitch = 0.0f;
+    bool tilted = false;   // the pitch is the player's, for every zoom (the mod "moderncamera")
+    int VirtualZoom() const { return int(1.5f < magnification) + zoom; }
+    friend bool operator==(const CameraLook&, const CameraLook&) = default;
+};
+// ... after what cSC43DRender::TakeViewMail does for these. It reads nothing of the city's.
+CameraLook LookAfter(CameraLook look, const std::optional<CameraZoomRotation>& view, const std::vector<moderncamera::Ask>& asks);
 
 // What UpdateCameraPosition was asked to do (the argument of the Send*ViewChangeMessage functions).
 enum CameraUpdateKind : std::uint32_t {
@@ -129,6 +142,11 @@ public:
     // copy of that one's camera. It moves on the main thread without the city and tells nobody.
     void Mirror(const cSC4CameraControl& city, s3d::cS3DCamera& camera);
     bool Drawn() const { return drawn_; }   // it is such a copy: its pitch and its clip planes stay those it was given
+    CameraLook Look() const;
+    // Such a copy looks at the city as the city's own will after a zoom, held inside the same bounds; low, high: the terrain's heights. What is
+    // drawn stays the scene of the zoom that it was given (SceneZoom), until the next Mirror.
+    void ShowLook(const CameraLook& look, float low, float high);
+    int SceneZoom() const { return sceneZoom_ < 0 ? zoom_ : sceneZoom_; }
     bool UpdateCameraPosition(std::uint32_t kind);                   // 0x10076b30e
     void Shutdown();                                                 // 0x10076b3be
 
@@ -165,7 +183,7 @@ public:
     void SetDistance(float distance) { distance_ = distance; }
     void GetBaseTargetPositionForRotation(float* out, int rotation) const;   // 0x10076c148
     void SendPreViewChangeMessage(std::uint32_t kind);               // 0x10076c1b0
-    void UpdateCameraZoomAndRotationParams();                        // 0x10076c2a6
+    void UpdateCameraZoomAndRotationParams(const float* heights = nullptr);   // 0x10076c2a6 (port: ShowLook's low and high)
     void UpdateCameraPositionParams();                               // 0x10076c498
     void UpdateScrollBounds();                                       // 0x10076c7a4
     void SendPostViewChangeMessage(std::uint32_t kind);              // 0x10076cb0c
@@ -203,11 +221,13 @@ private:
     bool initialised_ = false;                 // +8
     bool loadedFromStream_ = false;            // +9
     bool drawn_ = false;                       // +0xa, port: Mirror
+    bool tilted_ = false;                      // +0xb, port: CameraLook's, of a drawn one
     std::uint32_t refCount_ = 0;               // +0xc
     s3d::cS3DCamera* camera_ = nullptr;        // +0x10
     cS3DVector3 anchor_;                       // +0x18
     cS3DVector3 baseTarget_;                   // +0x24
-    [[maybe_unused]] float reserved30_[4] = {0, 0, 0, 0};       // +0x30: never read, the constructor zeroes it
+    int sceneZoom_ = -1;                       // +0x30 (unused by the original, as the next three; port: SceneZoom)
+    [[maybe_unused]] float reserved34_[3] = {0, 0, 0};          // +0x34: never read, the constructor zeroes it
     cS3DVector3 cameraPos_;                    // +0x40
     cS3DVector3 target_;                       // +0x4c
     cS3DVector3 velocity_;                     // +0x58

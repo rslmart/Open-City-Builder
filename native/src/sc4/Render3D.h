@@ -248,7 +248,7 @@ public:
     virtual bool IsOldModel(s3d::cIS3DModelInstance*) { return false; }
     // Without the city, before every picture: what is drawn in it within the rows in view goes by the drawing's own view as it is now.
     virtual void FollowDrawnView(sc4::cSC43DRender&) {}
-    // Without the city: the drawing has taken another zoom or rotation from a step. What shows the view's heading reads it again now.
+    // Without the city: the drawing has taken another zoom or rotation from a step, or shows a zoom ahead of it. What shows the view reads it again now.
     virtual void DrawnViewChanged() {}
 };
 namespace sc4 {
@@ -752,7 +752,9 @@ public:
     SC4ViewUtilities* ViewUtilitiesOf(const cSC4CameraControl* control) { return control && control == drawnControl_.get() ? &drawnView_ : viewUtilities_; }
     void TakeCameraMail();                              // the city's side: before what goes by the camera
     // Where the caller's view is on the screen (cSC4CameraControl::LevelOffset), and which one it is.
-    std::pair<cS3DVector2, std::uint32_t> ViewPlace() const { return {ViewAt(), Drawing() ? shownView_ : cityView_}; }
+    // A zoom that is shown before it is made is none that the city has ever had: what is noted on it is on no place there.
+    std::pair<cS3DVector2, std::uint32_t> ViewPlace() const { return {ViewAt(), !Drawing() ? cityView_.load() : preview_ || storeStale_ ? ~0u : shownView_.load()}; }
+    static inline double zoomAheadMs = 150.0;           // how long a zoom that was asked for may take before it is shown so (ShowAskedZoom)
     std::vector<scene::MovingPlace> DrawnNear(int x, int y);   // the main thread's, for platform::ToolEvent::drawn
     // For the next three. Also where no picture is kept or no step brings the static view (a load, a save's region pictures): what is asked waits
     // for the next step all the same, and the picture that is due anyway shows it. With the city and no kept picture it is made at once.
@@ -980,6 +982,25 @@ private:
     int mailedTurns_ = 0;                           // the sum of theirs
     std::optional<sc4::moderncamera::Ask> mailedSwitch_;   // the mod goes on or off, before all of them
     std::uint32_t mailedSwitched_ = 0;              // moderncamera::State::switched when they were asked
+    // A zoom whose step takes long is shown ahead of it: the kept scene, seen as the zoom will see it. All but these two, which mailMutex_ guards,
+    // is the main thread's alone. The simulation thread sees that in held_, and nothing of the city's goes by it.
+    double mailedAt_ = 0.0, takenAt_ = 0.0;         // when the first zoom that waits was asked for, and the first of those that a step has taken; 0: none
+    CameraLook takenLook_;                          // (mailMutex_ too) the city's look after those
+    struct Preview {
+        CameraLook from, look;                      // the kept scene's own, and the one shown
+        cS3DVector3 at, target;                     // the view's target before its bounds moved it, and after
+        float low = 0.0f, high = 0.0f;              // the terrain's heights
+        double begun = 0.0, afterMs = 0.0, firstMs = 0.0;   // for the log: when, how long after the click, what its first picture took
+    };
+    std::optional<Preview> preview_;
+    bool hurries_ = false;                          // one was shown since a zoom was asked for: the next is shown at once
+    bool storeStale_ = false;                       // the store, or the screen, has another camera's picture of the same scene
+    void ShowAskedZoom(double now);
+    static void NotePreview(const Preview& p, const char* by);   // the log's line (SC4_PERFLOG)
+    void EndPreview(const char* by);
+    void LeavePreview(const char* by);
+    bool InReach() const;
+    void SeeScene(const SC4ViewUtilities& view, SC4RectFloat& rect) const;
     bool ViewMailed() const { return mailedView_ || !mailedCamera_.empty() || mailedSwitch_; }
     bool StepMailed() const;                        // a zoom or a turn waits
     void AskStep();
@@ -1014,7 +1035,7 @@ private:
     std::optional<cS3DVector3> StaysInReach();
     scene::StaticReach StepReach(bool asked);
     cS3DVector3 shownAt_{};                         // the drawing's: where a picture was last that was shown in its place
-    std::atomic<bool> held_{false};                 // ... and the view has gone further than this one may
+    std::atomic<bool> held_{false};                 // ... and the view has gone further than this one may, or shows a zoom that is not made yet
     void ShowStepView();
     void MailTarget();                              // the drawing's camera has moved
     void TurnTo(int zoom, int rotation);            // the drawing's part of a zoom or a rotation
