@@ -1867,8 +1867,9 @@ void cSC4View3DWin::ToolsMove(int x, int y, std::uint32_t modifiers) {
         if (i < 1 || handled) break;
     }
     // Port: the left button is up, so no drag has the mouse: its release was lost outside the window, and not every tool looks for that. (A pan has
-    // it by the right button.)
-    if ((modifiers & 0x10) == 0 && !(tools_.empty() || !tools_.back() || tools_.back()->IsSelfScrollingView())) platform::ToolEventQueue().SetCaptured(false);
+    // it by the right button, also under a tool that is chosen meanwhile.)
+    if ((modifiers & 0x10) == 0 && !tools_.empty() && std::none_of(tools_.begin(), tools_.end(), [](cSC4ViewInputControl* tool) { return tool && tool->IsSelfScrollingView(); }))
+        platform::ToolEventQueue().SetCaptured(false);
 }
 
 void cSC4View3DWin::EdgeScrollMove(int x, int y, bool allowed, bool selfScrolling) {

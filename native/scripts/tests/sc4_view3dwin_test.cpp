@@ -1757,6 +1757,20 @@ void TestSaveBeside(cSC4View3DWin& view, FakeHost& host) {
         CHECK(depth == 0 && view.ToolsNow().depth == (drag == Drag::Held ? 0 : 1) && kept.inits == (drag == Drag::Held ? 1 : 2) && !platform::ToolEventQueue().Captured());
         view.RemoveAllViewInputControls(false);
     }
+    // A pan keeps the mouse, which it has by the right button, when a tool is chosen in it
+    {
+        ControlLog pan, over;
+        pan.selfScrolling = true;
+        const cRZAutoRefCount<TestControl> below(new TestControl(pan)), chosen(new TestControl(over));
+        CHECK(view.SetCurrentViewInputControl(below, 2) && view.SetCurrentViewInputControl(chosen, 0) && view.ToolsNow().depth == 2);
+        platform::BehindStep([&] {
+            platform::ToolEventQueue().SetCaptured(true);
+            view.ToolsHandle({platform::ToolEventKind::Move, 30, 10});
+            CHECK(platform::ToolEventQueue().Captured());
+        });
+        CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }));
+        view.RemoveAllViewInputControls(false);
+    }
 }
 // The one entry for the tools' events as the app has it (app/NativeToolEvents.cpp), over this view.
 void TestToolEventEntry(cSC4View3DWin& view, ToolThread& hooks) {
