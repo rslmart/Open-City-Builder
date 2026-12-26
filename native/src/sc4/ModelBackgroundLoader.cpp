@@ -187,6 +187,7 @@ void cSC4ModelBackgroundLoader::StartLoadingForZoomAndRotation(int zoom, int rot
     DropPieces();
     zoomed_ = zoom != zoom_ && rotation == rotation_ && (!firstSlice_ || zoomed_);
     firstSlice_ = true;
+    sliceEnded_ = false;
     focus_ = focus;
     zoom_ = zoom;
     rotation_ = rotation;
@@ -263,7 +264,7 @@ void cSC4ModelBackgroundLoader::CancelAllLoadTasks() {   // 0x0048cd60
     pendingCells_.clear();
     DropPieces();
     firstSlice_ = true;   // port: whole-city loads follow, maybe in other rotations: what stands afterwards is not known
-    zoomed_ = false;
+    zoomed_ = sliceEnded_ = false;
     if (g_host) g_host->ReleasePreloadedModels();
 }
 
@@ -514,7 +515,7 @@ bool cSC4ModelBackgroundLoader::MakeModelsForPendingCells() {
         pieceStats_.cells += static_cast<std::uint32_t>(done);
         if (pendingCells_.empty()) sliceOpen_ = false;
     }
-    if (!sliceOpen_) firstSlice_ = false;
+    if (!sliceOpen_) firstSlice_ = false, sliceEnded_ = true;
     return pendingCells_.empty();
 }
 

@@ -62,6 +62,8 @@ struct Host final : sc4::IModelBackgroundLoaderHost {
     bool CutsSlices() override { return cuts || piece != 0; }
     int reach = 0;
     int PictureReach() override { return reach; }
+    bool shows = true;
+    bool ShowsView() override { return shows; }
     std::uint32_t objects = 0, longObjects = 0, longCell = 0;
     std::vector<std::uint32_t> made;   // cell * 16 + object, in the order the models were made
     std::uint64_t PieceMicroseconds() override { return piece; }
@@ -424,6 +426,51 @@ int main() {
         loader->CancelAllLoadTasks();   // whole-city loads follow, in any rotation
         load(4, 1);
         CHECK(held() == 801);
+        loader->Release();
+        host = Host();
+    }
+
+    {   // port: a view that moves while its load runs (a scroll) holds no step's picture once a first slice has ended for this zoom and side
+        host = Host();
+        host.step = 0;
+        host.piece = 5000;
+        host.cost = 1000;
+        host.objects = 8;
+        const SC4RectT<int> city{0, 0, 39, 39};
+        auto* loader = new cSC4ModelBackgroundLoader();
+        loader->AddRef();
+        loader->Init(nullptr);
+        const auto piece = [&] { loader->ProcessBackgroundThreadToMainThreadCommunications(); };
+        const auto cut = [&] { while (host.made.size() % 8 == 0) piece(); };   // to the middle of a cell
+        const auto scroll = [&](int x) {   // ... and to the middle of the new place's first slice
+            loader->RefocusLoadToNewViewLocation(city, Point{x, 20});
+            host.made.clear();
+            host.clock += 70000;
+            piece();
+            cut();
+        };
+        loader->StartLoadingForZoomAndRotation(4, 0, city, Point{20, 20});
+        scroll(10);
+        loader->FinishCell();
+        CHECK(host.made.size() % 8 != 0 && loader->HoldsPicture());   // none has ended yet
+        while (loader->HoldsPicture()) piece();
+        for (int x = 15; x < 30; x += 5) {
+            scroll(x);
+            loader->FinishCell();
+            CHECK(host.made.size() % 8 == 0 && loader->PiecesWaiting() && !loader->HoldsPicture());   // whole cells only
+            CHECK(loader->HalfMade());   // a dialog's picture has the rest first
+        }
+        host.shows = false;   // the picture is still the one from before the zoom or turn, whole where this one is not
+        CHECK(loader->HoldsPicture());
+        host.shows = true;
+        loader->StartLoadingForZoomAndRotation(3, 0, city, Point{20, 20});
+        CHECK(loader->HoldsPicture());   // a zoom
+        scroll(10);
+        loader->FinishCell();
+        CHECK(loader->HoldsPicture());
+        host.piece = 0;
+        piece();
+        CHECK(!loader->HalfMade());   // the main thread's call is whole
         loader->Release();
         host = Host();
     }

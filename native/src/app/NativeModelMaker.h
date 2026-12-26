@@ -57,6 +57,7 @@ bool NativeModelLoaderPiecesWaiting();
 void NativeModelLoaderPiece();
 double NativeModelLoaderMsUntilPass();   // cSC4ModelBackgroundLoader::MsUntilPass; negative without a loader
 bool NativeModelLoaderHoldsPicture();
+void NativeModelLoaderFinishView();   // the main thread's, before a picture that may stay (sc4::cSC4ModelBackgroundLoader::HalfMade): its call is whole
 void NativeModelLoaderFinishCell();   // a step's, before its picture (sc4::cSC4ModelBackgroundLoader::FinishCell)
 std::pair<double, std::uint32_t> NativeModelLoaderTakePieceStats();
 void FinishModelWalks();   // sc4::cSC4ModelMaker::FinishFilterWalk, and what it wants drawn
