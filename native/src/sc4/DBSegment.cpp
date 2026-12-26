@@ -816,7 +816,7 @@ bool cSC4DBSegment::Shutdown() {
 bool cSC4DBSegment::Open(bool read, bool write) {
     percent_ = 0.0f;
     bool ok = cGZDBSegmentPackedFile::Open(read, write);
-    if (ok) ok = serializer_->Open(this, 2 - static_cast<int>(read));
+    if (ok && serializer_) ok = serializer_->Open(this, 2 - static_cast<int>(read));
     if (ok) return true;
     if (IsOpen()) Close();
     return false;
@@ -824,10 +824,18 @@ bool cSC4DBSegment::Open(bool read, bool write) {
 
 bool cSC4DBSegment::Close() {
     if (!IsOpen()) return true;
+    if (!serializer_) return cGZDBSegmentPackedFile::Close();   // LetGo; Open too, for this closes and opens the file again to fill its holes
     const bool saved = serializer_->SaveClassObjects();
     const bool serializerClosed = serializer_->Close();
     const bool fileClosed = cGZDBSegmentPackedFile::Close();
     return fileClosed && serializerClosed && saved;
+}
+
+bool cSC4DBSegment::LetGo() {
+    const bool ok = serializer_->Close();
+    serializer_ = nullptr;
+    messageServer_ = nullptr;
+    return ok;
 }
 
 // =============================================================================================

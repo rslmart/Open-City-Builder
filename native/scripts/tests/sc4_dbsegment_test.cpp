@@ -5,9 +5,11 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 #include <unistd.h>
 
+#include "jobs/ParallelFor.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZString.h"
 #include "rz/cRZVariant.h"
@@ -46,6 +48,11 @@ public:
         s.SetUint32(value);
         s.SetFloat32(weight);
         ++writes;
+        if (ownRecord) {   // as the terrain and the water do; its class is met in a later round too, and the record is written again
+            std::uint32_t bytes[100] = {value, value};
+            cIGZPersistDBSegment* segment = static_cast<cISC4DBSegmentOStream&>(s).GetSegment()->AsIGZPersistDBSegment();
+            if (!segment->WriteRecord({0x30303030, 1, classId_}, bytes, sizeof bytes)) return false;
+        }
         for (const Node* n : more) SC4WriteGZSerializable(s, n);
         return SC4WriteGZSerializable(s, child) && !s.GetError() && !fails;
     }
@@ -64,7 +71,9 @@ public:
     Node* child = nullptr;   // borrowed
     std::vector<const Node*> more;   // borrowed, null ones too: written before the child, never read back
     bool fails = false;              // its Write says no when all is written
+    bool ownRecord = false;
     mutable int writes = 0;
+    std::uint32_t Refs() const { return refs_; }
 private:
     std::uint32_t classId_;
     std::uint32_t refs_ = 0;
@@ -103,18 +112,19 @@ void TestChecksum() {
         }
 }
 
-// The bytes of a save are the same as before its collecting was made cheaper: the checksum below is that of the file which commit 34a47740
-// wrote for this graph (its two dates left out). In it: objects referred to several times, before and after they were written; a class met
-// only while a higher one is written, and one met again after its record was closed (three rounds); objects whose Write fails, one of them
-// after it named a new object; null references.
-void TestSameFile(const std::string& path) {
-    std::vector<std::unique_ptr<Node>> nodes;
+using Nodes = std::vector<std::unique_ptr<Node>>;
+// Objects referred to several times, before and after they were written; a class met only while a higher one is written, and one met again
+// after its record was closed (three rounds); objects whose Write fails, one of them after it named a new object; null references.
+// The roots are written, then all that they name.
+Nodes SaveGraph(cSC4DBSegment& seg, bool ownRecords) {
+    Nodes nodes;
     const auto make = [&](std::uint32_t classId) {
         nodes.push_back(std::make_unique<Node>(classId));
         Node* n = nodes.back().get();
         n->AddRef();
         n->value = static_cast<std::uint32_t>(nodes.size()) * 0x01010101u;
         n->weight = static_cast<float>(nodes.size()) * 0.75f;
+        n->ownRecord = ownRecords;
         return n;
     };
     std::vector<const Node*> roots;
@@ -138,28 +148,74 @@ void TestSameFile(const std::string& path) {
         node->fails = i % 11 == 3;
     }
     make(kLeafClass);   // nobody names it: not written
-    {
-        cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
-        CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(false, true));
-        cISC4DBSegmentOStream* os = nullptr;
-        CHECK(seg->OpenOStream(cGZPersistResourceKey{0x10101010, 0x20202020, 7}, &os, true));
-        for (const Node* n : roots) CHECK(SC4WriteGZSerializable(*os, n));
-        CHECK(SC4WriteGZSerializable(*os, nullptr) && SC4WriteGZSerializable(*os, roots[9]));
-        CHECK(seg->CloseOStream(os));
-        os->Release();
-        CHECK(seg->SaveClassObjects());
-        CHECK(seg->Close());
-    }
+    cISC4DBSegmentOStream* os = nullptr;
+    CHECK(seg.OpenOStream(cGZPersistResourceKey{0x10101010, 0x20202020, 7}, &os, true));
+    for (const Node* n : roots) CHECK(SC4WriteGZSerializable(*os, n));
+    CHECK(SC4WriteGZSerializable(*os, nullptr) && SC4WriteGZSerializable(*os, roots[9]));
+    CHECK(seg.CloseOStream(os));
+    os->Release();
+    CHECK(seg.SaveClassObjects());
     for (const auto& n : nodes) CHECK(n->writes == (n == nodes.back() ? 0 : 1));
+    return nodes;
+}
+
+// A file, which goes, without its two dates.
+std::vector<unsigned char> TakeFile(const std::string& path) {
     std::ifstream file(path, std::ios::binary);
     std::vector<unsigned char> bytes{std::istreambuf_iterator<char>(file), {}};
     unlink(path.c_str());
     CHECK(bytes.size() > 0x60);
-    if (bytes.size() <= 0x60) return;
-    std::fill(bytes.begin() + 0x18, bytes.begin() + 0x20, 0);   // created, modified
+    if (bytes.size() > 0x60) std::fill(bytes.begin() + 0x18, bytes.begin() + 0x20, 0);   // created, modified
+    return bytes;
+}
+
+// The bytes of a save are the same as before its collecting was made cheaper: the checksum below is that of the file which commit 34a47740
+// wrote for this graph.
+void TestSameFile(const std::string& path) {
+    {
+        cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+        CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(false, true));
+        const Nodes nodes = SaveGraph(*seg, false);
+        CHECK(seg->Close());
+    }
+    const std::vector<unsigned char> bytes = TakeFile(path);
     const std::uint32_t sum = PlainCRC32(bytes.data(), bytes.size());
     CHECK(bytes.size() == 2703 && sum == 0xe61f5886u);
     if (failures) std::printf("the file: %zu bytes, checksum %08x\n", bytes.size(), sum);
+}
+
+int g_passes = 0;   // compressing on several threads
+std::size_t g_threads = 0;
+// The save that lets the city go on: its bytes are collected with the writes held, then the objects are let go, change and die, and another
+// thread writes. The file is the one that a save which writes as it collects makes, and nothing is compressed while the city stands.
+void TestHeld(const std::string& path) {
+    jobs::SetParallelRunner([](std::size_t chunks, void (*run)(void*, std::size_t), void* context) {
+        ++g_passes;
+        g_threads = chunks;
+        for (std::size_t i = 0; i < chunks; ++i) run(context, i);
+    });
+    std::vector<unsigned char> files[2];
+    for (const bool hold : {false, true}) {
+        cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+        CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(false, true) && (!hold || seg->HoldWrites()));
+        g_passes = 0;
+        Nodes nodes = SaveGraph(*seg, true);
+        CHECK((g_passes == 0) == hold);
+        if (hold) {
+            CHECK(seg->LetGo());
+            for (const auto& n : nodes) {
+                CHECK(n->Refs() == 1);   // this test's own
+                n->value = 0xdeadbeef;
+            }
+            nodes.clear();
+            bool wrote = false;
+            std::thread([&] { wrote = seg->WriteHeld() && seg->Close(); }).join();
+            CHECK(wrote && g_passes == 1 && g_threads == 4);
+        } else CHECK(seg->Close());
+        files[hold] = TakeFile(path);
+    }
+    CHECK(files[0] == files[1]);
+    jobs::SetParallelRunner(nullptr);
 }
 }  // namespace
 
@@ -170,6 +226,7 @@ int main() {
     const cGZPersistResourceKey rootKey{0x10101010, 0x20202020, 7};
     TestChecksum();
     TestSameFile(path + ".same");
+    TestHeld(path + ".held");
 
     std::uint32_t leafId = 0;
     {

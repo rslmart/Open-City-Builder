@@ -301,6 +301,9 @@ public:
     bool Open(bool read, bool write) override;
     bool IsOpen() const override { return cGZDBSegmentPackedFile::IsOpen(); }
     bool Close() override;
+    // The port's, for a save whose writes are held (HoldWrites), when SaveClassObjects has collected all: the city's objects and the message
+    // server are let go. What is left is the file's alone: WriteHeld and Close may then be another thread's.
+    bool LetGo();
 
 protected:
     ~cSC4DBSegment() override;
