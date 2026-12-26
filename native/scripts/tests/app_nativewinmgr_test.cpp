@@ -44,8 +44,23 @@ int main() {
     manager.modalPump = [&] { manager.EndModal(inner, 1); manager.EndModal(inner, 2); };
     CHECK(manager.DoModalWin(inner) == 1);
 
+    // the second request went with its dialog: opened again under an outer one, where no Pump drops it, it waits for its own
+    std::uint64_t first = 0, again = 0;
+    turns = 0;
+    manager.Pump();
+    manager.modalPump = [&] {
+        ++turns;
+        if (turns == 1) { first = manager.DoModalWin(inner); again = manager.DoModalWin(inner); manager.EndModal(outer, 6); }
+        else if (turns == 2) { manager.EndModal(inner, 1); manager.EndModal(inner, 2); }
+        else manager.EndModal(inner, 3);
+    };
+    CHECK(manager.DoModalWin(outer) == 6);
+    CHECK(first == 1);
+    CHECK(again == 3);
+
     // the main loop drops what no dialog took
     turns = 0;
+    manager.EndModal(inner, 9);
     manager.Pump();
     manager.modalPump = [&] { ++turns; manager.EndModal(nullptr, 7); };   // no window: the innermost loop
     CHECK(manager.DoModalWin(inner) == 7);

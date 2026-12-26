@@ -121,6 +121,9 @@ std::uint64_t WinMgr::RunModalLoop(cIGZWin* window, cIGZFrameWork*, std::uint32_
         modalPump();
     }
     --modalDepth_;
+    // Its further requests go with it. Taxes' Cancel ends twice (Windows 0x00764850, then 0x007680d0); the original's main loop takes the
+    // second before any input, but here a window that opens again before such a Pump would end at once.
+    std::erase_if(postedEnds_, [window](const PostedEnd& end) { return end.window == window; });
     return result;
 }
 

@@ -77,7 +77,7 @@ private:
     bool plotting_ = false;
     std::vector<Posted> postedMouse_;   // posted mouse and keyboard messages, in posting order (one queue, as the window system's)
     // EndModal posts its request. A modal loop ends on the first one for its window (null = the innermost loop, for scripted
-    // runs) and leaves the others posted, so a dialog's own popup (a combo's list) ending does not end the dialog under it.
+    // runs). Requests for other windows stay posted, so a dialog's own popup (a combo's list) ending does not end the dialog under it.
     struct PostedEnd { cIGZWin* window; std::uint64_t result; };
     bool TakePostedEnd(cIGZWin* window, std::uint64_t& result);
     std::vector<PostedEnd> postedEnds_;
