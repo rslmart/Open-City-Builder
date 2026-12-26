@@ -198,7 +198,7 @@ void cSC4ModelBackgroundLoader::StartLoadingForZoomAndRotation(int zoom, int rot
     task.rect = rect;
     task.focus = focus;
     tasks_.push_back(task);
-    PushCommand(kPauseSimulator);
+    if (!g_host->CutsSlices()) PushCommand(kPauseSimulator);   // port: a load in pieces (built-in mod "simthread") leaves the city running
     if (threadState_ == 2) threadState_ = 1;   // the thread is resumed
     nextSliceAt_ = 0;                          // and runs at once
     platform::PerfNote("model loader: load for zoom %d rotation %d, cells (%d,%d)-(%d,%d) from (%d,%d), view %d cells", zoom, rotation, rect.x0, rect.z0,
