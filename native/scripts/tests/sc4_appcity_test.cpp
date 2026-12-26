@@ -1141,6 +1141,16 @@ int main() {
             std::filesystem::remove_all(autosaves);
         }
         CHECK(app->SaveCity(cRZString(own.c_str()), false));
+        {   // the main thread's copy, too, takes an older one's place in one step: it cannot be put beside it, and the older one stays
+            const std::filesystem::path copy = std::filesystem::path(own).parent_path() / "copy.sc4", next = copy.string() + ".new";
+            std::ofstream(copy) << "old";
+            std::filesystem::create_directories(next / "full");
+            std::function<bool()> rest;
+            CHECK(!app->SaveCityCopy(cRZString(copy.string().c_str()), sc4::SavePictures::AllOfFile, rest) && !rest && std::filesystem::file_size(copy) == 3);
+            std::filesystem::remove_all(next);
+            CHECK(app->SaveCityCopy(cRZString(copy.string().c_str()), sc4::SavePictures::AllOfFile, rest) && !rest && std::filesystem::file_size(copy) > 3);
+            std::filesystem::remove(copy);
+        }
         jobs::SetParallelRunner(&PackSlowly);
         const auto packing = [&](int saves) {   // the player's save is asked for, and an auto save: both files are being packed, and the city goes on
             told.clear();

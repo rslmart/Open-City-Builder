@@ -713,7 +713,7 @@ bool cGZDBSegmentPackedFile::DoOpenRecordForWrite(const cGZPersistResourceKey& k
     if (!Exists(key)) return DoCreateNewRecord(key, out);
     auto it = index_.find(key);
 
-    cGZPersistDBSerialRecord* record;
+    cGZDBWriteRecordPackedFile* record;
     if (const HeldWrite* held = NewestHeld(key)) {
         record = new cGZDBWriteRecordPackedFile(0, held->record->GetSize(), key, this, true, held->record.get());
     } else if (compressed_.find(key) == compressed_.end()) {
@@ -724,6 +724,11 @@ bool cGZDBSegmentPackedFile::DoOpenRecordForWrite(const cGZPersistResourceKey& k
         record = new cGZDBWriteRecordPackedFile(plain.data(), static_cast<std::uint32_t>(plain.size()), key, this, true);
     }
     record->AddRef();
+    if (!record->Loaded()) {   // port: what is added would follow bytes that are not the record's. The save fails
+        record->Release();
+        recordWriteFailed_ = true;
+        return false;
+    }
     *out = static_cast<cIGZPersistDBRecord*>(record);
     record->AddRef();
     openRecords_.emplace(key, record);

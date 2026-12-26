@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <set>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -331,6 +332,27 @@ static void HeldWrites(const std::filesystem::path& root) {
         seg->Release();
         CHECK(temporaryFiles() == 0);
         std::filesystem::remove(root / "failed.dat");
+    }
+    {   // a held record cannot be read when more is to be added: refused, and the save fails, though all could be written later
+        auto* seg = NewSegment((root / "failed.dat").string());
+        const cGZPersistResourceKey key{kType, 1, 1};
+        std::set<std::filesystem::path> others;
+        const auto spilled = [&] {
+            std::filesystem::path found;
+            for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::temp_directory_path()))
+                if (entry.path().filename().string().rfind("Record_5a7e0001_", 0) == 0 && others.count(entry.path()) == 0) found = entry.path();
+            return found;
+        };
+        for (std::filesystem::path other; !(other = spilled()).empty();) others.insert(other);
+        CHECK(seg->Open(true, true) && seg->HoldWrites() && Append(*seg, key, Payload(2100000, 1, 1)));
+        const std::filesystem::path spill = spilled(), away = root / "away";
+        std::filesystem::rename(spill, away);
+        cIGZPersistDBRecord* rec = nullptr;
+        CHECK(!seg->OpenRecord(key, &rec, 2));
+        std::filesystem::rename(away, spill);
+        CHECK(!seg->WriteHeld() && !seg->Close());
+        seg->Release();
+        CHECK(temporaryFiles() == 0);
     }
 }
 

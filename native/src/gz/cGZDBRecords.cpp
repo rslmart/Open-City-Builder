@@ -177,7 +177,7 @@ cGZDBWriteRecordPackedFile::cGZDBWriteRecordPackedFile(std::uint32_t fileOffset,
     }
     if (!tempFile_) {
         buffer_.resize(size);
-        read(buffer_.data(), 0, size);
+        loaded_ = read(buffer_.data(), 0, size);
     }
 }
 

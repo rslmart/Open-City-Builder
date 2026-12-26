@@ -834,12 +834,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
     }
     if (!beside) UnregisterCityDBSegment();   // (a copy does nothing to the city's own file; the main thread may be reading it)
     if (copyTo) {   // the copy: the temporary file becomes it; the city's own file, path and records stay as they were
-        if (success) {
-            if (cRZFile::FileExists(*copyTo)) cRZFile::Remove(*copyTo);
-            success = cRZFile::Rename(tempPath, *copyTo);
-        }
-        if (tempPath.Strlen() != 0 && cRZFile::FileExists(tempPath)) cRZFile::Remove(tempPath);
-        if (std::getenv("SC4_DEBUG")) std::printf("save: copy %s %s\n", copyTo->ToChar(), success ? "done" : "FAILED");
+        success = PutBeside(success, tempPath, *copyTo, nullptr, false);
         city_->SetCitySaveFilePath(previousSavePath);
         if (!beside) RegisterCityDBSegment(previousSavePath);
         return success;
