@@ -137,12 +137,55 @@ void cSC4CameraControl::AttachToCamera(s3d::cS3DCamera* camera) {
 void cSC4CameraControl::Mirror(const cSC4CameraControl& city, s3d::cS3DCamera& camera) {
     if (!city.camera_) return;
     const std::uint32_t references = refCount_;
+    const bool tilted = city.Look().tilted;
     *this = city;
     refCount_ = references;
     drawn_ = true;
+    tilted_ = tilted;
     camera = *city.camera_;
     camera.AddRef();   // never the last one
     camera_ = &camera;
+}
+
+CameraLook cSC4CameraControl::Look() const { return {zoom_, rotation_, magnification_, pitch_, drawn_ ? tilted_ : moderncamera::Tilted()}; }
+
+void cSC4CameraControl::ShowLook(const CameraLook& look, float low, float high) {
+    sceneZoom_ = SceneZoom();
+    zoom_ = look.zoom;
+    magnification_ = look.magnification;
+    pitch_ = look.pitch;
+    tilted_ = look.tilted;
+    const float heights[2] = {low, high};
+    UpdateCameraZoomAndRotationParams(heights);
+    UpdateCameraPosition(kCameraUpdateZoomRotation);
+}
+
+CameraLook LookAfter(CameraLook look, const std::optional<CameraZoomRotation>& view, const std::vector<moderncamera::Ask>& asks) {
+    const auto level = [&look](int zoom) {   // SetZoom
+        look.magnification = zoom > 4 ? std::exp2(static_cast<float>(zoom - 4)) : 1.0f;
+        look.zoom = std::min(zoom, 4);
+        if (!look.tilted) look.pitch = kPitchViewAngle[look.zoom];
+    };
+    if (view) {
+        if (view->zoom != look.VirtualZoom()) level(view->zoom);
+        look.rotation = view->rotation;
+    }
+    for (const moderncamera::Ask& ask : asks) {
+        if (ask.turnBy != 0) {
+            look.rotation = (look.rotation + ask.turnBy) & 3;
+        } else if (ask.level >= 0 || ask.zoomBy != 0) {
+            const int now = look.VirtualZoom(), to = std::max(ask.zoomMin, std::min(ask.level >= 0 ? ask.level : now + ask.zoomBy, ask.zoomMax));
+            if (to != now || ask.level >= 0) level(to);
+        } else if (!ask.settle && moderncamera::On()) {
+            look.pitch = moderncamera::SanitizePitch(moderncamera::SanitizePitch(look.pitch) + ask.tilt);
+            look.tilted = true;
+            if (ask.notches == 0.0f) continue;
+            const moderncamera::ZoomTarget target = moderncamera::ZoomInView(look.zoom, look.magnification, ask.notches, ask.zoomMin, ask.zoomMax);
+            look.zoom = target.zoom;
+            look.magnification = target.magnification;
+        }
+    }
+    return look;
 }
 
 bool cSC4CameraControl::UpdateCameraPosition(std::uint32_t kind) {
@@ -481,7 +524,7 @@ void ICameraControlHost::Send(cIGZMessage2Standard* message) {
 }
 
 void cSC4CameraControl::SendPreViewChangeMessage(std::uint32_t kind) {
-    if (kind != kCameraUpdateZoomRotation) return;
+    if (drawn_ || kind != kCameraUpdateZoomRotation) return;
     ICameraControlHost* host = CameraControlHost();
     if (!host) return;
     cIGZMessage2Standard* message = host->CreateMessage();
@@ -500,7 +543,7 @@ float g_devicePixelScale = 1.0f;
 void cSC4CameraControl::SetDevicePixelScale(float scale) { g_devicePixelScale = scale > 0.0f ? scale : 1.0f; }
 float cSC4CameraControl::DevicePixelScale() { return g_devicePixelScale; }
 
-void cSC4CameraControl::UpdateCameraZoomAndRotationParams() {
+void cSC4CameraControl::UpdateCameraZoomAndRotationParams(const float* heights) {
     const int zoom = zoom_;
     const int pixels = kViewportCellPixelWidth[zoom];
     const float mag = magnification_;
@@ -518,7 +561,7 @@ void cSC4CameraControl::UpdateCameraZoomAndRotationParams() {
     const float sinPitch = std::sin(pitch), cosPitch = std::cos(pitch);
     const float reach = distance_ / cosPitch;
     pitch_ = pitch;
-    if (!drawn_) {
+    if (!drawn_ || heights) {
         near_ = float(double(reach - diagonal / cosPitch) * 0.95);
         far_ = 1.5f * reach;
     }
@@ -526,7 +569,7 @@ void cSC4CameraControl::UpdateCameraZoomAndRotationParams() {
     const float halfH = float(double(viewportH_) * 0.5 * double(worldPerPixel_));
     const float angle = float(rotation) * kHalfPi + (yaw + kHalfPi);
     const float s = std::sin(angle), c = std::cos(angle);
-    if (!drawn_ && moderncamera::Tilted()) {
+    if (heights ? tilted_ : !drawn_ && moderncamera::Tilted()) {
         // Port (built-in mod "moderncamera"; the original planes remain where they suffice): a ground point's depth is
         // reach less its offset from the base target (the city corner farthest from the camera) along the view. With the
         // target at height t, a point at height y on the view row `row` above the centre lies at depth
@@ -535,8 +578,8 @@ void cSC4CameraControl::UpdateCameraZoomAndRotationParams() {
         // laid on lie between low and high, so the farthest is the top row past a high target at the base corner seeing
         // low ground, the nearest the mirror. At a low pitch, a tall view or a low magnification that passes the
         // original's planes, which then cut the view's top or bottom off into the clear colour.
-        const float high = std::max(moderncamera::g_state.terrainHigh, 0.0f);
-        const float low = std::min(moderncamera::g_state.terrainLow, 0.0f);
+        const float high = std::max(heights ? heights[1] : moderncamera::g_state.terrainHigh, 0.0f);
+        const float low = std::min(heights ? heights[0] : moderncamera::g_state.terrainLow, 0.0f);
         // the pixel snap below moves the drawn rows by up to a pixel, and a metre of margin stays for the float error
         const float rows = (halfH + worldPerPixel_ / g_devicePixelScale) * cosPitch / sinPitch, cos2 = cosPitch * cosPitch;
         const float span = citySizeX_ * std::fabs(c) + citySizeZ_ * std::fabs(s);

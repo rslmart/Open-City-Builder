@@ -3547,6 +3547,19 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
                 part(7, [&] { return view.GZOnMouseDownL(52, 60, 0x10); });
                 part(8, [&] { return view.GZOnMouseMove(62, 60, 0x10) && view.GZOnMouseUpL(72, 60, 0); });
                 CHECK(zoomLog.heard == "s:down s:up s:miss ");
+                // A zoom is shown ahead of its step (cSC43DRender::ShowAskedZoom), and the city has the old view still: no move reaches a tool, a press
+                // waits, a release is late, and what a key notes there is nowhere.
+                zoomLog.heard.clear();
+                part(7, [&] { return view.GZOnMouseDownL(52, 60, 0x10); });
+                host.showsCityView = false, host.viewWaits = true;
+                const std::int64_t before = std::exchange(host.shownView, std::int64_t{~0u});
+                cGZMessage press{kGZMsgMouseDownL, 52, 60, 0};
+                mgr.capture = self;
+                CHECK(view.PressWaits(press, 0.0));
+                view.CameraControl()->SetViewTargetPosition({});
+                part(7, [&] { return view.GZOnMouseMove(62, 60, 0x10) && view.GZOnMouseUpL(72, 60, 0) && key(0x42, true); });
+                CHECK(zoomLog.heard == "s:down s:up s:miss s:key " && view.CameraControl()->ViewTarget().x == 0.0f);
+                host.shownView = before, host.showsCityView = true, host.viewWaits = false;
             }
             // The right click right after a scroll: the city's owner centres on what is under the shown point. Not on another view, nor by a drag.
             // So does its key (to: 0), on what is under the pointer.

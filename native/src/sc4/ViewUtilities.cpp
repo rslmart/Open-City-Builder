@@ -353,7 +353,7 @@ void SC4ViewUtilities::UpdateCameraPosition(sc4::cSC4CameraControl* control) {  
 
     // Zoom: the camera may be at a fractional zoom (custom magnification). floor(zoom - 0.5), then +1 when that
     // lands exactly on the zoom value (so integral zooms stay exact).
-    zoomUnits_ = static_cast<float>(control->Zoom());
+    zoomUnits_ = static_cast<float>(control->SceneZoom());   // port: the textures' and the grid's; a zoom that is not made yet has it still
     const int lower = RoundDownToInt(zoomUnits_);
     int zoom = lower + 1;
     if (static_cast<float>(zoom) != zoomUnits_) zoom = lower;

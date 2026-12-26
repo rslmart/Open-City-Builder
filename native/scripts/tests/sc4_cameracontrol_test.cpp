@@ -727,6 +727,63 @@ int main() {
         mc::SetTerrainHeights(0.0f, 0.0f);
     }
 
+    // ---- port: a zoom that is shown before the city's camera makes it ----
+    // The drawing's camera after ShowLook(LookAfter(...)) is the city's after that zoom, from every step to every other one, by the wheel's notches,
+    // and at the city's edge: place, tilt, size and clip planes.
+    {
+        namespace mc = sc4::moderncamera;
+        const auto same = [](const cSC4CameraControl& a, const cSC4CameraControl& b) {
+            float n[2], f[2];
+            a.GetDistancesToClipPlanes(n[0], f[0]);
+            b.GetDistancesToClipPlanes(n[1], f[1]);
+            const cS3DVector3 &p = a.ViewTarget(), &q = b.ViewTarget();
+            return a.Look() == b.Look() && a.WorldPerPixel() == b.WorldPerPixel() && n[0] == n[1] && f[0] == f[1] && Near(p.x, q.x, 1e-5f) && Near(p.y, q.y, 1e-5f) &&
+                   Near(p.z, q.z, 1e-5f) && Near(a.LevelOffset().x, b.LevelOffset().x, 1e-5f) && Near(a.LevelOffset().y, b.LevelOffset().y, 1e-5f);
+        };
+        const cS3DVector3 corners[4] = {{0, 0, 4096}, {0, 0, 0}, {4096, 0, 0}, {4096, 0, 4096}};   // SC4ViewUtilities' at rotation 0
+        std::copy_n(corners, 4, host.corners);
+        host.viewUtils = true;
+        SetCameraControlHost(&host);
+        int moved = 0;
+        const auto check = [&](int from, const std::optional<CameraZoomRotation>& view, const std::vector<mc::Ask>& asks, const cS3DVector3& at) {
+            cSC4CameraControl real, shown;
+            s3d::cS3DCamera seen;
+            real.Init(at, new s3d::cS3DCamera());
+            real.SetCitySize(4096.0f, 4096.0f);
+            real.SetZoomAndRotation(from, 0);
+            const cS3DVector3 before = real.ViewTarget();
+            shown.Mirror(real, seen);
+            const int sent = static_cast<int>(host.server.sent.size());
+            shown.ShowLook(LookAfter(shown.Look(), view, asks), mc::g_state.terrainLow, mc::g_state.terrainHigh);
+            CHECK(static_cast<int>(host.server.sent.size()) == sent && shown.SceneZoom() == std::min(from, 4));   // it tells nobody
+            if (view) real.SetZoom(static_cast<float>(view->zoom));
+            for (const mc::Ask& ask : asks) {   // as cSC43DRender::TakeViewMail
+                mc::AddPitch(real.PitchAngle(), ask.tilt);
+                const mc::ZoomTarget to = mc::ZoomInView(real.Zoom(), real.GetCustomMagnification(), ask.notches, ask.zoomMin, ask.zoomMax);
+                if (to.zoom != real.Zoom()) real.SetZoom(static_cast<float>(to.zoom));
+                real.SetCustomMagnification(to.magnification);
+            }
+            if (!asks.empty()) real.SettleModernCamera();
+            CHECK(same(real, shown));
+            moved += before.x != shown.ViewTarget().x;
+            real.Shutdown();
+        };
+        const cS3DVector3 places[] = {{2048.0f, 0.0f, 2048.0f}, {-1500.0f, 0.0f, 6500.0f}, {5500.0f, 0.0f, 5500.0f}};
+        for (const cS3DVector3& at : places)
+            for (int from = 0; from <= 5; ++from)
+                for (int to = 0; to <= 5; ++to)
+                    if (from != to) check(from, CameraZoomRotation{to, 0}, {}, at);
+        CHECK(moved > 0);   // the edge moved some
+        for (int from = 0; from <= 5; ++from)
+            for (const float notches : {-9.0f, 3.0f, 30.0f}) {
+                mc::SetOn(true);
+                mc::SetTerrainHeights(-20.0f, 540.0f);
+                check(from, {}, {{.notches = notches}, {.tilt = 0.2f, .notches = 1.0f}}, places[0]);
+                mc::SetOn(false);
+            }
+        mc::SetTerrainHeights(0.0f, 0.0f);
+    }
+
     if (failures == 0) std::printf("sc4_cameracontrol OK\n");
     return failures == 0 ? 0 : 1;
 }

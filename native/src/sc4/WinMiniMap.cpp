@@ -713,6 +713,7 @@ bool cSC4WinMiniMap::DoMessage(cIGZMessage2* message) {   // 0x1005c5260
                     if (situation && situation->HasActiveSituation()) repaintRequested_ = true;
                 }
             }
+            if (std::exchange(seenViews_, views_) != views_) repaintRequested_ = true;
             if (repaintRequested_) {
                 InvalidateSelfAndParents();
                 repaintRequested_ = false;

@@ -305,6 +305,13 @@ public:
     };
     static inline LightCount lightCount{};
     void AdoptCamera(s3d::cS3DCamera* camera) { camera_ = camera; }   // the pointer only
+    // The calls that a tape holds for the camera of the view `made` are made with this one, until null: a zoom that is shown before it is made.
+    // Those with a flat camera are left out: they were placed on the screen for that view.
+    struct SeenBy {
+        cS3DTransform made;
+        s3d::cS3DCamera camera, own;   // own: what a depth offset is written to
+    };
+    void SetSeenBy(SeenBy* seen) { seenBy_ = seen; }
     // What is drawn from here on stands this much further right and up, in halves of the viewport: a picture made for another view.
     void ShiftView(float right, float up) { shift_[0] = right, shift_[1] = up; }
     // What is drawn between these two belongs to an automaton (nothing happens for one without a number). They are written down too, and where they
@@ -392,6 +399,7 @@ private:
     Kept KeepVertices(std::uint32_t first, std::uint32_t count);
     TapeMesh KeepMesh(const SC4Mesh& mesh);
     void RecordCamera();
+    s3d::cS3DCamera* TapeCamera(std::byte* taped);   // port: SeenBy
     void RecordIndexed(int primitive, int count, const std::uint16_t* indices);
     void RecordModel(const cS3DTransform& transform, s3d::cIS3DModelInstance* instance, const s3d::MeshRecord* meshes,
                      const s3d::MaterialRecord* materials, int count, const s3d::SC4DrawAttributes& attributes, bool highlight);
@@ -449,7 +457,8 @@ private:
     cS3DVector3 keptLight_{0.0f, 0.0f, 0.0f};               // +0x174 (unused by the original; port)
     float shift_[2] = {};                                   // +0x180 (unused by the original, as the next two; port: ShiftView)
     Rides* rides_ = nullptr;                                // +0x188 (port: SetRides)
-    [[maybe_unused]] std::vector<std::uint8_t> rendererScratch190_;   // +0x190
+    SeenBy* seenBy_ = nullptr;                              // +0x190 (unused by the original, as the next; port: SetSeenBy)
+    [[maybe_unused]] std::uint64_t reserved198_[2] = {};    // +0x198
     bool modelViewValid_ = false;          // +0x1a8
     cS3DTransform modelTransform_;         // +0x1ac
     cS3DTransform viewTransform_;          // +0x1e4

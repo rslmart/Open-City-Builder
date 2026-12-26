@@ -363,6 +363,9 @@ public:
     void Show(std::shared_ptr<const cMiniMapCity::Picture> picture);   // port: a step's copy
     cMiniMapCity& City() const { return *city_; }                // port
 
+    // Port (built-in mod "simthread"): the drawing's camera is another one, and no message says so: its frame is drawn again with the next tick.
+    static void RefreshShown() { ++views_; }
+
     // --- test access (not part of the original API)
     std::uint32_t Flags() const { return flags_; }
     int MapSize() const { return mapSize_; }
@@ -398,6 +401,8 @@ private:
     std::shared_ptr<const cMiniMapCity::Picture> shown_;         // port: the last step's
     platform::CityToken pictures_;                               // port
     int wanted_ = 0;                                             // port: what Want last asked for
+    inline static std::uint32_t views_ = 0;                      // port: RefreshShown's, the main thread's
+    std::uint32_t seenViews_ = 0;                                // port
     std::uint32_t flags_ = 7;                  // +0x160
     int mapSize_ = 0;                          // +0x164
     float citySizeX_ = 0, citySizeZ_ = 0;      // port: kept for the paint

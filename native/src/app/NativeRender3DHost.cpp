@@ -16,6 +16,7 @@
 #include "sc4/RenderProperties.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/TerrainWalks.h"
+#include "sc4/WinMiniMap.h"
 #include "sc4/WinProcs.h"
 #include "sc4/cSC4City.h"
 #include "sc4/cSTETerrain.h"
@@ -58,7 +59,10 @@ struct StubRender3D final : IRender3DHost {
     bool ReadyTerrainForPicture(sc4::cSC43DRender& render) override { CalloutView::FollowView(render.ViewPlace()); return ReadyTerrainView(render); }
     void FollowGroundCopy() override { if (!sc4::cSTETerrainView3D::Follows()) FollowStepGround(); }
     void FollowDrawnView(sc4::cSC43DRender& render) override { CalloutView::FollowView(render.ViewPlace()); native::FollowDrawnView(render); }
-    void DrawnViewChanged() override { sc4::cSC4CompassWinProc::RefreshShown(); }
+    void DrawnViewChanged() override {
+        sc4::cSC4CompassWinProc::RefreshShown();
+        sc4::cSC4WinMiniMap::RefreshShown();
+    }
     void FinishViewModels() override { NativeModelLoaderFinishView(); }
     void FinishModelWalks() override { native::FinishModelWalks(); }
     bool TurnWaits() override { return CityModelMaker() && CityModelMaker()->TurnWaits(); }
@@ -99,7 +103,8 @@ struct StubRender3D final : IRender3DHost {
         serializable->Release();
         return static_cast<sc4::cSTETerrain*>(serializable);
     }
-    bool TerrainHeights(float& low, float& high) override {   // for a step
+    bool TerrainHeights(float& low, float& high) override {   // for a step, and for a picture without the city
+        if (const auto painted = platform::OnMainThread() ? PaintedGround() : std::nullopt) return low = painted->in.lowest, high = painted->in.highest, true;
         const sc4::cSTETerrain* t = Terrain();
         if (t) low = t->MinHeight(), high = t->MaxHeight();
         return t != nullptr;
