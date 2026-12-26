@@ -741,7 +741,6 @@ public:
     }
     // The model resources are read when the main thread makes the occupant's models.
     void PreloadOccupantModels(sc4::cISC4Occupant*, int, int) override {}
-    bool PreloadsModels() override { return !CutsSlices(); }   // it never does; without the mod "simthread" the listing stays as it was
     void ReleasePreloadedModels() override {}
     std::uint64_t NowMicroseconds() override { return platform::ClockMicroseconds(); }
     // Built-in mod "simthread": on the simulation thread a slice comes in pieces of 5 ms; the main thread's calls stay whole.
