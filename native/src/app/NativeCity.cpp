@@ -225,7 +225,7 @@ struct CityHost final : sc4::ICityHost {
     cIGZUnknown* CreateComponent(std::uint32_t classId, std::uint32_t iid) override;
     // cSC4City::WriteRegionViewThumbnail: the pictures copied from the city's previous file, else rendered from the region view's
     // angle (SC4WriteCityRegionViewThumbnail), else the stock picture (SC4WriteDefaultCityRegionViewThumbnail)
-    // (port: the simulation thread draws nothing; a save that it writes has found the pictures in the file, else it is the stock picture)
+    // (port: the simulation thread draws nothing; a save that it writes has the pictures of the city's file, else the stock picture)
     bool WriteRegionViewThumbnail(cIGZPersistDBSegment& segment) override { return !platform::OnSimThread() && native::WriteCityRegionViewThumbnail(segment); }
     void ListenToCheats(sc4::cSC4City* city) override {
         g_cityCheats.city = city;

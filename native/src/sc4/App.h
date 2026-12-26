@@ -166,7 +166,8 @@ public:
 
 // Collaborators of the city life cycle (new / load / save / close / quit) that are not recovered yet.
 // Port: where the region's pictures in a saved file come from (data 4 of the save's messages): the city is drawn; an alternate save, the original's: the
-// first four records of the city's own file; or all that this file has. None there: the city is drawn.
+// first four records of the city's own file; or all that this file has. None there: the city is drawn,
+// but for AllOfFile, which draws nothing: the stock picture.
 enum class SavePictures : std::uint32_t { Drawn, Alternate, AllOfFile };
 
 // Port (simthread): the city's next file, complete and beside the present one, until it takes its place (cSC4App::WriteCityAside, PutCityInPlace).

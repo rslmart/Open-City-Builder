@@ -9,7 +9,7 @@ namespace platform {
 struct CityUse { const char *name, *why; };   // what was done, and why the game stands still for it, as the original's one thread did for everything
 inline constexpr CityUse kCityUses[] = {
     {"load", "a city is entered: all of it is read, and until that is done there is none to simulate"},
-    {"save", "Ctrl+S, the options bar, Auto Save: to ask for it, and for the moment in which the new file takes the old one's place; all of it for a city that has no pictures yet"},
+    {"save", "Ctrl+S, the options bar, Auto Save: to ask for it, and for the moment in which the new file takes the old one's place; all of the player's own for a city that has no pictures yet"},
     {"leave", "F8, to the region: the question whether to save, then the city goes"},
     {"quit", "F12, Ctrl+Q: the same, and the game ends"},
     {"obliterate", "the obliterate button: the question, then the city goes and an empty one comes"},

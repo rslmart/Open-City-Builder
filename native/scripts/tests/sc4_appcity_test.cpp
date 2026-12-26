@@ -16,6 +16,7 @@
 #include <vector>
 
 #include <SDL.h>
+#include <SDL3/SDL_events.h>
 
 #include "app/NativeAutoSave.h"
 #include "app/NativeCitySave.h"
@@ -150,14 +151,14 @@ struct PictureHost final : sc4::ICityHost {
     cIGZUnknown* CreateComponent(std::uint32_t, std::uint32_t) override { return nullptr; }
     void PostMessage(cIGZMessage2*) override {}
     void SendMessage(cIGZMessage2*) override {}
-    bool WriteRegionViewThumbnail(cIGZPersistDBSegment& segment) override {
-        ++drawn;
-        for (std::uint32_t instance = 0; instance < 8; ++instance) {
-            std::uint32_t picture[2] = {static_cast<std::uint32_t>(drawn), instance};
+    static void Write(cIGZPersistDBSegment& segment, std::uint32_t number, std::uint32_t count) {
+        for (std::uint32_t instance = 0; instance < count; ++instance) {
+            std::uint32_t picture[2] = {number, instance};
             segment.WriteRecord({instance % 2 ? 0x2026960bu : 0x8a2482b9u, 0x4a2482bb, instance}, picture, sizeof picture);
         }
-        return true;
     }
+    bool WriteRegionViewThumbnail(cIGZPersistDBSegment& segment) override { return Write(segment, static_cast<std::uint32_t>(++drawn), 8), true; }
+    void WriteDefaultRegionViewThumbnail(cIGZPersistDBSegment& segment) override { Write(segment, 0, 4); }   // the stock picture
     cIGZPersistDBSegment* OpenSaveGame(const cIGZString& path) override {
         auto* segment = new sc4::cSC4DBSegment();
         segment->AddRef();
@@ -269,8 +270,8 @@ int main() {
     CHECK(g_events.size() == 5 && g_events[0].how == "send" && g_events[0].type == 0x26d31ec0 && g_events[1].how == "post" &&
           g_events[1].type == 0x2b96b3ea && g_events[4].type == 0xea8ae29a);
 
-    {   // port (simthread): while the main thread scrolls without the city, the housekeeping that is due takes it 0 times, and the autosave that is
-        // due takes it for the save, by name
+    {   // port (simthread): while the main thread scrolls without the city, the housekeeping that is due takes it 0 times, and so does the autosave;
+        // the one that a script wants of the main thread takes it, by name
         g_app = app;
         native::SaveAutoSaveSettings({true, 5, true});
         auto* resources = new cGZPersistResourceManager();
@@ -300,10 +301,13 @@ int main() {
         CHECK(server.announcedOn != std::thread::id{} && server.announcedOn != std::this_thread::get_id());
         CHECK(!cache->HasCachedResource(unused));
         platform::ToolReplyQueue().Run();
-        const auto save = [](double now) {
-            WithoutCity scrolling;
-            native::TickAutoSave(now, false, [] { g_pictures += platform::OwnsCityLock(); });
-            CHECK(!platform::OwnsCityLock());
+        const auto save = [](double now) {   // one frame; what it asks for has run after it, unless the thread is parked
+            {
+                WithoutCity scrolling;
+                native::TickAutoSave(now, false, [] { g_pictures += platform::OwnsCityLock(); });
+                CHECK(!platform::OwnsCityLock());
+            }
+            if (platform::CityLockData().parkDepth == 0) CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }));
         };
         const auto call = [](std::function<void()> work) {   // a panel's, that the thread has not come to yet
             const WithoutCity scrolling;
@@ -324,14 +328,24 @@ int main() {
         ++platform::CityLockData().parkDepth;   // the thread takes nothing
         call([&] { city->funding = 7; });       // the click has been handled
         save(2003);
+        CHECK(city->saves == 0);
+        --platform::CityLockData().parkDepth;
+        save(2004);
         CHECK(city->saves == 1 && city->saved == 7);
-        call([] { native::g_simulator->Pause(); });   // a pause among what the save drains first: it stays due, and the game is saved when it goes on
-        save(3000);
-        save(3001);
+        save(2005);
+        call([] { native::g_simulator->Pause(); });   // a pause that comes before it: it stays due, and the game is saved when it goes on
+        save(3005);
+        save(3006);
         CHECK(city->saves == 1 && native::g_simulator->IsAnyPaused());
         native::g_simulator->Resume();
-        save(3002);
+        save(3007);
         CHECK(city->saves == 2);
+        save(3008);
+        ++platform::CityLockData().parkDepth;
+        call([&] { city->funding = 8; });
+        native::AutoSaveNow(true);
+        save(3009);
+        CHECK(city->saves == 3 && city->saved == 8);
         --platform::CityLockData().parkDepth;
         {   // the announcement as the game's own server delivers it: the application hears it on the city's owner, not in the next frame
             auto* messages = new cGZMessageServer2();
@@ -366,8 +380,8 @@ int main() {
         std::ifstream notes(log);
         int saves = 0;
         for (std::string line; std::getline(notes, line);) saves += line.find("excl=save") != std::string::npos;
-        CHECK(g_pictures == 2);   // drawn at the end of each save, while the city is still held
-        CHECK(saves == 5);   // the two saves, and the three that found a dialog or a pause: none while input was held or the dialog was open
+        CHECK(g_pictures == 1);   // drawn at the end of the main thread's own save, while the city is still held
+        CHECK(saves == 1);
         delete native::g_simulator;
         native::g_simulator = nullptr;
         SL::spRM = nullptr;
@@ -654,9 +668,11 @@ int main() {
             tick(1);
             return newest();
         };
-        const auto notes = [&](const char* text) {   // lines of the perf log
+        std::fflush(platform::PerfLogFile());
+        const auto notes = [&, from = std::filesystem::file_size(log)](const char* text) {   // lines of the perf log, from here on
             std::fflush(platform::PerfLogFile());
             std::ifstream in(log);
+            in.seekg(static_cast<std::streamoff>(from));
             int count = 0;
             for (std::string line; std::getline(in, line);) count += line.find(text) != std::string::npos;
             return count;
@@ -665,7 +681,7 @@ int main() {
         const char* const byMain = "autosave: written by the main thread";
         const int before = notes(byMain);
         const std::array<std::uint32_t, 3> picture{0x8a2482b9, 0x4a2482bb, 0};
-        autoSave();   // the mod off: the city is drawn, each time
+        CHECK(autoSave().at(picture)[0] == 1);   // the mod off: the city is drawn, each time, also one that has no file yet
         CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 2);
         const Records full = RecordsOf(host, own);
         CHECK(full.count(picture) == 1 && autoSave().at(picture) != full.at(picture) && host.drawn == 3);
@@ -796,9 +812,32 @@ int main() {
             native::g_shownCity.Publish();
             tick(1);
         };
-        next();   // nothing to take, the main thread draws it as ever
-        CHECK(autoSave().count(picture) == 1 && host.drawn == 5 && target.writtenOn == mainThread && notes(byMain) == before + 5);
-        CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 6);
+        const auto stock = [&](const Records& records) { return pictures(records) == 4 && records.at(picture)[0] == 0; };
+        next();   // no pictures to take: the simulation thread writes the stock one, and nothing is drawn
+        CHECK(stock(autoSave()) && host.drawn == 4 && target.writtenOn != mainThread && notes(bySim) == 8 && notes(byMain) == before + 4);
+        CHECK(!std::filesystem::exists(own) && !app->CityFileHasPictures());
+        std::filesystem::remove_all(autosaves);
+        ++platform::CityLockData().parkDepth;   // ... nor by the main thread, when the city is left while one waits
+        tick();
+        leave();
+        --platform::CityLockData().parkDepth;
+        CHECK(stock(newest()) && host.drawn == 4 && target.writtenOn == mainThread && notes(byMain) == before + 5);
+        next();
+        {   // the player's first save, while such a one is being written: it waits for that, and is drawn as ever
+            std::atomic<bool> inside{false};
+            target.during = [&] {
+                inside = true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            };
+            {
+                const WithoutCity frames;
+                native::TickAutoSave(now += 1000, false);
+                for (int i = 0; i < 5000 && !inside; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                CHECK(inside && app->RequestSaveCity(false, false));
+            }
+            tick(1);
+            CHECK(stock(newest()) && notes(bySim) == 9 && host.drawn == 5 && RecordsOf(host, own).at(picture)[0] == 5 && app->CityFileHasPictures());
+        }
         {   // ... and is left while one is being written: that is waited for, and there is no other
             std::filesystem::remove_all(autosaves);
             std::atomic<bool> inside{false};
@@ -812,7 +851,7 @@ int main() {
                 for (int i = 0; i < 5000 && !inside; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 leave();
             }
-            CHECK(newest() == RecordsOf(host, own) && notes(bySim) == 8 && notes(byMain) == before + 5);
+            CHECK(newest() == RecordsOf(host, own) && notes(bySim) == 10 && notes(byMain) == before + 5);
             std::ifstream in(log);
             double took = 0, waited = 0;
             for (std::string line; std::getline(in, line);)
@@ -820,16 +859,16 @@ int main() {
             CHECK(took >= 50 && waited > 20 && waited <= took + 20);   // ... which is what the perf log says
         }
         next();
-        CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 7);
+        CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 6);
         {   // ... or has failed, and the city is left before anyone was told
             std::ofstream(autosaves.string()) << "in the way of the folder";
             tick();
             CHECK(g_dialogs == 1);
             leave();
-            CHECK(g_dialogs == 2 && notes(bySim) == 9);
+            CHECK(g_dialogs == 2 && notes(bySim) == 11);
         }
         next();
-        CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 8);
+        CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 7);
 
         // the player's own save (app/NativeCitySave.h)
         std::vector<std::string> told;
@@ -897,10 +936,10 @@ int main() {
             frame();
             frame();
             CHECK(told.size() == 2 && target.saves == saves + 3 && notes(beside) == 2 && !native::PlayersSaveWaits() && native::PlayersSaveWorked());
-            CHECK(!std::filesystem::exists(aside) && RecordsOf(host, own) == first && host.drawn == 8);
+            CHECK(!std::filesystem::exists(aside) && RecordsOf(host, own) == first && host.drawn == 7);
             tick(1);
-            CHECK(split(newest()).second == split(first).second && notes(bySim) == 10);
-            CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 9);   // as the main thread writes it: all is the same but the pictures
+            CHECK(split(newest()).second == split(first).second && notes(bySim) == 12);
+            CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 8);   // as the main thread writes it: all is the same but the pictures
             CHECK(split(RecordsOf(host, own)).second == split(first).second && split(RecordsOf(host, own)).first != split(first).first);
         }
         {   // one that fails is told once, and the old file is whole
@@ -925,7 +964,7 @@ int main() {
             CHECK(told == std::vector<std::string>{"saved (City - B.sc4)"} && !std::filesystem::exists(own) && app->CityFileHasPictures());
             CHECK(split(RecordsOf(host, other)).first.size() == 8);
             named = own;
-            CHECK(app->SaveCity(cRZString(other.c_str()), false) && host.drawn == 10 && std::filesystem::exists(own));
+            CHECK(app->SaveCity(cRZString(other.c_str()), false) && host.drawn == 9 && std::filesystem::exists(own));
         }
         {   // ... but never in the place of a file that came there meanwhile
             const std::string other = (region / "City - B.sc4").string();
@@ -1029,7 +1068,43 @@ int main() {
         CHECK(app->SaveCity(cRZString(own.c_str()), false));
         target.city->DisableSave();   // no save is allowed any more, which the figures do not say yet
         tick();
-        CHECK(files().empty() && notes(bySim) == 10);
+        CHECK(files().empty() && notes(bySim) == 12);
+        {   // a due one waits for 1.5 s without a zoom, turn, click, drag or key, at most 30 s; scrolling does not delay it; leaving writes it
+            leave();
+            next();
+            const SDL_Event wheel{.type = SDL_EVENT_MOUSE_WHEEL};
+            int frames = 0;
+            for (; files().empty() && frames < 100; ++frames) native::AutoSaveSawInput(wheel), tick();
+            CHECK(frames >= 30 && frames <= 31);
+            tick(1);
+            std::filesystem::remove_all(autosaves);
+            native::AutoSaveSawInput(wheel);
+            tick();
+            tick();
+            tick(499);
+            CHECK(files().empty());
+            tick(1);
+            CHECK(files().size() == 1);
+            tick(1);
+            std::filesystem::remove_all(autosaves);
+            SDL_Event arrow{}, right{}, drag{};   // by keys, by the right button's drag, by the edge
+            arrow.key = {.type = SDL_EVENT_KEY_DOWN, .key = SDLK_LEFT};
+            right.button = {.type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = SDL_BUTTON_RIGHT};
+            drag.motion = {.type = SDL_EVENT_MOUSE_MOTION, .state = SDL_BUTTON_RMASK};
+            for (const SDL_Event& e : {arrow, right, drag, SDL_Event{.type = SDL_EVENT_MOUSE_MOTION}}) native::AutoSaveSawInput(e);
+            tick();
+            CHECK(files().size() == 1);
+            tick(1);
+            std::filesystem::remove_all(autosaves);
+            const int written = notes(bySim) + notes(byMain);
+            native::AutoSaveSawInput(wheel);
+            tick();
+            CHECK(files().empty());
+            leave();
+            tick(1);
+            CHECK(files().size() == 1 && notes(bySim) + notes(byMain) == written + 1);
+            next();
+        }
         platform::CityShutdownRelease();
         CHECK(app->CloseCity() && files().empty());
         {   // the mod off: at once, by the main thread, with new pictures; nothing is left for the city's end

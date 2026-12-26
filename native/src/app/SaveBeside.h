@@ -1,5 +1,6 @@
 // A save that the simulation thread writes while the picture goes on (built-in mod "simthread", port): into a file of its own (cSC4App::SaveCityCopy, WriteCityAside),
-// with the region's pictures from the city's file, for only the main thread draws. The auto save is one (app/NativeAutoSave.cpp).
+// with the region's pictures from the city's file, for only the main thread draws. The auto save is one (app/NativeAutoSave.cpp); where the file has
+// none it gets the stock picture.
 // It is a call in the line of the tools' events (platform/ToolEvents.h): between two parts of the simulation, behind the input made before it, and
 // never inside another save. Where the call finds that the city may not be saved now, the save stays due, and whoever wants it asks again.
 // The player's own save is another (app/NativeCitySave.cpp). All but Write is the main thread's.
@@ -35,12 +36,17 @@ public:
         std::string failed = {};   // what the player is to be told could not be saved; empty: nothing
     };
 
-    // The city runs by itself and its file has the pictures: found before anything is asked.
+    // For the player's own: the city runs by itself and its file has the pictures. Found before anything is asked.
     static bool Can(const cSC4App& app) { return platform::CityRunsAlone() && app.CityFileHasPictures(); }
-    void Ask(Work work) {
+    // Wanted, but not asked for yet: Finish writes it. Not while it is on its way.
+    void Keep(Work work) {
         const platform::CityLockState& lock = platform::CityLockData();
         if (!way_) way_ = std::make_shared<Way>(BootApplication()->GetCity(), lock.switches, lock.mainWaitAllMs);
         way_->work = std::move(work);
+        way_->state = Due;
+    }
+    void Ask(Work work) {
+        Keep(std::move(work));
         way_->state = Asked;
         platform::BehindStep([way = way_] { Write(*way, false); });
     }

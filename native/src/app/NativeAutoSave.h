@@ -11,6 +11,7 @@
 
 class cIGZWin;
 struct cGZMessage;
+union SDL_Event;
 
 namespace native {
 
@@ -50,13 +51,16 @@ std::vector<std::string> AutoSavesBeyond(const std::string& folder, const std::s
 // Once a frame. Play time counts while a city is open, its saves are allowed and the simulation runs (paused by the player
 // or by a dialog, or a save of its own: no count); the save waits while the left mouse button is held (a drag under way).
 // SC4_AUTOSAVEMS replaces the interval in milliseconds (kits).
-// Port (built-in mod "simthread"): the region's pictures are those of the last full save. To draw the whole city takes most of the time, and nobody
-// sees them before the save is taken back. The simulation thread writes the file, and the picture goes on meanwhile; one that it still has
-// to write when the city is left is written then. A city whose file has no pictures (a new one) is saved on the main thread, as with the
-// mod off. SC4_PERFLOG says who wrote it, how long it took and how long the main thread waited.
+// Port (simthread): the city stands while that save is collected, so a due one first waits for 1.5 s without a zoom, turn, click, drag or key
+// (scrolling is none of these), for 30 s of play at most. It counts as asked for meanwhile. AutoSaveSawInput: every input that is handled.
+// Port (built-in mod "simthread"): the region's pictures are those of the last full save; a city whose file has none yet (a new one) gets the
+// stock picture. To draw the whole city takes most of the time, and nobody sees them before the save is taken back. The simulation thread writes
+// the file, and the picture goes on meanwhile; one that it still has to write when the city is left is written then. SC4_PERFLOG says who
+// wrote it, how long it took and how long the main thread waited.
 void TickAutoSave(double nowMs, bool mouseHeld, void (*over)() = nullptr);
-// The script word autosavenow: the next TickAutoSave makes one, due or not, on or off, also in a paused city. onMain: as if the file had no pictures,
-// but with those that it has, so that the files of both ways can be compared. AutoSaveNowWaits: until it is written, or found impossible.
+void AutoSaveSawInput(const SDL_Event& e);
+// The script word autosavenow: the next TickAutoSave makes one, due or not, on or off, also in a paused city. onMain: by the main
+// thread, with the same pictures, so that the files of both ways can be compared. AutoSaveNowWaits: until it is written, or found impossible.
 void AutoSaveNow(bool onMain);
 bool AutoSaveNowWaits();
 
