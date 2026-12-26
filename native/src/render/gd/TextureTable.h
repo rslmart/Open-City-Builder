@@ -14,10 +14,9 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
-#include <mutex>
 #include <vector>
 
-#include "platform/WaitProbe.h"
+#include "platform/HandOver.h"
 
 namespace gd {
 
@@ -38,26 +37,26 @@ struct TextureParams {   // cTextureInfo
     std::uint32_t magFilter = 0, minFilter = 0, wrapS = 3, wrapT = 3;
 };
 
-// A call that reaches the backend may be given the lock that guards the table: it is let go while the backend works (and the pixels
-// are converted) and held again when the result is stored, so another thread sees the texture as it was before the call or after it.
-// Only one thread makes these calls; meanwhile others may take handles and ask.
+// One thread's: the main thread's, where there is a simulation thread too. Only NewNumber is anybody's.
 class cTextureTable {
 public:
-    using Mutex = platform::CountedMutex<std::mutex, platform::CountedLockId::Textures>;   // a lock that is taken again after the work counts too
-    using Lock = std::unique_lock<Mutex>;
     explicit cTextureTable(ITextureBackend* backend) : backend_(backend) {}
 
     void Init();                                                        // CreateDefaultTextures
     std::uint32_t NewTexture();                                         // @ 0x10060bbc4
-    void FreeTexture(std::uint32_t id, Lock* lock = nullptr);           // @ 0x10060b452
+    void FreeTexture(std::uint32_t id);                                 // @ 0x10060b452
+    // Port: a number of another thread's, which goes back to that one: the next that never was, the texture for it, and whether it is one.
+    std::uint32_t NewNumber() { return numbers_.fetch_add(1, std::memory_order_relaxed); }
+    void NewTextureOf(std::uint32_t number);
+    bool IsLent(std::uint32_t id) const { return id < entries_.size() && entries_[id].lent; }
     bool IsValid(std::uint32_t id) const;                               // @ 0x10060b756
     bool HasTexture(std::uint32_t id) const;                            // @ 0x10060ba5a (valid and has a surface)
     bool HasAlpha(std::uint32_t id) const;                              // @ 0x10060bd20 (a format past RGB565 and RGB888)
     bool CreateTexture(std::uint32_t id, std::uint32_t hint, std::uint32_t format, std::uint32_t width, std::uint32_t height,
-                       std::uint32_t mipLevels, Lock* lock = nullptr);  // @ 0x10060b5bc
+                       std::uint32_t mipLevels);                        // @ 0x10060b5bc
     bool LoadTextureLevel(std::uint32_t id, std::uint32_t level, std::uint32_t x, std::uint32_t y, std::uint32_t width,
                           std::uint32_t height, std::uint32_t gdFormat, std::uint32_t gdType, std::uint32_t rowLengthPixels,
-                          const void* pixels, Lock* lock = nullptr);    // @ 0x10060b8aa
+                          const void* pixels);                          // @ 0x10060b8aa
     bool SetTextureParam(std::uint32_t id, std::uint32_t type, std::uint32_t value);   // @ 0x10060be44
     bool GetTextureParams(std::uint32_t id, TextureParams& out) const;  // @ 0x10060bedc
     std::uint32_t Size() const { return static_cast<std::uint32_t>(entries_.size()); }
@@ -78,27 +77,28 @@ private:
     struct Entry {
         bool valid = false;
         bool hasSurface = false;
+        bool lent = false;   // NewTextureOf
         std::uint32_t hint = 0, width = 0, height = 0, mipLevels = 0, format = 0;
         TextureParams params;
     };
     std::vector<Entry> entries_;
+    std::atomic<std::uint32_t> numbers_{0};   // given out so far
     std::vector<std::uint32_t> freeList_;
     ITextureBackend* backend_;
 };
 
-// The table reached from two threads (built-in mod "simthread", platform/CityLock.h). The simulation thread's tick takes a
-// handle at once but queues its create, load and delete, each load with its own copy of the pixels; the main thread runs the
+// The table reached from two threads (built-in mod "simthread", platform/CityLock.h). It is the main thread's. The simulation thread's tick takes a
+// number at once but queues everything else, each load with its own copy of the pixels; the main thread runs the
 // queue each time it takes the city lock, before and after, so the backend sees the operations in the order the lock changed hands. The
-// main thread's own calls run at once. A queued delete keeps its handle allocated until it runs, so the handle is not handed
-// out again while work for it is still queued or under way. One mutex guards the handles and the queue (not taken while no
-// simulation thread exists); it is held for bookkeeping only, never while the backend works or pixels are copied or converted, so
-// neither thread waits for the other's work. What a caller of a queued call can see: its failure is known only when the queue runs,
-// and HasTexture stays false until its create has run.
+// main thread's own calls run at once. A queued delete keeps its number until it runs, so that is not handed
+// out again while work for it is still queued or under way; then it goes back to the side that took it. There is no lock: neither thread
+// waits for the other, whatever the backend is at. What a caller of a queued call can see: its failure is known only when the queue runs,
+// and the main thread sees no texture of that number until then.
 class cTextureQueue {
 public:
     explicit cTextureQueue(cTextureTable& table) : table_(table) {}
     std::uint32_t NewTexture();
-    bool IsValid(std::uint32_t id) const;
+    bool IsValid(std::uint32_t id) const;   // main thread
     void FreeTexture(std::uint32_t id, bool queue);
     bool CreateTexture(std::uint32_t id, std::uint32_t hint, std::uint32_t format, std::uint32_t width, std::uint32_t height,
                        std::uint32_t mipLevels, bool queue);
@@ -109,7 +109,7 @@ public:
     // once runs them first, so the order is always the callers' order. What is queued while a run is under way waits for the next one
     // (the main thread never chases the simulation). Lock order: the city, then this table's mutex.
     std::uint32_t Run();
-    // The table's values the drawing reads and sets.
+    // The table's values the drawing reads and sets: the main thread.
     bool Params(std::uint32_t id, TextureParams& out);   // of texture 0 where there is no such one
     bool HasTexture(std::uint32_t id) const;
     bool HasAlpha(std::uint32_t id) const;
@@ -121,20 +121,19 @@ public:
 
 private:
     struct Command {
-        enum Kind : std::uint8_t { kCreate, kLoad, kFree } kind = kFree;
+        enum Kind : std::uint8_t { kNew, kCreate, kLoad, kFree } kind = kFree;
         std::uint32_t id = 0, hint = 0, format = 0, level = 0, x = 0, y = 0, width = 0, height = 0, mips = 0, gdFormat = 0, gdType = 0;
         bool compressed = false;
         std::uint64_t picture = 0;   // kFree: the last one begun when it was asked for
         std::vector<std::uint8_t> pixels;
     };
     std::uint32_t RunQueued();
-    void Delete(std::uint32_t id, std::uint64_t picture, cTextureTable::Lock& lock);
-    cTextureTable::Lock Lock() const;   // the mutex, or nothing without a simulation thread
+    void Delete(std::uint32_t id, std::uint64_t picture);
     cTextureTable& table_;
-    friend struct platform::CountedLocksTest;
-    mutable cTextureTable::Mutex mutex_;
-    std::vector<Command> queue_;
-    std::vector<Command> running_;   // the run under way (main thread only); empty between runs, keeps its storage
+    platform::HandOver<Command> queue_;
+    bool running_ = false;           // main thread only
+    platform::HandOver<std::uint32_t> back_;   // deleted: numbers that the simulation thread took ...
+    std::vector<std::uint32_t> spare_;         // ... and has again
     struct Waiting { std::uint32_t id; std::uint64_t picture; };
     std::vector<Waiting> freeLater_;   // main thread only: deletes that a run after this one makes (Delete)
     std::uint64_t freed_ = 0;          // main thread only

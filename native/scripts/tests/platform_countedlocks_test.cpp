@@ -1,12 +1,11 @@
 // The small locks that both sides take (platform/PerfLog.h), each in the place where it is: another thread holds it until it has seen this
-// one's wait for it under its own name. The driver's texture table also where it takes its lock again after an upload.
+// one's wait for it under its own name.
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <mutex>
-#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -20,7 +19,6 @@
 #include "platform/CityLock.h"
 #include "platform/ToolEvents.h"
 #include "platform/WaitProbe.h"
-#include "render/gd/TextureTable.h"
 #include "render/scene/TextureRequests.h"
 #include "sc4/AnimationTickManager.h"
 #include "sc4/DBSegment.h"
@@ -106,13 +104,6 @@ std::vector<int> Glyphs(IFontFace& face) {
         }
     return out;
 }
-
-struct Backend final : gd::ITextureBackend {
-    std::function<void()> working;
-    bool CreateSurface(std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) override { return true; }
-    void DestroySurface(std::uint32_t) override {}
-    bool UploadLevel(std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, const std::uint8_t*, bool) override { working(); return true; }
-};
 }  // namespace
 
 int main() {
@@ -175,15 +166,12 @@ int main() {
         bool DoMessage(cIGZMessage2*) override { return true; }
     } window;
     sc4::cSC4AnimationTickManager ticks;
-    Backend backend;
-    gd::cTextureTable table(&backend);
-    gd::cTextureQueue queue(table);
     struct Idle final : CityWorkerHooks {
         bool CanTick() override { return false; }
         double MsUntilTick() override { return 0; }
         std::uint32_t Tick(std::uint32_t) override { return 0; }
     } idle;
-    CityStartWorker(SimThreadMode::Normal, &idle);   // the table has a lock with a simulation thread only
+    CityStartWorker(SimThreadMode::Normal, &idle);
     CHECK(Counts(Locks::Noted(ticks), CountedLockId::TickLists, [&] { ticks.AddTickableObject(&window, 0xc0); }));
     {   // the simulation thread's fonts have a library of their own: it opens and draws while another thread has the windows' lock, to the same widths and pictures
         const char* game = std::getenv("SC4_TEST_GAME_DIR");
@@ -214,12 +202,6 @@ int main() {
         draws();
         both.join();
     }
-    const std::uint32_t id = queue.NewTexture();
-    CHECK(Counts(Locks::Of(queue), CountedLockId::Textures, [&] { queue.CreateTexture(id, 0, gd::kFmtARGB8888, 1, 1, 1, false); }));
-    std::optional<Holder<gd::cTextureTable::Mutex>> holder;   // it comes in the middle of the upload: the lock is let go for that
-    backend.working = [&] { TakeLockWait(CountedLockId::Textures, true); holder.emplace(Locks::Of(queue), CountedLockId::Textures); };
-    const std::uint32_t white = 0xffffffff;
-    CHECK(queue.LoadTextureLevel(id, 0, 0, 0, 1, 1, 3, 1, 1, &white, false) && holder && holder->Seen());
     CityShutdownRelease();
     if (failures == 0) std::printf("platform_countedlocks: all checks passed\n");
     return failures == 0 ? 0 : 1;

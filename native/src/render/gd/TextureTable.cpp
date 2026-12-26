@@ -56,18 +56,6 @@ std::uint32_t Up(std::uint32_t v, int bits) {   // widen an n-bit channel to 8 b
     v <<= (8 - bits);
     return v | (v >> bits);
 }
-
-// Lets a held lock go for a scope.
-class Unlocked {
-public:
-    explicit Unlocked(cTextureTable::Lock* lock) : lock_(lock && lock->owns_lock() ? lock : nullptr) { if (lock_) lock_->unlock(); }
-    ~Unlocked() { if (lock_) lock_->lock(); }
-    Unlocked(const Unlocked&) = delete;
-    Unlocked& operator=(const Unlocked&) = delete;
-
-private:
-    cTextureTable::Lock* lock_;
-};
 }  // namespace
 
 bool ConvertToBGRA8(std::uint32_t sourceFormat, std::uint32_t internalFormat, const void* pixels, int rowBytes, int width,
@@ -115,8 +103,8 @@ std::uint32_t cTextureTable::NewTexture() {
         id = freeList_.back();
         freeList_.pop_back();
     } else {
-        id = static_cast<std::uint32_t>(entries_.size());
-        entries_.emplace_back();
+        id = NewNumber();
+        if (id >= entries_.size()) entries_.resize(id + 1);
     }
     Entry& e = entries_[id];
     e = Entry{};
@@ -124,15 +112,18 @@ std::uint32_t cTextureTable::NewTexture() {
     return id;
 }
 
-void cTextureTable::FreeTexture(std::uint32_t id, Lock* lock) {
+void cTextureTable::NewTextureOf(std::uint32_t number) {
+    if (number >= entries_.size()) entries_.resize(number + 1);
+    entries_[number] = Entry{};
+    entries_[number].valid = entries_[number].lent = true;
+}
+
+void cTextureTable::FreeTexture(std::uint32_t id) {
     if (id >= entries_.size() || !entries_[id].valid) return;
-    if (entries_[id].hasSurface) {
-        const Unlocked unlocked(lock);
-        backend_->DestroySurface(id);
-    }
+    if (entries_[id].hasSurface) backend_->DestroySurface(id);
     entries_[id].hasSurface = false;
     entries_[id].valid = false;
-    freeList_.push_back(id);
+    if (!entries_[id].lent) freeList_.push_back(id);
 }
 
 bool cTextureTable::IsValid(std::uint32_t id) const { return id < entries_.size() && entries_[id].valid; }
@@ -145,16 +136,11 @@ bool cTextureTable::HasAlpha(std::uint32_t id) const {
 }
 
 bool cTextureTable::CreateTexture(std::uint32_t id, std::uint32_t hint, std::uint32_t format, std::uint32_t width,
-                                  std::uint32_t height, std::uint32_t mipLevels, Lock* lock) {
+                                  std::uint32_t height, std::uint32_t mipLevels) {
     if (!IsValid(id) || ((width - 1) | (height - 1)) > 0xfff) return false;
-    const bool hadSurface = entries_[id].hasSurface;
-    bool created;
-    {
-        const Unlocked unlocked(lock);
-        if (hadSurface) backend_->DestroySurface(id);
-        created = backend_->CreateSurface(id, format, width, height, mipLevels);
-    }
-    Entry& e = entries_[id];   // after the backend's work: a handle taken meanwhile may have moved the entries
+    if (entries_[id].hasSurface) backend_->DestroySurface(id);
+    const bool created = backend_->CreateSurface(id, format, width, height, mipLevels);
+    Entry& e = entries_[id];   // after the backend's work: it may have come back here (cTextureQueue::RunQueued)
     e.hint = hint;
     e.width = width;
     e.height = height;
@@ -166,12 +152,9 @@ bool cTextureTable::CreateTexture(std::uint32_t id, std::uint32_t hint, std::uin
 
 bool cTextureTable::LoadTextureLevel(std::uint32_t id, std::uint32_t level, std::uint32_t x, std::uint32_t y, std::uint32_t width,
                                      std::uint32_t height, std::uint32_t gdFormat, std::uint32_t gdType,
-                                     std::uint32_t rowLengthPixels, const void* pixels, Lock* lock) {
+                                     std::uint32_t rowLengthPixels, const void* pixels) {
     if (!HasTexture(id)) return false;
-    const bool shared = lock && lock->owns_lock();
-    const Entry copy = shared ? entries_[id] : Entry{};   // a handle taken while the lock is let go may move the entries
-    const Entry& e = shared ? copy : entries_[id];
-    const Unlocked unlocked(lock);
+    const Entry& e = entries_[id];
     if (level != 0 && e.mipLevels <= level) return false;
     std::uint32_t src;
     if (!TranslateGDFormatToSourceFormat(static_cast<int>(gdFormat), gdType, &src)) return false;
@@ -221,45 +204,43 @@ bool cTextureTable::GetTextureParams(std::uint32_t id, TextureParams& out) const
 
 namespace {
 // The thread check: on the main thread a call that changes the table owns the city lock (the simulation thread's calls, made
-// while it holds the lock, are queued). A paint without the city may: the windows' own textures; the queue's lock covers the table.
+// while it holds the lock, are queued). A paint without the city may: the windows' own textures.
 void CheckOwner(const char* what) {
     if (platform::OnMainThread() && (platform::tPreparingPicture || !platform::Painting())) platform::AssertCityOwner(what);
 }
 }  // namespace
 
-cTextureTable::Lock cTextureQueue::Lock() const {
-    return platform::CityWorkerExists() ? cTextureTable::Lock(mutex_) : cTextureTable::Lock();
-}
-
 std::uint32_t cTextureQueue::NewTexture() {
     CheckOwner("cTextureQueue::NewTexture");
-    const auto lock = Lock();
-    return table_.NewTexture();
+    if (platform::OnMainThread()) return table_.NewTexture();
+    if (spare_.empty()) spare_ = back_.Take();
+    Command c;
+    c.kind = Command::kNew;
+    if (spare_.empty()) c.id = table_.NewNumber();
+    else c.id = spare_.back(), spare_.pop_back();
+    const std::uint32_t id = c.id;
+    queue_.Push(std::move(c));
+    return id;
 }
 
 bool cTextureQueue::IsValid(std::uint32_t id) const {
-    const auto lock = Lock();
+    platform::AssertMainThread("cTextureQueue::IsValid");
     return table_.IsValid(id);
 }
 
-bool cTextureQueue::Empty() const {
-    const auto lock = Lock();
-    return queue_.empty();
-}
+bool cTextureQueue::Empty() const { return queue_.Empty(); }
 
 void cTextureQueue::FreeTexture(std::uint32_t id, bool queue) {
     CheckOwner("cTextureQueue::FreeTexture");
     if (!queue) {
         RunQueued();
-        auto lock = Lock();
-        return Delete(id, platform::Pictures().begun, lock);
+        return Delete(id, platform::Pictures().begun);
     }
     Command c;
     c.kind = Command::kFree;
     c.id = id;
     c.picture = platform::Pictures().begun;
-    const auto lock = Lock();
-    queue_.push_back(std::move(c));
+    queue_.Push(std::move(c));
 }
 
 bool cTextureQueue::CreateTexture(std::uint32_t id, std::uint32_t hint, std::uint32_t format, std::uint32_t width, std::uint32_t height,
@@ -267,8 +248,7 @@ bool cTextureQueue::CreateTexture(std::uint32_t id, std::uint32_t hint, std::uin
     CheckOwner("cTextureQueue::CreateTexture");
     if (!queue) {
         RunQueued();
-        auto lock = Lock();
-        return table_.CreateTexture(id, hint, format, width, height, mipLevels, &lock);
+        return table_.CreateTexture(id, hint, format, width, height, mipLevels);
     }
     Command c;
     c.kind = Command::kCreate;
@@ -278,8 +258,7 @@ bool cTextureQueue::CreateTexture(std::uint32_t id, std::uint32_t hint, std::uin
     c.width = width;
     c.height = height;
     c.mips = mipLevels;
-    const auto lock = Lock();
-    queue_.push_back(std::move(c));
+    queue_.Push(std::move(c));
     return true;
 }
 
@@ -289,8 +268,7 @@ bool cTextureQueue::LoadTextureLevel(std::uint32_t id, std::uint32_t level, std:
     CheckOwner("cTextureQueue::LoadTextureLevel");
     if (!queue) {
         RunQueued();
-        auto lock = Lock();
-        return table_.LoadTextureLevel(id, level, x, y, width, height, gdFormat, gdType, rowLengthPixels, pixels, &lock);
+        return table_.LoadTextureLevel(id, level, x, y, width, height, gdFormat, gdType, rowLengthPixels, pixels);
     }
     Command c;
     c.kind = Command::kLoad;
@@ -317,29 +295,28 @@ bool cTextureQueue::LoadTextureLevel(std::uint32_t id, std::uint32_t level, std:
             for (std::uint32_t r = 0; r < height; ++r) std::memcpy(c.pixels.data() + r * packed, p + r * rowBytes, packed);
         }
     }
-    const auto lock = Lock();
-    queue_.push_back(std::move(c));
+    queue_.Push(std::move(c));
     return true;
 }
 
 bool cTextureQueue::Params(std::uint32_t id, TextureParams& out) {
-    const auto lock = Lock();
+    platform::AssertMainThread("cTextureQueue::Params");
     return table_.GetTextureParams(id, out) || table_.GetTextureParams(0, out);
 }
 
 bool cTextureQueue::HasTexture(std::uint32_t id) const {
-    const auto lock = Lock();
+    platform::AssertMainThread("cTextureQueue::HasTexture");
     return table_.HasTexture(id);
 }
 
 bool cTextureQueue::HasAlpha(std::uint32_t id) const {
-    const auto lock = Lock();
+    platform::AssertMainThread("cTextureQueue::HasAlpha");
     return table_.HasAlpha(id);
 }
 
 bool cTextureQueue::SetParam(std::uint32_t id, std::uint32_t param, std::uint32_t value) {
+    platform::AssertMainThread("cTextureQueue::SetParam");
     CheckOwner("cTextureQueue::SetParam");
-    const auto lock = Lock();
     return table_.SetTextureParam(id, param, value);
 }
 
@@ -352,48 +329,47 @@ std::uint32_t cTextureQueue::Run() {
 // textures by number only: it is made once a picture is taken that was begun after it was asked for (platform/PictureCount.h). Where none
 // is kept the main thread makes it while it has the city. Until then the number is not given out again. No more than
 // kDeletesPerPicture are made for each picture that is kept, in the order they were asked for: a driver takes its time over them.
-void cTextureQueue::Delete(std::uint32_t id, std::uint64_t picture, cTextureTable::Lock& lock) {
+void cTextureQueue::Delete(std::uint32_t id, std::uint64_t picture) {
     const std::uint64_t taken = platform::Pictures().taken;
     if (std::exchange(deletesAt_, taken) != taken) deletes_ = 0;
     if (taken == platform::PictureCounts::kNone ? !platform::OwnsCityLock() : picture >= taken || deletes_ >= kDeletesPerPicture)
         return freeLater_.push_back({id, picture});
     ++deletes_;
-    table_.FreeTexture(id, &lock);
+    const bool goesBack = table_.IsLent(id) && table_.IsValid(id) && !cTextureTable::checkFreed;
+    table_.FreeTexture(id);
+    if (goesBack) back_.Push(id);
     ++freed_;
 }
 
 std::uint32_t cTextureQueue::RunQueued() {
-    if (!running_.empty()) return 0;   // called from inside a run (by the backend): the rest is that run's, or the next one's
+    if (running_) return 0;   // called from inside a run (by the backend): the rest is that run's, or the next one's
     std::uint32_t failed = 0;
-    auto lock = Lock();
-    running_.swap(queue_);
+    running_ = true;
+    std::vector<Command> commands = queue_.Take();
     if (!freeLater_.empty()) {
         const double begin = platform::PerfNowMs();
-        for (const Waiting& waiting : std::exchange(freeLater_, {})) Delete(waiting.id, waiting.picture, lock);
+        for (const Waiting& waiting : std::exchange(freeLater_, {})) Delete(waiting.id, waiting.picture);
         longestDeletes = std::max(longestDeletes.load(), platform::PerfNowMs() - begin);
     }
-    for (Command& c : running_) {   // the table lets the lock go for the work of each
+    for (Command& c : commands) {
         switch (c.kind) {
-        case Command::kFree: Delete(c.id, c.picture, lock); break;
-        case Command::kCreate: failed += table_.CreateTexture(c.id, c.hint, c.format, c.width, c.height, c.mips, &lock) ? 0 : 1; break;
+        case Command::kNew: table_.NewTextureOf(c.id); break;
+        case Command::kFree: Delete(c.id, c.picture); break;
+        case Command::kCreate: failed += table_.CreateTexture(c.id, c.hint, c.format, c.width, c.height, c.mips) ? 0 : 1; break;
         case Command::kLoad: {
             if (c.compressed) {   // the table uploads the level whole, at the size the texture got
                 std::uint32_t w = 0, h = 0;
                 table_.LevelSize(c.id, c.level, w, h);
                 const std::size_t want = std::size_t((w + 3) / 4) * ((h + 3) / 4) * (table_.FormatOf(c.id) == kFmtDXT1 ? 8 : 16);
-                if (c.pixels.size() < want) {
-                    const Unlocked unlocked(&lock);
-                    c.pixels.resize(want);
-                }
+                if (c.pixels.size() < want) c.pixels.resize(want);
             }
             const void* data = c.pixels.empty() ? nullptr : c.pixels.data();
-            failed += table_.LoadTextureLevel(c.id, c.level, c.x, c.y, c.width, c.height, c.gdFormat, c.gdType, 0, data, &lock) ? 0 : 1;
+            failed += table_.LoadTextureLevel(c.id, c.level, c.x, c.y, c.width, c.height, c.gdFormat, c.gdType, 0, data) ? 0 : 1;
             break;
         }
         }
     }
-    if (lock.owns_lock()) lock.unlock();   // the pixels are freed without it
-    running_.clear();
+    running_ = false;
     return failed;
 }
 

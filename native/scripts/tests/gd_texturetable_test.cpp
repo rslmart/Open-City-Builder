@@ -77,10 +77,9 @@ std::vector<std::uint8_t> Fsh(std::uint8_t code, std::uint8_t w, std::uint8_t h,
 }
 // The simulation thread's tick (a fake one, on a real city lock): a texture made and loaded with pattern A, another deleted.
 struct UploadTick final : platform::CityWorkerHooks {
-    cTextureTable* table = nullptr;
     cTextureQueue* queue = nullptr;
     std::uint32_t x = 0, y = 0, other = 0;
-    bool done = false, yStillValid = false, xNotYetThere = false;
+    bool done = false;
     std::atomic<int> steps{0}, ticks{0};   // ticks that only take the city, wanted; all that ran
     bool CanTick() override { return !done || steps > 0; }
     double MsUntilTick() override { return 0.0; }
@@ -91,9 +90,7 @@ struct UploadTick final : platform::CityWorkerHooks {
         queue->CreateTexture(x, 0, kFmtARGB8888, 1, 1, 1, true);
         queue->LoadTextureLevel(x, 0, 0, 0, 1, 1, 3, 1, 0, a, true);
         queue->FreeTexture(y, true);
-        other = queue->NewTexture();   // the deleted handle is not handed out while its delete is queued
-        yStillValid = queue->IsValid(y) && other != y;
-        xNotYetThere = queue->IsValid(x) && !table->HasTexture(x);
+        other = queue->NewTexture();
         done = true;
         ++ticks;
         return 1;
@@ -141,9 +138,9 @@ void TestDeletesInPieces(Recorder& rec, cTextureQueue& queue) {
     platform::PictureTaken(false);
 }
 
-// While the backend works on a run's operation (the main thread is inside it), a second thread's queries and queued calls finish; it
-// sees each texture as it was before the operation or after it; what it queues runs next, in its order; a handle whose delete is
-// queued or under way is not handed out. The caller has a worker running that does not tick, and an empty queue.
+// While the backend works on a run's operation (the main thread is inside it), a second thread's calls finish; what it queues runs next, in its
+// order; a number whose delete is queued or under way is not handed out, and one of its own comes back to it. The caller has a worker running
+// that does not tick, and an empty queue.
 void TestCallsDuringRun(Recorder& rec, cTextureQueue& queue) {
     const auto load = [&](std::uint32_t id, std::uint8_t v, bool queued) {
         const std::uint8_t px[4] = {v, v, v, v};
@@ -157,16 +154,14 @@ void TestCallsDuringRun(Recorder& rec, cTextureQueue& queue) {
     const std::string xs = std::to_string(x), ys = std::to_string(y);
     rec.events.clear();
     std::vector<std::future<void>> calls;   // on a failure they end after the run
-    std::vector<std::string> seen;          // per operation: is there an x, has it alpha, is y valid
+    std::string seen;                       // per operation: is there an x
     std::vector<std::uint32_t> taken;
     bool finished = true;
     rec.working = [&] {
         if (!finished) return;
         const auto step = std::uint8_t(rec.events.size());
+        seen += std::to_string(queue.HasTexture(x));
         calls.push_back(std::async(std::launch::async, [&, step] {
-            TextureParams p;
-            seen.push_back(std::to_string(queue.HasTexture(x)) + std::to_string(queue.HasAlpha(x)) + std::to_string(queue.IsValid(y)));
-            queue.Params(x, p);
             taken.push_back(queue.NewTexture());
             load(x, std::uint8_t(10 + step), true);
             if (step == 3) {
@@ -181,7 +176,7 @@ void TestCallsDuringRun(Recorder& rec, cTextureQueue& queue) {
     for (auto& c : calls) c.wait();
     CHECK(finished);   // nobody waited for the backend
     CHECK((rec.events == std::vector<std::string>{"create " + xs, "load " + xs + " 1", "destroy " + ys}));
-    CHECK((seen == std::vector<std::string>{"001", "111", "111"}));
+    CHECK(seen == "011");
     CHECK(taken.size() == 3 && taken[0] != y && taken[1] != y && taken[2] != y);
     CHECK(!queue.Empty() && queue.HasTexture(x) && !queue.IsValid(y) && queue.NewTexture() == y);
     // the calls made during the run come next, before an operation of the main thread that runs at once
@@ -216,6 +211,10 @@ void TestCallsDuringRun(Recorder& rec, cTextureQueue& queue) {
     std::fill(blocks.begin(), blocks.end(), std::uint8_t(0));
     CHECK(queue.Run() == 0 && rec.surfaces[taken[1]].levels[0] == std::vector<std::uint8_t>(64, 7) &&
           rec.surfaces[taken[1]].levels[1] == std::vector<std::uint8_t>(16, 7));
+    queue.FreeTexture(taken[1], false);
+    const std::uint32_t mine = queue.NewTexture();
+    CHECK(mine != taken[1] && std::async(std::launch::async, [&] { return queue.NewTexture(); }).get() == taken[1]);
+    CHECK(queue.Run() == 0 && queue.IsValid(taken[1]) && !queue.HasTexture(taken[1]));
 }
 
 // The city stays free while the driver works: the frame that goes for its turn runs the uploads first, and a tick takes the city, whole,
@@ -261,7 +260,6 @@ void TestUploadOrder() {
     cTextureQueue queue(table);
     table.Init();
     UploadTick tick;
-    tick.table = &table;
     tick.queue = &queue;
     tick.y = queue.NewTexture();
     CHECK(queue.CreateTexture(tick.y, 0, kFmtARGB8888, 1, 1, 1, false));
@@ -274,6 +272,7 @@ void TestUploadOrder() {
         WithoutCity window;   // the worker ticks while the main thread is released
         platform::CityWaitForDay(days, 5000);
         CHECK(tick.done && rec.events.empty());   // nothing reached the backend from the worker
+        CHECK(queue.IsValid(tick.y) && tick.other != tick.y && !queue.HasTexture(tick.x));   // a number whose delete is queued is not given out
     }
     // the main thread has the lock back: the queue ran first
     const std::uint8_t b[4] = {0xbb, 0xbb, 0xbb, 0xbb};
@@ -282,7 +281,7 @@ void TestUploadOrder() {
     const std::string x = std::to_string(tick.x), y = std::to_string(tick.y);
     const std::vector<std::string> want = {"create " + x, "load " + x + " 170", "destroy " + y, "load " + x + " 187"};
     CHECK(rec.events == want);
-    CHECK(tick.yStillValid && tick.xNotYetThere && reused == tick.y && queue.Empty());
+    CHECK(reused == tick.y && queue.Empty());
     // without the reacquire's run (a frame's free part): the queue runs while the city is released, and an operation that runs at once
     // runs what was queued before it first
     platform::SetCityReacquireHook(nullptr);
