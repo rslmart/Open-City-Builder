@@ -1573,15 +1573,14 @@ int main() {
         cSC4ViewInputControl* const kept = choose(keptLog);
         choose(goneLog);
         const int exits = keptLog.mouseExits;
-        view->PutToolsAside();
+        const std::vector<cSC4ViewInputControl*> aside = view->PutToolsAside();
         host.server.posted.clear();
         CHECK(keptLog.shutdowns == 1 && keptLog.mouseExits == exits + 1 && goneLog.shutdowns == 0);   // nothing of it is there when the save begins
         CHECK(view->DoMessage(&started) && View3DWinTestAccess::Tools(*view).empty());
-        view->TakeToolsBack();
+        view->TakeToolsBack(aside);
         CHECK((View3DWinTestAccess::Tools(*view) == std::vector<cSC4ViewInputControl*>{kept}) && keptLog.inits == 2 && keptLog.activations == 2);
         CHECK(host.server.posted.empty() || host.server.lastVoid2 != kept);   // the tool that went is told of, as ever
-        view->TakeToolsBack();
-        CHECK(View3DWinTestAccess::Tools(*view).size() == 1 && !view->RemoveAllViewInputControls(false) && keptLog.shutdowns == 3);
+        CHECK(!view->RemoveAllViewInputControls(false) && keptLog.shutdowns == 3);
     }
 
     // Persistent tools: Init, AddRef, Activate; removal deactivates / shuts down / releases.

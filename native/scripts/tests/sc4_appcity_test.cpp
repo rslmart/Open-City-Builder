@@ -12,9 +12,11 @@
 #include "app/NativeCitySystems.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/App.h"
+#include "sc4/Lot.h"
 #include "sc4/SC4UI.h"
 #include "sc4/Simulator.h"
 #include "sc4/View3DWin.h"
+#include "tool_in_hand.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -24,12 +26,18 @@ struct Event { std::string how; std::uint32_t type; };
 std::vector<Event> g_events;
 cSC4App* g_app = nullptr;
 std::string g_settings;
+ToolInHand* g_tool = nullptr;
+std::vector<std::vector<std::uint8_t>> g_saved;   // the record of the building under it, of every save
 
 struct Server final : cIGZMessageServer2 {
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return 2; }
     std::uint32_t Release() override { return 1; }
-    bool MessageSend(cIGZMessage2* m) override { g_events.push_back({"send", m->GetType()}); return true; }
+    bool MessageSend(cIGZMessage2* m) override {
+        g_events.push_back({"send", m->GetType()});
+        if (g_tool && m->GetType() == 0x26c63343) g_saved.push_back(g_tool->Record());
+        return true;
+    }
     bool MessagePost(cIGZMessage2* m, bool) override { g_events.push_back({"post", m->GetType()}); return true; }
     bool AddNotification(cIGZMessageTarget2*, std::uint32_t) override { return true; }
     bool RemoveNotification(cIGZMessageTarget2*, std::uint32_t) override { return true; }
@@ -87,8 +95,9 @@ sc4::cSC4View3DWin* CityView3DWin() {   // its address only: the two calls below
     return reinterpret_cast<sc4::cSC4View3DWin*>(view);
 }
 }  // namespace native
-void sc4::cSC4View3DWin::PutToolsAside() { g_events.push_back({"aside", 0}); }
-void sc4::cSC4View3DWin::TakeToolsBack() { g_events.push_back({"back", 0}); }
+std::vector<sc4::cSC4ViewInputControl*> sc4::cSC4View3DWin::PutToolsAside() { return g_tool->PutAside(); }
+void sc4::cSC4View3DWin::TakeToolsBack(const std::vector<cSC4ViewInputControl*>& aside) { ToolInHand::TakeBack(aside); }
+void sc4::cSC4Lot::GetBoundingRect(std::int32_t*) const {}   // no lot is under it
 void nSC4UI::GenericNotificationDialog(const cIGZString&, const cIGZString&) {}
 
 int main() {
@@ -121,7 +130,7 @@ int main() {
     CHECK(g_events.size() == 5 && g_events[0].how == "send" && g_events[0].type == 0x26d31ec0 && g_events[1].how == "post" &&
           g_events[1].type == 0x2b96b3ea && g_events[4].type == 0xea8ae29a);
 
-    {   // the auto save: the player's tool is put aside before the save begins, and is back after it. The player's own save leaves that to the view
+    {   // the auto save while the player's tool hovers: what it writes is what a save without a mark writes, and the tool is back after it
         const std::filesystem::path work = std::filesystem::temp_directory_path() / "sc4_appcity_test";
         std::filesystem::create_directories(work / "Regions" / "R");
         const std::string own = (work / "Regions" / "R" / "City - A.sc4").string();
@@ -130,22 +139,21 @@ int main() {
         setenv("SC4_AUTOSAVEMS", "500", 1);
         native::SaveAutoSaveSettings({true, 5, true});
         city->path = own;
-        const auto seen = [] {
-            std::string out;
-            for (const Event& e : g_events) out += e.how == "aside" || e.how == "back" ? e.how + " " : e.type == 0x26c63343 ? "save " : "";
-            return out;
-        };
+        ToolInHand tool;
+        g_tool = &tool;
+        app->SaveCity(cRZString(own.c_str()), false);
+        tool.Hover();
+        CHECK(g_saved.size() == 1 && tool.Record() != g_saved[0]);
         g_events.clear();
         native::TickAutoSave(1000, false);
         CHECK(g_events.empty());
         native::TickAutoSave(2000, true);   // a drag
         CHECK(g_events.empty());
         native::TickAutoSave(2001, false);
-        CHECK(seen() == "aside save back ");
-        g_events.clear();
-        city->path = own;
-        app->SaveCity(cRZString(own.c_str()), false);
-        CHECK(seen() == "save ");
+        CHECK(g_saved.size() == 2 && g_saved[1] == g_saved[0] && tool.Record() == g_saved[0]);
+        tool.Hover();
+        CHECK(tool.Record() != g_saved[0]);
+        g_tool = nullptr;
         city->path.clear();
         std::filesystem::remove_all(work);
     }

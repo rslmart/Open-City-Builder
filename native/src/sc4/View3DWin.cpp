@@ -913,19 +913,20 @@ bool cSC4View3DWin::RemoveAllViewInputControls(bool keepCursor) {           // 0
 
 // Port (autosave): a save takes all tools away (0x26c63343), as in the original. Those that can begin again are shut down before it as they are
 // there, so the file and the region's picture have nothing of a preview; nobody is told, for the player's choice has not changed.
-void cSC4View3DWin::PutToolsAside() {
+std::vector<cSC4ViewInputControl*> cSC4View3DWin::PutToolsAside() {
     const auto kept = std::stable_partition(tools_.begin(), tools_.end(), [](cSC4ViewInputControl* tool) { return !tool || !tool->ComesBack(); });
-    aside_.assign(kept, tools_.end());
+    const std::vector<cSC4ViewInputControl*> aside(kept, tools_.end());
     tools_.erase(kept, tools_.end());   // first: a tool's Shutdown may end the one on top
-    for (cSC4ViewInputControl* control : aside_) {
+    for (cSC4ViewInputControl* control : aside) {
         control->OnMouseExit();
         control->Deactivate();
         control->Shutdown();
     }
+    return aside;
 }
 
-void cSC4View3DWin::TakeToolsBack() {
-    for (cSC4ViewInputControl* control : std::exchange(aside_, {})) {
+void cSC4View3DWin::TakeToolsBack(const std::vector<cSC4ViewInputControl*>& aside) {
+    for (cSC4ViewInputControl* control : aside) {
         if (!control->Init()) { control->Release(); continue; }
         tools_.push_back(control);
         control->Activate();

@@ -1,5 +1,6 @@
 // cSC4ViewInputControlPlaceLot: the placement tool's two modes, its footprint geometry, the validity /
 // feedback state machine and the commit path, all through the IPlaceLotHost seams.
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -798,6 +799,7 @@ int main() {
     CHECK(tool->CoverageEffect() == nullptr);
     CHECK(tool->PreviewPropObject() == nullptr && tool->PreviewProps().empty());
     CHECK(tool->Shutdown());   // idempotent
+    CHECK(std::all_of(host.effects.effects.begin(), host.effects.effects.end(), [](const FakeEffect& effect) { return effect.refs == 0; }));
     // Around an auto save (cSC4View3DWin::TakeToolsBack): the same lot is in hand again, without a question
     CHECK(tool->ComesBack() && tool->Init());
     CHECK(host.chooser.lotPicks == 1 && tool->LotConfigurationId() == 0x11111111 && tool->PreviewPropObject() && tool->PreviewProps().size() == 1);
