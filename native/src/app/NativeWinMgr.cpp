@@ -88,8 +88,10 @@ std::uint64_t WinMgr::RunModalLoop(cIGZWin* window, cIGZFrameWork*, std::uint32_
     if (!modalPump) return abortCode;   // nothing can end the dialog
     ++modalCount;
     if (const auto early = earlyEnds_.find(window); early != earlyEnds_.end()) {   // ended already: nothing of it is painted
+        const std::uint64_t result = early->second;
+        earlyEnds_.erase(early);   // before the window hides: that may run handlers, and theirs a dialog that pumps
         window->HideWindow();
-        return early->second;   // DoModalWin drops the request
+        return result;
     }
     ModalFrame frame;
     frame.window = window;
