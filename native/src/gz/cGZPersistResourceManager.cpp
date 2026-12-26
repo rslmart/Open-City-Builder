@@ -1,7 +1,9 @@
 #include "gz/cGZPersistResourceManager.h"
 
 #include <algorithm>
+#include <chrono>
 #include <memory>
+#include <thread>
 #include <utility>
 
 #include "gz/NotedLock.h"
@@ -259,11 +261,20 @@ bool cGZPersistCacheStrategyBasic::OnIdle(std::uint32_t) {
     return true;
 }
 
-bool cGZPersistCacheStrategyBasic::ForceGarbageCollection() {
+bool cGZPersistCacheStrategyBasic::ForceGarbageCollection(cGZCollection* collection) {
     std::uint32_t passes = 0;
     for (; passes < 8; ++passes)
-        if (!GarbageCollect()) return passes != 0;
+        if (!GarbageCollect(collection)) return passes != 0;
     return true;
+}
+
+// The pause is for whoever waits: a lock taken again at once may never reach them.
+void cGZCollection::LetOthers() {
+    EndHold();
+    lock.unlock();
+    std::this_thread::sleep_for(std::chrono::microseconds(100));
+    lock.lock();
+    since = platform::PerfNowMs();
 }
 
 // port (simthread): a reference that may be the last is let go on the main thread. An image's buffers hold driver textures and a cursor
@@ -273,12 +284,16 @@ static void ReleaseOnMainSide(cIGZPersistResource* resource) {
     else platform::ToolReplyQueue().Make([held = std::shared_ptr<cIGZPersistResource>(resource, [](cIGZPersistResource* r) { r->Release(); })] {});
 }
 
-// A cached resource whose only reference is the cache's own is dropped.
-bool cGZPersistCacheStrategyBasic::GarbageCollect() {
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
-    std::uint32_t released = 0;
+// A cached resource whose only reference is the cache's own is dropped. Between two pieces (cGZCollection) the cache may change: the pass goes
+// on behind the last key it looked at, there or not. What was asked for meanwhile and is still held stays; what was added behind it is looked
+// at, what was added before it waits for the next pass. No second collection comes meanwhile: only the city's owner collects, and it is here.
+bool cGZPersistCacheStrategyBasic::GarbageCollect(cGZCollection* collection) {
+    std::unique_lock<std::recursive_mutex> guard(cacheMutex_);
+    std::uint32_t released = 0, looks = 0;
     for (auto it = cache_.begin(); it != cache_.end();) {
+        const cGZPersistResourceKey key = it->first;
         cIGZPersistResource* resource = it->second;
+        ++looks;
         if (resource && resource->GetRefCount() < 2) {
             ReleaseOnMainSide(resource);
             ++released;
@@ -286,6 +301,17 @@ bool cGZPersistCacheStrategyBasic::GarbageCollect() {
         } else {
             ++it;
         }
+        if (collection && collection->PieceOver()) {
+            guard.unlock();
+            collection->LetOthers();
+            guard.lock();
+            it = cache_.upper_bound(key);
+        }
+    }
+    if (collection) {
+        ++collection->passes;
+        collection->looks += looks;
+        collection->released += released;
     }
     return released != 0;
 }
@@ -773,8 +799,13 @@ void cGZPersistResourceManager::SetGarbageCollectionActive(bool active) {
 
 bool cGZPersistResourceManager::ForceGarbageCollection() {
     platform::AssertCityOwner("ForceGarbageCollection");
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
+    const double began = platform::PerfNowMs();
+    cGZCollection collection{std::unique_lock(cacheMutex_), platform::OnSimThread()};
     bool any = false;
-    for (auto& strategy : strategies_) any |= strategy->ForceGarbageCollection();
+    for (auto& strategy : std::list(strategies_)) any |= strategy->ForceGarbageCollection(&collection);   // a copy: the lock is let go
+    collection.EndHold();
+    collection.lock.unlock();
+    platform::PerfNote("resource collection: %u looks in %u passes, %u released, %.2f ms, longest hold %.2f ms", collection.looks, collection.passes,
+                       collection.released, platform::PerfNowMs() - began, collection.longestMs);
     return any;
 }

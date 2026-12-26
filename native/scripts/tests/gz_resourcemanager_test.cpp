@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -309,6 +310,67 @@ static void SegmentsComeAndGo(const std::filesystem::path& dir) {
     CHECK(WaitingBlob::alive == 0);
 }
 
+// A resource that says when a collection looks at it.
+struct LookedAt final : cGZPersistResource {
+    static inline std::atomic<int> alive{0};
+    const std::function<void()>& look;
+    explicit LookedAt(const std::function<void()>& f) : look(f) { ++alive; }
+    ~LookedAt() override { --alive; }
+    std::uint32_t GetRefCount() const override { look(); return cGZPersistResource::GetRefCount(); }
+};
+
+// A collection on the simulation thread is made in pieces (OCB-P5): the main thread asks for, adds and removes resources during it. What is
+// left is what one in one go leaves, and what the main thread holds. Every tenth of the resources is held.
+static std::set<std::uint32_t> WhatACollectionLeaves(bool inPieces) {
+    constexpr std::uint32_t kCount = 200, kAsked = 199;
+    const auto key = [](std::uint32_t instance) { return cGZPersistResourceKey{0x57a17001, 1, instance}; };
+    std::atomic<std::uint32_t> looks{0};
+    std::atomic<bool> asking{!inPieces}, through{!inPieces}, over{false};
+    const std::function<void()> look = [&] {   // with the lock held; until the main thread got through each one is a piece of its own
+        ++looks;
+        WaitUntil([&] { return asking.load(); });
+        if (!through) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
+    auto* mgr = new cGZPersistResourceManager();
+    mgr->AddRef();
+    std::vector<cIGZUnknown*> held;
+    const auto add = [&](std::uint32_t instance, bool hold) {
+        auto* resource = new LookedAt(look);
+        if (hold) { resource->AddRef(); held.push_back(resource); }
+        mgr->RegisterResource(key(instance), *resource);
+    };
+    for (std::uint32_t i = 1; i <= kCount; ++i) add(i, i % 10 == 0);
+    if (!inPieces) {
+        CHECK(mgr->ForceGarbageCollection());
+    } else {
+        platform::CityCall([&] { CHECK(mgr->ForceGarbageCollection()); over = true; }, true);
+        WithoutCity window;
+        CHECK(WaitUntil([&] { return looks > 0; }));
+        asking = true;
+        cIGZUnknown* asked = Load(mgr, key(kAsked));
+        CHECK(looks < kCount);   // it did not wait for the end
+        CHECK(asked);
+        if (asked) held.push_back(asked);
+        add(0, true);            // before the place where the collection is, and behind it
+        add(kCount + 1, true);
+        for (std::uint32_t i = 2; i < 50; ++i) if (i % 10 != 0) mgr->UnregisterResource(key(i));   // the next ones to be looked at
+        through = true;
+        CHECK(WaitUntil([&] { return over.load(); }));
+    }
+    platform::ToolReplyQueue().Run();
+    std::set<std::uint32_t> left;
+    cIGZPersistResourceKeyList* list = nullptr;
+    mgr->GetResourceList(&list, nullptr);
+    for (std::uint32_t i = 0; i < list->Size(); ++i) left.insert(list->GetKey(i)->instance);
+    list->Release();
+    CHECK(LookedAt::alive == static_cast<int>(left.size()));
+    for (cIGZUnknown* one : held) one->Release();
+    mgr->Shutdown();
+    mgr->Release();
+    CHECK(LookedAt::alive == 0);
+    return left;
+}
+
 int main() {
     std::filesystem::path dir = std::filesystem::temp_directory_path() / "sc4_manager_test";
     std::filesystem::remove_all(dir);
@@ -533,6 +595,13 @@ int main() {
         CHECK(cache->ForceGarbageCollection() && diedOn == std::this_thread::get_id());   // the mod off: at once
         SegmentsComeAndGo(dir);
         LoadsSideBySide((dir / "c.dat").string(), log, [&] { platform::CityStartWorker(platform::SimThreadMode::Normal, &owner); });
+        std::set<std::uint32_t> left = WhatACollectionLeaves(false);
+        CHECK(left.size() == 20);
+        left.insert({0, 199, 201});
+        CHECK(WhatACollectionLeaves(true) == left);
+        std::stringstream text;
+        text << std::ifstream(log).rdbuf();
+        CHECK(text.str().find("resource collection: 220 looks in 2 passes, 180 released, ") != std::string::npos);
         diedOn = {};
         CHECK(cache->CacheResource(keyA, *new Probe(&diedOn)));
         platform::CityCall([&] { CHECK(!platform::OnMainThread() && cache->ForceGarbageCollection()); }, true);

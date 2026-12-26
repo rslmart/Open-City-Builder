@@ -34,6 +34,7 @@ public:
 constexpr std::uint32_t kGZIID_cIGZPersistResourceFactory = 0xa56b8f17;
 
 // ---- cache strategies ------------------------------------------------------------------------
+struct cGZCollection;   // port: the manager's collection under way (cGZPersistResourceManager.h)
 class cIGZPersistCacheStrategy : public cIGZUnknown {
 public:
     virtual void Init() = 0;                                                                   // [3]
@@ -51,7 +52,7 @@ public:
     virtual bool OnIdle(std::uint32_t elapsed) = 0;                                            // [14]
     virtual bool IsGarbageCollectionActive() = 0;                                              // [15]
     virtual void SetGarbageCollectionActive(bool active) = 0;                                  // [16]
-    virtual bool ForceGarbageCollection() = 0;                                                 // [17]
+    virtual bool ForceGarbageCollection(cGZCollection* collection = nullptr) = 0;              // [17]
     virtual void FlushCache() = 0;                                                             // [18]
     virtual ~cIGZPersistCacheStrategy() = default;                                             // [19],[20]
 };

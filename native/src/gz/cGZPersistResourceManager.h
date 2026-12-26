@@ -12,6 +12,7 @@
 // Deviations: the garbage collector erases collected cache entries (the original leaves a null
 // entry that makes later lookups of that key fail or crash).
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -23,6 +24,7 @@
 #include <vector>
 
 #include "gz/cIGZPersistResourceManager.h"
+#include "platform/PerfLog.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZSystemService.h"
 
@@ -113,6 +115,18 @@ public:
 };
 
 // ---- cache strategy --------------------------------------------------------------------------
+// port: a collection of the manager: its hold of the cache lock, and what it did, for the perf log. On the simulation thread (built-in mod
+// "simthread") it is made in pieces, so that a picture that wants a resource never waits for all of it.
+struct cGZCollection {
+    std::unique_lock<std::recursive_mutex> lock;
+    const bool pieces;
+    std::uint32_t passes = 0, looks = 0, released = 0;
+    double longestMs = 0, since = platform::PerfNowMs();   // the longest hold that is over; the start of this one
+    bool PieceOver() const { return pieces && platform::PerfNowMs() - since >= 0.5; }
+    void EndHold() { longestMs = std::max(longestMs, platform::PerfNowMs() - since); }
+    void LetOthers();   // with no other lock held, and no place in a cache kept
+};
+
 class cGZPersistCacheStrategyBasic final : public cIGZPersistCacheStrategy {
 public:
     bool QueryInterface(std::uint32_t iid, void** out) override;   // 1 or 0x6bb923e4
@@ -132,9 +146,9 @@ public:
     bool OnIdle(std::uint32_t elapsed) override;                    // every 129th idle tick collects
     bool IsGarbageCollectionActive() override;
     void SetGarbageCollectionActive(bool active) override;
-    bool ForceGarbageCollection() override;                          // up to 8 passes
+    bool ForceGarbageCollection(cGZCollection* collection = nullptr) override;   // up to 8 passes
     void FlushCache() override;
-    bool GarbageCollect();                                           // drops entries only the cache holds
+    bool GarbageCollect(cGZCollection* collection = nullptr);        // drops entries only the cache holds
 
 private:
     std::recursive_mutex cacheMutex_, stateMutex_;
