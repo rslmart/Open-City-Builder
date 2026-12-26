@@ -16,6 +16,8 @@
 #include <thread>
 #include <vector>
 
+#include "app/NativeCitySave.h"
+#include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
 #include "rz/cRZVersion.h"
 #include "sc4/Lot.h"
@@ -661,6 +663,7 @@ struct FakeHost final : sc4::IModelMakerHost {
         foundationZ = z;
     }
     FakeMessageServer messages;
+    cIGZMessageServer2* server = nullptr;   // a real message server in place of `messages`
     FakeMessageServer* tick = nullptr;
     FakeOccupantManager* occupantManager = nullptr;
     FakeLotManager* lotManager = nullptr;
@@ -881,7 +884,7 @@ struct FakeHost final : sc4::IModelMakerHost {
         ++shadowDecals;
         return 1;
     }
-    cIGZMessageServer2* MessageServer() override { return &messages; }
+    cIGZMessageServer2* MessageServer() override { return server ? server : &messages; }
     cIGZMessageServer2* AnimationTickManager() override {
         return tick ? reinterpret_cast<cIGZMessageServer2*>(tick) : nullptr;
     }
@@ -2755,6 +2758,55 @@ int main() {
         sc4::SetModelMakerUtility(nullptr);
         occupant->Release();
         delete resource;
+        sc4::SetModelMakerHost(nullptr);
+    }
+
+    // ---- a save: the model maker hears the save-started message before the city's stand-in -----------------
+    {
+        // the stand-in does what the region picture pass does first: it asks for zoom 0, rotation 0
+        struct Pictures final : cIGZMessageTarget2 {
+            sc4::cSC4ModelMaker* maker = nullptr;
+            FakeLoader* loader = nullptr;
+            int drawn = 0;
+            bool loadLeftToTheBackground = false;
+            bool QueryInterface(std::uint32_t, void**) override { return false; }
+            std::uint32_t AddRef() override { return 1; }
+            std::uint32_t Release() override { return 1; }
+            bool DoMessage(cIGZMessage2*) override {
+                ++drawn;
+                const int starts = loader->startCalls;
+                maker->DoZoomAndRotationChange(2, 1, 0, 0);
+                loadLeftToTheBackground = loader->startCalls != starts;
+                return true;
+            }
+        } pictures;
+        cGZMessageServer2 server;
+        FakeHost host;
+        host.server = &server;
+        FakeFilter* viewFilter = new FakeFilter();
+        host.viewFilter = viewFilter;
+        FakeOccupantManager manager;
+        host.occupantManager = &manager;
+        FakeLoader* loader = new FakeLoader();
+        host.loader = loader;
+        sc4::SetModelMakerHost(&host);
+        auto* maker = new sc4::cSC4ModelMaker();
+        maker->AddRef();   // the view's: the server's references go when the maker shuts down
+        pictures.maker = maker;
+        pictures.loader = loader;
+        native::SubscribeCitySave(server, &pictures);   // an earlier city's
+        maker->Init();                                  // this city's view makes its model maker,
+        maker->DoPostCityInit();
+        native::SubscribeCitySave(server, &pictures);   // then the city's Init
+        FakeMessage saveStarted;
+        saveStarted.type = native::kMessageSaveStarted;
+        server.MessageSend(&saveStarted);
+        CHECK(pictures.drawn == 1);
+        CHECK(!pictures.loadLeftToTheBackground);
+        maker->Shutdown();
+        maker->Release();
+        viewFilter->Release();
+        loader->Release();
         sc4::SetModelMakerHost(nullptr);
     }
 
