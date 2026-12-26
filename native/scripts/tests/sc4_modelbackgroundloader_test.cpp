@@ -460,6 +460,20 @@ int main() {
             CHECK(host.made.size() % 8 == 0 && loader->PiecesWaiting() && !loader->HoldsPicture());   // whole cells only
             CHECK(loader->HalfMade());   // a dialog's picture has the rest first
         }
+        scroll(18);   // ... and the view moves again while a cell is cut, with no step between
+        loader->RefocusLoadToNewViewLocation(city, Point{12, 20});
+        CHECK(host.made.size() % 8 == 0 && !loader->HoldsPicture());   // its rest is made first
+        scroll(18);
+        host.shows = false;
+        loader->RefocusLoadToNewViewLocation(city, Point{12, 20});
+        host.shows = true;
+        CHECK(host.made.size() % 8 != 0);
+        host.clock += 70000;
+        piece();
+        loader->FinishCell();
+        CHECK(loader->HoldsPicture());   // it was not made: the picture waits for the new place's first slice
+        while (loader->HoldsPicture()) piece();
+        scroll(25);
         host.shows = false;   // the picture is still the one from before the zoom or turn, whole where this one is not
         CHECK(loader->HoldsPicture());
         host.shows = true;

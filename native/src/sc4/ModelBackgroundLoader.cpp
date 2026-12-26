@@ -214,6 +214,13 @@ void cSC4ModelBackgroundLoader::RefocusLoadToNewViewLocation(const SC4RectT<int>
         task.progress = 0.0f;
         task.focus = focus;
         task.rect = rect;
+        if (!cellMade_.empty() && !HoldsView()) {   // port: the spiral starts again, so a cut cell in view has its rest first
+            finishing_ = true;
+            pieceStart_ = mainStart_ = g_host->NowMicroseconds();
+            MakeModelsForPendingCells();
+            finishing_ = false;
+        }
+        if (!cellMade_.empty()) sliceEnded_ = false;   // still cut: the new place's first slice holds the picture
         pendingCells_.clear();
         DropPieces();
         firstSlice_ = true;
