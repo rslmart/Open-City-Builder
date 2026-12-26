@@ -207,7 +207,6 @@ private:
         looks_.Look([&] { if ((readOnly = openFlags_ == kOpenRead)) look(); });
         return readOnly;
     }
-    void ShareFile();   // with the lock
     bool ReadStored(const Stored& stored, std::vector<std::uint8_t>& plain);   // without
     bool DecompressRecord(std::uint32_t offset, std::uint32_t storedSize, std::vector<std::uint8_t>& out);
     bool DecompressRecord(const cGZPersistResourceKey& key, std::vector<std::uint8_t>& out);

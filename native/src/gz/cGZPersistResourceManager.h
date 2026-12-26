@@ -284,7 +284,9 @@ private:
     // The main thread without the city (built-in mod "simthread") has a cache of its own, with its own copy of what it asks for: neither it nor the
     // simulation waits for the other's look-up, nor for a collection. After each collection it drops there what nobody holds. Only a key that no file
     // has, of a type that somebody registered or made a resource of, is looked for in the city's cache.
-    std::map<cGZPersistResourceKey, cIGZPersistResource*, cGZPersistResourceKeyOrder> drawings_;   // main thread only
+    // Main thread only. Known limit: a resource a plug-in registers under a key that a file has too is seen by the simulation, while the drawing keeps
+    // the file's. The game itself registers none like that.
+    std::map<cGZPersistResourceKey, cIGZPersistResource*, cGZPersistResourceKeyOrder> drawings_;
     std::atomic<std::uint32_t> collections_{0};
     std::uint32_t droppedAt_ = 0;   // main thread only: the collection after which it last dropped
     std::atomic<std::uint64_t> registeredTypes_{0};   // a bit per type, shared by types

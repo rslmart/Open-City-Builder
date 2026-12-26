@@ -128,6 +128,8 @@ bool cGZDBSegmentPackedFile::Open(bool read, bool write) {
     if (!ok) {
         file_.Close();
         openFlags_ = 0;
+    } else if (openFlags_ == kOpenRead) {
+        file_.ShareForReadAt();   // here and not at the first read: two threads could meet there
     }
     return ok;
 }
@@ -482,9 +484,7 @@ bool cGZDBSegmentPackedFile::ReadFileSpanWithCount(void* destination, std::uint3
         const NotedLock guard(mutex_, "a segment", key);
         if (!(openFlags_ & 3)) return false;
         at = std::uint64_t{fileStartingOffset_} + offset;
-        ShareFile();
-        file = file_.Shared();
-        if (!file) return file_.Seek(static_cast<int>(at), 0) == at && file_.ReadWithCount(destination, byteCount);
+        return file_.Seek(static_cast<int>(at), 0) == at && file_.ReadWithCount(destination, byteCount);
     }
     return cRZFile::ReadAt(*file, at, destination, byteCount);
 }
@@ -578,12 +578,6 @@ bool cGZDBSegmentPackedFile::DecompressRecord(const cGZPersistResourceKey& key, 
 
 // ---------------------------------------------------------------------------- record operations
 
-void cGZDBSegmentPackedFile::ShareFile() {
-    if (openFlags_ != kOpenRead || file_.Shared()) return;
-    const platform::LookUps::Change change(looks_);
-    file_.ShareForReadAt();
-}
-
 bool cGZDBSegmentPackedFile::FindStored(const cGZPersistResourceKey& key, Stored& out) {
     if (openFlags_ != kOpenRead) return false;
     const auto it = index_.find(key);
@@ -611,7 +605,6 @@ bool cGZDBSegmentPackedFile::OpenRecord(const cGZPersistResourceKey& key, cIGZPe
     if (platform::CitySimBeside() && (flags & 3) == 1) LookUp([&] { listed = !FindStored(key, stored); });
     if (listed) {
         const NotedLock guard(mutex_, "a segment", key);
-        ShareFile();
         if ((flags & 3) != 1 || openRecords_.find(key) != openRecords_.end() || !FindStored(key, stored) ||
             (!stored.packed && stored.size > lazyReadThreshold_))
             return DoOpenRecord(key, out, flags);
@@ -647,7 +640,6 @@ std::uint32_t cGZDBSegmentPackedFile::ReadRecord(const cGZPersistResourceKey& ke
     if (buffer) LookUp([&] { found = FindStored(key, stored); });
     if (!found) {
         const NotedLock guard(mutex_, "a segment", key);
-        ShareFile();
         if (!buffer || !FindStored(key, stored)) return DoReadRecord(key, buffer, size);
     }
     if (!stored.packed) {   // straight into the caller's buffer, which has the bytes of a file cut short although the answer is 0

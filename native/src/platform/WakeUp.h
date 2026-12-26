@@ -52,7 +52,7 @@ public:
 #if defined(__APPLE__)
             if (dispatch_semaphore_wait(semaphore_, ms < 0 ? DISPATCH_TIME_FOREVER : dispatch_time(DISPATCH_TIME_NOW, left)) == 0) return;
 #elif defined(_WIN32)
-            if (::WaitForSingleObject(event_, ms < 0 ? 0xffffffffu : static_cast<unsigned long>(left / 1000000)) == 0) return;
+            if (::WaitForSingleObject(event_, ms < 0 ? 0xffffffffu : static_cast<unsigned long>((left + 999999) / 1000000)) == 0) return;
 #else
             const std::timespec time{static_cast<std::time_t>(left / 1000000000), static_cast<long>(left % 1000000000)};
             if (woken_.load()) return;
@@ -69,7 +69,7 @@ private:
 #if defined(__APPLE__)
     const dispatch_semaphore_t semaphore_ = dispatch_semaphore_create(0);
 #elif defined(_WIN32)
-    void* const event_ = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    void* const event_ = ::CreateEventW(nullptr, 0, 0, nullptr);
 #else
     std::atomic<std::uint32_t> woken_{0};
 #endif
