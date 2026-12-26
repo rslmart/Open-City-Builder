@@ -602,7 +602,8 @@ bool cSC4City::SaveObliterated(cIGZPersistDBSegment* segment) const {
 // i386 0x0003046e: an alternate save (`reuse`), or a city whose flag is clear, takes the previous file's four records (the
 // first one decides; the other three are copied when they are there); otherwise, or when the file has none, the city is
 // rendered, and when that fails the stock picture is written (SC4WriteCityRegionViewThumbnail has written it too then).
-// Port: `all` takes the four behind them too, where the file has them (instances 4 to 7: sc4/RegionViewThumbnail.h).
+// Port: `all` takes the four behind them too, where the file has them (instances 4 to 7: sc4/RegionViewThumbnail.h), and never draws: it is a
+// save beside the picture (app/SaveBeside.h).
 void cSC4City::WriteRegionViewThumbnail(cIGZPersistDBSegment& target, const cIGZString& sourceFile, bool reuse, bool all) {
     if (reuse) renderThumbnail_ = false;
     bool copied = false;
@@ -623,7 +624,7 @@ void cSC4City::WriteRegionViewThumbnail(cIGZPersistDBSegment& target, const cIGZ
         }
     }
     if (!copied) {
-        if (!host_->WriteRegionViewThumbnail(target)) host_->WriteDefaultRegionViewThumbnail(target);
+        if (all || !host_->WriteRegionViewThumbnail(target)) host_->WriteDefaultRegionViewThumbnail(target);
     }
     renderThumbnail_ = true;
 }

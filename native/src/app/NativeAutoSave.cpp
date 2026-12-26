@@ -285,7 +285,7 @@ void TickAutoSave(double nowMs, bool mouseHeld, void (*over)()) {
     if (InputHeld() || lock.asking) return;
     static bool saving = false;   // the failure message runs a modal loop: no second autosave from inside it
     if (saving) return;
-    if (gNow != Now::OnMain && SaveBeside::Can(*app)) return AskAutoSave(app, current);
+    if (gNow != Now::OnMain && platform::CityRunsAlone()) return AskAutoSave(app, current);
     const double asked = platform::PerfNowMs();
     const platform::CityExclusive whole("save");   // port (simthread): this is the frame's input boundary; the city is taken for the save
     TakeCameraMail();   // where the drawing's camera went
@@ -296,8 +296,7 @@ void TickAutoSave(double nowMs, bool mouseHeld, void (*over)()) {
     played = 0;
     saving = true;
     const double began = platform::PerfNowMs();
-    // Port (simthread): the region's pictures are those of the last full save, if the file has any: to draw the whole city takes most of the time, and
-    // nobody sees them before the save is taken back.
+    // Port (simthread): while the city runs by itself only the script word comes here, with the pictures that the simulation thread would write.
     const std::string failed = SaveAutoSave(app, current, platform::CityRunsAlone() ? sc4::SavePictures::AllOfFile : sc4::SavePictures::Drawn);
     NoteAutoSave({.ms = platform::PerfNowMs() - began, .waited = platform::PerfNowMs() - asked, .byMain = true, .failed = failed});
     saving = false;
