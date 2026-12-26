@@ -2222,7 +2222,7 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
     const auto moistureAt = [&](std::int32_t x, std::int32_t z) {
         return landSimulator_ ? host->MoistureIndexAt(static_cast<float>(x) * 16.0f, static_cast<float>(z) * 16.0f) : 0;
     };
-    const bool inParts = platform::CitySimThreadMode() == platform::SimThreadMode::Normal && !debug && !beachDebug;
+    const bool inParts = platform::CitySimThreadMode() == platform::SimThreadMode::Normal && rowEnd - rowStart >= 31 && !debug && !beachDebug;   // two parts at least
     std::vector<std::int32_t> moistures;   // of the land in the rows and columns above
     // What the vertices of row z add to the rows from `first` to `last`.
     const auto decideRow = [&](std::int32_t z, std::int32_t first, std::int32_t last, WeightTables& weightTables) {
@@ -2344,7 +2344,7 @@ void cSTETerrain::DecideSurfaceCover(const TerrainRect& r) {
         WeightTables weightTables;
         const std::int32_t first = rowStart + static_cast<std::int32_t>(begin), last = rowStart + static_cast<std::int32_t>(end) - 1;
         for (std::int32_t z = std::max(first - reach, rowStart); z <= std::min(last + reach, rowEnd); ++z) decideRow(z, first, last, weightTables);
-    }, std::max<std::size_t>(rows / 16, 16));   // a brush's few rows stay one part
+    }, std::max<std::size_t>(rows / 16, 16));
 }
 
 void cSTETerrain::MarkCliff(std::int32_t index, bool evenIsCliff, bool oddIsCliff) {

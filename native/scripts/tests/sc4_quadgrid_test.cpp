@@ -42,6 +42,8 @@ void Refill() {
     SC4QuadGrid fresh(kSide, 1.0f);
     const std::vector<SC4GridElement*> wanted = fill(fresh, after);
     jobs::JobSystem pool(4);
+    static int passes;
+    static jobs::ParallelRunner runner;
     for (const bool several : {false, true}) {
         SC4QuadGrid grid(kSide, 1.0f);
         const std::vector<SC4GridElement*> elements = fill(grid, before);
@@ -57,7 +59,13 @@ void Refill() {
         grid.Quadrant(3, 3).changed = 2;   // was told before
         grid.changes = &told;
         jobs::SetParallelPool(several ? &pool : nullptr);
+        if (several) {
+            runner = jobs::ParallelRunnerSlot();
+            jobs::SetParallelRunner([](std::size_t chunks, void (*run)(void*, std::size_t), void* context) { ++passes; runner(chunks, run, context); });
+        }
+        passes = 0;
         grid.Refill(elements.data(), kCount, flagsOf);
+        CHECK(passes == (several ? 2 : 0));
         jobs::SetParallelPool(nullptr);
         bool same = true;
         for (int x = 0; x < kSide; ++x)
