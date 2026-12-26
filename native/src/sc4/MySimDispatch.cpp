@@ -467,8 +467,10 @@ void cSC4MySimDispatch::StartTracking(int bitmapId, const cRZString& text) {
             if (handle != 0) {
                 trackedOccupant_ = occupant;
                 if (occupant == automataOccupant_.get() && follow_) {
-                    if (IMySimDispatchAutomaton* automaton = acquireAutomaton()) automaton->Release();
-                    if (host) host->ClearVehiclePlayerDrive();
+                    IMySimDispatchAutomaton* automaton = acquireAutomaton();
+                    if (IMySimDispatchAutomataManager* vehicles = host->AutomataManager(kAutomataGroupVehicleDefault))
+                        vehicles->SetPlayerDriveAutomaton(automaton);   // vslot 0x110, SetCameraFollow: the camera goes with them
+                    if (automaton) automaton->Release();
                 }
             }
         }
