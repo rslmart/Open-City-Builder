@@ -17,6 +17,7 @@
 #include <string>
 
 #include "gz/COMLibrary.h"
+#include "platform/HandOver.h"
 #include "platform/PerfLog.h"
 #include "rz/cRZCOMDllDirector.h"
 #include "rz/cRZRandom.h"
@@ -86,6 +87,7 @@ private:
     IGZCOMHost* host_;
     friend struct platform::CountedLocksTest;
     platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Com> lock_;
+    platform::LookUps lookUps_;                   // port: classes_ is looked up without lock_
     bool initialised_ = false;                    // +0x41
     std::map<std::uint32_t, ClassEntry> classes_; // +0x48
     std::map<std::string, std::unique_ptr<cGZCOMLibrary>> libraries_;   // +0x60 (path order)

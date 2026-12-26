@@ -76,11 +76,9 @@ bool cGZCOM::UpdateClassRegistry(cGZCOMLibrary& library) {
 // A class registered again by a newer version replaces the older entry; the library being registered owns it.
 void cGZCOM::AddEntryCallback(std::uint32_t clsid, std::uint32_t version, void* context) {
     auto* self = static_cast<cGZCOM*>(context);
-    auto found = self->classes_.find(clsid);
-    if (found != self->classes_.end()) {
-        if (found->second.version >= version) return;
-        self->classes_.erase(found);
-    }
+    const auto found = self->classes_.find(clsid);
+    if (found != self->classes_.end() && found->second.version >= version) return;
+    const platform::LookUps::Change change(self->lookUps_);
     self->classes_[clsid] = {version, self->registering_};
 }
 
@@ -116,14 +114,13 @@ bool cGZCOM::GetLibObject(cGZCOMLibrary& library, std::uint32_t clsid, std::uint
 }
 
 bool cGZCOM::GetClassObject(std::uint32_t clsid, std::uint32_t iid, void** out) {
-    std::unique_lock lock(lock_);
-    auto found = classes_.find(clsid);
-    if (found != classes_.end()) {
-        cGZCOMLibrary* library = found->second.library;
-        lock.unlock();
-        return GetLibObject(*library, clsid, iid, out);
+    cGZCOMLibrary* library = nullptr;   // port: none is ever deleted
+    const auto look = [&] { if (const auto found = classes_.find(clsid); found != classes_.end()) library = found->second.library; };
+    if (!lookUps_.Look(look)) {
+        const std::lock_guard guard(lock_);
+        look();
     }
-    lock.unlock();
+    if (library) return GetLibObject(*library, clsid, iid, out);
     if (clsid != kGZCOMFrameworkClass) return director_->GetClassObject(clsid, iid, out);
     return framework_->QueryInterface(iid, out);
 }

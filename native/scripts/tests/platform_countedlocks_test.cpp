@@ -57,6 +57,23 @@ bool Counts(auto& mutex, CountedLockId id, const std::function<void()>& call) {
     return holder.Seen();
 }
 
+// The call comes back while another thread, put aside there, has the mutex.
+template <class Mutex>
+bool GoesOnWhileHeld(Mutex& mutex, const std::function<void()>& call) {
+    std::atomic<bool> held{false}, go{false}, late{false};
+    std::thread holder([&] {
+        const std::lock_guard lock(mutex);
+        held = true;
+        for (int i = 0; i < 5000 && !go; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        late = !go;
+    });
+    while (!held) std::this_thread::yield();
+    call();
+    go = true;
+    holder.join();
+    return !late;
+}
+
 // What a line of text is laid out and drawn with: each glyph's advance, place and picture, at the sizes of the city's signs and names.
 std::vector<int> Glyphs(IFontFace& face) {
     std::vector<int> out;
@@ -142,31 +159,49 @@ int main() {
         service->AddRef();
         CHECK(framework.AddSystemService(service));
         const std::uint32_t before = service->RefCount();
-        std::atomic<bool> held{false}, go{false}, late{false};
-        std::thread holder([&] {
-            const std::lock_guard lock(Locks::Lock(framework));
-            held = true;
-            for (int i = 0; i < 5000 && !go; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            late = !go;
-        });
-        while (!held) std::this_thread::yield();
         const auto look = [&] {
             for (int i = 0; i < 20000; ++i) {
                 void* found = nullptr;
                 if (framework.GetSystemService(77, kGZIID_cIGZSystemService, &found)) static_cast<cIGZSystemService*>(found)->Release();
             }
         };
-        std::thread other(look);
-        look();
-        other.join();
-        go = true;
-        holder.join();
+        CHECK(GoesOnWhileHeld(Locks::Lock(framework), [&] {
+            std::thread other(look);
+            look();
+            other.join();
+        }));
         void* none = nullptr;
-        CHECK(!late && service->RefCount() == before && !framework.GetSystemService(78, kGZIID_cIGZSystemService, &none));
+        CHECK(service->RefCount() == before && !framework.GetSystemService(78, kGZIID_cIGZSystemService, &none));
         CHECK(framework.RemoveSystemService(service) && !framework.GetSystemService(77, kGZIID_cIGZSystemService, &none));
         CHECK(service->Release() == 0);
         cGZCOM com(nullptr);
         CHECK(Counts(Locks::Lock(com), CountedLockId::Com, [&] { com.FreeUnusedLibraries(); }));
+        // a class is found, and its object made, while another thread has that lock (a new lot's number is waited for with it, up to a second);
+        // and by two threads while a third registers more
+        static std::atomic<int> made{0};
+        struct Maker final : cRZCOMDllDirector {
+            std::uint32_t GetDirectorID() const override { return 1; }
+            Maker(std::uint32_t first, int count) {
+                for (int i = 0; i < count; ++i) AddCls(first + static_cast<std::uint32_t>(i), +[](std::uint32_t, void** out) { *out = &made; return ++made > 0; });
+            }
+        } first(1000, 100), more(2000, 3000);
+        com.AddLoadedLibrary(cRZString("one"), &first);
+        const auto make = [&] {
+            for (std::uint32_t i = 0; i < 20000; ++i) {
+                void* object = nullptr;
+                if (!com.GetClassObject(1000 + i % 100, 1, &object) || !object) return false;
+            }
+            return true;
+        };
+        CHECK(GoesOnWhileHeld(Locks::Lock(com), [&] { CHECK(make()); }));
+        std::atomic<bool> theirs{false};
+        std::thread other([&] { theirs = make(); });
+        std::thread registers([&] { com.AddLoadedLibrary(cRZString("two"), &more); });
+        CHECK(make());
+        other.join();
+        registers.join();
+        void* object = nullptr;
+        CHECK(theirs && made == 60000 && com.GetClassObject(4999, 1, &object) && object == &made);
         cGZSndMgr sounds;
         CHECK(Counts(Locks::Lock(sounds), CountedLockId::Sounds, [&] { sounds.SystemSndID(1); }));
     }
