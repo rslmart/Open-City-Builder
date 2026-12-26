@@ -356,7 +356,12 @@ bool cSC4COMSerializer::Open(cISC4DBSegment* segment, int mode) {
 bool cSC4COMSerializer::Close() {
     bool result = true;
     if (mode_ == 2 && !saved_) result = SaveClassObjects();
+    const bool note = saved_ && platform::PerfLogOn();
+    const double start = platform::PerfNowMs();
     Reset();
+    if (note)
+        platform::PerfNote("city: save: %d rounds, %d objects, %llu bytes; collected %.1f ms, packed %.1f ms, closed %.1f ms, let go %.1f ms", parts_.rounds,
+                           parts_.objects, static_cast<unsigned long long>(parts_.bytes), parts_.collected, parts_.packed, parts_.closed, platform::PerfNowMs() - start);
     return result;
 }
 
@@ -634,6 +639,9 @@ bool cSC4COMSerializer::SaveClassObjects() {
     if (mode_ != 2 || saved_) return true;
     if (!classesLoaded_ && classes_.empty()) return true;
 
+    parts_ = {};
+    double at = platform::PerfNowMs();
+    const auto lap = [&at](double& part) { const double now = platform::PerfNowMs(); part += now - at; at = now; };
     collecting_ = true;
     pending_.clear();
     for (auto& [classId, info] : classes_) pending_[classId] = info;   // every registered object is pending
@@ -643,6 +651,7 @@ bool cSC4COMSerializer::SaveClassObjects() {
     bool failed = false;
     while (processed != totalObjects_ && !failed) {
         const std::int32_t before = processed;
+        ++parts_.rounds;
         // The class records of one round stay open until all are written: their contents are then compressed in parallel
         // and the records closed in the order they were opened (the original closes each as it is written; the file is
         // the same, a closed record's place depends only on the order of the closes).
@@ -681,6 +690,7 @@ bool cSC4COMSerializer::SaveClassObjects() {
                     stream->SetUint32(crc);
                     record->SeekAbsolute(end);
                     ++savedCount;
+                    parts_.bytes += size;
                 }
                 info.objects.erase(id);
                 ++processed;
@@ -696,11 +706,14 @@ bool cSC4COMSerializer::SaveClassObjects() {
             }
             opened.push_back(stream);
         }
+        lap(parts_.collected);
         if (!failed) segment_->PrecompressOpenRecords();
+        lap(parts_.packed);
         for (cISC4DBSegmentOStream* stream : opened) {
             if (!segment_->CloseOStream(stream)) failed = true;
             stream->Release();
         }
+        lap(parts_.closed);
         if (failed) break;
         segment_->SetPercentageCompletion(static_cast<float>(processed) * 100.0f / static_cast<float>(totalObjects_));
         if (processed == before) break;   // nothing left to write (deviation: the original could spin)
@@ -723,6 +736,8 @@ bool cSC4COMSerializer::SaveClassObjects() {
         ok = closed && !table->GetError();
         table->Release();
     }
+    lap(parts_.closed);   // (the class table)
+    parts_.objects = savedCount;
     if (!ok) return false;
     saved_ = true;
     return true;

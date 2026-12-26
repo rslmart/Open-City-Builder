@@ -252,6 +252,11 @@ private:
     int totalObjects_ = 0;                          // +0x54
     bool classesLoaded_ = false;                    // +0x58
     bool saved_ = false;                            // +0x59
+    struct {   // of the save, for SC4_PERFLOG: its line comes when Close has let the objects go
+        int rounds = 0, objects = 0;
+        std::uint64_t bytes = 0;
+        double collected = 0, packed = 0, closed = 0;
+    } parts_;
     // +0x60, not owned: the segment owns its serializer (the GOG build keeps a plain pointer, +0x2c). A counted reference
     // made a cycle when the packed file's compaction reopened the segment inside Close, leaking the segment per save.
     cISC4DBSegment* segment_ = nullptr;
