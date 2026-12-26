@@ -19,7 +19,6 @@
 #include "platform/CityLock.h"
 #include "platform/ToolEvents.h"
 #include "platform/WaitProbe.h"
-#include "render/scene/TextureRequests.h"
 
 using namespace platform;
 static int failures = 0;
@@ -107,8 +106,6 @@ int main() {
         CHECK(Counts(Locks::Posts(server), CountedLockId::Posts, [&] { server.GetMessageQueueSize(); }));
         CHECK(Counts(Locks::General(server), CountedLockId::General, [&] { server.SendGeneralMessages(); }));
     }
-    scene::TextureRequests requests;
-    std::thread([&] { CHECK(Counts(Locks::Of(requests), CountedLockId::TextureKeys, [&] { requests.Set({1, 2}, {}); })); }).join();   // the simulation's side
     {   // the shown windows need none: only the last picture's are found, and once it was looked at that one stays
         native::DispatchShownWindows shown;
         std::vector<sc4::DispatchViewChildWindow> windows(2), seen;

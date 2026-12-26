@@ -1,5 +1,5 @@
 // The drawing's texture table (render/scene/TextureRequests.h): a miss draws on with the last texture and asks once, a late answer
-// reports each asker once, a replaced texture leaves no stale id, a mutex the city holds is not waited for, a handle of an ended epoch is not found again, a load
+// reports each asker once, a replaced texture leaves no stale id, neither side waits for the other, a handle of an ended epoch is not found again, a load
 // at once; and a drawing thread that asks while the city answers. Run it with SAN=thread too.
 #include <atomic>
 #include <cstdio>
@@ -7,6 +7,7 @@
 #include <mutex>
 #include <set>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "render/scene/TextureRequests.h"
@@ -18,21 +19,7 @@ using namespace scene;
 using Keys = std::vector<TextureKey>;
 using Handles = std::vector<Handle>;
 
-struct scene::TextureRequestsTest {   // the city's side is in the middle of something
-    template <class Fn>
-    static void WhileHeld(TextureRequests& table, Fn&& fn) {
-        std::atomic<int> state{0};
-        std::thread city([&] {
-            std::lock_guard lock(table.mutex_);
-            state = 1;
-            while (state != 2) std::this_thread::yield();
-        });
-        while (state != 1) std::this_thread::yield();
-        fn();
-        state = 2;
-        city.join();
-    }
-};
+template <class Fn> static void Elsewhere(Fn&& work) { std::thread(work).join(); }   // it comes back: so nothing there waited for this thread
 
 int main() {
     const auto later = [](const TextureKey&) { return false; };
@@ -59,14 +46,11 @@ int main() {
         // replaced: the new id, and everything kept is drawn again
         table.Set(b, {{21}, false});
         CHECK(acquire() && id(table.Ask(b, drawn, one, later)) == 21 && !acquire());
-        // the mutex is held: the drawing goes on without news, and its keys go with the next try
+        // told of, and not seen before the next Acquire: it is asked for all the same
         const TextureKey d{8, 2};
         table.Set(d, {{40}, false});
-        TextureRequestsTest::WhileHeld(table, [&] {
-            CHECK(!acquire() && id(table.Ask(d, drawn, one, later)) == 21 && id(table.Ask(none, drawn, two, later)) == 21);
-        });
-        CHECK(table.TakeWanted().empty());
-        CHECK(!acquire() && told == Handles{one} && id(table.Ask(d, drawn, one, later)) == 40 && table.TakeWanted() == (Keys{d, none}));
+        CHECK(id(table.Ask(d, drawn, one, later)) == 21 && id(table.Ask(none, drawn, two, later)) == 21 && table.TakeWanted() == (Keys{d, none}));
+        CHECK(!acquire() && told == Handles{one} && id(table.Ask(d, drawn, one, later)) == 40 && table.TakeWanted().empty());
         // the game has no such texture: that is an answer too
         table.Set(none, {});
         const bool all = acquire();
@@ -127,10 +111,8 @@ int main() {
         CHECK(!table.Asked() && !table.TakeAnswer(first));
         acquire();
         CHECK(table.Asked() && table.Asked()->pass == 1 && table.Ask(a, drawn, {}, later));   // told of before: it is in the table first
-        TextureRequestsTest::WhileHeld(table, [&] { table.Answer([](std::uint32_t id) { return id == 11; }); });
-        CHECK(!table.Asked() && !table.TakeAnswer(first));   // the mutex was held: with the next try
-        acquire();
-        CHECK(table.TakeAnswer(first) && first.textures.data() == moved);   // never copied on its way
+        table.Answer([](std::uint32_t id) { return id == 11; });
+        CHECK(!table.Asked() && table.TakeAnswer(first) && first.textures.data() == moved);   // never copied on its way
         CHECK(first.textures[0].named && !first.textures[1].named && !table.TakeAnswer(first));
         CHECK(table.Ask(a, drawn, {}, later) && !table.Ask(b, fresh, {}, later) && !first.textures[2].named && table.Ask(none, fresh, {}, later));   // the third stays
         offer(2);
@@ -143,6 +125,51 @@ int main() {
         CHECK(table.Asked() && table.Asked()->pass == 3);
         table.Set(a, {{10, 11}, false});   // the same one again: nothing kept is stale
         CHECK(!acquire());
+    }
+    {   // each side is put aside in the middle of a call: the other goes on, all it told comes, and the last of it counts
+        TextureRequests table;
+        TextureKey drawn, fresh;
+        const auto offer = [&](std::uint64_t pass) {
+            TextureRequests::Release release;
+            release.pass = pass;
+            release.textures = {{a, {10}}, {b, {22}}};
+            table.Offer(std::move(release));
+        };
+        TextureRequests::Release asked;
+        CHECK(!table.Ask(a, drawn, one, later) && !table.Ask(b, fresh, two, later));
+        table.Set(a, {{10}, false});
+        int told = 0;
+        table.Acquire([&](const Handle& h) {   // the drawing
+            CHECK(h == one && ++told == 1);
+            Elsewhere([&] {
+                CHECK(table.TakeWanted() == (Keys{a, b}));
+                table.Set(b, {{21}, false}), table.Set(b, {{22}, false});
+                offer(1);
+            });
+        });
+        CHECK(told == 1 && !table.Asked());
+        CHECK(table.Acquire([&](const Handle& h) { CHECK(h == two && ++told == 2); }) && told == 2 && table.Asked());
+        const Texture* last = table.Ask(b, fresh, {}, later);
+        CHECK(last && last->ids[0] == 22);
+        bool once = false;
+        table.Answer([&](std::uint32_t) {
+            if (!std::exchange(once, true)) Elsewhere([&] {
+                asked.pass = 1;
+                CHECK(!table.TakeAnswer(asked));
+                table.Set(none, {{30}, false});
+                offer(2);
+            });
+            return false;
+        });
+        asked.pass = 2;
+        CHECK(!table.TakeAnswer(asked));   // the first pass's
+        table.Ask(none, drawn, {}, [&](const TextureKey&) {   // the city, on the thread that has both
+            Elsewhere([&] { CHECK(!table.TakeAnswer(asked) && table.TakeWanted().empty()); });
+            return true;
+        });
+        CHECK(drawn == none && table.Asked() && table.Asked()->pass == 2);
+        table.Answer([](std::uint32_t) { return true; });
+        CHECK(table.TakeAnswer(asked) && asked.textures.size() == 2 && asked.textures[1].named);
     }
     {   // two threads: every id that is drawn with was uploaded before, and nobody who asked is forgotten or told twice
         constexpr std::uint32_t kKeys = 3000;
