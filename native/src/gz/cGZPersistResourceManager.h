@@ -290,6 +290,7 @@ private:
     std::atomic<std::uint32_t> collections_{0};
     std::uint32_t droppedAt_ = 0;   // main thread only: the collection after which it last dropped
     std::atomic<std::uint64_t> registeredTypes_{0};   // a bit per type, shared by types
+    // Known limit: a type that shares a registered one's bit of 64 and cannot be read reaches the cache's lock too; the drawing asks for none.
     static std::uint64_t TypeBit(std::uint32_t type) { return std::uint64_t{1} << (type * 0x9e3779b1u >> 26); }
     struct Factories {
         std::unordered_map<std::uint32_t, std::uint32_t> typeToClass;        // resource type -> class id

@@ -266,13 +266,13 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "The FPS cheat still overrides it. Takes effect when the speed changes or a city is opened.",
          kCity, {}, {}, nullptr, true},
         {"simthread", "Simulation Thread",
-         "The city's simulation runs on its own processor core, so pictures, scrolling, zooming and turning no longer wait "
-         "for it, nor it for them: the city keeps running while you move the view, follow a car or fly, and neither Auto Save "
-         "nor Save City stops the picture. At the fastest speed a Windows laptop drew 110 pictures a second instead of 15 in "
-         "256 and 512 cities, days as before. It takes about 80 to 400 MB more memory, and a saved city's picture for the region "
-         "is drawn when you leave it: leaving a 512 city took 8 seconds instead of 3. "
-         "Smoother Frames does nothing while this is on, and tutorial cities run as before. "
-         "Experimental: tested on macOS and Windows, and off with the Vulkan renderer. Takes effect when the game starts.",
+         "The simulation runs on its own thread, so the picture goes on while the city is simulated, also while you scroll, zoom "
+         "or turn. The city keeps running while you move the view, follow a car or fly, and neither Auto Save nor Save City stops "
+         "the picture; a 512 city itself stands a second or two while it is saved. At cheetah speed with Faster Cheetah on, a "
+         "Windows laptop drew 110 pictures a second, not 15, in 256 and 512 cities, days as before. Needs 80 to 400 MB more "
+         "memory. A city's region picture is drawn when you leave it: 8 seconds, not 3, for a 512. Smoother Frames does "
+         "nothing with this; tutorial cities run as before. "
+         "Experimental: tested on macOS and Windows, off with the Vulkan renderer. Takes effect when the game starts.",
          kCity, {}, {}, nullptr, true},
         {"viewmovesim", "City Keeps Running While the View Moves",
          "The shipped game stops the city's clock while the view keeps moving, until the buildings in view have been drawn "

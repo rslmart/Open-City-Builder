@@ -69,6 +69,7 @@ private:
 // What many look something up in and few change: what is there now never changes, a change brings a new one. Nobody waits: a look goes on in the one it
 // began with. Only who changes it takes a mutex, the owner's. The old one goes when no look is under way, at this change or a later one, so what it
 // names has to live that long (it holds the references). A look may be long, throw, and change the list it looks in.
+// Known limit: old copies are given back at the next change (or at the end), and not while looks never pause.
 template <class T>
 class Published {
 public:

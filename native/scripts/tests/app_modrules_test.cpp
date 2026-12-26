@@ -291,7 +291,8 @@ int main() {
         for (const auto& [key, n] : keys) CHECK(n == 1);
         const BuiltinMod* thread = FindBuiltinMod("simthread");   // its text says what is so: where it is off, and what still waits
         const std::string told = thread ? thread->tip : "";
-        for (const char* so : {"no longer wait", "keeps running while you move the view", "neither Auto Save nor Save City stops the picture", "more memory", "when you leave it",
+        for (const char* so : {"picture goes on while the city is simulated", "stands a second or two", "At cheetah speed with Faster Cheetah",
+                               "keeps running while you move the view", "neither Auto Save nor Save City stops the picture", "more memory", "when you leave it",
                                "Smoother Frames does nothing", "tutorial cities", "Experimental", "macOS and Windows", "off with the Vulkan"})
             CHECK(told.find(so) != std::string::npos);
         const BuiltinMod* moving = FindBuiltinMod("viewmovesim");   // ... and what this one is still for
