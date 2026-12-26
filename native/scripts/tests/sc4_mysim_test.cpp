@@ -1719,6 +1719,16 @@ int main() {
         CHECK(sim->GetLocation(xyz));
         CHECK(xyz[2] == 200.0f);                                         // residence position
         CHECK(xyz[1] == host.terrainHeight);
+        // on the way, in no building: the camera goes to where the sim is, and stays when that is not known
+        const auto homeState = sim->State();
+        sim->SetStateForTest(1);
+        sim->Find();
+        CHECK(host.cameraPosition[0] == 100.0f && host.cameraPosition[2] == 200.0f);
+        host.dispatchLog.current = MySimLocation();
+        host.cameraCalled = false;
+        sim->Find();
+        CHECK(!host.cameraCalled);
+        sim->SetStateForTest(homeState);
 
     }
 
