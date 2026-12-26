@@ -131,6 +131,7 @@
 #include "gz/StreamOps.h"
 #include "gz/cIGZMessage2.h"
 #include "platform/MainSide.h"
+#include "platform/PerfLog.h"
 #include "platform/PictureCount.h"
 #include "gz/cIGZSerializable.h"
 #include "gz/cIGZString.h"
@@ -149,6 +150,8 @@
 #include "sc4/ViewUtilities.h"
 
 namespace sc4 { class cISC4OccupantFilter; }   // sc4/OccupantManager.h
+// SC4_PERFLOG (port): what a step's publish is made of (platform::PerfParts).
+namespace sc4 { enum class PublishPart { Lists, Pages, Draws, Ground, Cars, Free, Queue, Anew, Count }; }
 class cISC4ViewObject3D;
 class cIGZBuffer;
 class SC43DGridElement;

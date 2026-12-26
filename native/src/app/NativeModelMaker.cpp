@@ -1431,9 +1431,17 @@ void ExtractGroundScene(sc4::cSC43DRender& render) {
 void PublishStepPicture() {
     sc4::cSC43DRender* render = CityRenderer();
     if (!platform::CityStepsNow() || !render || !g_groundScene || Terrain() != &g_groundScene->Terrain()) return;
+    platform::PerfParts<sc4::PublishPart> parts;   // SC4_PERFLOG
     if (!render->StepContext()) return;
     ExtractGround(*render, {});   // the rows are the drawing's: FollowDrawnView
+    parts.Lap(sc4::PublishPart::Ground);
     render->PublishPicture();
+    if (!platform::PerfLogOn()) return;
+    const double total = platform::PerfNowMs() - parts.began, *const ms = parts.ms;
+    if (total > 20.0)
+        platform::PerfNote("publish parts: lists %.1f, pages %.1f, draws %.1f, ground %.1f, cars %.1f, free %.1f, queue %.1f, anew %.1f, rest %.1f ms, "
+                           "quadrants %zu, things %zu",
+                           ms[0], ms[1], ms[2], ms[3], ms[4], ms[5], ms[6], ms[7], parts.Rest(total), parts.count[0], parts.count[1]);
 }
 void AwaitStepPicture() {
     sc4::cSC43DRender* render = CityRenderer();

@@ -1760,6 +1760,20 @@ cS3DBoundingBox UnionBox(const cS3DBoundingBox& oldBox, const cS3DBoundingBox& n
 
 // The quadrant flag is 1 unless the element is both not-highlighted and static.
 std::uint32_t GridFlags(const SC4GridElement& element) { return ((element.flags >> 7) | ~(element.flags >> 3)) & 1u; }
+
+// SC4_PERFLOG (port): what a view change's grid is made of. Made where the change is handled; no line when the grid was not rebuilt.
+enum class GridPart { Queue, Listing, Boxes, Cells, Flags, Refill, Replace, StaticListing, StaticFlags, Count };
+using GridParts = platform::PerfParts<GridPart>;
+struct GridLine : GridParts {
+    explicit GridLine(std::size_t queued) { count[1] = queued; }
+    ~GridLine() {
+        if (open != this || count[0] == 0) return;
+        const double total = platform::PerfNowMs() - began;
+        platform::PerfNote("grid parts: queue %.1f, listing %.1f, boxes %.1f, cells %.1f, flags %.1f, refill %.1f, replace %.1f, static listing %.1f, "
+                           "static flags %.1f, rest %.1f ms, elements %zu, models in the queue %zu",
+                           ms[0], ms[1], ms[2], ms[3], ms[4], ms[5], ms[6], ms[7], ms[8], Rest(total), count[0], count[1]);
+    }
+};
 }  // namespace
 
 SC43DGridElement* cSC43DRender::CreateGridElement() {
@@ -2327,6 +2341,7 @@ void cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, in
     // 0x100765592: only a zoom or rotation change matters; every element is re-created and re-inserted into a fresh
     // grid (the old grid's cell metrics are still used for the cell rectangle, see the header quirk).
     if (newZoom == oldZoom && newRotation == oldRotation) return;
+    if (GridParts::open && quadGrid_) GridParts::open->count[0] = static_cast<std::size_t>(std::max(quadGrid_->ElementCount(), 0));
     const bool classic = moderncamera::PitchGeneration() == 0;   // port: asked before the block below ends a wait for it
     if (viewUtilities_) {
         gridPitch_ = viewUtilities_->PitchAngle();   // port: what Draw compares the camera's pitch with
@@ -2388,6 +2403,7 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
         gridTilted_ = moderncamera::Tilted();   // port: nothing in it to keep an order for; what comes in next is placed at this pitch
         return;
     }
+    GridParts::Skip();
     std::vector<SC4GridElement*> elements(static_cast<std::size_t>(count));
     quadGrid_->GetAllElements(elements.data(), count);
     // Port (built-in mod "moderncamera"): a grid lists its elements by their first quadrant, and elements that share it in
@@ -2400,6 +2416,7 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
         std::stable_sort(elements.begin(), elements.begin() + count, [](SC4GridElement* a, SC4GridElement* b) {
             return static_cast<SC43DGridElement*>(a)->order < static_cast<SC43DGridElement*>(b)->order;
         });
+    GridParts::Lap(GridPart::Listing);
     SC4QuadGrid* newGrid = CreateQuadGrid();
     for (int i = 0; i < count; ++i) {
         auto* old = static_cast<SC43DGridElement*>(elements[static_cast<std::size_t>(i)]);
@@ -2445,16 +2462,19 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
         statics_->AllLists();
         quadGrid_->Trade(*newGrid);
         delete newGrid;
+        GridParts::Lap(GridPart::Replace);
         return;
     }
     delete quadGrid_;
     quadGrid_ = newGrid;
+    GridParts::Lap(GridPart::Replace);
 }
 
 void cSC43DRender::ReorderQuadGrid(int rotation) {
     int count = quadGrid_ ? quadGrid_->ElementCount() : 0;
     if (count <= 0) return;
     // The order a fresh grid is filled in, which is GetAllElements': by first quadrant, then as that one lists them. Without its marks.
+    GridParts::Skip();
     std::vector<SC4GridElement*> elements;
     elements.reserve(static_cast<std::size_t>(count));
     const int dimension = quadGrid_->Dimension();
@@ -2463,6 +2483,7 @@ void cSC43DRender::ReorderQuadGrid(int rotation) {
             for (SC4GridElement* element : quadGrid_->Quadrant(x, z).elements)
                 if (std::max(element->x0, 0) == x && std::max(element->z0, 0) == z) elements.push_back(element);
     count = static_cast<int>(elements.size());
+    GridParts::Lap(GridPart::Listing);
     // What has an order, is shared or asks a model (a getter may keep what it works out: power poles): only the thread that has the
     // city. Every model is asked, as for a fresh grid: a box may be another one that the renderer was not told of (a turn with
     // SC4_BACKGROUNDLOAD=off).
@@ -2477,6 +2498,7 @@ void cSC43DRender::ReorderQuadGrid(int rotation) {
         SetElementBox(element, worldBox);   // a turned icon's old box has its old shape
         if (statics_) statics_->Moved(*element);
     }
+    GridParts::Lap(GridPart::Boxes);
     // The new cells, on several threads (sc4/StepCopy.h). A box with cells on one axis only goes to the first cells too; the fresh
     // grid would keep it in no list (no such place is known).
     std::vector<std::array<std::int32_t, 4>> cells(static_cast<std::size_t>(count));
@@ -2493,6 +2515,7 @@ void cSC43DRender::ReorderQuadGrid(int rotation) {
                 cells[i] = {placed.x0, placed.z0, placed.x1, placed.z1};
         }
     });
+    GridParts::Lap(GridPart::Cells);
     for (int i = 0; i < count; ++i) {
         SC4GridElement* element = elements[static_cast<std::size_t>(i)];
         const std::array<std::int32_t, 4>& placed = cells[static_cast<std::size_t>(i)];
@@ -2502,14 +2525,18 @@ void cSC43DRender::ReorderQuadGrid(int rotation) {
         element->x0 = placed[0], element->z0 = placed[1], element->x1 = placed[2], element->z1 = placed[3];
     }
     nextGridOrder_ = static_cast<std::uint32_t>(count);
+    GridParts::Lap(GridPart::Flags);
     quadGrid_->Refill(elements.data(), count, GridFlags);
+    GridParts::Lap(GridPart::Refill);
 }
 
 void cSC43DRender::DoViewRotationChange2(int oldZoom, int oldRotation, int newZoom, int newRotation) {
     // 0x10076385e: the camera rotation changed (the caller already compared the two rotations). Everything the old
     // rotation placed in the grid is rebuilt, the backing store goes stale and the dirty rectangles are dropped.
     if (oldRotation == newRotation) return;
+    const GridLine line(modelChanges_.size());
     if (!modelChanges_.empty()) ProcessModelChangeQueue();
+    GridParts::Lap(GridPart::Queue);
     captureDirtyRectangles_ = true;
     backingStoreValid_ = false;
     drawContext_->SetZoomAndRotation(newZoom, newRotation);
@@ -2526,7 +2553,9 @@ void cSC43DRender::DoViewZoomChange3(int oldZoom, int oldRotation, int newZoom, 
     // Windows 0x007caa60: the zoom changed. The backing store is on under kBackingStoreMaxZoomAll, the grid is
     // rebuilt and every element's static flag re-evaluated.
     if (oldZoom == newZoom) return;
+    const GridLine line(modelChanges_.size());
     if (!modelChanges_.empty()) ProcessModelChangeQueue();
+    GridParts::Lap(GridPart::Queue);
     UpdateBackingStoreForZoom(newZoom);
     captureDirtyRectangles_ = true;
     backingStoreValid_ = false;
@@ -2564,10 +2593,12 @@ void cSC43DRender::ReevaluateBackingStoreObjectFlags() {
     // 0x1007657c6: after a zoom change every element's static flag is recomputed, and every quadrant is marked as
     // filled so the dynamic pass walks it.
     if (!quadGrid_) return;
+    GridParts::Skip();
     int count = quadGrid_->ElementCount();
     if (count > 0) {
         std::vector<SC4GridElement*> elements(static_cast<std::size_t>(count));
         quadGrid_->GetAllElements(elements.data(), count);
+        GridParts::Lap(GridPart::StaticListing);
         for (int i = 0; i < count; ++i) {
             auto* element = static_cast<SC43DGridElement*>(elements[static_cast<std::size_t>(i)]);
             const std::uint16_t flags = element->flags;
@@ -2589,6 +2620,7 @@ void cSC43DRender::ReevaluateBackingStoreObjectFlags() {
             quadrant.flags = (quadrant.flags & 0xffff0000u) | 1u;
             quadrant.changed |= 1;
         }
+    GridParts::Lap(GridPart::StaticFlags);
 }
 
 
@@ -3774,7 +3806,9 @@ SC4DrawContext* cSC43DRender::StepContext() {
 bool cSC43DRender::PublishStatics() {
     if (!StepsStatics()) return modelChanges_.empty() && redraws_.empty() && !redrawAll_;   // else the next picture is a whole one (AsksWhole)
     if (!stepContext_->LightSent() || statics_->Waits()) return false;
+    platform::PerfParts<PublishPart>::Skip();
     if (!modelChanges_.empty()) ProcessModelChangeQueue();
+    platform::PerfParts<PublishPart>::Lap(PublishPart::Queue);
     const bool another = sentView_ != cityView_;
     if (another) {   // all of it is drawn: a texture that is not there would leave a hole
         redrawAll_ = true;
@@ -3785,6 +3819,7 @@ bool cSC43DRender::PublishStatics() {
         for (int x = x0; x <= x1; ++x)
             for (int z = z0; z <= z1; ++z)
                 for (const SC4GridElement* element : quadGrid_->Quadrant(x, z).elements) statics_->Anew(static_cast<const SC43DGridElement&>(*element));
+        platform::PerfParts<PublishPart>::Lap(PublishPart::Anew);
     }
     std::unique_ptr<scene::StaticRedraws> news;
     if (redrawAll_ || !redraws_.empty()) {
@@ -3815,7 +3850,9 @@ void cSC43DRender::PublishPicture() {
             cityMove_ = CityMove{toldTarget_, cameraControl_->ViewTargetVelocity(), heardScroll_};
         }
         inStep_ = true;
+        platform::PerfParts<PublishPart>::Skip();
         ExtractMovingView(*stepContext_, turnCamera_, true, nullptr);
+        platform::PerfParts<PublishPart>::Lap(PublishPart::Cars);
         inStep_ = false;
     } else {   // nothing is made: a view that was asked for stays asked for, and the old one and its picture stay
         drains_ = true;
@@ -5246,7 +5283,9 @@ bool cSC43DRender::DoMessage(cIGZMessage2* message) {
         const auto* newView = static_cast<const int*>(standard->GetVoid2());
         if (!oldView || !newView) return true;
         if (movers_ && !platform::OnMainThread()) {   // port: a step or a tick has a new view: the city's part of what follows (ShowStepView)
+            const GridLine line(modelChanges_.size());
             if (!modelChanges_.empty()) ProcessModelChangeQueue();
+            GridParts::Lap(GridPart::Queue);
             const bool zoomed = type == 0xa6b79602;
             if (zoomed) {
                 const std::lock_guard lock(mailMutex_);
