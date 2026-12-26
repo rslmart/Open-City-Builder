@@ -517,8 +517,8 @@ public:
     virtual void ShowTicker() = 0;                      // +0x38 @ 0x10031c644
     virtual void HideTicker() = 0;                      // +0x40 @ 0x10031c760
 };
-// cSC4MySimWinProc (+0x460).
-class IMySimWindow : public gz::cIGZWinProc {
+// cSC4MySimWinProc (+0x460). Port: the panel's window gets it for its procedure as it is, so it says itself what it takes without the city.
+class IMySimWindow : public gz::cIGZWinProc, public platform::HearsInput {
 public:
     virtual void Init() = 0;                            // @ 0x10031571e
     virtual void Show() = 0;                            // @ 0x10031b54a

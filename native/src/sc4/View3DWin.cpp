@@ -4000,7 +4000,10 @@ bool cSC4View3DWin::HearsFree(const cGZMessage& m) const {
                       In(button, {0xca35cb74u, 0xca35cb76u, 0xca35cb78u, 0x0992fd36u, 0xebf9e342u, 0x43u, 0xaa75ca06u}) ||
                       // the four panel toggles (at work in OnChanged), the mayor's sub-panels, the graphs' other buttons, the mayor panel's close
                       In(button, {0x2988bc85u, 0x4988bc6au, 0xc988bc79u, 0x8988bc94u, 0x99887755u, 0xabc54125u, 0x49edf9b7u, 0x41u, 0x15200002u,
-                                  0x15200003u, 0x29d27ec0u, 0x49d27ed0u, 0x09d27eb0u, 0xaa9211b3u, 0xea6fa936u});
+                                  0x15200003u, 0x29d27ec0u, 0x49d27ed0u, 0x09d27eb0u, 0xaa9211b3u, 0xea6fa936u}) ||
+                      // save, quit, the photo, the album and leave: nothing here acts on them, the panel's procedure does and takes the city by
+                      // their names (cSC4PanelUIWinProc)
+                      In(button, {0x26c10a3du, 0x26c10a3eu, 0x8a1da655u, 0xca1da670u, 0xc98f4f48u});
     if (menu) return m.param1 == gz::kBtnCmdActivated;
     for (const ButtonCommand& entry : kButtonCommands)
         if (entry.button == button)

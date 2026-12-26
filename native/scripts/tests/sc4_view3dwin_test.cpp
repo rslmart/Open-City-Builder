@@ -14,6 +14,7 @@
 #include <cstring>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -27,6 +28,7 @@
 #include "platform/MainSide.h"
 #include "platform/MainThread.h"
 #include "city_owner.h"
+#include "app/MySimWindow.h"
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeBoot.h"
 #include "app/NativeCity.h"
@@ -40,7 +42,12 @@
 #include "app/NativeZoneTool.h"
 #include "app/ScriptTick.h"
 #include "app/ScriptView.h"
+#include "dbpf/DBPFReader.h"
+#include "gz/SmallObjects.h"
+#include "gz/WinBMP.h"
 #include "gz/WinBtn.h"
+#include "gz/WinFlatRect.h"
+#include "gz/WinTextEdit.h"
 #include "gz/CommandParameterSet.h"
 #include "gz/WinGen.h"
 #include "gz/WinMgrBase.h"
@@ -50,6 +57,8 @@
 #include "sc4/AnimationTickManager.h"
 #include "sc4/AutoHelpers.h"
 #include "sc4/WinAuraAlert.h"
+#include "sc4/SmallWinProcs.h"
+#include "sc4/WinSmallViews.h"
 #include "sc4/SC4UI.h"
 #include "sc4/ModernCamera.h"
 #include "sc4/SLBuffer.h"
@@ -681,6 +690,7 @@ struct FakeMySimProc final : IMySimWindow {
     std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
     std::uint32_t Release() override { return static_cast<std::uint32_t>(refs > 0 ? --refs : 0); }
     bool DoWinProcMessage(cIGZWin*, cGZMessage&) override { return false; }
+    bool HearsFree(const cGZMessage&) const override { return true; }
     void Init() override { ++inits; }
     void Show() override { ++shows; }
     void Hide() override { ++hides; }
@@ -979,6 +989,7 @@ struct FakeHost final : IView3DWinHost {
     void ShutdownBuildingSelectWinProc(cIGZUnknown*) override { ++buildingShutdowns; }
     // ---- AddGUI's construction seams (0x1007892fc and its callees)
     std::map<std::uint32_t, cIGZWin*> scriptWindows;                 // by window id
+    std::function<cIGZWin*(const cGZPersistResourceKey&, cIGZWin*, std::uint32_t)> realWindows;   // set: the game's own, with their procedures
     std::vector<std::pair<cGZPersistResourceKey, std::uint32_t>> scriptRequests;
     std::map<std::uint32_t, cIGZBuffer*> images;                     // by instance
     std::vector<std::uint32_t> imageRequests;
@@ -1020,6 +1031,7 @@ struct FakeHost final : IView3DWinHost {
 
     cIGZWin* CreateWindowFromScript(const cGZPersistResourceKey& key, cIGZWin* parent, std::uint32_t id) override {
         scriptRequests.emplace_back(key, id);
+        if (realWindows) return realWindows(key, parent, id);
         auto it = scriptWindows.find(id);
         if (it == scriptWindows.end() || !it->second) return nullptr;
         if (parent) parent->ChildAdd(it->second);
@@ -1071,6 +1083,11 @@ struct FakeHost final : IView3DWinHost {
         out.AssignFromCString("Show panel");
     }
     gz::cIGZWinProc* CreatePanelUIWinProc() override {
+        if (realWindows) {
+            auto* proc = new cSC4PanelUIWinProc();
+            proc->AddRef();
+            return proc;
+        }
         if (!panelProc) { panelProc = new FakePanelUIProc(); panelProc->AddRef(); }
         return panelProc;
     }
@@ -1079,6 +1096,11 @@ struct FakeHost final : IView3DWinHost {
         return newsProc;
     }
     IMySimWindow* CreateMySimWinProc(gz::cIGZWinGen* panel) override {
+        if (realWindows) {
+            auto* window = new native::MySimWindow(new cSC4MySimWinProc(panel));   // as app/NativeCityUi.cpp
+            window->AddRef();
+            return window;
+        }
         if (!mySimProc) { mySimProc = new FakeMySimProc(); mySimProc->AddRef(); }
         mySimProc->panel = panel;
         return mySimProc;
@@ -4010,6 +4032,107 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     host.router.active = routed;
 }
 
+// A UI script of the game: its windows, with the classes, places, flags and parents that it gives them. The gauges and the lists of advice (their
+// classes say of themselves that they take the mouse: WinRCI.h, WinTrendBar.h, WinAuraAlert.h, WinAdviceList.h) are bare windows here.
+cIGZWin* WindowsOfScript(const dbpf::Package& game, std::uint32_t instance, cIGZWin* root, std::uint32_t id, FakeMgr& mgr, std::vector<cGZWin*>& made) {
+    const dbpf::Entry* entry = game.Find(0, kView3DGuiGroup, instance);
+    std::vector<std::uint8_t> bytes;
+    if (!entry || !game.Read(*entry, bytes)) return nullptr;
+    std::istringstream script(std::string(bytes.begin(), bytes.end()));
+    std::vector<cIGZWin*> parents{root};
+    cIGZWin *last = nullptr, *asked = nullptr;
+    for (std::string line; std::getline(script, line);) {
+        if (line.find("<CHILDREN>") != std::string::npos) parents.push_back(last);
+        if (line.find("</CHILDREN>") != std::string::npos) parents.pop_back();
+        if (line.find("<LEGACY") == std::string::npos) continue;
+        const auto value = [&line](const char* name) {
+            const std::size_t at = line.find(std::string(" ") + name + "=");
+            return at == std::string::npos ? std::string() : line.substr(at + std::strlen(name) + 2, line.find(' ', at + 1) - at - std::strlen(name) - 2);
+        };
+        const std::string type = value("clsid");
+        cGZWin* window;
+        gz::cGZWinBtn* button = nullptr;
+        if (type == "GZWinBtn") window = button = new gz::cGZWinBtn(&mgr);
+        else if (type == "GZWinBMP") {
+            auto* const picture = new gz::cGZWinBMP(&mgr);
+            picture->SetWinBMPFlag(gz::kWinBMPPassMessages, value("notify") == "yes");
+            window = picture;
+        }
+        else if (type == "GZWinText" || type == "0xaa7cecfd") {
+            auto* const text = new gz::cGZWinText(&mgr);
+            text->SetWinTextFlag(gz::kTextPassThrough, value("notify") == "yes");
+            window = text;
+        }
+        else if (type == "GZWinGen") window = new gz::cGZWinGen(&mgr);
+        else if (type == "0x89e1567c") window = new cSC4WinGenTransparent(&mgr);
+        else if (type == "GZWinFlatRect") window = new gz::cGZWinFlatRect(&mgr);
+        else if (type == "GZWinCustom") window = new gz::cGZWinCustom(&mgr);
+        else if (type == "GZWinTextEdit") window = new gz::cGZWinTextEdit(&mgr);
+        else window = new cGZWin(&mgr);
+        window->SetID(static_cast<std::uint32_t>(std::strtoul(value("id").c_str(), nullptr, 16)));
+        int l = 0, t = 0, r = 0, b = 0;
+        std::sscanf(value("area").c_str(), "(%d,%d,%d,%d)", &l, &t, &r, &b);
+        window->SetArea(l, t, r, b);
+        if (auto* const gen = dynamic_cast<gz::cGZWinGen*>(window)) gen->SetWinGenFlag(static_cast<int>(gz::kGenDialog), value("titlebar") == "no");
+        window->SetFlag(kWinVisible, value("winflag_visible") != "no");
+        window->SetFlag(kWinIgnoreCursor, value("winflag_ignoremouse") == "yes");
+        window->Init();
+        parents.back()->ChildAdd(window);
+        if (button) button->SetBtnFlag(gz::kBtnActOnDown, value("triggerondown") == "on");
+        made.push_back(window);
+        last = window;
+        if (window->GetID() == id && parents.size() == 1) asked = window;
+    }
+    if (asked) asked->AddRef();
+    return asked;
+}
+
+// The toolbar and the five panels of the F keys as AddGUI makes them of the game's own scripts: every window that the mouse can reach says that it
+// takes a move, a press, a release and the wheel without the city (the thread-check build stops at one that does not: gz/Win.h, AssertTakesFree).
+void TestPanelsTakeTheMouse(FakeMgr& mgr, FakeHost& host) {
+    const char* folder = std::getenv("SC4_TEST_GAME_DIR");
+    dbpf::Package game;
+    if (!folder || !game.Open(std::string(folder) + "/SimCity_1.dat")) {
+        std::printf("sc4_view3dwin: no SC4_TEST_GAME_DIR, the game's panels are not looked at\n");
+        return;
+    }
+    host.scriptWindows.clear();
+    host.toolbarButton = nullptr;   // the last view deleted its windows
+    host.compassWindow = nullptr;
+    host.bmpWindow = nullptr;
+    std::vector<cGZWin*> windows;
+    host.realWindows = [&](const cGZPersistResourceKey& key, cIGZWin* parent, std::uint32_t id) -> cIGZWin* {
+        const bool panel = id == kPanelWindowId || std::find(std::begin(kPanelScriptIds), std::end(kPanelScriptIds), id) != std::end(kPanelScriptIds);
+        return panel ? WindowsOfScript(game, key.instance, parent, id, mgr, windows) : nullptr;
+    };
+    auto* const view = new cSC4View3DWin(&mgr);
+    view->AddRef();   // the panels let go of their filter
+    View3DWinTestAccess::Coverage(*view) = &host.coverage;
+    CHECK(view->Init());
+    view->AddGUI();
+    CHECK(windows.size() > 200);
+    int slots = 0;
+    for (cGZWin* const window : windows) {
+        auto* const button = dynamic_cast<gz::cGZWinBtn*>(window);
+        slots += MySimSlotOf(window->GetID()) >= 0;
+        if (window->GetFlag(kWinIgnoreCursor)) continue;
+        // hidden by the script, and nothing shows them: the My Sims pages' buttons of an older design
+        const std::uint32_t id = window->GetID();
+        if (id == 0xea1f1dba || id == 0xea1f1eac || id == 0x2a1f1f40 || id == 0x8a1f1dd3) { CHECK(!window->IsVisible()); continue; }
+        if (button) button->SetBtnFlag(static_cast<int>(gz::kBtnPressed), true);   // so that a release over it is a click
+        for (const std::uint32_t type : {kGZMsgMouseMove, kGZMsgMouseDownL, kGZMsgMouseUpL, kGZMsgMouseWheel}) {
+            const bool free = window->TakesFree(cGZMessage{type, 1, 1, 0});
+            if (!free) std::printf("window %08x (in %08x), message %x\n", window->GetID(), window->GetParentWin()->GetID(), type);
+            CHECK(free);
+        }
+        if (button) button->SetBtnFlag(static_cast<int>(gz::kBtnPressed), false);
+    }
+    CHECK(slots == 15);   // the My Sims panel's, of its three pictures
+    CHECK(view->Shutdown());
+    view->Release();
+    host.realWindows = nullptr;
+}
+
 int main() {
     FakeHost host;
     SetView3DWinHost(&host);
@@ -6062,6 +6185,7 @@ int main() {
         }
         cityBegins->Release();
     }
+    TestPanelsTakeTheMouse(mgr, host);
 
     // ------------------------------------------------------------------ without a host
     SetView3DWinHost(nullptr);
