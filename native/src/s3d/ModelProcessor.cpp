@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "gz/GZCOMInterface.h"
+#include "platform/CityLock.h"
 #include "render/SimGL.h"
 #include "sc4/LightingManager.h"
 #include "s3d/ModelInstanceAnimatedSprite.h"
@@ -223,7 +224,13 @@ void cS3DModelProcessor::LightModel(sc4::cISC4LightingManager* lighting, bool fl
         if (!ModelProcessorAcceptsArray(*vertexArrays_[i], nRZSimGL::PackStandardVertexFormat(kModelProcessorAcceptedFormat)))
             continue;
         // The colours go into the converted copy the mesh record holds (0x100166149 reads *Mesh(i)).
-        cS3DVertexArray* converted = MeshRecordAt(*mesh_, unsigned(i)).vertexArray;
+        cS3DVertexArray*& held = MeshRecordAt(*mesh_, unsigned(i)).vertexArray;
+        if (platform::CitySimBeside() && held->refCount > 1) {   // port (built-in mod "simthread"): a picture may be drawn from it right now
+            auto* own = new cS3DVertexArray(*held);
+            own->refCount = 0;
+            AssignMeshVertexArray(held, own);
+        }
+        cS3DVertexArray* converted = held;
         std::vector<cS3DVector3>& normals = normals_[i];
         if (ProcDebug()) std::fprintf(stderr, "model processor: lit mesh %zu (%zu vertices)\n", i, normals.size());
         lighting->GetVertexColors(int(normals.size()), normals.data(), kModelProcessorNormalStride,

@@ -1117,6 +1117,35 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             step(redraws);
             CHECK(takes() && frame(false) == pictures[1]);
         }
+        {   // The green copy of a hidden car (cSC4Automaton::InitGhostModel), static by its properties, moves by one step and goes by the next,
+            // each redraw due alone: every picture has the copy of its own step only, and the kept static view never has one.
+            FakeModel green;
+            green.id = 6;
+            green.properties = 2;
+            green.attributes.flags = 0x20;
+            green.SetLook(FakeModel::kCalls);
+            put(green, 2040.0f);
+            const int age = std::exchange(host.settings.dirtyMaxAge, 0);
+            const auto copies = [](const std::vector<std::string>& calls) {
+                std::vector<int> ids;
+                for (const std::string& call : calls)
+                    for (const int id : {6, 7})
+                        if (call.starts_with("texture " + std::to_string(10000 + id * 20) + " ")) ids.push_back(id);
+                return ids;
+            };
+            const auto shows = [&](const std::vector<int>& ids) {
+                CHECK(takes());
+                for (int i = 0; i < 3; ++i) CHECK(copies(frame(false)) == ids && copies(driver.stored).empty() && render->PictureKept());
+            };
+            step([&] { CHECK(render->InsertModel(&green)); publish(); });
+            shows({6});
+            step([&] { green.id = 7; put(green, 2060.0f); CHECK(render->MoveModel(&green)); publish(); });
+            shows({7});
+            step([&] { CHECK(render->RemoveModel(&green)); publish(); });
+            shows({});
+            CHECK(frame(false) == pictures[1]);
+            host.settings.dirtyMaxAge = age;
+        }
         // the screen shakes: each step's picture has its own shake, and the last stands still again
         for (int i = 0; i < 3; ++i) {
             step([&] { shake(i); publish(); });
@@ -3570,6 +3599,25 @@ int main() {
         CHECK(render->GetBackingStoreEnabled());
         changed->Release();
         host.settings = FakeSettings{};
+        {   // the green copy of a hidden automaton (draw flag 0x20) is static as in the original, but not beside the simulation thread
+            FakeModel green;
+            green.attributes.flags = 0x20;
+            SC43DGridElement element{};
+            element.flags = 0x40 | 0x800;
+            element.model = &green;
+            const auto stays = [&] { return render->ModelShouldGoIntoBackingStore(&element); };
+            auto& mode = platform::CityLockData().mode;
+            CHECK(stays());
+            FakeMovers movers;
+            render->EnableMovers(movers);
+            mode = platform::SimThreadMode::Lockstep;
+            CHECK(stays());
+            mode = platform::SimThreadMode::Normal;
+            CHECK(!stays());
+            green.attributes.flags = 0x10;   // another look
+            CHECK(stays());
+            mode = platform::SimThreadMode::Off;
+        }
         CHECK(render->Shutdown());
         CHECK(render->Release() == 0);
     }

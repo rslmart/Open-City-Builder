@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "platform/CityLock.h"
 #include "render/SimGL.h"
 #include "sc4/LightingManager.h"
 #include "s3d/ModelInstanceAnimatedSprite.h"
@@ -646,6 +647,24 @@ void TestLightModel() {
         // the first material is marked "lit" (0x1001660a2)
         CHECK((fixture.mesh->Material(0)[4] & 0x08) == 0x08);
         CHECK(model.transforms >= 1);
+
+        // port (built-in mod "simthread"): vertices that a picture holds keep their colours, the model gets others; without the mod, in lockstep
+        // and where nobody holds them the colours go where they were
+        auto& mode = platform::CityLockData().mode;
+        s3d::cS3DVertexArray*& now = s3d::MeshRecordAt(*fixture.mesh, 0).vertexArray;
+        for (const auto with : {platform::SimThreadMode::Off, platform::SimThreadMode::Lockstep, platform::SimThreadMode::Normal}) {
+            mode = with;
+            s3d::cS3DVertexArray* const held = now;
+            processor.LightModel(&lighting, false);
+            CHECK(now == held && held->refCount == 1);
+            held->AddRef();   // MoverModels::Take
+            processor.LightModel(&lighting, false);
+            const bool apart = with == platform::SimThreadMode::Normal;
+            CHECK((now != held) == apart && held->refCount == (apart ? 1 : 2) && now->refCount == (apart ? 1 : 2));
+            CHECK(lighting.coloursPointer == now->data.data() + 12 && now->data == held->data && now->count == held->count && now->format == held->format);
+            held->Release();
+        }
+        mode = platform::SimThreadMode::Off;
     }
 
     // one lighting call per mesh, each with its own colour buffer

@@ -2278,6 +2278,11 @@ bool cSC43DRender::ModelShouldGoIntoBackingStore(const SC43DGridElement* element
     IRender3DSettings& settings = RendererSettings();
     if ((flags & 0x100) != 0) return false;
     if ((flags & 0x60) != 0x40) return false;
+    // Port (built-in mod "simthread"): the green copy of a hidden automaton (cSC4Automaton::InitGhostModel) moves like the automaton, but by its
+    // properties it is static, in the original too. A single move of such a thing is drawn over the static view and clears nothing. With the mod
+    // off it moves in every frame, and moves that wait together are merged into a rectangle that is cleared; a step's comes alone, and the copies
+    // before it stayed. So here it is drawn anew over the static view in each picture, as the automaton is.
+    if (statics_ && platform::CitySimBeside() && element->model && (element->model->GetDrawAttributes().flags & 0x20) != 0) return false;
     if ((flags & 0x400) != 0 && zoom < settings.BackingStoreMaxZoomTerrain()) return true;
     if ((flags & 0x1800) != 0 && zoom < settings.BackingStoreMaxZoomBuildingsProps()) return true;
     return (flags & 0x2000) != 0 && zoom < settings.BackingStoreMaxZoomFlora();
