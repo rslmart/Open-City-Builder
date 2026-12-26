@@ -285,6 +285,12 @@ struct FakeCar final : cIGZUnknown {   // an automaton
     std::uint32_t Release() override { return 1; }
 };
 
+struct FakeBuilding final : cIGZUnknown {   // an owner that is no automaton
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 2; }
+    std::uint32_t Release() override { return 1; }
+} g_building;
+
 // The model maker's part of the dynamic view's scene: the records of the fake models, and how many copies are out.
 struct FakeMovers final : IMoverModels {
     int out = 0;
@@ -303,6 +309,7 @@ struct FakeMovers final : IMoverModels {
     }
     void Free(scene::MoverResource* copy) override { --out; delete copy; }
     scene::MovingMark* ReadPlace(cIGZUnknown* owner, scene::MovingPlace& out, const s3d::cIS3DModelInstance*& copy) override {
+        if (owner == &g_building) return nullptr;
         FakeCar& car = *dynamic_cast<FakeCar*>(owner);
         out.type = static_cast<std::uint32_t>(car.model->id);
         out.flags = car.flags;
@@ -578,6 +585,11 @@ struct FakeHost final : IRender3DHost {
     void FollowGroundCopy() override { follows = true; }
     std::function<void()> finishViews;
     void FinishViewModels() override { if (finishViews) finishViews(); }
+    s3d::cIS3DModelInstance* old = nullptr;   // a turn's old models are still going, and this is one of them
+    bool TurnWaits() override { return old != nullptr; }
+    bool IsOldModel(s3d::cIS3DModelInstance* model) override { return model == old; }
+    int walksFinished = 0;
+    void FinishModelWalks() override { ++walksFinished; }
     std::function<void()> viewChanged;
     void DrawnViewChanged() override { if (viewChanged) viewChanged(); }
     IRender3DSettings* Settings() override { return &settings; }
@@ -1659,6 +1671,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                     step([&] {
                         for (FakeModel* m : {&other, &house}) m->id = m == &other ? 3 : 4, m->properties = m == &other ? 0 : 2, m->SetLook(FakeModel::kCalls);
                         stand(other, ahead, start.y, start.z + 30.0f), stand(house, start.x + way + 30.0f, start.y, start.z - 30.0f);
+                        house.owner = &g_building;
                         CHECK(render->InsertModel(&other) && render->InsertModel(&house));
                     });
                     goes(), goes();
@@ -2880,8 +2893,8 @@ int main() {
         control->Release();
     }
 
-    // ---- the 200-item model-change cap: a full update on a retail city, a drain on a city over 4096 m (OCB-only) ----
-    for (const float size : {4096.0f, 8192.0f}) {
+    // ---- the 200-item model-change cap: a full update on a retail city, a drain on a city over 4096 m (OCB-only), and on the simulation thread ----
+    for (const auto& [size, beside] : {std::pair{4096.0f, false}, std::pair{8192.0f, false}, std::pair{4096.0f, true}}) {
         FakeHost host;
         host.citySize = size;
         SetRender3DHost(&host);
@@ -2905,16 +2918,31 @@ int main() {
         render->Draw();
         CHECK(render->BackingStoreValid());
         std::vector<FakeModel> models(200);
-        for (std::size_t i = 0; i < models.size(); ++i) {
-            FakeModel& model = models[i];
-            model.properties = 2;   // static: each insert queues change 0
-            model.worldBox.min[0] = model.worldBox.min[2] = 2040.0f + static_cast<float>(i % 10);
-            model.worldBox.max[0] = model.worldBox.max[2] = 2056.0f + static_cast<float>(i % 10);
-            model.worldBox.max[1] = 16.0f;
-            CHECK(render->InsertModel(&model));
-            if (i < 199) CHECK(render->ModelChanges().size() == i + 1);
+        const auto fill = [&] {
+            for (std::size_t i = 0; i < models.size(); ++i) {
+                FakeModel& model = models[i];
+                model.properties = 2;   // static: each insert queues change 0
+                model.worldBox.min[0] = model.worldBox.min[2] = 2040.0f + static_cast<float>(i % 10);
+                model.worldBox.max[0] = model.worldBox.max[2] = 2056.0f + static_cast<float>(i % 10);
+                model.worldBox.max[1] = 16.0f;
+                CHECK(render->InsertModel(&model));
+                if (i < 199) CHECK(render->ModelChanges().size() == i + 1);
+            }
+        };
+        if (beside) {
+            platform::MarkMainThread();
+            auto& lock = platform::CityLockData();   // a thread that has the city, as in a step
+            lock.mode = platform::SimThreadMode::Normal;
+            std::thread([&] {
+                lock.owner = std::this_thread::get_id(), lock.worker = true;
+                fill();
+                lock.worker = false, lock.owner = std::thread::id{};
+            }).join();
+            lock.mode = platform::SimThreadMode::Off;
+        } else {
+            fill();
         }
-        if (size == 4096.0f) {   // the original: the 200th change forces a full update (reason 4)
+        if (size == 4096.0f && !beside) {   // the original: the 200th change forces a full update (reason 4)
             CHECK(render->ModelChanges().size() == 200);
             CHECK(!render->BackingStoreValid());
         } else {                 // drained into dirty rectangles, the store kept
@@ -3727,6 +3755,7 @@ int main() {
                 m.properties = i % 5 == 4 ? 0 : 2;
                 m.follows = i % 7 == 3;
                 m.pickHit = true;
+                m.owner = &g_building;
                 if (i % 11 == 5) m.properties |= sc4::moderncamera::kStatusIconModel;
                 m.SetLook(i % 2 == 0 ? FakeModel::kPlain : FakeModel::kCalls);
                 place(m);
@@ -4833,6 +4862,8 @@ int main() {
                     CHECK(render->TakesStep() && !frame(false) && keptIsLast());
                     const std::string stepped = shown();
                     CHECK(stepped != before && frame(true) && shown() == stepped);
+                    const int walks = host.walksFinished;   // the model maker's, before each picture with the city and no other
+                    CHECK(!frame(false) && host.walksFinished == walks && frame(true) && host.walksFinished > walks);
                     host.terrainReady = false;
                     platform::PictureBegins();
                     CHECK(frame(true) && keptIsLast() && shown() == stepped && !render->PictureKept());   // no whole copy of the terrain: it draws with the city, and so does the next
@@ -4950,6 +4981,7 @@ int main() {
                             float(&heading)[3] = cars[static_cast<std::size_t>(car - models.data())].heading;
                             FakeModel& still = models[10];   // no automaton's
                             const cS3DTransform stood = still.transform;
+                            still.owner = &g_building;
                             const auto click = [&](const FakeModel& m, float back) {   // on where it was so far back
                                 float at[3] = {m.transform.translation[0] - back, m.transform.translation[1], m.transform.translation[2]};
                                 render->GetViewUtilities()->ProjectPointToViewportCoordinates2D(at);
@@ -4996,6 +5028,10 @@ int main() {
                             };
                             CHECK((stands(10.0f) == Models{&still, &still} && still.pickDirection.x == straight.x && still.pickDirection.z == straight.z));
                             CHECK((stands(-10.0f) == Models{car, &still}));
+                            // One that a turn has made old is still the click's until it goes; without an owner it has gone, though the grid has it.
+                            CHECK((hits({plain}, [&] { host.old = &still; }) == Models{&still}));
+                            CHECK((hits({plain}, [&] { still.owner = nullptr; }) == Models{nullptr}));
+                            still.owner = &g_building, host.old = nullptr;
                             // It went away meanwhile.
                             CHECK((hits({seen}, [&] { render->RemoveModel(car); }) == Models{&still}));
                             // A sprite is where its last look has it.
@@ -5017,9 +5053,18 @@ int main() {
                                 step([&] { CHECK(render->InsertModel(&leaves)); });
                                 car->radius = 0.0f;
                             }
-                            still.transform = stood;
+                            still.transform = stood, still.owner = nullptr;
                             step([&] { place(still, stood.translation[0], stood.translation[2]), render->MoveModel(&still), heading[0] = 0.0f; });
                             shows(-140.0f);
+                        }
+                        {   // While a turn's old models go, one that counts as moving is not in the picture, though it stands in the grid.
+                            const auto withOld = [&](FakeModel* old) {
+                                step([&] { host.old = old, publish(), host.old = nullptr; });
+                                CHECK(render->TakesStep() && !frame(false));
+                                return drawnNow();
+                            };
+                            const std::size_t all = withOld(nullptr);
+                            CHECK(withOld(car) == all - 1 && car->customData && withOld(nullptr) == all);
                         }
                         {   // What is written down as calls goes with its car: its own draw in each pass, its outline, an effect on it. Nothing else does.
                             const auto usual = over.draw;

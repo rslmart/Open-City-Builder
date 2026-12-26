@@ -87,7 +87,8 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
     }
 
     // The model loader's slice, cut into pieces (sc4/ModelBackgroundLoader.h), then the walk for a changed view filter
-    // (sc4/ModelMaker.h): between two of its pieces a tick that is due goes first.
+    // (sc4/ModelMaker.h): between two of its pieces a tick that is due goes first. After a turn the walk that takes the old models goes ahead of
+    // the loader, but for the slice that the turn's picture waits for.
     // A pass of the loader that has only come due does not follow another before a tick that is due: with a slice as long as the
     // load thread's sleep the loader would else have the thread until the load is over.
     bool walked = false, passed = false;   // since the last tick
@@ -97,8 +98,9 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
     }
     bool HasWork() override {
         const sc4::cSC4ModelMaker* maker = CityModelMaker();
-        loads = LoaderHasWork();
-        return loads || (maker && maker->FilterWalkWaiting() && !(walked && CanTick() && MsUntilTick() <= 0.0));
+        const bool turned = maker && maker->TurnWaits(), holds = NativeModelLoaderHoldsPicture();
+        loads = (!turned || holds) && LoaderHasWork();
+        return loads || (maker && maker->FilterWalkWaiting() && !(turned && holds) && !(walked && CanTick() && MsUntilTick() <= 0.0));
     }
     double MsUntilWork() override { return NativeModelLoaderMsUntilPass(); }
     void Work() override {
@@ -132,7 +134,11 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
         const double moved = platform::PerfNowMs();
         LoadWantedTextures();   // what the drawing asked for in vain
         g_modelsIn = NativeModelLoaderViewCovered();   // before the picture: who waits for both reads this with it (app/ScriptView.h)
-        if (!NativeModelLoaderHoldsPicture()) PublishStepPicture();   // a load's first slice is half made: the picture from before stays
+        if (!NativeModelLoaderHoldsPicture()) {   // a load's first slice is half made: the picture from before stays
+            constexpr int kTowers = 20;   // cells: one that stands below the view may reach into it
+            if (sc4::cSC4ModelMaker* maker = CityModelMaker(); maker && maker->TurnWaits() && CityRenderer()) maker->TakeOldModelsAround(CityRenderer()->PictureReach() + kTowers);
+            PublishStepPicture();
+        }
         ReleaseTexturesInStep();
         if (platform::PerfLogOn()) {
             CountSceneMemory();

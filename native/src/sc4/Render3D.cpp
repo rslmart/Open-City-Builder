@@ -941,6 +941,7 @@ void cSC43DRender::TurnTo(int zoom, int rotation) {
 
 void cSC43DRender::TakeCityView(bool whole) {
     platform::AssertCityOwner("cSC43DRender::TakeCityView");
+    Render3DHost()->FinishModelWalks();
     if (whole || cityView_ != shownView_) Render3DHost()->FinishViewModels();   // a new view is not shown half loaded
     if (cityView_ == shownView_) return;
     TurnTo(viewUtilities_->Zoom(), viewUtilities_->Rotation());
@@ -1840,8 +1841,9 @@ void cSC43DRender::QueueModelChange(SC43DGridElement* element, s3d::cIS3DModelIn
     // The original compares the vector's byte size against 0x2bc0 (200 items).
     if (modelChanges_.size() != kMaxQueuedModelChanges) return;
     // OCB-only departure, for cities the original cannot load (over 4096 m on a side): drain the queue into dirty
-    // rectangles instead of redrawing the whole view. Never while a queue walk or a Draw is running.
-    if ((citySizeX_ > 4096.0f || citySizeZ_ > 4096.0f) && !walkingModelChanges_ && !inDraw_ && !inStep_) {
+    // rectangles instead of redrawing the whole view. Never while a queue walk or a Draw is running. (Built-in mod "simthread": in all cities on the
+    // simulation thread, where a turn's old models go in pieces behind the picture.)
+    if ((citySizeX_ > 4096.0f || citySizeZ_ > 4096.0f || platform::OnSimThread()) && !walkingModelChanges_ && !inDraw_ && !inStep_) {
         if (platform::HeliTraceOpen() || platform::HeliTraceEveryTick()) std::fprintf(stderr, "render: model-change queue drained at cap\n");
         ProcessModelChangeQueue();
         return;
@@ -3963,6 +3965,7 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
         const int further = scene::QuadrantsFurther(scene::MovingPlaces::kJump, picture.pitch);
         // the whole grid: a picture may be drawn again for a view that has moved
         const int dimension = quadGrid_->Dimension();
+        const bool turned = Render3DHost()->TurnWaits();
         dynamicElements_.resize(static_cast<std::size_t>(dimension) * static_cast<std::size_t>(dimension));
         for (int x = 0; x < dimension; ++x) {
             for (int z = 0; z < dimension; ++z) {
@@ -3986,6 +3989,7 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
                     const bool drawnHere = inView && x <= std::max(element->x0, x0) && z <= std::max(element->z0, z0);
                     if (drawnHere && (flags & 0x80) != 0) highlightElements_.push_back(element);
                     if ((flags & 0x8) != 0) continue;   // static
+                    if (turned && Render3DHost()->IsOldModel(element->model)) continue;   // out of the view: the reach has none left
                     bool first = false;
                     const bool shown = element->x0 <= x1 && element->x1 >= x0 && element->z0 <= z1 && element->z1 >= z0;
                     const std::uint32_t place = movers_->Meet(element->mover, element->model, shown, picture, first);
@@ -5128,7 +5132,7 @@ bool cSC43DRender::Pick(int x, int y, const float* origin, const float* directio
     bool picked = false;
     for (SC43DGridElement* element : pickCandidates_) {
         s3d::cIS3DModelInstance* model = element->model;
-        bool test = model != nullptr;
+        bool test = model != nullptr && (!platform::CitySimBeside() || model->GetOwner());   // port: without one it has been taken away, and waits in the queue
         if (test && filter) {   // the model's owner as an occupant (iid 0x26bb767e), then the filter's slot 3
             test = false;
             cIGZUnknown* owner = model->GetOwner();

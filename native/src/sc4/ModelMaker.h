@@ -501,12 +501,19 @@ public:
     // walked for it. For a filter another one replaces before anything is drawn: that one's walk sets every occupant and
     // terrain cell anew. A zoom or rotation change must not come while it is held.
     void HoldViewUpdates(bool hold) { deferViewUpdate_ = hold; }
-    // Port (mod "simthread"): the walk for a changed view filter in pieces, for the simulation thread between its ticks. True: the last one.
+    // Port (mod "simthread"): the walk for a changed view filter in pieces, for the simulation thread between its ticks, and with it the walk that
+    // takes the old models after a turn. True: a filter's last one, all is to be drawn.
     bool FilterWalkWaiting() const { return filterWaits_.load(std::memory_order_relaxed); }   // any thread
     bool FilterWalkPiece(double maxMs);
-    // All that is left of it, at once: a save writes the ground's hiding flags. True: there was something. Not where the simulation thread writes one
+    // All that is left of both, at once: a save writes the ground's hiding flags. True: as above. Not where the simulation thread writes one
     // (app/SaveBeside.h): it draws nothing, and its file has the flags of the view before, as a save made just ahead of the change.
     bool FinishFilterWalk();
+    // After a turn on the simulation thread the old models go in pieces. One rule: models are old when their occupant's marks lack the city's
+    // rotation. While they wait, who is about to use, show or make an occupant's models takes its old ones first (TakeOldModels), and no picture
+    // is published with old ones in its reach (TakeOldModelsAround). All others stand until the walk comes. With the city.
+    bool TurnWaits() const { return (walks_ & kTurnWalk) != 0; }
+    bool HasOldModels(cISC4Occupant* occupant) const;
+    void TakeOldModelsAround(int reach);   // in cells, from the view's middle as it is now
     IModelAnimationCoordinator* AnimationCoordinator() const { return animationCoordinator_; }
     bool IsInitialized() const { return initialized_; }
     bool BackgroundLoadingEnabled() const { return backgroundLoading_; }
@@ -531,6 +538,11 @@ private:
     using OccupantVisitor = bool (cSC4ModelMaker::*)(cISC4Occupant*);
     void VisitOccupants(const SC4RectT<int>* rect, cISC4OccupantFilter* filter, OccupantVisitor visitor);
     void ReleaseViewFilter();
+    // port: the walk in pieces
+    enum Walk : char { kFilterWalk = 1, kTurnWalk = 2 };
+    bool StartWalk(Walk walk);   // false: it is to be made whole
+    bool WalkCells(const SC4RectT<int>& cityCells, int walks, double start, double maxMs);
+    void TakeOldModels(cISC4Occupant* occupant);
 
     // ---- layout (offsets are the original's; see the header comment) ----
     bool initialized_ = false;                      // +0x10
@@ -549,8 +561,10 @@ private:
     SC4RectT<int> cityRect_;                        // +0x48
     std::uint32_t stream58_ = 0;                    // +0x58
     bool deferViewUpdate_ = false;                  // +0x5c
-    std::vector<char> filterWalk_;                  // port: the occupant manager's cells, by x and z: 1, its occupants wait for the new view filter
-    std::atomic<bool> filterWaits_{false};          // port: a walk is under way
+    std::vector<char> filterWalk_;                  // port: the occupant manager's cells, by x and z: the walks (Walk) their occupants wait for
+    int walks_ = 0;                                 // port: ... those that are under way
+    std::atomic<bool> filterWaits_{false};          // port: ... one is
+    bool turned_ = false;                           // port: old models may stand; also after the walk, of who was out of the lists or its message waited
     bool shadowsStale_ = false;                     // port: the render properties changed since the last tick
     std::uint8_t pad5d_[3] = {};                    // +0x5d..+0x5f
     int pendingZoom_ = 0;                           // +0x60

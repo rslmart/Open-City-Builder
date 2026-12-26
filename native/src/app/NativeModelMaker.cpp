@@ -1283,6 +1283,9 @@ bool NativeModelLoaderIdle() {
     sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
     return (!loader || loader->Idle()) && !(g_maker && g_maker->FilterWalkWaiting());
 }
+void FinishModelWalks() {
+    if (g_maker && g_maker->FinishFilterWalk() && CityRenderer()) CityRenderer()->ForceFullRedraw();   // as when the walk was one
+}
 void NativeModelLoaderReport() {
     sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
     if (!loader) {
