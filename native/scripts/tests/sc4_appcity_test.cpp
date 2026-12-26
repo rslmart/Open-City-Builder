@@ -25,6 +25,7 @@
 #include "gz/cGZMessageServer2.h"
 #include "gz/cGZPersistResourceKeyList.h"
 #include "gz/cGZPersistResourceManager.h"
+#include "jobs/ParallelFor.h"
 #include "platform/CityLock.h"
 #include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
@@ -181,6 +182,7 @@ struct SaveTarget final : cIGZMessageTarget2 {
         auto* m = static_cast<cIGZMessage2Standard*>(message);
         writtenOn = std::this_thread::get_id();
         ++saves;
+        temporary = static_cast<cIGZString*>(m->GetVoid2())->ToChar();
         if (during) std::exchange(during, nullptr)();
         city->WriteRegionViewThumbnail(*static_cast<cIGZPersistDBSegment*>(m->GetVoid1()), *static_cast<cIGZString*>(m->GetVoid3()), m->GetData4() != 0, m->GetData4() == 2);
         return true;
@@ -188,6 +190,7 @@ struct SaveTarget final : cIGZMessageTarget2 {
     sc4::cSC4City* city = nullptr;
     std::thread::id writtenOn;
     int saves = 0;   // begun
+    std::string temporary;   // the last one's file, until it is whole
     std::function<void()> during;   // once, in the middle of a save
 };
 using Records = std::map<std::array<std::uint32_t, 3>, std::vector<std::uint8_t>>;
@@ -212,6 +215,16 @@ Records RecordsOf(PictureHost& host, const std::string& file) {
 int g_takes = 0;   // of the city by the main thread
 int g_pictures = 0;
 bool g_asks = false;   // a tool asks for a dialog just before the main thread has the city
+// The packing of a save, which takes a while: it waits until `g_together` saves are packed, then 50 ms.
+std::atomic<int> g_packing{0}, g_together{1};
+void PackSlowly(std::size_t chunks, void (*run)(void*, std::size_t), void* context) {
+    if (!platform::OwnsCityLock()) {
+        ++g_packing;
+        for (int i = 0; i < 5000 && g_packing < g_together; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    for (std::size_t i = 0; i < chunks; ++i) run(context, i);
+}
 }  // namespace
 
 // What app/NativeAutoSave.cpp takes from the rest of the game.
@@ -644,12 +657,26 @@ int main() {
         CHECK(app->RequestNewCity(&holder) && app->GetCity() == target.city);
         target.city->SetCitySaveFilePath(cRZString(own.c_str()));
         double now = 1e6;
-        const auto tick = [&](double ms = 1000) {   // one frame; an auto save that it asks for has run after it, unless the thread is parked. 1: none is due
+        std::fflush(platform::PerfLogFile());
+        const auto notes = [&, from = std::filesystem::file_size(log)](const char* text) {   // lines of the perf log, from here on
+            std::fflush(platform::PerfLogFile());
+            std::ifstream in(log);
+            in.seekg(static_cast<std::streamoff>(from));
+            int count = 0;
+            for (std::string line; std::getline(in, line);) count += line.find(text) != std::string::npos;
+            return count;
+        };
+        const auto packed = [&] {   // no save is being packed
+            for (int i = 0; i < 5000 && notes("city: save: the city went on") != notes("city: save: the file "); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        };
+        const auto tick = [&](double ms = 1000) {   // one frame; an auto save that it asks for is written after it, unless the thread is parked. 1: none is due
+            packed();
             {
                 const WithoutCity frame;
                 native::TickAutoSave(now += ms, false);
             }
             if (platform::CityLockData().parkDepth == 0) CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }));
+            packed();
         };
         const auto files = [&] {
             std::vector<std::string> out;
@@ -667,15 +694,6 @@ int main() {
             tick();
             tick(1);
             return newest();
-        };
-        std::fflush(platform::PerfLogFile());
-        const auto notes = [&, from = std::filesystem::file_size(log)](const char* text) {   // lines of the perf log, from here on
-            std::fflush(platform::PerfLogFile());
-            std::ifstream in(log);
-            in.seekg(static_cast<std::streamoff>(from));
-            int count = 0;
-            for (std::string line; std::getline(in, line);) count += line.find(text) != std::string::npos;
-            return count;
         };
         const char* const bySim = "autosave: written by the simulation thread";
         const char* const byMain = "autosave: written by the main thread";
@@ -881,11 +899,13 @@ int main() {
         };
         const std::string aside = own + ".new";
         const auto frame = [&] {   // one of the game's; what it asks for has been done after it, unless the thread is parked
+            packed();
             {
                 const WithoutCity free;
                 native::TickPlayersSave();
             }
             if (platform::CityLockData().parkDepth == 0) CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }));
+            packed();
         };
         const auto rename = [&](const char* mayor) { target.city->SetMayorName(cRZString(mayor)); };
         const auto split = [](Records records) {   // the region's pictures, and all else
@@ -1105,8 +1125,66 @@ int main() {
             CHECK(files().size() == 1 && notes(bySim) + notes(byMain) == written + 1);
             next();
         }
-        platform::CityShutdownRelease();
-        CHECK(app->CloseCity() && files().empty());
+        {   // the packing fails (its file is gone) with a full folder of auto saves: none of them goes, and it is told once. The next one is whole, and the old ones go
+            std::filesystem::create_directories(autosaves);
+            for (int day = 1; day <= 7; ++day) std::ofstream(autosaves / ("City - A 2026-01-0" + std::to_string(day) + " 00.00.00.sc4")) << "old";
+            const int dialogs = g_dialogs, failed = notes("the file could not be written");
+            target.during = [&] { std::filesystem::remove(target.temporary); };
+            tick(1500);   // the wheel above is quiet
+            CHECK(files().size() == 7 && notes("the file could not be written") == failed + 1);
+            tick(1);
+            tick(1);
+            CHECK(files().size() == 7 && g_dialogs == dialogs + 1);
+            tick();
+            CHECK(files().size() == 5);
+            tick(1);
+            std::filesystem::remove_all(autosaves);
+        }
+        CHECK(app->SaveCity(cRZString(own.c_str()), false));
+        jobs::SetParallelRunner(&PackSlowly);
+        const auto packing = [&](int saves) {   // the player's save is asked for, and an auto save: both files are being packed, and the city goes on
+            told.clear();
+            g_packing = 0;
+            g_together = saves;
+            const WithoutCity free;
+            native::SavePlayersCity(true, false);
+            if (saves == 2) native::TickAutoSave(now += 1000, false);
+            for (int i = 0; i < 5000 && g_packing < saves; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            CHECK(g_packing == saves && told.empty() && !std::filesystem::exists(aside) && files().empty());
+        };
+        {   // another save of the player's comes while one is packed: that one is waited for and takes its place first
+            const Records old = RecordsOf(host, own);
+            rename("five");
+            packing(1);
+            rename("six");
+            Records then;
+            target.during = [&] { then = RecordsOf(host, own); };
+            CHECK(app->RequestSaveCity(false, false) && told.size() == 1 && !std::filesystem::exists(aside) && !native::PlayersSaveWaits());
+            CHECK(split(then).second != split(old).second && split(then).second != split(RecordsOf(host, own)).second);
+        }
+        {   // the city is left while its own file and an auto save are packed: both are whole, and written once
+            rename("seven");
+            const int went = notes("the city went on"), whole = notes("the file is whole");
+            const Records old = RecordsOf(host, own);
+            packing(2);
+            rename("eight");
+            leave();
+            const Records saved = RecordsOf(host, own);
+            CHECK(split(saved).second != split(old).second && split(newest()).second == split(saved).second && told.size() == 1 && !std::filesystem::exists(aside));
+            CHECK(notes("the city went on") == went + 2 && notes("the file is whole") == whole + 2);
+        }
+        next();
+        CHECK(app->SaveCity(cRZString(own.c_str()), false));
+        {   // ... and the game is quit
+            rename("nine");
+            const Records old = RecordsOf(host, own);
+            const int whole = notes("the file is whole");
+            packing(1);
+            platform::CityShutdownRelease();
+            CHECK(app->CloseCity() && files().empty() && told.size() == 1 && notes("the file is whole") == whole + 1);
+            CHECK(split(RecordsOf(host, own)).second != split(old).second && !std::filesystem::exists(aside));
+        }
+        jobs::SetParallelRunner(nullptr);
         {   // the mod off: at once, by the main thread, with new pictures; nothing is left for the city's end
             next();
             CHECK(app->SaveCity(cRZString(own.c_str()), false));

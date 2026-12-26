@@ -393,13 +393,18 @@ public:
     bool SaveCity(const cRZString& path, bool a) override;
     // Port (autosave, phase 10): the city written as SaveCity writes it, but to `destination`: the city's own file, its save path,
     // its name-changed flag and the neighbor cities' records are left alone, and the city's own file stays mounted.
-    bool SaveCityCopy(const cRZString& destination, sc4::SavePictures pictures);
-    // SaveCity's body; copyTo: SaveCityCopy; aside: WriteCityAside
-    bool SaveCityTo(const cRZString& path, sc4::SavePictures pictures, const cRZString* copyTo, sc4::CityAside* aside = nullptr);
+    // Port (simthread): the simulation thread only collects the bytes, which needs the city. All else, a second or so in a large city, comes
+    // back in `rest`: it packs them and puts the file in its place, and says whether that is whole. It reaches nothing of the city's and
+    // takes no lock of its: any one thread may call it, once. The main thread does all at once, and `rest` stays empty; so it does where
+    // it failed.
+    bool SaveCityCopy(const cRZString& destination, sc4::SavePictures pictures, std::function<bool()>& rest);
+    // SaveCity's body; copyTo: SaveCityCopy; aside: WriteCityAside. hold: false, the simulation thread does all at once too (SaveTwice)
+    bool SaveCityTo(const cRZString& path, sc4::SavePictures pictures, const cRZString* copyTo, sc4::CityAside* aside = nullptr,
+                    std::function<bool()>* rest = nullptr, bool hold = true);
     // Port (simthread): the player's save in two steps. The simulation thread writes all of it beside the city's file, which stays as it is. Then the main
     // thread, with the city, lets the old file go, gives the new one its name (one rename, which replaces the old one), opens it and
-    // writes the neighbor cities' records.
-    bool WriteCityAside(sc4::SavePictures pictures, sc4::CityAside& out);
+    // writes the neighbor cities' records. rest: as SaveCityCopy's; `out` is its own until it has been called.
+    bool WriteCityAside(sc4::SavePictures pictures, sc4::CityAside& out, std::function<bool()>& rest);
     bool PutCityInPlace(sc4::CityAside& next);
     void TellSaved(bool saved);   // the message that ends a save
     bool Saving() const { return saving_ != 0; }   // port: inside a save. The city's owner

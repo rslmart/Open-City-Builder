@@ -644,12 +644,12 @@ constexpr std::uint32_t kSaveStartedMessage = 0x26c63343, kSaveDataWrittenMessag
 bool cSC4App::SaveCity(const cRZString& path, bool alternate) { return SaveCityTo(path, alternate ? sc4::SavePictures::Alternate : sc4::SavePictures::Drawn, nullptr); }
 
 // Port (autosave): the same save into another file. The city's own file keeps the player's last save.
-bool cSC4App::SaveCityCopy(const cRZString& destination, sc4::SavePictures pictures) {
+bool cSC4App::SaveCityCopy(const cRZString& destination, sc4::SavePictures pictures, std::function<bool()>& rest) {
     if (!city_ || destination.Strlen() == 0) return false;
     cRZString path;
     city_->GetCitySaveFilePath(path);
     if (path.Strlen() == 0) return false;
-    return SaveCityTo(path, pictures, &destination);
+    return SaveCityTo(path, pictures, &destination, nullptr, &rest);
 }
 
 bool cSC4App::CityFileHasPictures() const { return citySegment_ && citySegment_->TestForRecord({0x8a2482b9, 0x4a2482bb, 0}); }
@@ -671,21 +671,39 @@ cRZString AsideName(const cRZString& path) {
     name.AppendChars(".new", 4);
     return name;
 }
+// A save beside the city's file ends: its temporary file goes into `file`'s folder and is safe on the disk. Then the player's (aside) waits
+// there for PutCityInPlace, and a copy becomes `file` in one step. If anything failed nothing of it stays, and an older `file` is as it was.
+bool PutBeside(bool whole, const cRZString& temp, const cRZString& file, sc4::CityAside* aside, bool oldPictures) {
+    const cRZString next = AsideName(file);
+    if (whole) {
+        if (cRZFile::FileExists(next)) cRZFile::Remove(next);
+        whole = cRZFile::Rename(temp, next) && cRZFile::FlushToDisk(next.ToChar()) && (aside || cRZFile::RenameReplacing(next, file));
+        if (!whole) cRZFile::Remove(next);
+    }
+    if (temp.Strlen() != 0 && cRZFile::FileExists(temp)) cRZFile::Remove(temp);
+    if (whole && aside) {
+        aside->file = file;
+        aside->written = next;
+        aside->oldPictures = oldPictures;
+    }
+    if (std::getenv("SC4_DEBUG")) std::printf(aside ? "save: %s beside the city's file %s\n" : "save: copy %s %s\n", file.ToChar(), whole ? "done" : "FAILED");
+    return whole;
+}
 }  // namespace
 
 sc4::CityAside::~CityAside() {
     if (written.Strlen() != 0) cRZFile::Remove(written);
 }
 
-bool cSC4App::WriteCityAside(sc4::SavePictures pictures, sc4::CityAside& out) {
+bool cSC4App::WriteCityAside(sc4::SavePictures pictures, sc4::CityAside& out, std::function<bool()>& rest) {
     if (!city_) return false;
     cRZString path;
     city_->GetCitySaveFilePath(path);
-    return path.Strlen() != 0 && SaveCityTo(path, pictures, nullptr, &out);
+    return path.Strlen() != 0 && SaveCityTo(path, pictures, nullptr, &out, &rest);
 }
 
-bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, const cRZString* copyTo, sc4::CityAside* aside) {
-    struct Lap {   // SC4_PERFLOG: the whole save, start to end
+bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, const cRZString* copyTo, sc4::CityAside* aside, std::function<bool()>* rest, bool hold) {
+    struct Lap {   // SC4_PERFLOG: the whole save, start to end; without its `rest`
         double start = platform::PerfNowMs();
         ~Lap() { platform::PerfNote("city: SaveCity took %.1f ms", platform::PerfNowMs() - start); }
     } lap;
@@ -693,6 +711,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
     // Port (simulation thread): a save that this thread writes in its own turn (app/SaveBeside.h). It has the city as it is; all that was
     // asked before has been made. The windows go on meanwhile: their animation is not paused, and no click made in that time is dropped.
     const bool beside = (copyTo || aside) && platform::OnSimThread();
+    hold = hold && beside && rest;
     std::optional<platform::CityExclusive> whole;
     if (!beside) {
         whole.emplace(platform::CityName("save"));
@@ -739,6 +758,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
         if (debug) std::printf("save: %s -> temp %s\n", savePath.ToChar(), tempPath.ToChar());
         rawSegment->SetFileBuffering(0x200, 0x10000);   // port: records arrive whole or in 16 KB pieces (the original keeps 512 bytes)
         if (segment->Init() && segment->SetPath(*tempCopy) && segment->Open(false, true)) {
+            if (hold) rawSegment->HoldWrites();
             sendProgress(kSaveStartedMessage);
             sendProgress(kSaveDataWrittenMessage);
             if (cityHooks_.writeLoadSaveVersion) (void)cityHooks_.writeLoadSaveVersion(segment);
@@ -771,6 +791,23 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
                 success = rawSegment->SaveClassObjects();
             }
             if (debug) std::printf("save: class objects %s\n", success ? "written" : "FAILED");
+            if (hold && success && rawSegment->LetGo()) {   // the bytes are there: the city's part is over
+                city_->SetCitySaveFilePath(previousSavePath);
+                *rest = [own = cRZAutoRefCount<sc4::cSC4DBSegment>(rawSegment), tempPath, file = copyTo ? *copyTo : savePath, aside,
+                         oldPictures = pictures == sc4::SavePictures::AllOfFile]() mutable {
+                    const double start = platform::PerfNowMs();
+                    bool whole = own->WriteHeld();
+                    const double packed = platform::PerfNowMs();
+                    whole = own->Close() && whole;
+                    own->Shutdown();
+                    own = nullptr;   // the last one
+                    whole = PutBeside(whole, tempPath, file, aside, oldPictures);
+                    platform::PerfNote("city: save: beside the city: packed %.1f ms, closed %.1f ms", packed - start, platform::PerfNowMs() - packed);
+                    return whole;
+                };
+                segment->Release();
+                return true;
+            }
             platform::PerfScope lapClose("city: save: segment close");
             if (!segment->Close()) success = false;   // the original ignores this: a failed write would replace the city
             if (debug) std::printf("save: segment close %s\n", success ? "done" : "FAILED");
@@ -784,20 +821,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
 
     if (aside) {   // complete, and in the city's folder: what is left is one rename (PutCityInPlace)
         city_->SetCitySaveFilePath(previousSavePath);
-        if (success) {
-            aside->file = savePath;
-            aside->written = AsideName(savePath);
-            aside->oldPictures = pictures == sc4::SavePictures::AllOfFile;
-            if (cRZFile::FileExists(aside->written)) cRZFile::Remove(aside->written);
-            success = cRZFile::Rename(tempPath, aside->written) && cRZFile::FlushToDisk(aside->written.ToChar());
-        }
-        if (tempPath.Strlen() != 0 && cRZFile::FileExists(tempPath)) cRZFile::Remove(tempPath);
-        if (!success && aside->written.Strlen() != 0) {
-            cRZFile::Remove(aside->written);
-            aside->written = cRZString();
-        }
-        if (std::getenv("SC4_DEBUG")) std::printf("save: %s beside the city's file %s\n", savePath.ToChar(), success ? "done" : "FAILED");
-        return success;
+        return PutBeside(success, tempPath, savePath, aside, pictures == sc4::SavePictures::AllOfFile);
     }
     if (!beside) UnregisterCityDBSegment();   // (a copy does nothing to the city's own file; the main thread may be reading it)
     if (copyTo) {   // the copy: the temporary file becomes it; the city's own file, path and records stay as they were

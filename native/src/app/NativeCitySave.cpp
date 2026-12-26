@@ -1,5 +1,6 @@
 #include "app/NativeCitySave.h"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -14,7 +15,7 @@ namespace native {
 namespace {
 struct Wish {
     bool announce = false, alternate = false;
-    std::shared_ptr<sc4::CityAside> next = std::make_shared<sc4::CityAside>();   // the simulation thread's until it is written
+    std::shared_ptr<sc4::CityAside> next = std::make_shared<sc4::CityAside>();   // the save's until it is written
 };
 SaveBeside gBeside;
 std::optional<Wish> gWish, gAgain;   // on its way; asked for meanwhile
@@ -35,7 +36,8 @@ void Finish(const Wish& wish, const SaveBeside::Written& written) {
 // cSC4App's: the city goes, or a newer save of the player's begins, which holds all that this one would.
 bool PlayersSave(bool closes) {
     if (!gWish) return false;
-    const platform::CityExclusive whole("save");   // one that is being written is waited for
+    const platform::CityExclusive whole("save");   // one that is being written is waited for ...
+    gBeside.Wait();   // ... and one that is being packed: never two of them for one file
     Wish wish = *std::exchange(gWish, std::nullopt);
     const std::optional<Wish> again = std::exchange(gAgain, std::nullopt);
     if (const auto written = gBeside.Take()) {   // it is whole: it takes its place, whatever becomes of the one behind it
@@ -62,9 +64,11 @@ void SavePlayersCity(bool announce, bool alternate) {
     if (SaveBeside::Can(*app) && !g_shownCity.Now().saveDisabled) {
         app->CityHooks().playersSave = PlayersSave;
         gWish = Wish{.announce = announce, .alternate = alternate};
-        gBeside.Ask({.write = [app, alternate, next = gWish->next] {
-            app->WriteCityAside(alternate ? sc4::SavePictures::Alternate : sc4::SavePictures::AllOfFile, *next);
-            return std::string();   // that it failed shows in `next`
+        gBeside.Ask({.write = [app, alternate, next = gWish->next]() -> SaveBeside::Rest {   // that it failed shows in `next`
+            std::function<bool()> rest;
+            app->WriteCityAside(alternate ? sc4::SavePictures::Alternate : sc4::SavePictures::AllOfFile, *next, rest);
+            if (!rest) return {};
+            return [rest = std::move(rest)] { return rest() ? "" : "the city"; };
         }});
         return;
     }
