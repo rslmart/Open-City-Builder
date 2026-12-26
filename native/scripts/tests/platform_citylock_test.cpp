@@ -176,6 +176,13 @@ int main() {
         CHECK(pace.slow);
         pace.StepOver(200, 230, true);
         CHECK(!pace.slow);
+        // a dear step that could not show its view: the one that shows it does not wait, and the pause after that is by its own cost
+        pace.StepOver(1000, 1500, true, true);
+        CHECK(pace.Next() == 1000 + kStepMs);
+        pace.StepOver(1550, 1580, true);
+        CHECK(pace.Next() == 1650);
+        pace.StepOver(2000, 2500, true);
+        CHECK(pace.Next() == 3000);
     }
 
     // no worker: windows do nothing, the main thread owns the city, nothing is wanted
@@ -625,7 +632,8 @@ int main() {
             { const WithoutCity window; Sleep(80); }
             CHECK(fake.steps == ask.steps && !s.pace.pressed);
         }
-        fake.ticks = fake.worksAfterTick = 0;   // (a tick goes ahead of a zoom's)
+        fake.ticks = fake.worksAfterTick = 0;
+        s.pace.ticked = true;   // (else one goes ahead of a zoom's, and of the step after one that showed nothing)
         {
             const WithoutCity window;
             const int steps = fake.steps;
@@ -807,6 +815,63 @@ int main() {
             CityShutdownRelease();
             s.toolEvents = s.stepAsked = false;
         }
+    }
+
+    // Views that come one after the other while the simulation is behind, each with a load (W, three pieces) before it can be shown: V a step that
+    // takes one, P the one that shows the last, T a tick or several. A single view is shown ahead of the due tick. Of more, asked for as a turn
+    // is, moved to by a scroll or with a press each, a tick comes after two steps at the latest, and the last is shown as a single one is
+    struct Views final : CityWorkerHooks {
+        enum Way { Turn, Scroll, Press };
+        const Way way;
+        const double cost;
+        std::atomic<int> left;   // views still to come
+        int pieces = 0;
+        std::atomic<bool> shown{false};
+        std::string order;       // the worker's, until it is joined
+        Views(Way w, double ms, int views) : way(w), cost(ms), left(views) {}
+        bool CanTick() override { return true; }
+        double MsUntilTick() override { return 0.0; }
+        std::uint32_t Tick(std::uint32_t) override {
+            if (!order.ends_with('T')) order += 'T';
+            Sleep(1);
+            return 0;
+        }
+        bool Behind() override { return true; }
+        void HandleToolEvents() override { CityLockData().toolEvents = false, CityLockData().pace.pressed = true; }
+        bool HasWork() override { return pieces > 0; }
+        void Work() override { order += 'W', --pieces, Sleep(15); }
+        bool HoldsSteps() override { return pieces > 0; }
+        void Step() override {
+            Sleep(cost);
+            if (left == 0) {
+                order += pieces ? '-' : 'P';
+                shown = pieces == 0;
+                return;
+            }
+            order += 'V', pieces = 3;
+            if (--left == 0) return;
+            if (way == Turn) AskCityStep(true);
+            if (way == Press) CityLockData().toolEvents = true;
+        }
+    };
+    struct { Views::Way way; double cost; int views; const char* order; } const views[] = {
+        {Views::Turn, 60, 1, "TVWWWPT"}, {Views::Turn, 60, 3, "TVWWWTVWWWTVWWWPT"}, {Views::Scroll, 60, 3, "TVWWWVWWWTVWWWPT"}, {Views::Press, 60, 3, "TVVTVWWWPT"},
+        {Views::Turn, 5, 1, "TVWWWP"},   {Views::Turn, 5, 3, "TVWWWTVWWWTVWWWP"},   {Views::Scroll, 5, 3, "TVWWWVWWWTVWWWP"}};   // (cheap ones: the load is what lasts)
+    for (const auto& [way, cost, count, order] : views) {
+        Reset();
+        s.pace = {};
+        Views hooks(way, cost, count);
+        CityStartWorker(SimThreadMode::Normal, &hooks);
+        AskCityStep(true);
+        {
+            const WithoutCity window;
+            for (int i = 0; i < 5000 && !hooks.shown; ++i) Sleep(1);
+            Sleep(20);   // the tick after it
+        }
+        CityShutdownRelease();
+        s.toolEvents = s.stepAsked = false;
+        CHECK(hooks.order.starts_with(order));
+        if (!hooks.order.starts_with(order)) std::printf("  way %d, cost %.0f: %s, not %s\n", way, cost, hooks.order.c_str(), order);
     }
 
     // quit with the worker asleep (no deadline)

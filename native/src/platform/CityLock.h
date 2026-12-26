@@ -84,24 +84,29 @@ constexpr double kStepShare = 0.3;     // of the time, for the steps, while the 
 // comes twice its cost after its start: the days get half of the time, else they would all but stop. As soon as the simulation has caught up
 // (a slower speed, a pause) it is 30 times a second again. A drag or a held key asks for every step at the shortest, a zoom or a turn for one at
 // once. A tick that is due goes ahead of that one, and of any after a step that took longer than the shortest, if none has been since the last.
+// After a step that took a new view and could not show it (HoldsSteps) the next comes as soon as it can, ahead of a due tick, to show it. Only one
+// does: if that one took another view, or another is asked for by then, the pace and the due tick come first, as after any slow step.
 // Read and changed with the city lock held.
 struct CityPace {
     bool behind = false;
     bool pressed = false;                 // a press or a key is to be seen: the next step comes at the shortest, whatever holds the others (HoldsSteps)
-    bool slow = false, ticked = false;    // the last step took longer than kStepMs: a drag's next is due at once; a tick has been since
+    bool slow = false, ticked = false;    // the last step took longer than kStepMs (a drag's next is due at once) or showed nothing; a tick has been since
     bool served = false;                  // the last step made what was asked for (stepAsked): the next that is asked for waits for its time (StepAtOnce)
     bool left = false;                    // this step could not make it (AskCityStep's caller): it still may come at once
+    bool holds = false;                   // the last step's view is not shown yet: the next step comes at the shortest and ahead of a tick
     double stepAt = 0, every = kStepMs;   // the last step's start as planned; from there to the next while behind
-    void StepOver(double start, double now, bool isBehind) {
+    void StepOver(double start, double now, bool isBehind, bool held = false) {
+        const bool early = std::exchange(holds, false);           // it came for the view of the one before
         const double late = start - Next(), cost = now - start;   // late: a tick ran when it was due: the next one makes up for it
         const bool dear = cost > kStepMaxMs / 2;                  // ... but not here, where the ticks are to get as long as it took
         every = dear ? 2 * cost : std::clamp(cost / kStepShare, kStepMs, kStepMaxMs);
         stepAt = !dear && late > 0 && late < kStepMaxMs / 2 ? start - late : start;
         behind = isBehind;
-        slow = cost > kStepMs;
+        holds = held && !early;
+        slow = cost > kStepMs || held;
         ticked = pressed = false;
     }
-    double Next() const { return stepAt + (behind && !pressed ? every : kStepMs); }
+    double Next() const { return stepAt + (behind && !pressed && !holds ? every : kStepMs); }
 };
 
 struct CityLockState {
@@ -315,7 +320,7 @@ inline void MakeStep(CityLockState& s) {
     const bool asked = s.stepAsked.exchange(false, std::memory_order_relaxed);   // before the step looks for it: what is asked from here on sets it again
     s.hooks->Step();
     s.hooks->EndPart();
-    s.pace.StepOver(s.workerAcquiredAt, PerfNowMs(), s.hooks->Behind());
+    s.pace.StepOver(s.workerAcquiredAt, PerfNowMs(), s.hooks->Behind(), s.hooks->HoldsSteps());
     if (!std::exchange(s.pace.left, false)) s.pace.served = asked;
 }
 
@@ -341,9 +346,10 @@ inline void RunWorker() {
         if (s.mode == SimThreadMode::Normal && s.parkDepth == 0 && s.toolEvents.load(std::memory_order_relaxed)) s.hooks->HandleToolEvents();   // also while paused
         double sleepMs = -1.0;   // no deadline: until woken
         const bool stands = s.parkDepth != 0 || s.asking;
+        if (s.stepAsked.load(std::memory_order_relaxed)) s.pace.holds = false;   // the next step takes another view: it would not show this one
         const bool stepDue = s.mode == SimThreadMode::Normal && !stands && s.cityUp &&   // also while the simulation is paused
                              (StepAtOnce(s) || (PerfNowMs() >= s.pace.Next() && (s.pace.pressed || !s.hooks->HoldsSteps())));
-        const bool tickFirst = stepDue && !s.pace.ticked && (s.pace.slow || StepAtOnce(s)) && s.hooks->CanTick() && s.hooks->MsUntilTick() <= 0.0;
+        const bool tickFirst = stepDue && !s.pace.ticked && !s.pace.holds && (s.pace.slow || StepAtOnce(s)) && s.hooks->CanTick() && s.hooks->MsUntilTick() <= 0.0;
         if (s.mode == SimThreadMode::Lockstep) {
             if (s.lockstepRequests > lockstepSeen) {
                 lockstepSeen = s.lockstepRequests;
@@ -497,7 +503,7 @@ inline void SetCityUp(bool up) {
     s.cityUp = up;
     s.stepAsked.store(false, std::memory_order_relaxed);
     ++s.switches;
-    if (!up) s.pace.behind = false;
+    if (!up) s.pace.behind = s.pace.holds = false;
 }
 
 // A test script's day wait (simdays), without the city: the days that the simulation thread has passed so far, and the wait until there are
