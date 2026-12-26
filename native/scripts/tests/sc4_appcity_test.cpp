@@ -1212,6 +1212,20 @@ int main() {
             std::filesystem::remove_all(next);
             CHECK(app->SaveCityCopy(cRZString(copy.string().c_str()), sc4::SavePictures::AllOfFile, rest) && !rest && std::filesystem::file_size(copy) > 3);
             std::filesystem::remove(copy);
+            // its temporary name is free once it is renamed: a save that takes it then, in the same second, keeps its file
+            std::thread other;
+            std::atomic<bool> taken{false};
+            target.during = [&] {
+                other = std::thread([&, name = target.temporary] {
+                    for (const double end = platform::PerfNowMs() + 10000; !taken && platform::PerfNowMs() < end;)
+                        if (std::FILE* const file = std::fopen(name.c_str(), "wx")) std::fclose(file), taken = true;
+                });
+            };
+            CHECK(app->SaveCityCopy(cRZString(copy.string().c_str()), sc4::SavePictures::AllOfFile, rest));
+            other.join();
+            CHECK(taken && std::filesystem::exists(target.temporary));
+            std::filesystem::remove(target.temporary);
+            std::filesystem::remove(copy);
         }
         jobs::SetParallelRunner(&PackSlowly);
         const auto packing = [&](int saves) {   // the player's save is asked for, and an auto save: both files are being packed, and the city goes on

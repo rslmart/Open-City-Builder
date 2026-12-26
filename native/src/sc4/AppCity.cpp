@@ -689,12 +689,14 @@ cRZString AsideName(const cRZString& path) {
 // there for PutCityInPlace, and a copy becomes `file` in one step. If anything failed nothing of it stays, and an older `file` is as it was.
 bool PutBeside(bool whole, const cRZString& temp, const cRZString& file, sc4::CityAside* aside, bool oldPictures) {
     const cRZString next = AsideName(file);
+    bool moved = false;   // from then on the temporary name is free, and a save that begins meanwhile may have it: its file is not removed here
     if (whole) {
         if (cRZFile::FileExists(next)) cRZFile::Remove(next);
-        whole = cRZFile::Rename(temp, next) && cRZFile::FlushToDisk(next.ToChar()) && (aside || cRZFile::RenameReplacing(next, file));
+        moved = cRZFile::Rename(temp, next);
+        whole = moved && cRZFile::FlushToDisk(next.ToChar()) && (aside || cRZFile::RenameReplacing(next, file));
         if (!whole) cRZFile::Remove(next);
     }
-    if (temp.Strlen() != 0 && cRZFile::FileExists(temp)) cRZFile::Remove(temp);
+    if (!moved && temp.Strlen() != 0 && cRZFile::FileExists(temp)) cRZFile::Remove(temp);
     if (whole && aside) {
         aside->file = file;
         aside->written = next;
