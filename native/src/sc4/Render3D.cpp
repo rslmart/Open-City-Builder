@@ -29,6 +29,7 @@ static inline int RenderRefBacktrace(void**, int) { return 0; }
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <limits>
 #include <typeinfo>
 #include <utility>
 #include <vector>
@@ -1026,10 +1027,20 @@ bool cSC43DRender::InReach() const {   // all that the drawing's view may look a
     return statics_->drawing.link.Current().body.reach.Holds(x0, z0, x1, z1);
 }
 
+// What a picture that draws all of this view will take, by the last such one of the nearest zoom: one step further out sees four times as much. (More
+// than it is where the city ends in the view; the zoom's own picture sets that right.) Without any: too long.
+double cSC43DRender::ExpectedMs(const CameraLook& look) const {
+    for (int away = 0; away < 5; ++away)
+        for (const int zoom : {look.zoom - away, look.zoom + away})
+            if (zoom >= 0 && zoom < 5 && wholeMs[zoom] > 0.0) return std::ldexp(wholeMs[zoom], 2 * (zoom - look.zoom)) / (look.magnification * look.magnification);
+    return std::numeric_limits<double>::infinity();
+}
+
 // Before a picture without the city. A zoom that was asked for and is not made after zoomAheadMs is shown all the same, until its step's picture
 // is there (ShowStepView): the scene that is kept, with nothing but the drawing's camera as that will be. The city hears nothing of it, and the
 // tools nothing of the pointer (held_, ViewPlace). A newer one takes its place at once. The old picture stays while a turn is asked for too, while
-// the mod "moderncamera" goes on or off, and where the static view was not sent as far as this one would look.
+// the mod "moderncamera" goes on or off, where the static view was not sent as far as this one would look, and where its picture would take too long:
+// the main thread would stand still for it, and then for the real one. (Unless the way back from the one shown takes longer.)
 void cSC43DRender::ShowAskedZoom(double now) {
     const CameraLook from = preview_ ? preview_->from : drawnControl_->Look();
     CameraLook asked = from;
@@ -1040,13 +1051,20 @@ void cSC43DRender::ShowAskedZoom(double now) {
         if (ViewMailed()) asked = mailedSwitch_ ? from : LookAfter(asked, mailedView_, mailedCamera_);
         if (mailedAt_ != 0.0) last = mailedAt_, first = first == 0.0 ? last : first;
     }
-    if (first == 0.0) hurries_ = false;
+    if (first == 0.0) hurries_ = false, leftOut_.reset();
     if (first == 0.0 || asked == from || asked.rotation != from.rotation || !ScrollsFreely()) {
         if (preview_) LeavePreview(asked.rotation != from.rotation ? "turn" : "given up");
         return;
     }
     const bool more = preview_ || hurries_;
     if (preview_ ? preview_->look == asked : !more && now - first < zoomAheadMs) return;
+    if (const double expected = ExpectedMs(asked); expected > std::max(zoomAheadCostMs, preview_ ? ExpectedMs(from) : 0.0)) {
+        if (leftOut_ != asked && platform::PerfLogOn())
+            platform::PerfNote("zoom not shown ahead: from zoom %d to zoom %d x%.2f, expected %.0f ms", from.zoom, asked.zoom, static_cast<double>(asked.magnification), expected);
+        leftOut_ = asked;
+        if (preview_) LeavePreview("given up");
+        return;
+    }
     float low = 0.0f, high = 0.0f;
     if (!quadGrid_ || !Render3DHost()->TerrainHeights(low, high)) return;
     const cS3DVector3 was = drawnControl_->ViewTarget();
@@ -3664,6 +3682,7 @@ void cSC43DRender::EndMoverEpoch() {
     along_ = false;
     preview_.reset();
     hurries_ = storeStale_ = false;
+    std::ranges::fill(wholeMs, 0.0);   // another city, other costs
     const std::lock_guard lock(mailMutex_);
     mailedAt_ = takenAt_ = 0.0;
     cityMove_.reset();
@@ -3899,6 +3918,7 @@ bool cSC43DRender::DrawKept() {
     if (enabled != keptStored_) mbBackingStoreEnabled = keptStored_;
     if (!(asked == keptKey_)) drawContext_->SetZoomAndRotation(keptKey_.zoom, keptKey_.rotation);
     Render3DHost()->FollowDrawnView(*this);
+    const bool whole = !keptStored_ || storeStale_ || !backingStoreValid_;
     const bool level = DrawKeptStatics(takes);
     if (takes) {
         statics_->drawing.Finish();   // what this step's picture replaced: the next Extract frees it (cStaticScene::FreeReplaced)
@@ -3943,6 +3963,7 @@ bool cSC43DRender::DrawKept() {
     cameraView_ = 2;
     SetUICameraView();
     movingStats.drawMs = platform::PerfNowMs() - begin;
+    if (const CameraLook look = drawnControl_->Look(); whole && level) wholeMs[look.zoom] = movingStats.drawMs * look.magnification * look.magnification;
     ApplyViewEffects();
     if (further) drawnControl_->SetViewTargetPosition(*further);
     return true;

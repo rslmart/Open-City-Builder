@@ -755,6 +755,8 @@ public:
     // A zoom that is shown before it is made is none that the city has ever had: what is noted on it is on no place there.
     std::pair<cS3DVector2, std::uint32_t> ViewPlace() const { return {ViewAt(), !Drawing() ? cityView_.load() : preview_ || storeStale_ ? ~0u : shownView_.load()}; }
     static inline double zoomAheadMs = 150.0;           // how long a zoom that was asked for may take before it is shown so (ShowAskedZoom)
+    static inline double zoomAheadCostMs = 50.0;        // ... and what its picture may cost at most: the main thread draws all of the view for it
+    double wholeMs[5] = {};                             // per zoom, at magnification 1: what the last picture took that drew all of the view; 0: none yet
     std::vector<scene::MovingPlace> DrawnNear(int x, int y);   // the main thread's, for platform::ToolEvent::drawn
     // For the next three. Also where no picture is kept or no step brings the static view (a load, a save's region pictures): what is asked waits
     // for the next step all the same, and the picture that is due anyway shows it. With the city and no kept picture it is made at once.
@@ -995,6 +997,8 @@ private:
     std::optional<Preview> preview_;
     bool hurries_ = false;                          // one was shown since a zoom was asked for: the next is shown at once
     bool storeStale_ = false;                       // the store, or the screen, has another camera's picture of the same scene
+    std::optional<CameraLook> leftOut_;             // the zoom that waits and is not shown ahead for its cost, as the log has it
+    double ExpectedMs(const CameraLook& look) const;
     void ShowAskedZoom(double now);
     static void NotePreview(const Preview& p, const char* by);   // the log's line (SC4_PERFLOG)
     void EndPreview(const char* by);

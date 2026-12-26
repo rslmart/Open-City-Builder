@@ -1335,6 +1335,33 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 step([&] { CHECK(render->RemoveModel(&corner)); });
                 CHECK(look(target) == kept);
             }
+            {   // One whose picture would take too long is left out, and the old picture stays. The costs are given: zoom 0's, 1's (the kept one) and 4's.
+                const double any = std::exchange(cSC43DRender::zoomAheadCostMs, 50.0);
+                const auto stays = [&](int to, double cost0, double cost1, double cost4) {
+                    const auto next = [&] {   // (a picture that draws all of the view notes its own time)
+                        const double costs[5] = {cost0, cost1, 0.0, 0.0, cost4};
+                        std::ranges::copy(costs, render->wholeMs);
+                        return frame(false);
+                    };
+                    render->AskView({to, 0});
+                    if (render->ShowsCityView()) late();   // else one is shown: at once
+                    const Picture picture = next();
+                    CHECK(picture == kept ? shown() == 1 && render->ShowsCityView() && next() == kept : shown() == to);
+                    if (picture != kept) seenAs(picture, to == 4 ? real4 : real0);
+                    return picture == kept;
+                };
+                CHECK(stays(0, 0.0, 0.0, 0.0));     // nothing is known yet
+                CHECK(stays(0, 0.0, 20.0, 1.0));    // 80 ms by the next zoom
+                CHECK(stays(0, 60.0, 10.0, 1.0));   // its own last one counts, not the 40 ms by the next
+                CHECK(!stays(4, 60.0, 10.0, 1.0));
+                CHECK(stays(0, 60.0, 10.0, 1.0));   // the one shown is of a zoom that is not asked for any longer: it goes
+                CHECK(!stays(4, 60.0, 10.0, 1.0));
+                CHECK(!stays(0, 60.0, 100.0, 1.0));   // but where the way back takes longer than the next one, that one comes
+                CHECK(stays(1, 60.0, 10.0, 1.0));
+                CHECK(!stays(0, 0.0, 10.0, 1.0));   // 40 ms
+                CHECK(stays(1, 60.0, 10.0, 1.0));
+                cSC43DRender::zoomAheadCostMs = any;
+            }
             cSC43DRender::zoomAheadMs = 1.0e9;
         }
         // A step that cannot make the view, for the last picture is not taken or a mouse event waits, leaves it: it is asked for again when one can, and
@@ -2371,7 +2398,7 @@ struct FakeColorBuffer final : IWinAnimationColorBuffer {
 int main() {
     setenv("SC4_PERFLOG", "/dev/null", 1);   // the waits are counted (the stall tests)
     const double aheadMs = std::exchange(cSC43DRender::zoomAheadMs, 1.0e9);   // however long a test takes to its step
-    CHECK(aheadMs == 150.0);
+    CHECK(aheadMs == 150.0 && std::exchange(cSC43DRender::zoomAheadCostMs, 1.0e9) == 50.0);   // nor how long its pictures take
     // ---- construction defaults -----------------------------------------------------------------
     {
         FakeHost host;
