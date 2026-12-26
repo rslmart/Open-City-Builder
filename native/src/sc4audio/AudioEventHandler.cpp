@@ -585,23 +585,23 @@ bool cSC4AudioEventHandler::HandleAutomataMessages(cIGZMessage2* message) {
                 static_cast<std::int32_t>(static_cast<std::uint32_t>(platform::CrtRand()) * 3000u);
             retriggerDelayMs_ = static_cast<std::uint32_t>(product / 0x7fff + 1000);
         }
-        cISC4AutomatonAudio* automaton = nullptr;
+        sc4::cISC4Occupant* occupant = nullptr;
         cIGZUnknown* payload = standard->GetIGZUnknown();
-        const bool hasAutomaton =
-            payload && payload->QueryInterface(kGZIID_cISC4AutomatonAudio, reinterpret_cast<void**>(&automaton)) &&
-            automaton;
-        if (hasAutomaton) {
+        const bool hasOccupant =
+            payload && payload->QueryInterface(kGZIID_cISC4OccupantAudio, reinterpret_cast<void**>(&occupant)) &&
+            occupant;
+        if (hasOccupant) {
             float position[3] = {0.0f, 0.0f, 0.0f};
-            automaton->GetPosition(position);
+            occupant->GetPosition(position);
             soundSystem_->PostEventIds(kSoundInstanceEventStart, static_cast<std::uint32_t>(standard->GetData1()),
                                        static_cast<std::uint32_t>(standard->GetData2()), 1, 0);
             soundSystem_->PostEventIds(kSoundInstanceEventPosition, static_cast<std::uint32_t>(standard->GetData2()),
                                        static_cast<std::uint32_t>(FloatToInt32(position[0])),
                                        static_cast<std::uint32_t>(FloatToInt32(position[1])),
                                        static_cast<std::uint32_t>(FloatToInt32(position[2])));
-            automaton->Release();
+            occupant->Release();
         }
-        result = hasAutomaton;
+        result = hasOccupant;
     } else if (type == kMessageAutomataInstance) {
         if (standard->GetIGZUnknown() && standard->GetHasData1() && standard->GetHasData2()) {
             const std::int32_t direction = static_cast<std::int32_t>(standard->GetData1());
