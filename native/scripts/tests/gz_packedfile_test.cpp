@@ -492,6 +492,23 @@ int main(int argc, char** argv) {
         seg->Shutdown();
         seg->Release();
     }
+    // A record the file cannot give back (here the file is cut off) is not opened to add to it, and the segment's close answers false.
+    for (const bool compressed : {false, true}) {
+        const std::string file = (dir / "unreadable.dat").string();
+        std::filesystem::remove(file);
+        const cGZPersistResourceKey key{0x12, 0x22, 8};
+        std::vector<std::uint8_t> data = Payload(2100000, 0, 9);   // raw: one that is copied to a temporary file
+        auto* seg = NewSegment(file);
+        seg->EnableCompressionForAllRecords(compressed);
+        CHECK(seg->Open(true, true) && seg->WriteRecord(key, data.data(), 2100000) && seg->Close() && seg->Open(true, true));
+        CHECK(seg->GetRecordCompressed(key) == compressed);
+        std::filesystem::resize_file(file, 0x60);
+        cIGZPersistDBRecord* rec = nullptr;
+        CHECK(!seg->OpenRecord(key, &rec, 2) && !rec);
+        CHECK(!seg->Close());
+        seg->Shutdown();
+        seg->Release();
+    }
     std::filesystem::remove_all(dir);
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::puts("gz_packedfile: all tests passed");

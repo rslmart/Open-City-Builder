@@ -634,15 +634,24 @@ bool cGZDBSegmentPackedFile::DoOpenRecordForWrite(const cGZPersistResourceKey& k
     auto it = index_.find(key);
     if (it == index_.end()) return DoCreateNewRecord(key, out);
 
-    cGZPersistDBSerialRecord* record;
+    // port: a stored record that cannot be read back is not added to (what is added would follow other bytes), and Close answers false
+    cGZDBWriteRecordPackedFile* record;
     if (compressed_.find(key) == compressed_.end()) {
         record = new cGZDBWriteRecordPackedFile(it->second.offset, it->second.size, key, this, true);
     } else {
         std::vector<std::uint8_t> plain;
-        if (!DecompressRecord(it->second.offset, it->second.size, plain)) return false;
+        if (!DecompressRecord(it->second.offset, it->second.size, plain)) {
+            recordWriteFailed_ = true;
+            return false;
+        }
         record = new cGZDBWriteRecordPackedFile(plain.data(), static_cast<std::uint32_t>(plain.size()), key, this, true);
     }
     record->AddRef();
+    if (!record->Loaded()) {
+        record->Release();
+        recordWriteFailed_ = true;
+        return false;
+    }
     *out = static_cast<cIGZPersistDBRecord*>(record);
     record->AddRef();
     openRecords_.emplace(key, record);

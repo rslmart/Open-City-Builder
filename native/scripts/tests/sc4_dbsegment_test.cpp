@@ -48,6 +48,7 @@ public:
         ++writes;
         refsAtWrite = refs_;
         for (const Node* n : more) SC4WriteGZSerializable(s, n);
+        if (unreadable) return static_cast<cISC4DBSegmentOStream&>(s).GetRecord()->SeekRelative(4);
         return SC4WriteGZSerializable(s, child) && !s.GetError() && !fails;
     }
     bool Read(cIGZIStream& s) override {
@@ -65,6 +66,7 @@ public:
     Node* child = nullptr;   // borrowed
     std::vector<const Node*> more;   // borrowed, null ones too: written before the child, never read back
     bool fails = false;              // its Write says no when all is written
+    bool unreadable = false;         // it ends behind what it wrote: what lies between cannot be read back
     mutable int writes = 0;
     mutable std::uint32_t refsAtWrite = 0;
 private:
@@ -164,6 +166,21 @@ void TestSameFile(const std::string& path) {
     CHECK(bytes.size() == 2703 && sum == 0xe61f5886u);
     if (failures) std::printf("the file: %zu bytes, checksum %08x\n", bytes.size(), sum);
 }
+
+// An object that cannot be read back for its checksum fails the save.
+void TestUnreadable(const std::string& path) {
+    cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+    CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(false, true));
+    Node node(kNodeClass);
+    node.AddRef();
+    node.unreadable = true;
+    cISC4DBSegmentOStream* os = nullptr;
+    CHECK(seg->OpenOStream(cGZPersistResourceKey{0x10101010, 0x20202020, 7}, &os, true) && SC4WriteGZSerializable(*os, &node) && seg->CloseOStream(os));
+    os->Release();
+    CHECK(!seg->SaveClassObjects() && node.writes == 1);
+    seg->Close();
+    unlink(path.c_str());
+}
 }  // namespace
 
 int main() {
@@ -173,6 +190,7 @@ int main() {
     const cGZPersistResourceKey rootKey{0x10101010, 0x20202020, 7};
     TestChecksum();
     TestSameFile(path + ".same");
+    TestUnreadable(path + ".unreadable");
 
     std::uint32_t leafId = 0;
     {
