@@ -12,6 +12,7 @@
 
 #include "gz/cGZPersistDBSerialRecord.h"
 #include "rz/cRZFile.h"
+#include "rz/cRZString.h"
 
 class cGZDBSegmentPackedFile;
 
@@ -89,20 +90,24 @@ public:
     // port: false when the disk refused a write to the temporary file, which then holds old bytes (the original does not look).
     bool FlushTemporaryFile() { return !tempFile_ || tempFile_->Flush(); }
     // port, for a write that is held (cGZDBSegmentPackedFile::HoldWrites): a record that has this one's bytes, its memory or its
-    // temporary file, and no reference to the segment. This one is left empty.
+    // temporary file, and no reference to the segment. This one is left empty. None: the temporary file is not whole.
+    // That file stays closed but while it is read (ReadSpan, WriteRecordToParent): a save of a large city holds over a hundred of them, and a
+    // process on a Mac may have 256 files open.
     std::unique_ptr<cGZDBWriteRecordPackedFile> TakeBytes();
-    bool ReadSpan(void* destination, std::uint32_t at, std::uint32_t byteCount) {
-        return byteCount == 0 || (SeekAbsolute(at) && GetFieldVoid(destination, byteCount));
-    }
+    bool ReadSpan(void* destination, std::uint32_t at, std::uint32_t byteCount);
     std::uint8_t* Data() { return buffer_.data(); }   // of a record made from the caller's bytes, which never has a temporary file
 
 private:
     bool SpillToTemporaryFile();
     void DiscardTemporaryFile();
+    bool RestTemporaryFile();   // closes it; false: it is not whole
+    bool WakeTemporaryFile();
 
     cGZDBSegmentPackedFile* packed_;
     std::vector<std::uint8_t> buffer_;
     std::uint32_t position_ = 0;
     cRZFile* tempFile_ = nullptr;
+    cRZString restPath_;            // the temporary file while it is closed ...
+    std::uint32_t restSize_ = 0;    // ... and its size
     bool triedSpill_ = false;
 };

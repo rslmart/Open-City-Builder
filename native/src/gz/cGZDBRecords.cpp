@@ -196,12 +196,49 @@ cGZDBWriteRecordPackedFile::~cGZDBWriteRecordPackedFile() { DiscardTemporaryFile
 std::unique_ptr<cGZDBWriteRecordPackedFile> cGZDBWriteRecordPackedFile::TakeBytes() {
     auto own = std::make_unique<cGZDBWriteRecordPackedFile>(nullptr, 0u, key_, nullptr, littleEndian_);
     own->packed_ = packed_;   // where WriteRecordToParent writes
-    if (tempFile_) own->tempFile_ = std::exchange(tempFile_, nullptr);   // (the buffer is empty then, but still has its 2 MB)
-    else own->buffer_.swap(buffer_);
+    if (!tempFile_) own->buffer_.swap(buffer_);
+    else {   // (the buffer is empty then, but still has its 2 MB)
+        own->tempFile_ = std::exchange(tempFile_, nullptr);
+        if (!own->RestTemporaryFile()) return nullptr;
+    }
     return own;
 }
 
+bool cGZDBWriteRecordPackedFile::RestTemporaryFile() {
+    if (!tempFile_) return true;
+    restSize_ = tempFile_->Length();
+    restPath_ = *tempFile_->GetPath();
+    tempFile_->Close();
+    const bool whole = !tempFile_->WriteFailed();
+    tempFile_->Release();
+    tempFile_ = nullptr;
+    return whole;
+}
+
+bool cGZDBWriteRecordPackedFile::WakeTemporaryFile() {
+    if (restPath_.Strlen() == 0) return true;
+    auto* file = new cRZFile(restPath_);
+    file->AddRef();
+    file->SetBuffering(kSpillBufferSize, kSpillBufferSize);
+    if (!file->Open(3, 2, 1)) {
+        file->Release();
+        return false;
+    }
+    tempFile_ = file;
+    restPath_ = cRZString();
+    return true;
+}
+
+bool cGZDBWriteRecordPackedFile::ReadSpan(void* destination, std::uint32_t at, std::uint32_t byteCount) {
+    if (byteCount == 0) return true;
+    const bool ok = WakeTemporaryFile() && SeekAbsolute(at) && GetFieldVoid(destination, byteCount);
+    if (at + byteCount == GetSize()) RestTemporaryFile();   // read to the end
+    return ok;
+}
+
 void cGZDBWriteRecordPackedFile::DiscardTemporaryFile() {
+    if (restPath_.Strlen() != 0) cRZFile::Remove(restPath_);
+    restPath_ = cRZString();
     if (!tempFile_) return;
     if (tempFile_->IsOpen()) {
         tempFile_->Close();
@@ -232,6 +269,7 @@ bool cGZDBWriteRecordPackedFile::SpillToTemporaryFile() {
 
 std::uint32_t cGZDBWriteRecordPackedFile::GetSize() {
     if (accessFlags_ == 0) return 0;
+    if (restPath_.Strlen() != 0) return restSize_;
     if (tempFile_) return tempFile_->Length();
     return static_cast<std::uint32_t>(buffer_.size());
 }
@@ -296,7 +334,7 @@ bool cGZDBWriteRecordPackedFile::SetFieldVoid(const void* source, std::uint32_t 
 }
 
 bool cGZDBWriteRecordPackedFile::WriteRecordToParent(std::uint32_t fileOffset, std::uint32_t size) {
-    if (accessFlags_ == 0) return false;
+    if (accessFlags_ == 0 || !WakeTemporaryFile()) return false;
     if (!tempFile_) {
         std::uint32_t n = std::min<std::uint32_t>(size, static_cast<std::uint32_t>(buffer_.size()));
         return packed_->WriteFileSpan(buffer_.data(), fileOffset, n);

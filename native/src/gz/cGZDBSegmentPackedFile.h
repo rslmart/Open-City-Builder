@@ -129,16 +129,16 @@ public:
     // The port's: every open write record that will be stored compressed is compressed now, the records in parallel
     // (jobs/ParallelFor.h); WriteRecordInternal then stores the prepared bytes when the record closes with the size it had
     // here. The records still close one by one in the caller's order, so the file is the one a record-by-record
-    // compression writes.
+    // compression writes. Nothing while writes are held: WriteHeld() compresses.
     void PrecompressOpenWriteRecords();
 
-    // The port's: from HoldWrites() on, closing a write record, WriteRecord and DeleteRecord leave the file alone and go into a list, each
-    // with its own copy of the bytes. WriteHeld() does them in their order with the same functions, so the file is the one that writing at
-    // once gives. Meanwhile testing for, sizing, opening and reading a record give the newest held one; the key list, the raw access and the
-    // compressed flags still tell of the file, a ReadRecord into too small a buffer gives the first bytes also of a record that will be
-    // compressed, and Flush, WriteRecordRaw and CompactDatabase are refused. No locks: another thread may call WriteHeld() once it has the
-    // segment to itself. False: a write failed (Close says so too), HoldWrites() was not called, or a record is still open (then all stays held).
-    // A segment closed without WriteHeld() drops what it holds, and its Close answers false.
+    // The port's: from HoldWrites() on, closing a write record, WriteRecord and DeleteRecord leave the file alone and go into a list, each with
+    // its own copy of the bytes. WriteHeld() does them in their order with the same functions, so the file is the one that writing at once
+    // gives; it compresses on four threads at most (jobs/ParallelFor.h). Meanwhile testing for, sizing, opening and reading a record give the
+    // newest held one; the key list, the raw access and the compressed flags still tell of the file, a ReadRecord into too small a buffer gives
+    // the first bytes also of a record that will be compressed, and Flush, WriteRecordRaw and CompactDatabase are refused. No locks: another
+    // thread may call WriteHeld() once it has the segment to itself. False: a write failed (Close says so too), HoldWrites() was not called, or
+    // a record is still open (then all stays held). A segment closed without WriteHeld() drops what it holds, and its Close answers false.
     bool HoldWrites();
     bool WriteHeld();
 protected:

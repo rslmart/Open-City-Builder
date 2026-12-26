@@ -7,6 +7,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <mutex>
 
 #include "gz/cGZDBRecords.h"
 #include "gz/cGZDBSerialRecordAsIGZFile.h"
@@ -811,8 +812,9 @@ bool cGZDBSegmentPackedFile::Exists(const cGZPersistResourceKey& key) const {
 // Takes the bytes before DoPostClose lets go of them. A temporary file that is not whole fails here, as in WriteRecordInternal.
 bool cGZDBSegmentPackedFile::HoldClosed(cGZPersistDBSerialRecord* record, const cGZPersistResourceKey& key) {
     auto* closed = static_cast<cGZDBWriteRecordPackedFile*>(record);   // the only kind that is open for writing
-    if (!closed->FlushTemporaryFile()) return false;
-    held_.push_back({key, closed->TakeBytes()});
+    auto bytes = closed->TakeBytes();
+    if (!bytes) return false;
+    held_.push_back({key, std::move(bytes)});
     return true;
 }
 
@@ -821,19 +823,44 @@ bool cGZDBSegmentPackedFile::WriteHeld() {
     holding_ = false;
     std::vector<HeldWrite> held;
     held.swap(held_);
-    for (HeldWrite& write : held) {
-        if (recordWriteFailed_) break;   // the save has failed: the rest is dropped
-        const bool ok = !write.record ? DoDeleteRecord(write.key)
-                        : write.whole ? DoWriteRecord(write.key, write.record->Data(), write.record->GetSize())
-                                      : WriteRecordInternal(write.record.get(), write.key);
-        if (!ok) recordWriteFailed_ = true;
-        write.record.reset();
-    }
+    // Each thread takes the next record and compresses it, then stores what is ready and has nothing unwritten ahead of it: the list's order.
+    // Its plain bytes are in memory only while it is compressed; packed ones wait there only for a larger record ahead. Four threads, this
+    // one among them: a city that goes on meanwhile has work for the others.
+    constexpr std::size_t kThreads = 4;
+    std::atomic<std::size_t> next{0};
+    std::mutex storing;   // guards all below, and the file
+    std::vector<bool> ready(held.size());
+    std::size_t stored = 0;
+    jobs::ParallelFor(kThreads, 1, [&](std::size_t, std::size_t, std::size_t) {
+        for (std::size_t i; (i = next.fetch_add(1, std::memory_order_relaxed)) < held.size();) {
+            cGZDBWriteRecordPackedFile* const record = held[i].whole ? nullptr : held[i].record.get();
+            Precompressed packed;
+            if (record && ShouldRecordBeCompressed(held[i].key, record->GetSize())) {
+                packed.size = record->GetSize();
+                std::vector<std::uint8_t> plain(packed.size);
+                packed.ok = record->ReadSpan(plain.data(), 0, packed.size) && CompressPayload(plain.data(), packed.size, packed.packed);
+                packed.packed.shrink_to_fit();
+            }
+            const std::lock_guard lock(storing);
+            if (packed.size != 0) precompressed_[record] = std::move(packed);
+            ready[i] = true;
+            for (; !recordWriteFailed_ && stored < held.size() && ready[stored]; ++stored) {
+                HeldWrite& write = held[stored];
+                const bool ok = !write.record ? DoDeleteRecord(write.key)
+                                : write.whole ? DoWriteRecord(write.key, write.record->Data(), write.record->GetSize())
+                                              : WriteRecordInternal(write.record.get(), write.key);
+                if (!ok) recordWriteFailed_ = true;
+                write.record.reset();
+            }
+            if (recordWriteFailed_) next = held.size();   // the save has failed: the rest is dropped
+        }
+    });
+    precompressed_.clear();
     return !recordWriteFailed_;
 }
 
 void cGZDBSegmentPackedFile::PrecompressOpenWriteRecords() {
-    if (!(openFlags_ & 2)) return;
+    if (!(openFlags_ & 2) || holding_) return;
     struct Job {
         cGZPersistDBSerialRecord* record;
         std::uint32_t size;
