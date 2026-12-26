@@ -5,7 +5,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <bit>
@@ -15,6 +14,7 @@
 #include <vector>
 
 #include "gz/Buffer.h"
+#include "platform/HandOver.h"
 #include "platform/MainThread.h"
 #include "rz/SpanList.h"
 
@@ -1091,26 +1091,15 @@ struct FilterCache {
     static constexpr std::size_t kBudget = std::size_t(64) << 20;
     // Port (built-in mod "simthread"): the main thread draws and has all of the above; a buffer that goes away on another thread is noted
     // before its memory is free again, and what was made of it goes at the next picture, before anything is looked up.
-    std::atomic<bool> holds{false}, noted{false};   // a picture was ever kept; `elsewhere` is not empty
-    std::mutex mutex;
-    std::vector<const void*> elsewhere;
+    std::atomic<bool> holds{false};   // a picture was ever kept
+    platform::HandOver<const void*> elsewhere;
 
     void Gone(const void* source) {
         if (platform::OnMainThread()) return Forget(source);
-        if (!holds.load(std::memory_order_acquire)) return;
-        const std::lock_guard lock(mutex);
-        elsewhere.push_back(source);
-        noted.store(true, std::memory_order_release);
+        if (holds.load(std::memory_order_acquire)) elsewhere.Push(source);
     }
     void ForgetNoted() {
-        if (!noted.load(std::memory_order_acquire)) return;
-        std::vector<const void*> sources;
-        {
-            const std::lock_guard lock(mutex);
-            sources.swap(elsewhere);
-            noted.store(false, std::memory_order_relaxed);
-        }
-        for (const void* source : sources) Forget(source);
+        for (const void* source : elsewhere.Take()) Forget(source);
     }
 
     void Drop(const std::string& key) {
