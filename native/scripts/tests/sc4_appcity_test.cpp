@@ -18,6 +18,7 @@
 #include <SDL.h>
 
 #include "app/NativeAutoSave.h"
+#include "app/NativeCitySave.h"
 #include "city_owner.h"
 #include "app/ShownCity.h"
 #include "gz/cGZMessageServer2.h"
@@ -178,12 +179,14 @@ struct SaveTarget final : cIGZMessageTarget2 {
     bool DoMessage(cIGZMessage2* message) override {
         auto* m = static_cast<cIGZMessage2Standard*>(message);
         writtenOn = std::this_thread::get_id();
+        ++saves;
         if (during) std::exchange(during, nullptr)();
         city->WriteRegionViewThumbnail(*static_cast<cIGZPersistDBSegment*>(m->GetVoid1()), *static_cast<cIGZString*>(m->GetVoid3()), m->GetData4() != 0, m->GetData4() == 2);
         return true;
     }
     sc4::cSC4City* city = nullptr;
     std::thread::id writtenOn;
+    int saves = 0;   // begun
     std::function<void()> during;   // once, in the middle of a save
 };
 using Records = std::map<std::array<std::uint32_t, 3>, std::vector<std::uint8_t>>;
@@ -827,11 +830,181 @@ int main() {
         }
         next();
         CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 8);
+
+        // the player's own save (app/NativeCitySave.h)
+        std::vector<std::string> told;
+        const auto loadText = hooks.loadText;
+        const auto notify = hooks.notify;
+        hooks.loadText = [](std::uint32_t, std::uint32_t instance) { return instance == 0x2a56ce36 ? "saved" : instance == 0x4a56ce71 ? "failed" : "?"; };
+        hooks.notify = [&](const std::string&, const std::string& text) {
+            CHECK(platform::OnMainThread());
+            told.push_back(text);
+        };
+        const std::string aside = own + ".new";
+        const auto frame = [&] {   // one of the game's; what it asks for has been done after it, unless the thread is parked
+            {
+                const WithoutCity free;
+                native::TickPlayersSave();
+            }
+            if (platform::CityLockData().parkDepth == 0) CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }));
+        };
+        const auto rename = [&](const char* mayor) { target.city->SetMayorName(cRZString(mayor)); };
+        const auto split = [](Records records) {   // the region's pictures, and all else
+            Records drawn;
+            for (auto r = records.begin(); r != records.end();) {
+                if (r->first[1] == 0x4a2482bb) drawn.insert(*r), r = records.erase(r);
+                else ++r;
+            }
+            return std::pair(drawn, records);
+        };
+        const auto writing = [&](const auto& meanwhile) {   // the simulation thread is in the middle of a save
+            std::atomic<bool> inside{false}, goOn{false};
+            target.during = [&] {
+                inside = true;
+                for (int i = 0; i < 5000 && !goOn; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            };
+            const WithoutCity free;
+            native::SavePlayersCity(true, false);
+            for (int i = 0; i < 5000 && !inside; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            CHECK(inside && !platform::OwnsCityLock());
+            meanwhile();
+            goOn = true;
+        };
+        const char* const beside = "city save: written by the simulation thread";
+        {   // the simulation thread writes it while the picture goes on, and the old file is whole until the new one takes its place. One that is asked
+            // for meanwhile is made once, behind it, and so is an auto save.
+            const Records old = RecordsOf(host, own);
+            const int saves = target.saves;
+            rename("one");
+            std::filesystem::remove_all(autosaves);
+            writing([&] {
+                native::SavePlayersCity(false, false);
+                native::SavePlayersCity(true, false);
+                native::TickPlayersSave();
+                native::TickAutoSave(now += 1000, false);
+                CHECK(app->CityFileHasPictures() && told.empty() && native::PlayersSaveWaits());
+            });
+            CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }));
+            CHECK(target.writtenOn != mainThread && target.saves == saves + 2);
+            platform::ToolEventQueue().dialogWaits = true;   // a drag
+            frame();
+            CHECK(told.empty() && RecordsOf(host, own) == old && std::filesystem::exists(aside));
+            platform::ToolEventQueue().dialogWaits = false;
+            frame();
+            CHECK(told == std::vector<std::string>{"saved (City - A.sc4)"} && target.saves == saves + 3 && notes(beside) == 1);
+            const Records first = RecordsOf(host, own);
+            CHECK(split(first).first == split(old).first && split(first).second != split(old).second);
+            frame();
+            frame();
+            CHECK(told.size() == 2 && target.saves == saves + 3 && notes(beside) == 2 && !native::PlayersSaveWaits() && native::PlayersSaveWorked());
+            CHECK(!std::filesystem::exists(aside) && RecordsOf(host, own) == first && host.drawn == 8);
+            tick(1);
+            CHECK(split(newest()).second == split(first).second && notes(bySim) == 10);
+            CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 9);   // as the main thread writes it: all is the same but the pictures
+            CHECK(split(RecordsOf(host, own)).second == split(first).second && split(RecordsOf(host, own)).first != split(first).first);
+        }
+        {   // one that fails is told once, and the old file is whole
+            told.clear();
+            const Records old = RecordsOf(host, own);
+            std::filesystem::create_directories(aside + "/in the way");
+            rename("two");
+            native::SavePlayersCity(false, false);
+            frame();
+            frame();
+            frame();
+            CHECK(told == std::vector<std::string>{"failed (City - A.sc4)"} && !native::PlayersSaveWorked() && RecordsOf(host, own) == old && app->CityFileHasPictures());
+            std::filesystem::remove_all(aside);
+        }
+        {   // the city has another name since: the new file has it, and the old one goes
+            const std::string other = (region / "City - B.sc4").string();
+            told.clear();
+            named = other;
+            native::SavePlayersCity(true, false);
+            frame();
+            frame();
+            CHECK(told == std::vector<std::string>{"saved (City - B.sc4)"} && !std::filesystem::exists(own) && app->CityFileHasPictures());
+            CHECK(split(RecordsOf(host, other)).first.size() == 8);
+            named = own;
+            CHECK(app->SaveCity(cRZString(other.c_str()), false) && host.drawn == 10 && std::filesystem::exists(own));
+        }
+        {   // another save by the main thread stands for the one that waits
+            told.clear();
+            ++platform::CityLockData().parkDepth;
+            native::SavePlayersCity(true, false);
+            CHECK(app->RequestSaveCity(false, false) && told.size() == 1 && host.drawn == 11 && !native::PlayersSaveWaits());
+            --platform::CityLockData().parkDepth;
+            const int saves = target.saves;
+            frame();
+            CHECK(told.size() == 1 && target.saves == saves);
+        }
+        {   // the city is left while one is being written: that ends first and is told; then the pictures are drawn, as the city is now
+            told.clear();
+            rename("three");
+            writing([&] {
+                std::thread([] { std::this_thread::sleep_for(std::chrono::milliseconds(20)); }).join();
+            });
+            leave();
+            const auto [drawn, rest] = split(RecordsOf(host, own));
+            CHECK(told.size() == 1 && host.drawn == 12 && drawn.at(picture)[0] == 12 && drawn.size() == 8 && !std::filesystem::exists(aside));
+            CHECK(RecordsOf(host, own).size() == full.size() && !native::PlayersSaveWaits());
+        }
+        next();
+        CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 13);
+        {   // ... or saved, changed and left without another save: only the pictures are new
+            told.clear();
+            native::SavePlayersCity(true, false);
+            frame();
+            frame();
+            const Records saved = RecordsOf(host, own);
+            rename("four");
+            leave();
+            CHECK(told.size() == 1 && host.drawn == 14 && split(RecordsOf(host, own)).second == split(saved).second && split(RecordsOf(host, own)).first != split(saved).first);
+        }
+        next();
+        CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 15);
+        {   // ... or left, or obliterated, before it began: the main thread writes it then. No picture is drawn twice
+            told.clear();
+            ++platform::CityLockData().parkDepth;
+            native::SavePlayersCity(true, false);
+            leave();
+            --platform::CityLockData().parkDepth;
+            CHECK(told.size() == 1 && host.drawn == 16 && target.writtenOn == mainThread);
+            next();
+            CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 17);
+            ++platform::CityLockData().parkDepth;
+            native::SavePlayersCity(true, false);
+            CHECK(app->DoCityObliteration() && told.size() == 2 && !native::PlayersSaveWaits());
+            --platform::CityLockData().parkDepth;
+            leave();
+        }
+        next();
+        CHECK(app->SaveCity(cRZString(own.c_str()), false));
+        native::SavePlayersCity(false, false);
+        frame();
+        frame();
+        CHECK(app->SaveCity(cRZString(own.c_str()), false));   // with new pictures: nothing is left to draw
+        const int drawnBefore = host.drawn;
+        leave();
+        CHECK(host.drawn == drawnBefore);
+        next();
+        CHECK(app->SaveCity(cRZString(own.c_str()), false));
         target.city->DisableSave();   // no save is allowed any more, which the figures do not say yet
         tick();
-        CHECK(files().empty() && notes(bySim) == 9);
+        CHECK(files().empty() && notes(bySim) == 10);
         platform::CityShutdownRelease();
         CHECK(app->CloseCity() && files().empty());
+        {   // the mod off: at once, by the main thread, with new pictures; nothing is left for the city's end
+            next();
+            CHECK(app->SaveCity(cRZString(own.c_str()), false));
+            told.clear();
+            const int drawn = host.drawn, saves = target.saves;
+            native::SavePlayersCity(true, false);
+            CHECK(told.size() == 1 && host.drawn == drawn + 1 && target.saves == saves + 1 && !native::PlayersSaveWaits() && notes("city save: by") == 0);
+            CHECK(app->CloseCity() && host.drawn == drawn + 1);
+        }
+        hooks.loadText = loadText;
+        hooks.notify = notify;
+        hooks.playersSave = nullptr;
         hooks.createCity = createCity;
         hooks.cityCloses = nullptr;
         delete native::g_simulator;

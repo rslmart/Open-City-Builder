@@ -318,6 +318,7 @@ src/sc4/RegionCityImages.cpp
 src/sc4/TutorialRegistry.cpp
 src/sc4/SmallWinProcs.cpp
 src/app/NativeCity.cpp
+src/app/NativeCitySave.cpp
 src/app/NativeRegionThumbnail.cpp
 src/app/NativeCityClasses.cpp
 src/app/NativeCityClassesLotConfig.cpp

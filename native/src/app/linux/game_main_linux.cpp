@@ -93,6 +93,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #include "app/NativeConstruction.h"
 #include "app/NativeExemplarPatches.h"
 #include "app/NativeAutoSave.h"
+#include "app/NativeCitySave.h"
 #include "app/NativeCheetahSpeed.h"
 #include "app/NativeMods.h"
 #include "app/NativeNam.h"
@@ -1353,7 +1354,10 @@ bool IdlePass() {
 void TickGlyphs() { native::TickGlyphTextures(static_cast<std::uint32_t>(SDL_GetTicks())); }
 
 void DrawWhole();
-void TickAutoSave() { native::TickAutoSave(ScriptNowMs(), (native::g_buttons & SDL_BUTTON_LMASK) != 0, &DrawWhole); }   // Play Options' Auto Save (native)
+void TickAutoSave() {   // the player's save that is on its way, and Play Options' Auto Save (native)
+    native::TickPlayersSave();
+    native::TickAutoSave(ScriptNowMs(), (native::g_buttons & SDL_BUTTON_LMASK) != 0, &DrawWhole);
+}
 
 // A frame that has not the city: the services that need none. (In other frames FrameWithCity does them, in the original's order.) The timers of the
 // windows post to them.
@@ -2548,7 +2552,7 @@ bool ScriptCityVerb(const std::string& command) {
         "funding", "globaleffect", "growtract", "hour", "hover", "ignite", "levelcells", "lua", "mysimchangehouse", "mysimmovein", "mysimpanel",
         "mysimtool", "netline", "netlotpothole", "netlotsverify", "netpreview", "open-city", "open-region", "pipeburst", "placelot",
         "plantwear", "polestyle", "powerfunding", "powerline", "puzzle", "querydump", "querymysim", "queryui", "redraw", "redrawcheck",
-        "region-click", "regionview", "renderprop", "riot", "savecity", "simpause", "simresume", "simspeed", "situations", "slua", "snow",
+        "region-click", "regionview", "renderprop", "riot", "simpause", "simresume", "simspeed", "situations", "slua", "snow",
         "taxes", "terrainedit", "terraingrid", "terraintool", "toxic", "tutorialcheat", "tutorialend", "udi", "viewcmd", "zonealpha",
         "zonerect"};
     return kVerbs.count(command) != 0;
@@ -4315,9 +4319,22 @@ int RunScenario(const std::string& path) {
         } else if (command == "citystate") {   // citystate [TAG]: the city's date, funds and residential population
             std::string tag; words >> tag;
             native::CityStateReport(tag);
-        } else if (command == "savecity") {   // savecity: what the Save menu item does (cSC4App::RequestSaveCity) without the "saved" message box
+        } else if (command == "savecity") {   // savecity [main]: what the Save menu item does (app/NativeCitySave.h) without the "saved" message box. main: with the mod
+            // "simthread" too the main thread writes it (cSC4App::RequestSaveCity), with new pictures
+            std::string where; words >> where;
             cSC4App* app = native::BootApplication();
-            std::printf("savecity: %s\n", app && app->RequestSaveCity(false, false) ? "saved" : "not saved");
+            bool saved;
+            if (where == "main") saved = app && app->RequestSaveCity(false, false);
+            else {
+                native::SavePlayersCity(false, false);
+                if (native::PlayersSaveWaits()) {   // else it is made: no frame for it
+                    const native::ScriptFrames free;
+                    const double end = ScriptNowMs() + 120000;
+                    while (native::PlayersSaveWaits() && ScriptNowMs() < end) { Frame(true); Nap(); }
+                }
+                saved = !native::PlayersSaveWaits() && native::PlayersSaveWorked();
+            }
+            std::printf("savecity: %s\n", saved ? "saved" : "not saved");
         } else if (command == "autosavenow") {   // autosavenow [main]: one auto save at once, into the folder of the others, also in a paused city; prints who wrote it. main: on
             // the main thread, with the pictures from the city's file as the other way has them. Two within one second have one name, and the second replaces the first.
             std::string where; words >> where;

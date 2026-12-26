@@ -226,14 +226,18 @@ bool cSC4App::RequestSaveCity(bool announce, bool alternate) {
     cRZString path;
     city_->GetCitySaveFilePath(path);
     if (path.Strlen() == 0) return false;
+    if (cityHooks_.playersSave && cityHooks_.playersSave(false)) announce = true;
     const bool saved = SaveCity(path, alternate);
-    city_->GetCitySaveFilePath(path);
-    cRZString name;
-    cRZFile::GetPathName(path, name, true);
-    const std::string suffix = std::string(" (") + name.ToChar() + ")";
-    if (!saved) Notify(cityHooks_, 0x2a56cda8, 0x4a56ce71, suffix);
-    else if (announce) Notify(cityHooks_, 0x2a56cda8, 0x2a56ce36, suffix);
+    if (!saved || announce) TellSaved(saved);
     return saved;
+}
+
+void cSC4App::TellSaved(bool saved) {
+    if (!city_) return;
+    cRZString path, name;
+    city_->GetCitySaveFilePath(path);
+    cRZFile::GetPathName(path, name, true);
+    Notify(cityHooks_, 0x2a56cda8, saved ? 0x2a56ce36 : 0x4a56ce71, std::string(" (") + name.ToChar() + ")");
 }
 
 bool cSC4App::SaveCity(bool alternate) {
@@ -512,6 +516,7 @@ bool cSC4App::PartialCloseCity() {
         city_ = nullptr;
         platform::SetCityUp(false);
         UnregisterCityDBSegment();
+        picturesOld_ = false;
         result = true;
     }
     if (SL::spRM) SL::spRM->ForceGarbageCollection();
@@ -525,6 +530,8 @@ bool cSC4App::PartialCloseCity() {
 bool cSC4App::CloseCity() {
     bool ok = false;
     if (city_ && cityHooks_.cityCloses) cityHooks_.cityCloses();
+    if (city_ && cityHooks_.playersSave) cityHooks_.playersSave(true);
+    if (city_ && picturesOld_) DrawOldPictures();
     if (PartialCloseCity()) {
         cISC4RegionalCity* regional = regionalCity_ ? regionalCity_->get() : nullptr;
         cISC4Region* region = regional ? GetRegion() : nullptr;
@@ -647,7 +654,37 @@ bool cSC4App::SaveCityCopy(const cRZString& destination, sc4::SavePictures pictu
 
 bool cSC4App::CityFileHasPictures() const { return citySegment_ && citySegment_->TestForRecord({0x8a2482b9, 0x4a2482bb, 0}); }
 
-bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, const cRZString* copyTo) {
+namespace {
+void SendSaveMessage(std::uint32_t type, cIGZPersistDBSegment* segment, cRZString* tempPath, cRZString* path, sc4::SavePictures pictures) {
+    if (!SL::spMS2) return;
+    cRZAutoRefCount<cRZMessage2Standard> message(new cRZMessage2Standard());
+    message->SetType(type);
+    message->SetVoid1(segment);
+    message->SetVoid2(tempPath);
+    message->SetVoid3(path);
+    message->SetData4(static_cast<std::uint32_t>(pictures));
+    SL::spMS2->MessageSend(message.get());
+}
+// The next file's name until it is complete: not a .sc4, so that what a crash leaves is never read as a city. No other save writes it.
+cRZString AsideName(const cRZString& path) {
+    cRZString name(path);
+    name.AppendChars(".new", 4);
+    return name;
+}
+}  // namespace
+
+sc4::CityAside::~CityAside() {
+    if (written.Strlen() != 0) cRZFile::Remove(written);
+}
+
+bool cSC4App::WriteCityAside(sc4::SavePictures pictures, sc4::CityAside& out) {
+    if (!city_) return false;
+    cRZString path;
+    city_->GetCitySaveFilePath(path);
+    return path.Strlen() != 0 && SaveCityTo(path, pictures, nullptr, &out);
+}
+
+bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, const cRZString* copyTo, sc4::CityAside* aside) {
     struct Lap {   // SC4_PERFLOG: the whole save, start to end
         double start = platform::PerfNowMs();
         ~Lap() { platform::PerfNote("city: SaveCity took %.1f ms", platform::PerfNowMs() - start); }
@@ -655,7 +692,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
     platform::PerfNote("city: SaveCity begins");
     // Port (simulation thread): a save that this thread writes in its own turn (app/SaveBeside.h). It has the city as it is; all that was
     // asked before has been made. The windows go on meanwhile: their animation is not paused, and no click made in that time is dropped.
-    const bool beside = copyTo && platform::OnSimThread();
+    const bool beside = (copyTo || aside) && platform::OnSimThread();
     std::optional<platform::CityExclusive> whole;
     if (!beside) {
         whole.emplace(platform::CityName("save"));
@@ -692,20 +729,11 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
     cRZString tempPath;
     if (cRZFile::MakeTempPathName(tempPath, nullptr)) {
         cRZAutoRefCount<cRZString> tempCopy(new cRZString(tempPath.ToChar()));
-        cRZAutoRefCount<cRZString> saveCopy(new cRZString(savePath.ToChar()));
+        cRZAutoRefCount<cRZString> saveCopy(new cRZString((aside ? previousSavePath : savePath).ToChar()));   // aside: the pictures are there
         auto* rawSegment = new sc4::cSC4DBSegment();
         cIGZPersistDBSegment* segment = rawSegment->AsIGZPersistDBSegment();
         segment->AddRef();
-        auto sendProgress = [&](std::uint32_t type) {
-            if (!SL::spMS2) return;
-            cRZAutoRefCount<cRZMessage2Standard> message(new cRZMessage2Standard());
-            message->SetType(type);
-            message->SetVoid1(segment);
-            message->SetVoid2(tempCopy.get());
-            message->SetVoid3(saveCopy.get());
-            message->SetData4(static_cast<std::uint32_t>(pictures));
-            SL::spMS2->MessageSend(message.get());
-        };
+        auto sendProgress = [&](std::uint32_t type) { SendSaveMessage(type, segment, tempCopy.get(), saveCopy.get(), pictures); };
 
         const bool debug = std::getenv("SC4_DEBUG") != nullptr;
         if (debug) std::printf("save: %s -> temp %s\n", savePath.ToChar(), tempPath.ToChar());
@@ -754,6 +782,23 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
         segment->Release();
     }
 
+    if (aside) {   // complete, and in the city's folder: what is left is one rename (PutCityInPlace)
+        city_->SetCitySaveFilePath(previousSavePath);
+        if (success) {
+            aside->file = savePath;
+            aside->written = AsideName(savePath);
+            aside->oldPictures = pictures == sc4::SavePictures::AllOfFile;
+            if (cRZFile::FileExists(aside->written)) cRZFile::Remove(aside->written);
+            success = cRZFile::Rename(tempPath, aside->written) && cRZFile::FlushToDisk(aside->written.ToChar());
+        }
+        if (tempPath.Strlen() != 0 && cRZFile::FileExists(tempPath)) cRZFile::Remove(tempPath);
+        if (!success && aside->written.Strlen() != 0) {
+            cRZFile::Remove(aside->written);
+            aside->written = cRZString();
+        }
+        if (std::getenv("SC4_DEBUG")) std::printf("save: %s beside the city's file %s\n", savePath.ToChar(), success ? "done" : "FAILED");
+        return success;
+    }
     if (!beside) UnregisterCityDBSegment();   // (a copy does nothing to the city's own file; the main thread may be reading it)
     if (copyTo) {   // the copy: the temporary file becomes it; the city's own file, path and records stay as they were
         if (success) {
@@ -795,17 +840,74 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
     RegisterCityDBSegment(reopenPath);
 
     if (success) {
-        std::vector<cISC4RegionalCity*> neighbours;
-        if (cityHooks_.connectedCities) cityHooks_.connectedCities(neighbours);
-        else SC4_UNWIRED("cSC4App::SaveCity: the connected neighbor cities' regional records are not rewritten (SL::spNeighborsSim 0xa0 + SC4WriteRegionalCity)");
-        for (cISC4RegionalCity* neighbour : neighbours) {
-            if (!neighbour) continue;
-            cRZString neighbourPath;
-            neighbour->GetCitySaveFilePath(neighbourPath);
-            if (neighbourPath.Strlen() != 0 && cityHooks_.writeRegionalCityFile) cityHooks_.writeRegionalCityFile(neighbourPath, neighbour);
-        }
+        if (pictures == sc4::SavePictures::Drawn) picturesOld_ = false;
+        WriteNeighbours();
     }
     return success;
+}
+
+void cSC4App::WriteNeighbours() {
+    std::vector<cISC4RegionalCity*> neighbours;
+    if (cityHooks_.connectedCities) cityHooks_.connectedCities(neighbours);
+    else SC4_UNWIRED("cSC4App::SaveCity: the connected neighbor cities' regional records are not rewritten (SL::spNeighborsSim 0xa0 + SC4WriteRegionalCity)");
+    for (cISC4RegionalCity* neighbour : neighbours) {
+        if (!neighbour) continue;
+        cRZString neighbourPath;
+        neighbour->GetCitySaveFilePath(neighbourPath);
+        if (neighbourPath.Strlen() != 0 && cityHooks_.writeRegionalCityFile) cityHooks_.writeRegionalCityFile(neighbourPath, neighbour);
+    }
+}
+
+// The main thread, which mounts the city's file and lets it go, and has the city: its own reads are not under way, the simulation thread stands.
+// A loader that still asks the old segment finds it closed: no such record. Until the rename the old file is whole, from then on the new one.
+bool cSC4App::ReplaceCityFile(sc4::CityAside& next) {
+    cRZString before;
+    city_->GetCitySaveFilePath(before);
+    UnregisterCityDBSegment();
+    const bool success = next.written.Strlen() != 0 && cRZFile::RenameReplacing(next.written, next.file);
+    if (success) {
+        next.written = cRZString();
+        city_->SetCitySaveFilePath(next.file);
+        if (std::strcmp(before.ToChar(), next.file.ToChar()) != 0 && cRZFile::FileExists(before)) cRZFile::Remove(before);   // renamed since
+    }
+    RegisterCityDBSegment(success ? next.file : before);
+    if (std::getenv("SC4_DEBUG")) std::printf("save: %s put in its place: %s\n", next.file.ToChar(), success ? "done" : "FAILED");
+    return success;
+}
+
+bool cSC4App::PutCityInPlace(sc4::CityAside& next) {
+    const platform::CityExclusive whole("save");
+    if (!city_ || !ReplaceCityFile(next)) return false;
+    city_->SetCityNameChanged(false);
+    picturesOld_ = picturesOld_ || next.oldPictures;
+    WriteNeighbours();
+    return true;
+}
+
+// The city goes and was not saved with new pictures: those of its file are drawn now, as the city is now, for the saved one is no more. All else in
+// the file stays, and it stays whole: they go into a copy, which then takes its place. If that fails, the old ones stay.
+void cSC4App::DrawOldPictures() {
+    const platform::CityExclusive whole("leave");
+    platform::PerfScope lap("city: the region's pictures drawn anew");
+    sc4::cSC4AutoGamePause pause(false, true, true, true);
+    BusyScope busy(cityHooks_);
+    picturesOld_ = false;
+    sc4::CityAside next;
+    city_->GetCitySaveFilePath(next.file);
+    next.written = AsideName(next.file);
+    auto* rawSegment = new sc4::cSC4DBSegment();
+    cIGZPersistDBSegment* segment = rawSegment->AsIGZPersistDBSegment();
+    segment->AddRef();
+    bool drawn = false;
+    if (cRZFile::Copy(next.file, next.written, true) && segment->Init() && segment->SetPath(next.written) && segment->Open(true, true)) {
+        cRZAutoRefCount<cRZString> written(new cRZString(next.written)), file(new cRZString(next.file));
+        SendSaveMessage(kSaveStartedMessage, segment, written.get(), file.get(), sc4::SavePictures::Drawn);   // who hears it writes them
+        SendSaveMessage(kSaveFinishedMessage, segment, written.get(), file.get(), sc4::SavePictures::Drawn);
+        drawn = segment->Close() && cRZFile::FlushToDisk(next.written.ToChar());
+    }
+    segment->Shutdown();
+    segment->Release();
+    if (drawn) ReplaceCityFile(next);
 }
 
 // The segment the city file is mounted as: <path> opened read-only, kept in +0x7a8 and registered at the back of the
@@ -833,6 +935,7 @@ void cSC4App::RegisterCityDBSegment(const cRZString& path) {
 // saved to the old path and the segment is dropped. Returns false only when no temporary path could be made.
 bool cSC4App::DoCityObliteration() {
     const platform::CityExclusive whole("obliterate");
+    if (city_ && cityHooks_.playersSave) cityHooks_.playersSave(true);
     BusyScope busy(cityHooks_);
     bool result = false;
     cRZString tempPath;

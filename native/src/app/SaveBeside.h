@@ -1,8 +1,8 @@
-// A save that the simulation thread writes while the picture goes on (built-in mod "simthread", port): into a file of its own (cSC4App::SaveCityCopy),
+// A save that the simulation thread writes while the picture goes on (built-in mod "simthread", port): into a file of its own (cSC4App::SaveCityCopy, WriteCityAside),
 // with the region's pictures from the city's file, for only the main thread draws. The auto save is one (app/NativeAutoSave.cpp).
 // It is a call in the line of the tools' events (platform/ToolEvents.h): between two parts of the simulation, behind the input made before it, and
 // never inside another save. Where the call finds that the city may not be saved now, the save stays due, and whoever wants it asks again.
-// All but Write is the main thread's.
+// The player's own save is another (app/NativeCitySave.cpp). All but Write is the main thread's.
 #pragma once
 
 #include <atomic>
@@ -60,6 +60,10 @@ public:
         return Take();
     }
     void Forget() { way_ = nullptr; }   // it is not wanted any more
+    void Cancel() {   // ... though it may be asked for already. With the city
+        if (way_) way_->state = Done;
+        way_ = nullptr;
+    }
 
 private:
     enum State { Due, Asked, Done };

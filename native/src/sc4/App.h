@@ -169,6 +169,18 @@ public:
 // first four records of the city's own file; or all that this file has. None there: the city is drawn.
 enum class SavePictures : std::uint32_t { Drawn, Alternate, AllOfFile };
 
+// Port (simthread): the city's next file, complete and beside the present one, until it takes its place (cSC4App::WriteCityAside, PutCityInPlace).
+// One that never does goes with this.
+struct CityAside {
+    CityAside() = default;
+    ~CityAside();
+    CityAside(const CityAside&) = delete;
+    CityAside& operator=(const CityAside&) = delete;
+    cRZString written;   // where it is; empty: there is none
+    cRZString file;      // the name that it gets
+    bool oldPictures = false;   // of the region: they are those of the file before it
+};
+
 struct AppCityHooks {
     // cSLString(group, instance): a localised UI string (LTEXT)
     std::function<std::string(std::uint32_t group, std::uint32_t instance)> loadText;
@@ -180,6 +192,9 @@ struct AppCityHooks {
     std::function<int(std::uint32_t scriptInstance, std::uint32_t windowId)> scriptedModal;
     // port: CloseCity begins, the city is still whole (a save that waits: app/SaveBeside.h)
     std::function<void()> cityCloses;
+    // port: the player's save that is on its way (app/NativeCitySave.h). closes: CloseCity begins, it is finished now. Else another save of the
+    // player's begins, which stands for it too. True: the player is to be told of that one
+    std::function<bool(bool closes)> playersSave;
     // new cSC4City: the app takes the reference the hook returns
     std::function<cISC4City*()> createCity;
     // cWinSC4App::DestroyCurrentScreen / CreateCityScreen / CreateRegionScreen
@@ -378,7 +393,14 @@ public:
     // Port (autosave, phase 10): the city written as SaveCity writes it, but to `destination`: the city's own file, its save path,
     // its name-changed flag and the neighbor cities' records are left alone, and the city's own file stays mounted.
     bool SaveCityCopy(const cRZString& destination, sc4::SavePictures pictures);
-    bool SaveCityTo(const cRZString& path, sc4::SavePictures pictures, const cRZString* copyTo);   // SaveCity's body; copyTo: SaveCityCopy
+    // SaveCity's body; copyTo: SaveCityCopy; aside: WriteCityAside
+    bool SaveCityTo(const cRZString& path, sc4::SavePictures pictures, const cRZString* copyTo, sc4::CityAside* aside = nullptr);
+    // Port (simthread): the player's save in two steps. The simulation thread writes all of it beside the city's file, which stays as it is. Then the main
+    // thread, with the city, lets the old file go, gives the new one its name (one rename, which replaces the old one), opens it and
+    // writes the neighbor cities' records.
+    bool WriteCityAside(sc4::SavePictures pictures, sc4::CityAside& out);
+    bool PutCityInPlace(sc4::CityAside& next);
+    void TellSaved(bool saved);   // the message that ends a save
     bool Saving() const { return saving_ != 0; }   // port: inside a save. The city's owner
     // Port: the region's pictures are in the city's own file. The main thread, without the city: only that thread mounts the file and lets it go.
     bool CityFileHasPictures() const;
@@ -514,6 +536,10 @@ private:
     sc4::AppCityHooks cityHooks_;
     cIGZPersistDBSegment* citySegment_ = nullptr;        // +0x7a8 (the registered city file segment)
     int saving_ = 0;                                     // port: Saving()
+    bool picturesOld_ = false;                           // port: PutCityInPlace left the file those of a save before it
+    void DrawOldPictures();                              // ... CloseCity: they are drawn, and take their place in the file
+    bool ReplaceCityFile(sc4::CityAside& next);
+    void WriteNeighbours();
     // the new-city specification's obliterated segment (DoCityObliteration parks the temporary segment here around NewCity;
     // read through ObliterationSegment())
     cIGZPersistDBSegment* obliterationSegment_ = nullptr;
