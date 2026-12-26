@@ -520,7 +520,7 @@ bool cGZDBSegmentDirectoryFiles::GenerateNewKey(std::uint32_t type, cGZPersistRe
 }
 
 std::uint32_t cGZDBSegmentDirectoryFiles::EnumerateRecordFiles(cIGZString** names, std::uint32_t count) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);                          // the critical section at +0x18
+    const std::lock_guard guard(mutex_);                     // the critical section at +0x18
     if (names == nullptr) return static_cast<std::uint32_t>(records_.size());
     std::uint32_t n = 0;
     if (!records_.empty() && count != 0) {

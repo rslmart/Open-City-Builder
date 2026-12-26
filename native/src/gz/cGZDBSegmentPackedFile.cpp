@@ -91,7 +91,7 @@ bool cGZDBSegmentPackedFile::Shutdown() {
 }
 
 bool cGZDBSegmentPackedFile::Open(bool read, bool write) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     if (openFlags_ & 3) return false;
     if (path_.Strlen() == 0) return false;
     if (!read && !write) return false;
@@ -132,7 +132,7 @@ bool cGZDBSegmentPackedFile::Open(bool read, bool write) {
 }
 
 bool cGZDBSegmentPackedFile::Close() {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     bool ok = true;
     if (openFlags_ & 3) {
         if (openFlags_ & 2) {
@@ -461,7 +461,7 @@ bool cGZDBSegmentPackedFile::ShouldCompactDatabase() {
 // ---------------------------------------------------------------------------------------- spans
 
 bool cGZDBSegmentPackedFile::SeekAbsolute(int position) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     if (!(openFlags_ & 3)) return false;
     int target = static_cast<int>(fileStartingOffset_) + position;
     return file_.Seek(target, 0) == static_cast<std::uint32_t>(target);
@@ -486,7 +486,7 @@ bool cGZDBSegmentPackedFile::ReadFileSpanWithCount(void* destination, std::uint3
 }
 
 bool cGZDBSegmentPackedFile::WriteFileSpan(const void* source, std::uint32_t offset, std::uint32_t byteCount) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     if (!(openFlags_ & 2)) return false;
     std::uint32_t at = fileStartingOffset_ + offset;
     if (file_.Seek(static_cast<int>(at), 0) != at) return false;
@@ -495,7 +495,7 @@ bool cGZDBSegmentPackedFile::WriteFileSpan(const void* source, std::uint32_t off
 }
 
 bool cGZDBSegmentPackedFile::GetRecordAsIGZFile(cIGZPersistDBRecord* record, cIGZFile** file) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     auto* wrapper = new gz::cGZDBSerialRecordAsIGZFile();
     void* serial = nullptr;
     if (record && record->QueryInterface(kGZIID_cIGZPersistDBSerialRecord, &serial)) {
@@ -1065,7 +1065,7 @@ bool cGZDBSegmentPackedFile::DoReadRecordToFile(const cGZPersistResourceKey& key
 }
 
 bool cGZDBSegmentPackedFile::DoWriteRecordFromFile(const cGZPersistResourceKey& key, const cIGZString& path) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     if (!(openFlags_ & 2) || holding_ || openRecords_.find(key) != openRecords_.end()) return false;
     auto old = index_.find(key);
     if (old != index_.end()) RemoveIndexedRecord(key, old);
@@ -1081,7 +1081,7 @@ bool cGZDBSegmentPackedFile::DoWriteRecordFromFile(const cGZPersistResourceKey& 
 // ------------------------------------------------------------------------------ raw record access
 
 std::uint32_t cGZDBSegmentPackedFile::GetRecordSizeRaw(const cGZPersistResourceKey& key) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     if (!(openFlags_ & 3)) return 0xffffffffu;
     auto it = index_.find(key);
     return it == index_.end() ? 0xffffffffu : it->second.size;
@@ -1089,7 +1089,7 @@ std::uint32_t cGZDBSegmentPackedFile::GetRecordSizeRaw(const cGZPersistResourceK
 
 std::uint32_t cGZDBSegmentPackedFile::ReadRecordRaw(const cGZPersistResourceKey& key, void* buffer,
                                                     std::uint32_t& size) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     std::uint32_t result = 0xffffffffu;
     if (!(openFlags_ & 1)) return result;
     if (openFlags_ & 2) {
@@ -1111,7 +1111,7 @@ std::uint32_t cGZDBSegmentPackedFile::ReadRecordRaw(const cGZPersistResourceKey&
 
 bool cGZDBSegmentPackedFile::WriteRecordRaw(const cGZPersistResourceKey& key, const void* buffer,
                                             std::uint32_t size) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     if (!(openFlags_ & 2) || holding_ || openRecords_.find(key) != openRecords_.end()) return false;
     auto old = index_.find(key);
     if (old != index_.end()) RemoveIndexedRecord(key, old);
@@ -1128,7 +1128,7 @@ bool cGZDBSegmentPackedFile::WriteRecordRaw(const cGZPersistResourceKey& key, co
 }
 
 std::uint32_t cGZDBSegmentPackedFile::GetRecordPosition(const cGZPersistResourceKey& key) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     if (!(openFlags_ & 3)) return 0xffffffffu;
     auto it = index_.find(key);
     return it == index_.end() ? 0xffffffffu : it->second.offset;
@@ -1181,7 +1181,7 @@ bool cGZDBSegmentPackedFile::SetFileStartingOffset(std::uint32_t offset) {
 }
 
 bool cGZDBSegmentPackedFile::SetPath(const cIGZString& path) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     if (openFlags_ & 3) return false;
     path_.AssignFromChars(path.Data(), path.Strlen());
     return true;
@@ -1190,25 +1190,25 @@ bool cGZDBSegmentPackedFile::SetPath(const cIGZString& path) {
 void cGZDBSegmentPackedFile::GetPath(cIGZString& out) const { out.AssignFromChars(path_.Data(), path_.Strlen()); }
 
 void cGZDBSegmentPackedFile::GetCurrentUserVersion(std::uint32_t& major, std::uint32_t& minor) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     major = header_.userMajor;
     minor = header_.userMinor;
 }
 
 void cGZDBSegmentPackedFile::GetNextUserVersion(std::uint32_t& major, std::uint32_t& minor) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     major = nextUserMajor_;
     minor = nextUserMinor_;
 }
 
 void cGZDBSegmentPackedFile::SetNextUserVersion(std::uint32_t major, std::uint32_t minor) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     nextUserMajor_ = major;
     nextUserMinor_ = minor;
 }
 
 bool cGZDBSegmentPackedFile::GetModificationTime(std::uint32_t& created, std::uint32_t& modified) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     if (!(openFlags_ & 3)) return false;
     created = header_.created;
     modified = header_.modified;
@@ -1216,7 +1216,7 @@ bool cGZDBSegmentPackedFile::GetModificationTime(std::uint32_t& created, std::ui
 }
 
 bool cGZDBSegmentPackedFile::SetFileBuffering(std::uint32_t readSize, std::uint32_t writeSize) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     if (!file_.SetBuffering(readSize, writeSize)) return false;
     readBuffering_ = readSize;
     writeBuffering_ = writeSize;
@@ -1224,18 +1224,18 @@ bool cGZDBSegmentPackedFile::SetFileBuffering(std::uint32_t readSize, std::uint3
 }
 
 bool cGZDBSegmentPackedFile::SetHoleUseFlags(int flags) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     holeUseFlags_ = static_cast<std::uint32_t>(flags);
     return true;
 }
 
 bool cGZDBSegmentPackedFile::IsRecordOpen(const cGZPersistResourceKey& key) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     return openRecords_.find(key) != openRecords_.end();
 }
 
 std::uint32_t cGZDBSegmentPackedFile::GetRecordCount(cIGZPersistResourceKeyFilter* filter) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     if (!filter) return static_cast<std::uint32_t>(index_.size());
     return GetResourceKeyList(nullptr, filter);
 }
@@ -1271,17 +1271,17 @@ void cGZDBSegmentPackedFile::IncrementTypeAndGroupUse(std::uint32_t type, std::u
 }
 
 std::uint32_t cGZDBSegmentPackedFile::GetUsedTypeCount() {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     return static_cast<std::uint32_t>(typeUse_.size());
 }
 
 std::uint32_t cGZDBSegmentPackedFile::GetUsedGroupCount() {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     return static_cast<std::uint32_t>(groupUse_.size());
 }
 
 void cGZDBSegmentPackedFile::EnableUsedTypeAndGroupCounting(bool enable) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     countTypesAndGroups_ = enable;
     typeUse_.clear();
     groupUse_.clear();
@@ -1293,35 +1293,35 @@ void cGZDBSegmentPackedFile::EnableUsedTypeAndGroupCounting(bool enable) {
 }
 
 bool cGZDBSegmentPackedFile::VerifyDatabase() {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     return (openFlags_ & 3) != 0;  // (sic) only reports whether it is open
 }
 
 void cGZDBSegmentPackedFile::EnableCompressionForAllRecords(bool enable) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     compressAll_ = enable;
 }
 
 void cGZDBSegmentPackedFile::EnableCompressionByType(std::uint32_t type, bool enable) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     if (enable) compressTypes_.insert(type);
     else compressTypes_.erase(type);
 }
 
 void cGZDBSegmentPackedFile::EnableCompressionByGroup(std::uint32_t group, bool enable) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     if (enable) compressGroups_.insert(group);
     else compressGroups_.erase(group);
 }
 
 bool cGZDBSegmentPackedFile::GetRecordCompressed(const cGZPersistResourceKey& key) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     return compressed_.find(key) != compressed_.end();
 }
 
 void cGZDBSegmentPackedFile::SetRecordCompressed(const cGZPersistResourceKey& key, bool compressed,
                                                  std::uint32_t uncompressedSize) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     auto it = compressed_.find(key);
     if (compressed) {
         if (it != compressed_.end()) {
@@ -1338,7 +1338,7 @@ void cGZDBSegmentPackedFile::SetRecordCompressed(const cGZPersistResourceKey& ke
 }
 
 std::uint32_t cGZDBSegmentPackedFile::GetCompressedRecordLength(const cGZPersistResourceKey& key) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     if (compressed_.find(key) == compressed_.end()) return 0xffffffffu;
     return GetRecordSizeRaw(key);
 }
@@ -1346,7 +1346,7 @@ std::uint32_t cGZDBSegmentPackedFile::GetCompressedRecordLength(const cGZPersist
 // ----------------------------------------------------------------------- compaction and copying
 
 bool cGZDBSegmentPackedFile::CompactDatabase() {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     if (compacting_ || holding_) return false;
     compacting_ = true;
     struct Reset { bool& f; ~Reset() { f = false; } } reset{compacting_};
@@ -1418,7 +1418,7 @@ bool cGZDBSegmentPackedFile::CompactDatabase() {
 // copy the stored (compressed) bytes directly and keep the compressed flag.
 bool cGZDBSegmentPackedFile::CopyDatabaseRecord(cIGZPersistDBSegment* other, const cGZPersistResourceKey& key,
                                                 bool intoThis, bool keepSource) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     cIGZPersistDBSegment* self = static_cast<cIGZPersistDBSegment*>(this);
     cIGZPersistDBSegment* source = intoThis ? other : self;
     cIGZPersistDBSegment* dest = intoThis ? self : other;
@@ -1464,7 +1464,7 @@ bool cGZDBSegmentPackedFile::CopyDatabaseRecord(cIGZPersistDBSegment* other, con
 
 int cGZDBSegmentPackedFile::CopyDatabaseRecords(cIGZPersistDBSegment* other, cIGZPersistResourceKeyFilter* filter,
                                                 bool intoThis, bool keepSource) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     cIGZPersistDBSegment* self = static_cast<cIGZPersistDBSegment*>(this);
     self->Lock();
     other->Lock();
@@ -1483,7 +1483,7 @@ int cGZDBSegmentPackedFile::CopyDatabaseRecords(cIGZPersistDBSegment* other, cIG
 
 int cGZDBSegmentPackedFile::CopyDatabaseRecords(const cIGZString& path, cIGZPersistResourceKeyFilter* filter,
                                                 bool intoThis, bool keepSource) {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     auto* other = new cGZDBSegmentPackedFile();
     other->AddRef();
     int result = -1;

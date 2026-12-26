@@ -7,9 +7,10 @@
 #include "platform/CityLock.h"
 #include "platform/PerfLog.h"
 
+template <class Mutex>
 class NotedLock {
 public:
-    NotedLock(std::recursive_mutex& mutex, const char* what, const cGZPersistResourceKey& key) : lock_(mutex, std::try_to_lock) {
+    NotedLock(Mutex& mutex, const char* what, const cGZPersistResourceKey& key) : lock_(mutex, std::try_to_lock) {
         if (lock_.owns_lock()) return;
         const double asked = platform::PerfNowMs();
         lock_.lock();
@@ -19,5 +20,5 @@ public:
     }
 
 private:
-    std::unique_lock<std::recursive_mutex> lock_;
+    std::unique_lock<Mutex> lock_;
 };

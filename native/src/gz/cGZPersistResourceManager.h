@@ -23,6 +23,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "gz/cGZPersistDBSegment.h"
 #include "gz/cIGZPersistResourceManager.h"
 #include "platform/HandOver.h"
 #include "platform/PerfLog.h"
@@ -151,7 +152,7 @@ inline cGZLateReleases& LateReleases() {
 // port: a collection of the manager: its hold of the cache lock, and what it did, for the perf log. On the simulation thread (built-in mod
 // "simthread") it is made in pieces, so that a picture that wants a resource never waits for all of it.
 struct cGZCollection {
-    std::unique_lock<std::recursive_mutex> lock;
+    std::unique_lock<cGZResourceMutex> lock;
     const bool pieces;
     std::uint32_t passes = 0, looks = 0, released = 0;
     double longestMs = 0, since = platform::PerfNowMs();   // the longest hold that is over; the start of this one
@@ -184,7 +185,7 @@ public:
     bool GarbageCollect(cGZCollection* collection = nullptr);        // drops entries only the cache holds
 
 private:
-    std::recursive_mutex cacheMutex_, stateMutex_;
+    cGZResourceMutex cacheMutex_, stateMutex_;
     std::map<cGZPersistResourceKey, cIGZPersistResource*, cGZPersistResourceKeyOrder> cache_;
     std::int32_t idleCounter_ = 0;
     bool gcActive_ = false;
@@ -275,7 +276,7 @@ private:
     // parent cohort, its patches). There is no mark "is being loaded" to wait for either: two threads that want one key at once both load
     // it, and the first one's object stays. Known limits: a record that asks for itself while it is read (a cohort that names itself as its
     // parent) is not noticed; segments are closed and the manager is shut down only by the city's owner, with nobody loading.
-    std::recursive_mutex factoryMutex_, segmentMutex_, cacheMutex_, counterMutex_;
+    cGZResourceMutex factoryMutex_, segmentMutex_, cacheMutex_, counterMutex_;
     std::unordered_map<std::uint32_t, std::uint32_t> typeToClass_;           // resource type -> class id
     std::map<std::uint32_t, cRZAutoRefCount<cIGZPersistResourceFactory>> factories_;   // class id -> factory
     std::deque<cIGZPersistDBSegment*> segments_;                              // front shadows back

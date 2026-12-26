@@ -129,7 +129,7 @@ bool cGZPersistDBSegmentMultiPackedFiles::Open(bool read, bool write) {
 }
 
 bool cGZPersistDBSegmentMultiPackedFiles::Close() {
-    std::lock_guard<std::recursive_mutex> guard(mutex_);
+    const std::lock_guard guard(mutex_);
     for (cIGZPersistDBSegment* segment : segments_) {
         segment->Close();
         segment->Shutdown();
@@ -207,7 +207,7 @@ std::uint32_t cGZPersistDBSegmentMultiPackedFiles::GetResourceKeyList(cIGZPersis
     std::vector<cRZAutoRefCount<cIGZPersistDBSegment>> segments;   // port: the filter is asked for every key without the lock (nobody closes a
                                                                    // package meanwhile: the main thread alone does, with the city taken)
     {
-        std::lock_guard<std::recursive_mutex> guard(mutex_);
+        const std::lock_guard guard(mutex_);
         segments.assign(segments_.begin(), segments_.end());
     }
     std::uint32_t total = 0;

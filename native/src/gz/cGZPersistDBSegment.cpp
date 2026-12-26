@@ -25,7 +25,7 @@ std::uint32_t cGZPersistDBSegment::Release() {
     const NotedLock guard(mutex_, "a segment", key);         \
     return call
 #define LOCKED(call)                                         \
-    std::lock_guard<std::recursive_mutex> guard(mutex_);     \
+    const std::lock_guard guard(mutex_);                     \
     return call
 
 bool cGZPersistDBSegment::TestForRecord(const cGZPersistResourceKey& key) { LOCKED_FOR(key, DoTestForRecord(key)); }

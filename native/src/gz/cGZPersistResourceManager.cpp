@@ -153,12 +153,12 @@ bool cGZPersistCacheStrategyBasic::QueryInterface(std::uint32_t iid, void** out)
 }
 
 std::uint32_t cGZPersistCacheStrategyBasic::AddRef() {
-    std::lock_guard<std::recursive_mutex> guard(stateMutex_);
+    const std::lock_guard guard(stateMutex_);
     return static_cast<std::uint32_t>(++refCount_);
 }
 
 std::uint32_t cGZPersistCacheStrategyBasic::Release() {
-    std::unique_lock<std::recursive_mutex> guard(stateMutex_);
+    std::unique_lock guard(stateMutex_);
     if (refCount_ < 2) {
         guard.unlock();
         delete this;
@@ -168,7 +168,7 @@ std::uint32_t cGZPersistCacheStrategyBasic::Release() {
 }
 
 void cGZPersistCacheStrategyBasic::Shutdown() {
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
+    const std::lock_guard guard(cacheMutex_);
     FlushCache();
 }
 
@@ -183,7 +183,7 @@ void cGZPersistCacheStrategyBasic::FlushCache() {
 void cGZPersistCacheStrategyBasic::SetKeyFilter(cIGZPersistResourceKeyFilter* filter) { filter_ = filter; }
 
 bool cGZPersistCacheStrategyBasic::GetResource(const cGZPersistResourceKey& key, cIGZPersistResource** out) {
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
+    const std::lock_guard guard(cacheMutex_);
     auto it = cache_.find(key);
     if (it == cache_.end() || !it->second) return false;
     *out = it->second;
@@ -192,7 +192,7 @@ bool cGZPersistCacheStrategyBasic::GetResource(const cGZPersistResourceKey& key,
 }
 
 bool cGZPersistCacheStrategyBasic::CacheResource(const cGZPersistResourceKey& key, cIGZPersistResource& resource) {
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
+    const std::lock_guard guard(cacheMutex_);
     if (cache_.find(key) != cache_.end()) return false;
     resource.AddRef();
     resource.SetKey(key);
@@ -201,7 +201,7 @@ bool cGZPersistCacheStrategyBasic::CacheResource(const cGZPersistResourceKey& ke
 }
 
 bool cGZPersistCacheStrategyBasic::UncacheResource(const cGZPersistResourceKey& key) {
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
+    const std::lock_guard guard(cacheMutex_);
     auto it = cache_.find(key);
     if (it == cache_.end()) return false;
     cIGZPersistResource* resource = it->second;
@@ -211,7 +211,7 @@ bool cGZPersistCacheStrategyBasic::UncacheResource(const cGZPersistResourceKey& 
 }
 
 bool cGZPersistCacheStrategyBasic::HasCachedResource(const cGZPersistResourceKey& key) {
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
+    const std::lock_guard guard(cacheMutex_);
     return cache_.find(key) != cache_.end();
 }
 
@@ -221,7 +221,7 @@ bool cGZPersistCacheStrategyBasic::CanCacheResource(const cGZPersistResourceKey&
 
 std::uint32_t cGZPersistCacheStrategyBasic::GetCachedResourceList(cIGZPersistResourceKeyList* list,
                                                                   cIGZPersistResourceKeyFilter* filter) {
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
+    const std::lock_guard guard(cacheMutex_);
     std::uint32_t count = 0;
     for (const auto& [key, resource] : cache_) {
         (void)resource;
@@ -241,12 +241,12 @@ std::uint32_t cGZPersistCacheStrategyBasic::GetCachedResourceListForType(cIGZPer
 }
 
 bool cGZPersistCacheStrategyBasic::IsGarbageCollectionActive() {
-    std::lock_guard<std::recursive_mutex> guard(stateMutex_);
+    const std::lock_guard guard(stateMutex_);
     return gcActive_;
 }
 
 void cGZPersistCacheStrategyBasic::SetGarbageCollectionActive(bool active) {
-    std::lock_guard<std::recursive_mutex> guard(stateMutex_);
+    const std::lock_guard guard(stateMutex_);
     gcActive_ = active;
 }
 
@@ -286,7 +286,7 @@ static void ReleaseOnMainSide(cIGZPersistResource* resource) {
 // on behind the last key it looked at, there or not. What was asked for meanwhile and is still held stays; what was added behind it is looked
 // at, what was added before it waits for the next pass. No second collection comes meanwhile: only the city's owner collects, and it is here.
 bool cGZPersistCacheStrategyBasic::GarbageCollect(cGZCollection* collection) {
-    std::unique_lock<std::recursive_mutex> guard(cacheMutex_);
+    std::unique_lock guard(cacheMutex_);
     std::uint32_t released = 0, looks = 0;
     for (auto it = cache_.begin(); it != cache_.end();) {
         const cGZPersistResourceKey key = it->first;
@@ -341,7 +341,7 @@ bool cGZPersistResourceManager::Shutdown() {
 }
 
 bool cGZPersistResourceManager::OnIdle(std::uint32_t elapsed) {
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
+    const std::lock_guard guard(cacheMutex_);
     bool any = false;
     for (auto& strategy : strategies_) any |= strategy->OnIdle(elapsed);
     return any;
@@ -350,7 +350,7 @@ bool cGZPersistResourceManager::OnIdle(std::uint32_t elapsed) {
 // ------------------------------------------------------------------------------- segments
 
 bool cGZPersistResourceManager::RegisterDBSegmentFront(cIGZPersistDBSegment& segment) {
-    std::lock_guard<std::recursive_mutex> guard(segmentMutex_);
+    const std::lock_guard guard(segmentMutex_);
     segment.AddRef();
     UnregisterDBSegment(segment);   // never twice
     segments_.push_front(&segment);
@@ -358,7 +358,7 @@ bool cGZPersistResourceManager::RegisterDBSegmentFront(cIGZPersistDBSegment& seg
 }
 
 bool cGZPersistResourceManager::RegisterDBSegmentBack(cIGZPersistDBSegment& segment) {
-    std::lock_guard<std::recursive_mutex> guard(segmentMutex_);
+    const std::lock_guard guard(segmentMutex_);
     segment.AddRef();
     UnregisterDBSegment(segment);
     segments_.push_back(&segment);
@@ -366,7 +366,7 @@ bool cGZPersistResourceManager::RegisterDBSegmentBack(cIGZPersistDBSegment& segm
 }
 
 bool cGZPersistResourceManager::UnregisterDBSegment(cIGZPersistDBSegment& segment) {
-    std::lock_guard<std::recursive_mutex> guard(segmentMutex_);
+    const std::lock_guard guard(segmentMutex_);
     asked_.reset();   // for the registrations too, which come here with the lock
     auto it = std::find(segments_.begin(), segments_.end(), &segment);
     if (it == segments_.end()) return false;
@@ -376,7 +376,7 @@ bool cGZPersistResourceManager::UnregisterDBSegment(cIGZPersistDBSegment& segmen
 }
 
 bool cGZPersistResourceManager::TestDBSegment(cIGZPersistDBSegment& segment) {
-    std::lock_guard<std::recursive_mutex> guard(segmentMutex_);
+    const std::lock_guard guard(segmentMutex_);
     return std::find(segments_.begin(), segments_.end(), &segment) != segments_.end();
 }
 
@@ -400,7 +400,7 @@ bool cGZPersistResourceManager::FindDBSegment(const cGZPersistResourceKey& key, 
 }
 
 bool cGZPersistResourceManager::FindDBSegment(std::uint32_t segmentId, cIGZPersistDBSegment** out) {
-    std::lock_guard<std::recursive_mutex> guard(segmentMutex_);
+    const std::lock_guard guard(segmentMutex_);
     *out = nullptr;
     for (cIGZPersistDBSegment* segment : segments_) {
         if (segment->GetSegmentID() == segmentId) {
@@ -413,12 +413,12 @@ bool cGZPersistResourceManager::FindDBSegment(std::uint32_t segmentId, cIGZPersi
 }
 
 std::uint32_t cGZPersistResourceManager::GetSegmentCount() {
-    std::lock_guard<std::recursive_mutex> guard(segmentMutex_);
+    const std::lock_guard guard(segmentMutex_);
     return static_cast<std::uint32_t>(segments_.size());
 }
 
 cIGZPersistDBSegment* cGZPersistResourceManager::GetSegmentByIndex(std::uint32_t index) {
-    std::lock_guard<std::recursive_mutex> guard(segmentMutex_);
+    const std::lock_guard guard(segmentMutex_);
     return index < segments_.size() ? segments_[index] : nullptr;
 }
 
@@ -469,7 +469,7 @@ void cGZPersistResourceManager::SetClassCreator(ClassCreator creator) { g_classC
 // one factory serves every type registered under its class.
 bool cGZPersistResourceManager::RegisterObjectFactory(std::uint32_t classId, std::uint32_t type,
                                                       cIGZPersistResourceFactory* factory) {
-    std::lock_guard<std::recursive_mutex> guard(factoryMutex_);
+    const std::lock_guard guard(factoryMutex_);
     if (!factory) {
         if (factories_.find(classId) == factories_.end()) {
             void* raw = nullptr;
@@ -487,7 +487,7 @@ bool cGZPersistResourceManager::RegisterObjectFactory(std::uint32_t classId, std
 }
 
 bool cGZPersistResourceManager::UnregisterObjectFactory(std::uint32_t classId) {
-    std::lock_guard<std::recursive_mutex> guard(factoryMutex_);
+    const std::lock_guard guard(factoryMutex_);
     auto it = factories_.find(classId);
     if (it == factories_.end()) return false;
     factories_.erase(it);
@@ -497,7 +497,7 @@ bool cGZPersistResourceManager::UnregisterObjectFactory(std::uint32_t classId) {
 }
 
 bool cGZPersistResourceManager::FindObjectFactory(std::uint32_t type, cIGZPersistResourceFactory** out) {
-    std::lock_guard<std::recursive_mutex> guard(factoryMutex_);
+    const std::lock_guard guard(factoryMutex_);
     auto t = typeToClass_.find(type);
     if (t == typeToClass_.end()) return false;
     auto f = factories_.find(t->second);
@@ -516,12 +516,12 @@ void cGZPersistResourceManager::FindObjectFactory(const cGZPersistResourceKey& k
 }
 
 std::uint32_t cGZPersistResourceManager::GetFactoryCount() {
-    std::lock_guard<std::recursive_mutex> guard(factoryMutex_);
+    const std::lock_guard guard(factoryMutex_);
     return static_cast<std::uint32_t>(factories_.size());
 }
 
 cIGZPersistResourceFactory* cGZPersistResourceManager::GetFactoryByIndex(std::uint32_t index) {
-    std::lock_guard<std::recursive_mutex> guard(factoryMutex_);
+    const std::lock_guard guard(factoryMutex_);
     if (index >= factories_.size()) return nullptr;
     auto it = factories_.begin();
     std::advance(it, index);
@@ -637,7 +637,7 @@ bool cGZPersistResourceManager::GetNewResource(const cGZPersistResourceKey& key,
     if (!CreateNewResource(key, kGZIID_cIGZPersistResource, &raw, flags, owner)) return false;
     auto* resource = static_cast<cIGZPersistResource*>(raw);
     resource->SetKey(key);
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
+    const std::lock_guard guard(cacheMutex_);
     bool ok = resource->QueryInterface(iid, out);
     if (ok) AddResourceToCache(key, resource);
     resource->Release();
@@ -648,7 +648,7 @@ bool cGZPersistResourceManager::GetNewResource(std::uint32_t type, std::uint32_t
                                                std::uint32_t flags, cIGZUnknown* owner) {
     cGZPersistResourceKey key;
     {
-        std::lock_guard<std::recursive_mutex> counterGuard(counterMutex_);
+        const std::lock_guard counterGuard(counterMutex_);
         key = {type, newResourceGroup_, newResourceCounter_++};
     }
     return GetNewResource(key, iid, out, flags, owner);
@@ -661,14 +661,14 @@ void cGZPersistResourceManager::RegisterResource(const cGZPersistResourceKey& ke
 
 bool cGZPersistResourceManager::RegisterResource(cIGZPersistResource* resource) {
     if (!resource) return false;
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
+    const std::lock_guard guard(cacheMutex_);
     cGZPersistResourceKey key = resource->GetKey();
     if (HasRegisteredResource(key)) return true;
     return AddResourceToCache(key, resource);
 }
 
 bool cGZPersistResourceManager::UnregisterResource(const cGZPersistResourceKey& key) {
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
+    const std::lock_guard guard(cacheMutex_);
     bool removed = false;
     for (auto& strategy : strategies_) {
         if (strategy->HasCachedResource(key)) removed = strategy->UncacheResource(key);
@@ -678,7 +678,7 @@ bool cGZPersistResourceManager::UnregisterResource(const cGZPersistResourceKey& 
 }
 
 bool cGZPersistResourceManager::HasRegisteredResource(const cGZPersistResourceKey& key) {
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
+    const std::lock_guard guard(cacheMutex_);
     for (auto& strategy : strategies_)
         if (strategy->HasCachedResource(key)) return true;
     return false;
@@ -730,7 +730,7 @@ bool cGZPersistResourceManager::TestForKey(cGZPersistResourceKey& key) {
 
 std::uint32_t cGZPersistResourceManager::GetResourceList(cIGZPersistResourceKeyList** list,
                                                          cIGZPersistResourceKeyFilter* filter) {
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
+    const std::lock_guard guard(cacheMutex_);
     auto* keys = new cGZPersistResourceKeyList();
     keys->AddRef();
     *list = keys;
@@ -767,7 +767,7 @@ std::uint32_t cGZPersistResourceManager::GetAvailableResourceListForType(cIGZPer
 // ------------------------------------------------------------------------------- strategies
 
 bool cGZPersistResourceManager::AddCacheStrategy(cIGZPersistCacheStrategy* strategy) {
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
+    const std::lock_guard guard(cacheMutex_);
     for (auto& s : strategies_)
         if (s.get() == strategy) return false;
     strategies_.emplace_back(strategy);
@@ -775,7 +775,7 @@ bool cGZPersistResourceManager::AddCacheStrategy(cIGZPersistCacheStrategy* strat
 }
 
 bool cGZPersistResourceManager::RemoveCacheStrategy(cIGZPersistCacheStrategy* strategy) {
-    std::lock_guard<std::recursive_mutex> guard(cacheMutex_);
+    const std::lock_guard guard(cacheMutex_);
     for (auto it = strategies_.begin(); it != strategies_.end(); ++it) {
         if (it->get() == strategy) {
             strategies_.erase(it);

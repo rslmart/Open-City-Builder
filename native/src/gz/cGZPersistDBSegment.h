@@ -7,6 +7,9 @@
 #include <mutex>
 
 #include "gz/cIGZPersistDBSegment.h"
+#include "platform/PerfLog.h"
+
+using cGZResourceMutex = platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Resources>;   // the manager's locks and a segment's
 
 class cGZPersistDBSegment : public cIGZPersistDBSegment {
 public:
@@ -46,7 +49,7 @@ protected:
     virtual std::uint32_t DoReadRecord(const cGZPersistResourceKey& key, void* buffer, std::uint32_t& size) = 0;
     virtual bool DoWriteRecord(const cGZPersistResourceKey& key, void* buffer, std::uint32_t size) = 0;
 
-    std::recursive_mutex mutex_;
+    cGZResourceMutex mutex_;
 
 private:
     std::atomic<std::uint32_t> refCount_{0};
