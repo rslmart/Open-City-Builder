@@ -682,7 +682,7 @@ bool cSC4COMSerializer::SaveClassObjects() {
                     std::uint32_t span = size - 8;
                     if (span > kMaxCrcSpan - 1) span = kMaxCrcSpan;
                     std::uint32_t crc = 0;
-                    GetCRC(record, span, crc);
+                    if (!GetCRC(record, span, crc)) failed = true;   // port: what was just written cannot be read back
                     record->SeekAbsolute(start + 4);
                     stream->SetUint32(crc);
                     record->SeekAbsolute(end);
@@ -691,7 +691,7 @@ bool cSC4COMSerializer::SaveClassObjects() {
                 }
                 ++info.written;
                 ++processed;
-                if (stream->GetError()) {
+                if (failed || stream->GetError()) {
                     segment_->CloseOStream(stream);
                     failed = true;
                     break;

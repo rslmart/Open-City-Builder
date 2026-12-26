@@ -54,6 +54,7 @@ public:
             if (!segment->WriteRecord({0x30303030, 1, classId_}, bytes, sizeof bytes)) return false;
         }
         for (const Node* n : more) SC4WriteGZSerializable(s, n);
+        if (unreadable) return static_cast<cISC4DBSegmentOStream&>(s).GetRecord()->SeekRelative(4);
         return SC4WriteGZSerializable(s, child) && !s.GetError() && !fails;
     }
     bool Read(cIGZIStream& s) override {
@@ -72,6 +73,7 @@ public:
     std::vector<const Node*> more;   // borrowed, null ones too: written before the child, never read back
     bool fails = false;              // its Write says no when all is written
     bool ownRecord = false;
+    bool unreadable = false;         // it ends behind what it wrote: what lies between cannot be read back
     mutable int writes = 0;
     std::uint32_t Refs() const { return refs_; }
 private:
@@ -184,6 +186,23 @@ void TestSameFile(const std::string& path) {
     if (failures) std::printf("the file: %zu bytes, checksum %08x\n", bytes.size(), sum);
 }
 
+// An object that cannot be read back for its checksum fails the save.
+void TestUnreadable(const std::string& path) {
+    for (const bool unreadable : {false, true}) {
+        cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+        CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(false, true));
+        Node node(kNodeClass);
+        node.AddRef();
+        node.unreadable = unreadable;
+        cISC4DBSegmentOStream* os = nullptr;
+        CHECK(seg->OpenOStream(cGZPersistResourceKey{0x10101010, 0x20202020, 7}, &os, true) && SC4WriteGZSerializable(*os, &node) && seg->CloseOStream(os));
+        os->Release();
+        CHECK(seg->SaveClassObjects() == !unreadable && node.writes == 1);
+        seg->Close();
+        TakeFile(path);
+    }
+}
+
 int g_passes = 0;   // compressing on several threads
 std::size_t g_threads = 0;
 // The save that lets the city go on: its bytes are collected with the writes held, then the objects are let go, change and die, and another
@@ -226,6 +245,7 @@ int main() {
     const cGZPersistResourceKey rootKey{0x10101010, 0x20202020, 7};
     TestChecksum();
     TestSameFile(path + ".same");
+    TestUnreadable(path + ".same");
     TestHeld(path + ".held");
 
     std::uint32_t leafId = 0;
