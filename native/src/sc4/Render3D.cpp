@@ -2525,14 +2525,31 @@ void cSC43DRender::ReorderQuadGrid(int rotation, bool staticFlags) {
                 if (std::max(element->x0, 0) == x && std::max(element->z0, 0) == z) elements.push_back(element);
     count = static_cast<int>(elements.size());
     GridParts::Lap(GridPart::Listing);
-    // What has an order, is shared or asks a model (a getter may keep what it works out: power poles): only the thread that has the
-    // city. Every model is asked, as for a fresh grid: a box may be another one that the renderer was not told of (a turn with
-    // SC4_BACKGROUNDLOAD=off).
+    // Every model is asked, as for a fresh grid: a box may be another one that the renderer was not told of (a turn with
+    // SC4_BACKGROUNDLOAD=off). It is mostly waiting for memory, so several threads ask the models whose answer is a read only (sc4/StepCopy.h).
     std::vector<cS3DBoundingBox> boxes(static_cast<std::size_t>(count));
+    enum class Left : std::uint8_t { All, Nothing, GoesIn, StaysOut };   // of an element, for the thread that has the city
+    std::vector<Left> left(static_cast<std::size_t>(count), Left::All);
+    sc4::CopyInParts(boxes.size(), [&](std::size_t begin, std::size_t end) {
+        for (std::size_t i = begin; i < end; ++i) {
+            auto* element = static_cast<SC43DGridElement*>(elements[i]);
+            element->order = static_cast<std::uint32_t>(i);
+            if (!element->model->OnlyReads() || (element->model->GetProperties() & moderncamera::kStatusIconModel) != 0) continue;
+            element->model->GetWorldBounds(boxes[i]);
+            const bool was = (element->flags & 0x8) != 0, goesIn = staticFlags ? ModelShouldGoIntoBackingStore(element) : was;
+            left[i] = goesIn == was ? Left::Nothing : goesIn ? Left::GoesIn : Left::StaysOut;
+        }
+    });
+    // What has an order or is shared (the reports, the quadrants' flags), icons and the other models, in the grid's order.
     for (int i = 0; i < count; ++i) {
+        const Left rest = left[static_cast<std::size_t>(i)];
+        if (rest == Left::Nothing) continue;
         auto* element = static_cast<SC43DGridElement*>(elements[static_cast<std::size_t>(i)]);
+        if (rest != Left::All) {
+            SetStaticFlag(element, rest == Left::GoesIn);
+            continue;
+        }
         cS3DBoundingBox& worldBox = boxes[static_cast<std::size_t>(i)];
-        element->order = static_cast<std::uint32_t>(i);
         const bool turned = OrientIcon(element->model, rotation);   // port
         element->model->GetWorldBounds(worldBox);
         // At a zoom, while the model is at hand: no second walk for it. Refill's GridFlags reads the new bit; the quadrants' flags it
@@ -2633,11 +2650,11 @@ void cSC43DRender::DoViewPitchChange() {
     DoViewRotationChange2(zoom, (rotation + 1) & 3, zoom, rotation);
 }
 
-void cSC43DRender::ReevaluateStaticFlag(SC43DGridElement* element) {
+void cSC43DRender::ReevaluateStaticFlag(SC43DGridElement* element) { SetStaticFlag(element, ModelShouldGoIntoBackingStore(element)); }
+
+void cSC43DRender::SetStaticFlag(SC43DGridElement* element, bool goesIn) {
     const std::uint16_t flags = element->flags;
-    element->flags = static_cast<std::uint16_t>(flags | 0x8);
-    if (!ModelShouldGoIntoBackingStore(element))
-        element->flags = static_cast<std::uint16_t>(flags & ~0x8u);
+    element->flags = static_cast<std::uint16_t>(goesIn ? flags | 0x8u : flags & ~0x8u);
     if (statics_ && ((element->flags ^ flags) & 0x8) != 0) {   // port: its quadrants' lists changed, and it may have drawn itself meanwhile
         quadGrid_->SetQuadrantFlagsForElement(element, 0);
         if ((element->flags & 0x8) != 0) statics_->Changed(*element);

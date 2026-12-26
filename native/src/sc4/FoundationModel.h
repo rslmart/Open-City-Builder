@@ -69,6 +69,7 @@ public:
     ~cSC4FoundationModel() override;                                    // @ 0x0028b02e
 
     void GetWorldBounds(cS3DBoundingBox& out) override { out = bounds_; }   // @ 0x0028b010
+    bool OnlyReads() const override { return true; }   // port
     void GetSortValue(std::uint32_t& out) const override;                    // @ 0x0028a306
     int Draw(SC4DrawContext* context, bool highlight) override;             // @ 0x0028acc6
     bool AddDrawState(const SC4DrawContext& context, DrawState& state) override;   // port: what Draw reads
