@@ -43,8 +43,9 @@ public:
 
     void RemoveAllElements();                       // @ 0x100366fd4
     // port: every list as a grid of this size would have it that the elements, all of this one's, were added to in `order` with the
-    // cells they have now; in place. A quadrant whose list is another one then is marked and reported (`changes`). Flags stay.
-    void Refill(SC4GridElement* const* order, int count);
+    // cells they have now; in place. A quadrant whose list is another one then is marked and reported (`changes`). Its flags are
+    // those of `flagsOf` over its list, as AddElement gathers them.
+    void Refill(SC4GridElement* const* order, int count, std::uint32_t (*flagsOf)(const SC4GridElement&));
     void Trade(SC4QuadGrid& other) { std::swap(count_, other.count_); grid_.swap(other.grid_); }   // port: the elements, with a grid of this size
     bool AddElement(SC4GridElement* element, std::uint32_t flags);    // @ 0x100367038
     bool RemoveElement(SC4GridElement* element);                      // @ 0x100367146

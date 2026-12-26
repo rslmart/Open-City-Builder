@@ -532,7 +532,6 @@ int main() {
             }
             host.ctx.zoom = 1;
             CHECK(!s.Look(nullptr, true, kept));
-            CHECK(s.BoundsFollowView());   // the renderer asks for its box anew where it keeps every other's (ReorderQuadGrid)
             host.ctx.zoom = 3;
         }
 

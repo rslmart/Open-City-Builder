@@ -196,7 +196,6 @@ public:
     // Port (built-in mod "simthread", sc4/MoverScene.h): what Draw would submit now, light aside; false: nothing at this zoom. With
     // `keep` the sprite is refreshed for the view as Draw does it, else it is left as it was.
     bool Look(SC4DrawContext* context, bool keep, scene::Sprite& out);
-    bool BoundsFollowView() const override { return true; }                      // port (UpdateView)
     bool Pick(cSC4PickContext* context) override;                                // 0x1001a6e24
     void GetBounds(cS3DBoundingBox& out) override;                               // 0x1001a701c
     void GetTransform(cS3DTransform& out) override;                              // 0x1001a7058

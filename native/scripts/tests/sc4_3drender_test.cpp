@@ -10,6 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -152,7 +153,6 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     void* customData = nullptr;
     s3d::SC4DrawAttributes attributes;
     bool follows = false;   // its box follows the view, and it tells nobody (an animated sprite's)
-    bool BoundsFollowView() const override { return follows; }
     int draws = 0;
     int highlightDraws = 0;
     int drawResult = 1;
@@ -3637,8 +3637,8 @@ int main() {
         CHECK(render->Release() == 0);
     }
 
-    // ---- built-in mod "simthread": between two zooms of one pitch the grid's lists are put in order in place (ReorderQuadGrid), and are
-    // as a rebuilt grid's: the same elements, cells, numbers, picks and pictures as with the mod off, where every zoom rebuilds ----------
+    // ---- built-in mod "simthread": at a zoom or a turn the grid is refilled in place (ReorderQuadGrid), and is as a
+    // rebuilt grid: the same lists, cells, flags, boxes, numbers, picks and pictures as with the mod off, where every new view rebuilds ------
     {
         platform::MarkMainThread();
         scene::GroundDrawing ground(1u << 20);
@@ -3696,6 +3696,7 @@ int main() {
                 m.properties = i % 5 == 4 ? 0 : 2;
                 m.follows = i % 7 == 3;
                 m.pickHit = true;
+                if (i % 11 == 5) m.properties |= sc4::moderncamera::kStatusIconModel;
                 m.SetLook(i % 2 == 0 ? FakeModel::kPlain : FakeModel::kCalls);
                 place(m);
                 if (i < 260) CHECK(render->InsertModel(&m));
@@ -3706,21 +3707,23 @@ int main() {
                 for (const FakeModel& m : models) all.push_back(m.customData);
                 return all;
             };
-            const auto grid = [&] {
+            const auto grid = [&](bool empties = false) {   // empties: their flags too, before a drawing has taken bits
                 std::string all;
                 SC4QuadGrid& g = *render->QuadGrid();
                 for (int x = 0; x < g.Dimension(); ++x)
                     for (int z = 0; z < g.Dimension(); ++z) {
                         const SC4QuadGridQuadrant& q = g.Quadrant(x, z);
-                        if (q.elements.empty()) continue;
+                        if (q.elements.empty() && (!empties || q.flags == 0)) continue;
                         all += std::to_string(x) + "," + std::to_string(z) + " " + std::to_string(q.flags & 0xffff) + ":";
                         for (SC4GridElement* e : q.elements) all += " " + std::to_string(static_cast<FakeModel*>(static_cast<SC43DGridElement*>(e)->model)->id);
                         all += "\n";
                     }
                 for (const FakeModel& m : models)
                     if (const SC43DGridElement* e = element(m)) {
-                        char text[120];
-                        std::snprintf(text, sizeof text, "%d: %d %d %d %d flags %d order %u refs %d\n", m.id, e->x0, e->z0, e->x1, e->z1, e->flags, e->order, e->refCount);
+                        char text[240];
+                        std::snprintf(text, sizeof text, "%d: %d %d %d %d flags %d order %u refs %d box %g %g %g %g %g %g\n", m.id, e->x0, e->z0, e->x1,
+                                      e->z1, e->flags, e->order, e->refCount, e->boundsMinX, e->boundsMinY, e->boundsMinZ, e->boundsMaxX, e->boundsMaxY,
+                                      e->boundsMaxZ);
                         all += text;
                     }
                 return all;
@@ -3740,7 +3743,7 @@ int main() {
                     }
                 seen.push_back(picks);
             };
-            const auto change = [&] {
+            const auto change = [&](bool drain = true) {
                 for (int n = 0; n < 40; ++n) {
                     FakeModel& m = models[random(320)];
                     if (!m.customData) { place(m); CHECK(render->InsertModel(&m)); }
@@ -3752,8 +3755,46 @@ int main() {
                     const float grow = m.worldBox.max[0] - m.worldBox.min[0] > 60.0f ? -36.0f : 36.0f;
                     for (int axis = 0; axis < 3; axis += 2) m.worldBox.min[axis] -= grow, m.worldBox.max[axis] += grow;
                 }
+                if (!drain) return;   // what is queued is there when the refill comes
                 render->ProcessModelChangeQueue();
                 seen.push_back(grid());   // with the numbers the elements that came in have
+            };
+            // What the next new view finds, one row for each view: a lot at a new height that the renderer is told of and one that it
+            // is not (SC4_BACKGROUNDLOAD=off turns models so), an icon that turns, an element outside the grid.
+            const auto next = [&](FakeModel*& from, std::size_t wanted, auto fits) {
+                for (std::size_t n = 0; n < models.size(); ++n) {
+                    FakeModel& m = models[(wanted + n) % models.size()];
+                    if (m.customData && !m.follows && fits(m)) return from = &m, true;
+                }
+                return false;
+            };
+            const auto told = [&](FakeModel& m) {
+                if (on) render->Statics()->Changed(*element(m));
+            };
+            const auto height = [](FakeModel& m, float y) { m.worldBox.min[1] = y, m.worldBox.max[1] = y + 8.0f; };
+            FakeModel* outside = nullptr;
+            float outsideWas = 0.0f;
+            const auto back = [&] {   // the box outside the grid is one only the refill sees: there is no light to take there
+                if (outside) outside->worldBox.min[0] = outsideWas, outside = nullptr;
+            };
+            const auto prepare = [&](std::size_t row) {
+                const auto plain = [](const FakeModel& m) { return (m.properties & sc4::moderncamera::kStatusIconModel) == 0; };
+                FakeModel* m = nullptr;
+                if (next(m, row * 13, plain)) {
+                    height(*m, row % 2 == 0 ? 160.0f : 0.0f);
+                    CHECK(render->MoveModel(m));
+                }
+                if (next(m, row * 17 + 1, plain)) height(*m, row % 2 == 0 ? 0.0f : 200.0f), told(*m);
+                if (next(m, row * 19 + 2, [&](const FakeModel& f) { return !plain(f); })) {
+                    m->transform.rotation[0][1] = 0.5f;   // tilted: the rebuild puts it upright and takes its box anew
+                    height(*m, row % 2 == 0 ? 96.0f : 0.0f);
+                    told(*m);
+                }
+                if (row % 3 == 1 && next(m, row * 23 + 3, plain)) {
+                    outside = m, outsideWas = m->worldBox.min[0];
+                    m->worldBox.min[0] = std::numeric_limits<float>::quiet_NaN();
+                }
+                if (row % 4 == 3) change(false);
             };
             int zoom = 0, rotation = 0;
             // inPlace: the elements stay the same objects (with the mod off a rebuild makes others)
@@ -3766,11 +3807,12 @@ int main() {
                         if (on) render->Statics()->Changed(*element(m));   // s3d::LookChanged, as SetTransform says it
                     }
             };
-            const auto view = [&](int toZoom, int toRotation, bool inPlace) {
+            const auto view = [&](int toZoom, int toRotation, bool inPlace, bool prepared = false) {
                 control->SetZoomAndRotation(toZoom, toRotation);
                 control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
                 render->SetCameraControl(nullptr);
                 render->SetCameraControl(control);
+                if (prepared) prepare(static_cast<std::size_t>(toZoom * 7 + toRotation + static_cast<int>(seen.size())));
                 const std::vector<const void*> before = elements();
                 if (!step) {
                     render->DoViewRotationChange2(zoom, rotation, toZoom, toRotation);
@@ -3779,6 +3821,8 @@ int main() {
                 } else {
                     int from[2] = {zoom, rotation}, to[2] = {toZoom, toRotation};
                     std::thread([&] {
+                        auto& lock = platform::CityLockData();   // the step has the city
+                        lock.owner = std::this_thread::get_id(), lock.worker = true;
                         for (const std::uint32_t type : {0xa6b79601u, 0xa6b79602u}) {
                             if (type == 0xa6b79602u) between(toZoom, toRotation);
                             cRZMessage2Standard message;
@@ -3787,39 +3831,36 @@ int main() {
                             message.SetVoid2(to);
                             render->DoMessage(&message);
                         }
+                        lock.worker = false, lock.owner = std::thread::id{};
                     }).join();
                 }
-                if (on) CHECK((elements() == before) == inPlace);
-                else if (rotation != toRotation || zoom != toZoom) CHECK(elements() != before);
+                const std::vector<const void*> after = elements();
+                bool kept = true;   // what was there and still is
+                for (std::size_t i = 0; i < after.size(); ++i) kept = kept && (!before[i] || !after[i] || before[i] == after[i]);
+                if (on) CHECK(kept == inPlace);
+                else if (rotation != toRotation || zoom != toZoom) CHECK(!kept);
                 zoom = toZoom;
                 rotation = toRotation;
+                back();
+                seen.push_back(grid(true));
                 look();
             };
             look();
-            view(2, 0, false);
-            view(3, 0, false);   // another pitch: rebuilt
-            change();
-            view(4, 0, true);
-            view(3, 0, true);
-            change();
-            view(4, 0, true);
-            change();
-            view(4, 1, false);   // a turn
-            view(3, 1, true);
-            change();
-            view(4, 2, false);   // a zoom with a turn
-            change();
-            view(3, 2, true);
-            view(2, 3, false);   // and with another pitch
-            view(3, 3, false);
-            change();
+            // {zoom, rotation}: every pair of zooms, then every pair of turns, then both at once
+            constexpr int kViews[][2] = {
+                {1, 0}, {0, 0}, {2, 0}, {0, 0}, {3, 0}, {0, 0}, {4, 0}, {1, 0}, {2, 0}, {1, 0}, {3, 0}, {1, 0}, {4, 0}, {2, 0}, {3, 0},
+                {2, 0}, {4, 0}, {3, 0}, {4, 0}, {0, 0},
+                {3, 0}, {3, 1}, {3, 0}, {3, 2}, {3, 0}, {3, 3}, {3, 1}, {3, 2}, {3, 1}, {3, 3}, {3, 2}, {3, 3}, {3, 0},
+                {4, 1}, {2, 3}, {3, 2}, {1, 0}, {0, 2}, {4, 3}, {3, 1}, {2, 0}, {4, 2}, {3, 3}, {4, 3}};
+            for (const auto& [z, r] : kViews) view(z, r, true, true);
+            view(3, 3, true);
             view(4, 3, true);
             if (on) {
                 CHECK(render->Statics()->sent.quadrants > 0 && movers.out > 0);
                 // The mod "moderncamera": on, and switched off while its pitch wait has not ended, the grid is rebuilt; then in place again.
                 setenv("SC4_CAMPITCH", "0.7853982", 1);   // the table's pitch of these zooms
                 sc4::moderncamera::SetOn(true);
-                view(3, 3, false);
+                view(3, 3, false);   // a tilted camera rebuilds
                 view(4, 3, false);
                 sc4::moderncamera::SetOn(false);
                 unsetenv("SC4_CAMPITCH");
@@ -3901,9 +3942,12 @@ int main() {
             platform::CityLockData().mode = platform::SimThreadMode::Off;
             return seen;
         };
+        jobs::JobSystem pool(4);   // the refill's arithmetic on several threads
+        const std::size_t part = std::exchange(sc4::stepCopyPart, std::size_t{7});
+        jobs::SetParallelPool(&pool);
         for (const bool step : {false, true}) {
             const std::vector<std::string> off = run(false, false), on = run(true, step);
-            CHECK(on.size() > off.size() && off.size() == 45);   // the mod's run goes on with views of its own
+            CHECK(on.size() > off.size() && off.size() > 150);   // the mod's run goes on with views of its own
             for (std::size_t i = 0; i < off.size(); ++i) {
                 if (on[i] == off[i]) continue;
                 ++failures;
@@ -3911,6 +3955,9 @@ int main() {
                 break;
             }
         }
+        jobs::SetParallelPool(nullptr);
+        pool.WaitIdle();
+        sc4::stepCopyPart = part;
         FreeGround(ground);
     }
 
