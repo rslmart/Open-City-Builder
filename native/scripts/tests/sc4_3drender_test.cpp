@@ -1298,6 +1298,31 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(frame(false) == kept);
             made();
             CHECK(takes() && frame(false) == kept);
+            {   // At the city's corner both zooms have the view at the same pixels: only the preview's end says that the store is another camera's.
+                FakeModel corner;
+                corner.id = 8, corner.properties = 2;
+                corner.SetLook(FakeModel::kCalls);
+                put(corner, 4.0f);
+                corner.worldBox.min[2] = 0.0f, corner.worldBox.max[2] = 8.0f;
+                const auto look = [&](const cS3DVector3& at) {
+                    render->LookFreely(at);
+                    step([&] { render->TakeCameraMail(); render->TakeViewMail(); publish(); });
+                    CHECK(takes());
+                    frame(false);
+                    return rest();
+                };
+                const auto itself = [&](const Picture& picture) { return draws(picture, "texture " + std::to_string(10000 + corner.id * 20) + " "); };
+                step([&] { CHECK(render->InsertModel(&corner)); });
+                const Picture here = look({0.0f, 0.0f, 0.0f});
+                render->AskView({4, 0});
+                late();
+                const Picture ahead = frame(false);
+                CHECK(shown() == 4 && !itself(here).empty() && itself(ahead).size() == itself(here).size() && itself(ahead) != itself(here));
+                render->AskView({1, 0});
+                CHECK(frame(false) == here && frame(false) == here);
+                step([&] { CHECK(render->RemoveModel(&corner)); });
+                CHECK(look(target) == kept);
+            }
             cSC43DRender::zoomAheadMs = 1.0e9;
         }
         // A step that cannot make the view, for the last picture is not taken or a mouse event waits, leaves it: it is asked for again when one can, and
