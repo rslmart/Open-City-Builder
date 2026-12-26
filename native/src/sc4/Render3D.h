@@ -131,6 +131,7 @@
 #include "gz/StreamOps.h"
 #include "gz/cIGZMessage2.h"
 #include "platform/MainSide.h"
+#include "platform/PerfLog.h"
 #include "platform/PictureCount.h"
 #include "gz/cIGZSerializable.h"
 #include "gz/cIGZString.h"
@@ -149,6 +150,8 @@
 #include "sc4/ViewUtilities.h"
 
 namespace sc4 { class cISC4OccupantFilter; }   // sc4/OccupantManager.h
+// SC4_PERFLOG (port): what a step's publish is made of (platform::PerfParts).
+namespace sc4 { enum class PublishPart { Lists, Pages, Draws, Ground, Cars, Free, Queue, Anew, Count }; }
 class cISC4ViewObject3D;
 class cIGZBuffer;
 class SC43DGridElement;
@@ -662,16 +665,19 @@ public:
     // (int oldZoom, int oldRotation, int newZoom, int newRotation): rebuilds the grid when either changed. The
     // original's 4th argument is the new rotation, not a city coordinate (0x1007657c6 passes it to
     // WorldToContainerRect).
-    void RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, int newRotation);   // @ 0x100765592
+    // staticFlags: ReevaluateBackingStoreObjectFlags follows. True: a refill in place has set the elements' static flags on its way, so
+    // that one is left its quadrants' marks only (flagsSet).
+    bool RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, int newRotation, bool staticFlags = false);   // @ 0x100765592
     void ReplaceQuadGrid(int rotation);   // RebuildQuadGrid's body: every element placed again in a fresh grid
-    void ReorderQuadGrid(int rotation);   // port (built-in mod "simthread"): the same, made in place: the elements stay
+    void ReorderQuadGrid(int rotation, bool staticFlags);   // port (built-in mod "simthread"): the same, made in place: the elements stay
     // Port (built-in mod "moderncamera"): fits a status icon's rotation to the pitch; true when it was written.
     bool OrientIcon(s3d::cIS3DModelInstance* model, int rotation);
     // port (512x512 tiles): a city larger than 4096 m gets a container (grid and fixed-view offsets) that many times
     // larger, with the same 32-unit cells; retail cities keep the original's 8192-unit container
     void FitContainerToCity(float sizeX, float sizeZ);
     void SetFixedViewToContainerOffsets();
-    void ReevaluateBackingStoreObjectFlags();                       // @ 0x1007657c6
+    void ReevaluateBackingStoreObjectFlags(bool flagsSet = false);   // @ 0x1007657c6
+    void ReevaluateStaticFlag(SC43DGridElement* element);            // its body for one element
     // The two camera-change notifications the zoom / rotation message handler calls (DoMessage is still PARTIAL):
     // (oldZoom, oldRotation, newZoom, newRotation), each ignoring the axis that did not change.
     void DoViewRotationChange2(int oldZoom, int oldRotation, int newZoom, int newRotation);   // @ 0x10076385e

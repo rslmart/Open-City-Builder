@@ -175,4 +175,35 @@ private:
     double threshold_, start_;
 };
 
+// The parts of one long job, for a line of their own: made where the job is; what it calls adds to the one that is open. Lap: the time
+// since it was made, or the last Skip or Lap, was that part's. Without the log none is open and no clock is read. Of one kind (Part,
+// which ends with Count) one at a time: those there are run with the city.
+template <class Part>
+struct PerfParts {
+    static inline PerfParts* open = nullptr;
+    double began = 0, at = 0, ms[static_cast<int>(Part::Count)] = {};
+    std::size_t count[2] = {};   // the job's own two numbers
+    PerfParts() {
+        if (!PerfLogOn()) return;
+        open = this;
+        began = at = PerfNowMs();
+    }
+    ~PerfParts() {
+        if (open == this) open = nullptr;
+    }
+    static void Skip() {
+        if (open) open->at = PerfNowMs();
+    }
+    static void Lap(Part part) {
+        if (!open) return;
+        const double now = PerfNowMs();
+        open->ms[static_cast<int>(part)] += now - open->at;
+        open->at = now;
+    }
+    double Rest(double total) const {   // of the total, what is in no part
+        for (const double part : ms) total -= part;
+        return total;
+    }
+};
+
 }  // namespace platform

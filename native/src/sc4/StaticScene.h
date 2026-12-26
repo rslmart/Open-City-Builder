@@ -105,12 +105,17 @@ public:
             for (const std::uint32_t at : std::exchange(bare_, {}))
                 if (std::exchange(things_[at].bare, false)) Changed(*things_[at].element);
         }
+        using Parts = platform::PerfParts<sc4::PublishPart>;   // SC4_PERFLOG: a step's publish (app/NativeModelMaker.cpp)
+        Parts::Skip();
         FreeReturned();   // whether there is news or not: what the drawing gave back waits for no change
+        Parts::Lap(sc4::PublishPart::Free);
         if (!all && !redraws && marked_.empty() && markedPages_.empty() && changed_.empty()) return false;
         // Only a packet that the drawing has not taken yet may hold back the next one: what else waits (the removals since) is read with
         // this one, however much it is. A camera turn after a data view takes hundreds of thousands of models out at once.
         if (Waits()) return false;
         const auto dimension = static_cast<std::uint32_t>(grid.Dimension());
+        Parts::Skip();
+        if (Parts::open) Parts::open->count[0] = all ? std::size_t{dimension} * dimension : marked_.size();
         if (all) {
             for (const scene::StaticQuadrant*& last : quadrants_)
                 if (last && quadrants_.size() != std::size_t{dimension} * dimension) Remove(last);   // the numbers mean other quadrants
@@ -122,9 +127,13 @@ public:
             for (const std::uint32_t at : marked_) SendQuadrant(grid, dimension, at);
         }
         marked_.clear();
+        Parts::Lap(sc4::PublishPart::Lists);
         for (const std::uint32_t page : markedPages_) SendPage(page);
         markedPages_.clear();
+        Parts::Lap(sc4::PublishPart::Pages);
+        if (Parts::open) Parts::open->count[1] = changed_.size();
         SendRecords(lighting, liveToo, recorder, step);
+        Parts::Lap(sc4::PublishPart::Draws);
         if (!left_.empty() && !redraws) redraws = std::make_unique<scene::StaticRedraws>();
         if (redraws) {
             redraws->gone = left_;
