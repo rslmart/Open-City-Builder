@@ -182,6 +182,7 @@ public:
     bool GZOnMouseMove(int x, int y, std::uint32_t modifiers) override;           // @ 0x10056848c
     bool GZOnMouseWheel(int x, int y, std::uint32_t modifiers, int delta) override;   // @ 0x100568556
     bool InputFree(const cGZMessage& m) const override;   // port: a release (on a link) and the wheel are as free as what they tell the target
+    bool KeyFree(const cGZMessage& m) const override;     // ... and so a key down: it scrolls or reloads this page
 
     // ---- cIGZMessageTarget2 / cIGZWinHTML
     bool DoMessage(cIGZMessage2* message) override;                               // @ 0x10056783a

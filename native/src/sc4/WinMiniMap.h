@@ -337,6 +337,7 @@ public:
     bool GZOnMouseEnter(cIGZWin* from) override;                 // 0x1005c5238
     bool GZOnMouseExit(cIGZWin* to) override;                    // 0x1005c5248
     bool InputFree(const cGZMessage& m) const override { return IsMouse(m); }
+    bool KeyFree(const cGZMessage&) const override { return true; }   // port: it has no handler for a key; a click gives it the focus
 
     // --- cISC4WinMiniMap (the view at +0x150)
     cIGZWin* AsIGZWin() override { return this; }                // 0x1005c578e (+0x1005c5798 thunk)

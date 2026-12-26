@@ -165,6 +165,7 @@ public:
     bool DoMessage(cGZMessage& message) override;                // @ 0x1005c7c48
     // Port: all it hears is its page's link, and that needs no city: it goes by copies of the advices (sc4/ShownAdvice.h), and what it writes by call.
     bool InputFree(const cGZMessage&) const override { return true; }
+    bool KeyFree(const cGZMessage&) const override { return true; }   // port: it has no handler for a key; its page has
 
     // cIGZWinAdviceList
     cIGZWin* AsIGZWin() override;                                // @ 0x1005c88b2

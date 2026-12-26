@@ -833,7 +833,10 @@ int main() {
         CHECK((needs(0) == std::array{true, true}) && (needs(kWinHtmlMsgLinkJump) == std::array{false, true}));
         CHECK((needs(kWinHtmlMsgLoadStatus) == std::array{false, true}) && (needs(kWinHtmlMsgKeyDown) == std::array{true, false}));
         for (const std::uint32_t type : {kGZMsgMouseMove, kGZMsgMouseDownL, kGZMsgMouseEnter, kGZMsgMouseExit, kGZMsgCommand}) CHECK(free(type));
-        CHECK(!free(kGZMsgCharacter));
+        // a key down scrolls or reloads the page and tells the target so; a character and a key up reach no handler
+        const auto keys = [&](std::uint32_t told) { parent->city = told; return std::array{free(kGZMsgKeyDown), free(kGZMsgKeyUp), free(kGZMsgCharacter)}; };
+        CHECK((keys(0) == std::array{true, true, true}) && (keys(kWinHtmlMsgKeyDown) == std::array{false, true, true}));
+        CHECK(keys(kWinHtmlMsgLoadStatus) == (std::array{false, true, true}));
         parent->city = 0;
     }
     CHECK(win->Shutdown());
