@@ -121,13 +121,18 @@ private:
 };
 
 // Set in an ordinary picture without the city and in a step (platform/CityLock.h): neither may wait for the other side there. A thread-check build
-// stops at the take of a small lock that is not one of these, held for a few instructions or a copy each. A new one is not: hand over (HandOver.h).
+// stops at the take of a small lock that is not one of these. A new one is not: hand over (HandOver.h).
+//   PerfLog, TextureCounts   with SC4_PERFLOG only
+//   Resources                a look-up in the instant in which a load, a leave or a save changes the list of files; packages open for writing
+//   Fonts                    the main thread's: the simulation's fonts are a library of their own
+//   Com, Sounds              the simulation's: the number of a new lot; its sounds. The main thread looks up without them
 inline thread_local bool tWaitsForNone = false;
 inline void CheckSmallLock([[maybe_unused]] CountedLockId id) {
 #if defined(OCB_THREADCHECK)
     using enum CountedLockId;
     if (!tWaitsForNone) return;
-    for (const CountedLockId may : {TextureCounts, Fonts, PerfLog, Services, Com, Sounds, Resources}) if (id == may) return;
+    for (const CountedLockId may : {PerfLog, TextureCounts, Resources}) if (id == may) return;
+    if (OnMainThread() ? id == Fonts : id == Com || id == Sounds) return;
     std::fprintf(stderr, "thread check: an ordinary picture or step takes the lock \"%s\"\n", kCountedLockNames[static_cast<int>(id)]);
     std::abort();
 #endif
