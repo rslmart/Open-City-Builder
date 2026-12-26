@@ -325,29 +325,6 @@ int main() {
         platform::CityLockData().mode = platform::SimThreadMode::Off;
         host.smooth = false;
     }
-    {   // With that thread a tick ends when the city's next step is due, but has 15 ms at least. Without it, and where no step comes, as ever.
-        platform::CityLockState& lock = platform::CityLockData();
-        cSC4Simulator beside;
-        beside.SetClockForTest([] { return g_now; });
-        CHECK(beside.SetSimSpeed(2));
-        beside.OnTick(0);
-        const auto budget = [&](double stepIn) {
-            lock.pace.stepAt = platform::PerfNowMs() + stepIn - platform::kStepMs;
-            beside.OnTick(0);
-            return beside.GetMaxMillisecondsPerTick();
-        };
-        CHECK(budget(40) == 1000 / 15);
-        platform::CityStartWorker(platform::SimThreadMode::Normal, &g_idle);
-        CHECK(budget(40) > 15 && budget(40) <= 40 && budget(5) == 15 && budget(-1000) == 15 && budget(1000) == 1000 / 15);
-        {
-            const platform::ParkScope park;
-            CHECK(budget(40) == 1000 / 15);
-        }
-        platform::CityShutdownRelease();
-        lock.quit = false;
-        lock.parkDepth = 0;
-        lock.pace = {};
-    }
     {   // rule H (built-in mod "simthread"): with the main thread waiting for the city lock, a tick ends at its next budget check.
         // The clock stands still here, so without the early end this tick would never end.
         Agent idle;   // outlives the simulator that holds it

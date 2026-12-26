@@ -517,8 +517,6 @@ bool cSC4Simulator::OnTick(std::uint32_t) {
     if (pauseCount_ < 1 && hiddenPauseCount_ < 1) rate = targetFrameRate_;
     const std::int32_t budget = static_cast<std::int32_t>(1000 / rate) - static_cast<std::int32_t>(sinceLast);
     budgetMs_ = budget > 15 ? static_cast<std::uint32_t>(budget) : 15u;
-    // port (simulation thread): not beyond the city's next step, or what moves would stand until this tick is over
-    if (const double step = platform::MsUntilCityStep(); step < budgetMs_) budgetMs_ = static_cast<std::uint32_t>(std::max(step, 15.0));
     if (started_ && !inTick_) {
         inTick_ = true;
         platform::SimProfileScope profile("simulator tick");

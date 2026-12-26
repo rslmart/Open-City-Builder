@@ -74,30 +74,31 @@ struct CityWorkerHooks {
 constexpr double kStepMs = 1000.0 / 30.0;   // from one step's start to the next: the shortest, and what it is while the simulation keeps up
 constexpr double kStepMaxMs = 100.0;   // ... and the longest, but for a step that costs more than half of it
 constexpr double kAskAgainMs = 250.0;  // from a dialog that could not come to the next try
-constexpr double kStepShare = 0.25;    // of the time, for the steps, while the simulation is behind its speed (0.3 while ticks ran on past them: the days get as much)
+constexpr double kStepShare = 0.3;     // of the time, for the steps, while the simulation is behind its speed
 
 // How the time is shared between the simulation's ticks and what is seen of the city, its steps (the animation). While the simulation is
 // behind, the next step comes when the last one is kStepShare of the time since it began, but never sooner than kStepMs nor later than
-// kStepMaxMs. What a player sees: where a step costs 8 ms or less (a small or middle city, at any speed) the cars move 30 times a second, as
-// smoothly as with time to spare. In a huge city at top speed, where it costs 25 to 50 ms, the cars move 10 times a second and the days get
+// kStepMaxMs. What a player sees: where a step costs 10 ms or less (a small or middle city, at any speed) the cars move 30 times a second, as
+// smoothly as with time to spare. In a huge city at top speed, where it costs 30 to 50 ms, the cars move 10 times a second and the days get
 // the rest; scrolling and the windows are drawn at the display's rate all the same. Where it costs more than half of kStepMaxMs, the next one
 // comes twice its cost after its start: the days get half of the time, else they would all but stop. As soon as the simulation has caught up
 // (a slower speed, a pause) it is 30 times a second again. A drag or a held key asks for every step at the shortest, a zoom or a turn for one at
-// once: ahead of such a step, and after such a dear one, goes a tick that is due, if none has been since the last. Read and changed with the
-// city lock held.
+// once. A tick that is due goes ahead of that one, and of any after a step that took longer than the shortest, if none has been since the last.
+// Read and changed with the city lock held.
 struct CityPace {
     bool behind = false;
     bool pressed = false;                 // a press or a key is to be seen: the next step comes at the shortest, whatever holds the others (HoldsSteps)
-    bool dear = false, ticked = false;    // the last step was a dear one; a tick has been since
+    bool slow = false, ticked = false;    // the last step took longer than kStepMs: a drag's next is due at once; a tick has been since
     bool served = false;                  // the last step made what was asked for (stepAsked): the next that is asked for waits for its time (StepAtOnce)
     bool left = false;                    // this step could not make it (AskCityStep's caller): it still may come at once
     double stepAt = 0, every = kStepMs;   // the last step's start as planned; from there to the next while behind
     void StepOver(double start, double now, bool isBehind) {
         const double late = start - Next(), cost = now - start;   // late: a tick ran when it was due: the next one makes up for it
-        dear = cost > kStepMaxMs / 2;                             // ... but not here, where the ticks are to get as long as it took
+        const bool dear = cost > kStepMaxMs / 2;                  // ... but not here, where the ticks are to get as long as it took
         every = dear ? 2 * cost : std::clamp(cost / kStepShare, kStepMs, kStepMaxMs);
         stepAt = !dear && late > 0 && late < kStepMaxMs / 2 ? start - late : start;
         behind = isBehind;
+        slow = cost > kStepMs;
         ticked = pressed = false;
     }
     double Next() const { return stepAt + (behind && !pressed ? every : kStepMs); }
@@ -179,8 +180,6 @@ inline bool CityHasSteps() { return CityWorkerExists() && CitySimThreadMode() ==
 inline bool CityRunsAlone() { return CityHasSteps() && CityLockData().cityUp; }
 // ... and makes them now. (Main thread, or the city's owner.)
 inline bool CityStepsNow() { return CityRunsAlone() && CityLockData().parkDepth == 0; }
-// ... and how long it is until the next is due, for a tick's budget (with the city); without end where none comes (the mod off, lockstep, a tutorial city).
-inline double MsUntilCityStep() { return CityStepsNow() ? CityLockData().pace.Next() - PerfNowMs() : std::numeric_limits<double>::infinity(); }
 // Whether a window's tick does its work on the city itself: in a step, and where none comes (the mod off, lockstep, a tutorial city).
 inline bool TickHasCity() { return OwnsCityLock() && !(CityRunsAlone() && OnMainThread()); }
 inline void SetCityReacquireHook(void (*hook)(), void (*before)() = nullptr) {
@@ -344,7 +343,7 @@ inline void RunWorker() {
         const bool stands = s.parkDepth != 0 || s.asking;
         const bool stepDue = s.mode == SimThreadMode::Normal && !stands && s.cityUp &&   // also while the simulation is paused
                              (StepAtOnce(s) || (PerfNowMs() >= s.pace.Next() && (s.pace.pressed || !s.hooks->HoldsSteps())));
-        const bool tickFirst = stepDue && !s.pace.ticked && (s.pace.dear || s.pace.pressed || StepAtOnce(s)) && s.hooks->CanTick() && s.hooks->MsUntilTick() <= 0.0;
+        const bool tickFirst = stepDue && !s.pace.ticked && (s.pace.slow || StepAtOnce(s)) && s.hooks->CanTick() && s.hooks->MsUntilTick() <= 0.0;
         if (s.mode == SimThreadMode::Lockstep) {
             if (s.lockstepRequests > lockstepSeen) {
                 lockstepSeen = s.lockstepRequests;
