@@ -241,6 +241,11 @@ public:
     virtual void FollowGroundCopy() {}
     // Before the main thread draws, with the city, a view that no step has brought: a new load's first models, where they are still coming in pieces.
     virtual void FinishViewModels() {}
+    // ... and before any picture that it draws with the city: what the model maker has left to walk (sc4/ModelMaker.h, FinishFilterWalk).
+    virtual void FinishModelWalks() {}
+    // With the city: the old models of a turn are still being taken away in pieces; whether this is one of them.
+    virtual bool TurnWaits() { return false; }
+    virtual bool IsOldModel(s3d::cIS3DModelInstance*) { return false; }
     // Without the city, before every picture: what is drawn in it within the rows in view goes by the drawing's own view as it is now.
     virtual void FollowDrawnView(sc4::cSC43DRender&) {}
     // Without the city: the drawing has taken another zoom or rotation from a step. What shows the view's heading reads it again now.

@@ -2,10 +2,12 @@
 // The seams are faked: the view/renderer/lighting/terrain/city host, the model-maker utility
 // (cSC4ModelMakerUtility), the resource manager + the S3D resource, and the two helper objects. The occupant, the
 // placeable object, the model instance and the two managers are scripted fakes so the tests can watch every call.
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <list>
 #include <map>
 #include <memory>
@@ -172,6 +174,7 @@ struct FakePlaceable final : cISC43DPlaceableObject {
         ++removeAllCalls;
         for (s3d::cIS3DModelInstance* model : models) model->Release();
         models.clear();
+        zooms = rotations = 0;
     }
     std::uint32_t GetZoomLevelsCreatedFor() const override { return zooms; }
     void SetZoomLevelsCreatedFor(std::uint32_t value) override { zooms = value; }
@@ -561,6 +564,7 @@ struct FakeLoader final : sc4::IModelBackgroundLoader {
     bool StillComesTo(const SC4CellRect& cells) const override { return cells.x0 >= comesFrom; }
     int communicationCalls = 0;
     int pendingCells = 0;
+    int margin = 0;         // the load reaches so much further
     int lastZoom = -1;
     int lastRotation = -1;
     bool QueryInterface(std::uint32_t, void**) override { return false; }
@@ -577,6 +581,7 @@ struct FakeLoader final : sc4::IModelBackgroundLoader {
     void ExpandLoadRect(sc4::SC4RectT<int>& rect, int cells) override {
         ++expandCalls;
         pendingCells = cells;
+        cells += margin;
         rect.x0 -= cells;
         rect.z0 -= cells;
         rect.x1 += cells;
@@ -2287,9 +2292,254 @@ int main() {
             sc4::SetModelMakerHost(nullptr);
             return result;
         };
+        // ---- 10e. ... and so do the old models after a turn, those around the view ahead of its picture, and it ends as if all had gone at once ----
+        struct City {
+            enum { kInView, kNear, kFar, kTwoCells, kWall, kCar };
+            const bool pieces;   // on a thread that is not the main one, with the simulation thread up; else as with the mod off
+            FakeHost host;
+            FakeOccupantManager occupants;
+            FakeResourceManager resources;
+            FakeResModel resource;
+            FakeUtility utility;
+            FakeLoader* loader = new FakeLoader();
+            FakeFilter *first = new FakeFilter(), *all = new FakeFilter(), *some = new FakeFilter();
+            sc4::cSC4ModelMaker* maker = nullptr;
+            std::vector<FakeOccupant*> made;
+            int rotation = 1;
+            explicit City(bool inPieces) : pieces(inPieces) {
+                occupants.applyFilter = true;
+                occupants.managerCells = 25;
+                resources.resource = &resource;
+                host.occupantManager = &occupants;
+                host.resources = &resources;
+                host.viewFilter = first;
+                host.loader = loader;
+                host.shadowQuality = 0;
+                host.focusX = 480.0f, host.focusZ = 640.0f;   // the cell 30, 40; in view: 28..32 by 38..42
+                const float view[4] = {448.0f, 608.0f, 512.0f, 672.0f};
+                std::copy_n(view, 4, host.groundRect);
+                loader->margin = 100;
+                sc4::SetModelMakerHost(&host);
+                sc4::SetModelMakerUtility(&utility);
+                SL::spRM = &resources;
+                // a wall serves every rotation; a car is none of the model maker's, and its one model has no marks
+                const SC4CellRect places[6] = {{30, 40, 30, 40}, {37, 47, 37, 47}, {90, 90, 90, 90}, {71, 70, 72, 70}, {3, 3, 3, 3}, {4, 4, 4, 4}};
+                for (int i = 0; i < 6; ++i) {
+                    auto* occupant = new FakeOccupant();
+                    occupant->type = i == kWall ? sc4::kModelOccupantTypeRetainingWall : i == kCar ? 0xc7cc75f1u : sc4::kModelOccupantTypeBuilding;
+                    occupant->cells = places[i];
+                    occupant->flags = 1 | sc4::kOccupantFlagVisible;
+                    occupant->placeable = new FakePlaceable();
+                    occupants.occupants.push_back(occupant);
+                    made.push_back(occupant);
+                }
+                maker = new sc4::cSC4ModelMaker();
+                maker->Init();
+                maker->DoPostCityInit();
+                for (int i : {kWall, kCar}) Object(i).models.push_back(new FakeModel());
+                for (int i = 0; i < 6; ++i) CHECK(Models(i) == 1 && Object(i).rotations == (i == kWall ? 0xfu : i == kCar ? 0u : 2u));
+            }
+            ~City() {
+                maker->Release();
+                for (FakeOccupant* occupant : made) {
+                    occupant->placeable->Release();
+                    occupant->Release();
+                }
+                for (FakeFilter* filter : {first, all, some}) filter->Release();
+                loader->Release();
+                sc4::SetModelMakerHost(nullptr);
+                sc4::SetModelMakerUtility(nullptr);
+                SL::spRM = nullptr;
+            }
+            City(const City&) = delete;
+            City& operator=(const City&) = delete;
+            FakePlaceable& Object(int i) const { return *made[static_cast<std::size_t>(i)]->placeable; }
+            std::size_t Models(int i) const { return Object(i).models.size(); }
+            bool Old(int i) const { return maker->HasOldModels(made[static_cast<std::size_t>(i)]); }
+            void Do(const std::function<void()>& call) const { pieces ? std::thread(call).join() : call(); }
+            void Turn(int to) {
+                Do([&] {
+                    int from[2] = {2, rotation}, now[2] = {2, to};
+                    rotation = to;
+                    for (std::uint32_t type : {sc4::kMessageViewZoomRotation, sc4::kMessageViewZoomRotationDeferred}) {
+                        FakeMessage message;
+                        message.type = type;
+                        message.void1 = from;
+                        message.void2 = now;
+                        maker->DoMessage(&message);
+                    }
+                });
+            }
+            void Tell(std::uint32_t type, int i, std::uint64_t data2 = 1) {
+                Do([&] {
+                    FakeMessage message;
+                    message.type = type;
+                    message.void1 = static_cast<cISC4Occupant*>(made[static_cast<std::size_t>(i)]);
+                    message.data2 = data2;
+                    message.data3 = type == sc4::kMessageOccupantHighlight ? 1 : made[static_cast<std::size_t>(i)]->type;
+                    maker->DoMessage(&message);
+                });
+            }
+            void Filter(FakeFilter* filter) {
+                Do([&] {
+                    cISC4OccupantFilter* information = filter;
+                    FakeMessage message;
+                    message.type = sc4::kMessageViewFilterChange;
+                    message.void2 = &information;
+                    maker->DoMessage(&message);
+                });
+            }
+            void Around(int reach) { Do([&] { maker->TakeOldModelsAround(reach); }); }
+            int Pieces(int most) {   // no time: a cell each
+                int count = 0;
+                Do([&] { while (maker->FilterWalkWaiting() && count < most) ++count, maker->FilterWalkPiece(0.0); });
+                return count;
+            }
+            void Load() {   // what the loader's own filter lets through
+                Do([&] {
+                    for (cISC4Occupant* occupant : occupants.occupants) {
+                        const cISC43DPlaceableObject* object = occupant->GetPlaceableObject();
+                        if (occupant != made[kCar] && ((object->GetRotationsCreatedFor() >> rotation & 1) == 0 || (object->GetZoomLevelsCreatedFor() >> 2 & 1) == 0))
+                            maker->LoadOccupantModelsForZoomAndRotation(occupant, 2, rotation);
+                    }
+                });
+            }
+            std::vector<std::uint32_t> State() {   // when all is walked and loaded
+                Pieces(1000);
+                CHECK(!maker->FilterWalkWaiting() && !maker->TurnWaits());
+                Load();
+                std::vector<std::uint32_t> state;
+                for (int i = 0; i < 6; ++i) {
+                    CHECK(!Old(i));
+                    const FakePlaceable& object = Object(i);
+                    for (std::uint32_t value : {static_cast<std::uint32_t>(Models(i)), object.rotations, object.zooms, object.visible ? 1u : 0u, made[static_cast<std::size_t>(i)]->flags}) state.push_back(value);
+                }
+                for (const auto& [cell, flags] : host.cellFlags) state.push_back(flags);
+                return state;
+            }
+        };
+        const auto turns = [](bool pieces) {
+            std::vector<std::vector<std::uint32_t>> ends;
+            const auto rotating = {City::kInView, City::kNear, City::kFar, City::kTwoCells};
+            {   // one turn: what the picture may show first, then the rest; nothing is to be drawn anew for it, and no ground is asked
+                City city(pieces);
+                city.Turn(2);
+                CHECK(city.maker->TurnWaits() == pieces && city.Models(City::kWall) == 1 && city.Models(City::kCar) == 1);
+                for (int i : rotating) CHECK(city.Models(i) == (pieces ? 1u : 0u) && city.Old(i) == pieces);
+                city.Around(8);
+                CHECK(city.Models(City::kInView) == 0 && city.Models(City::kNear) == 0);
+                CHECK(city.Old(City::kFar) == pieces && city.Old(City::kTwoCells) == pieces && city.maker->TurnWaits() == pieces);
+                city.host.setCellFlags.clear();
+                if (pieces) {
+                    city.Do([&] { while (city.maker->FilterWalkWaiting()) CHECK(!city.maker->FilterWalkPiece(1000.0)); });
+                }
+                CHECK(city.Models(City::kFar) == 0 && city.Models(City::kTwoCells) == 0 && city.Models(City::kWall) == 1 && city.Models(City::kCar) == 1 && city.host.setCellFlags.empty());
+                ends.push_back(city.State());
+            }
+            for (int last : {3, 1}) {   // two in a row, and there and back
+                City city(pieces);
+                city.Turn(2);
+                if (last == 3 && pieces) {   // the view's 2 by 2 cells first
+                    CHECK(city.Pieces(3) == 3 && city.Old(City::kFar) && city.Old(City::kTwoCells) && city.Pieces(1) == 1 && !city.Old(City::kInView));
+                }
+                city.Around(8);
+                for (int i : {City::kInView, City::kNear}) city.Do([&] { city.maker->LoadOccupantModelsForZoomAndRotation(city.made[static_cast<std::size_t>(i)], 2, 2); });
+                city.Pieces(40);
+                city.Turn(last);
+                CHECK(city.Old(City::kInView) == pieces);   // the one between
+                if (pieces) CHECK(city.Models(City::kFar) == 1 && city.Old(City::kFar) == (last == 3));   // of the first: right again
+                ends.push_back(city.State());
+            }
+            {   // whatever happens to an occupant whose cell waits
+                City city(pieces);
+                s3d::cIS3DModelInstance* const old = city.Object(City::kFar).models[0];
+                old->AddRef();   // no new one gets its address
+                city.Turn(2);
+                city.Load();   // the loader comes first: new ones, not the old ones turned
+                CHECK(city.Models(City::kFar) == 1 && city.Object(City::kFar).models[0] != old && !city.Old(City::kFar));
+                old->Release();
+                city.Turn(3);
+                CHECK(city.Old(City::kInView) == pieces);
+                city.Pieces(300);
+                city.made[City::kFar]->cells = {30, 40, 30, 40};   // where the walk has been
+                city.Tell(sc4::kMessageOccupantMoved, City::kFar);
+                CHECK(city.Models(City::kFar) == 0);
+                city.Tell(sc4::kMessageOccupantMoved, City::kCar);
+                CHECK(city.Models(City::kCar) == 1);
+                city.Tell(sc4::kMessageOccupantHighlight, City::kTwoCells);
+                CHECK(city.Models(City::kTwoCells) == 0);
+                city.Load();
+                city.Turn(2);
+                city.Tell(sc4::kMessageOccupantInitialized, City::kInView);   // as if it came now: it has the new ones
+                CHECK(city.Models(City::kInView) == 1 && !city.Old(City::kInView));
+                // it goes out of the lists, and its message comes when the walk is over
+                auto& list = city.occupants.occupants;
+                list.erase(std::find(list.begin(), list.end(), city.made[City::kTwoCells]));
+                city.Pieces(1000);
+                CHECK(city.Old(City::kTwoCells) == pieces);
+                city.Tell(sc4::kMessageOccupantRemovedFromManager, City::kTwoCells);
+                CHECK(city.Models(City::kTwoCells) == 0 || !pieces);
+                list.push_back(city.made[City::kTwoCells]);
+                city.Tell(sc4::kMessageOccupantInserted, City::kTwoCells);
+                ends.push_back(city.State());
+            }
+            for (bool turnFirst : {false, true}) {   // the view's filter changes too
+                City city(pieces);
+                city.some->leftOut = {city.made[City::kFar], city.made[City::kNear]};
+                city.host.networkFlags[city.made[City::kFar]] = 0;
+                if (turnFirst) city.Turn(2);
+                else city.Filter(city.some);
+                city.Pieces(10);
+                if (turnFirst) city.Filter(city.some);
+                else city.Turn(2);
+                city.Around(8);
+                CHECK(city.maker->FilterWalkWaiting() == pieces && !city.Old(City::kInView) && city.Object(City::kFar).visible == pieces && city.Old(City::kFar) == pieces);
+                ends.push_back(city.State());
+                CHECK(!city.Object(City::kFar).visible && city.Object(City::kInView).visible);
+            }
+            {   // the filter's change is made whole: so is the rest of the turn
+                City city(pieces);
+                city.Turn(2);
+                {
+                    const platform::ParkScope park;
+                    city.Filter(city.all);
+                }
+                CHECK(!city.maker->FilterWalkWaiting() && !city.Old(City::kFar) && !city.Old(City::kTwoCells));
+                ends.push_back(city.State());
+            }
+            for (bool picture : {false, true}) {   // a save by the main thread, and a picture of the region
+                City city(pieces);
+                city.Turn(2);
+                if (pieces) city.Do([&] { CHECK(!city.maker->FinishFilterWalk() && city.maker->TurnWaits()); });
+                if (picture) {
+                    FakeMessage message;
+                    message.type = sc4::kMessageRegionPictureBegin;
+                    city.maker->DoMessage(&message);
+                } else {
+                    CHECK(!city.maker->FinishFilterWalk());   // nothing is to be drawn anew
+                }
+                CHECK(!city.maker->FilterWalkWaiting());
+                for (int i : rotating) CHECK(city.Models(i) == 0);
+                city.Load();
+                city.Object(City::kFar).rotations = 1;   // from here on a load turns what serves both views, as ever
+                const s3d::cIS3DModelInstance* const model = city.Object(City::kFar).models[0];
+                city.Load();
+                CHECK(city.Models(City::kFar) == 1 && city.Object(City::kFar).models[0] == model && city.Object(City::kFar).rotations == 4);
+                city.maker->EndWholeCityLoads();
+                ends.push_back(city.State());
+            }
+            return ends;
+        };
         const std::vector<std::uint32_t> whole = run(false);
+        const auto wholeTurns = turns(false);
         platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
         CHECK(run(true) == whole && whole.back() == 0);
+        CHECK(turns(true) == wholeTurns);
+        {   // the main thread's own turn waits for nothing
+            City city(false);
+            city.Turn(2);
+            CHECK(!city.maker->FilterWalkWaiting() && city.Models(City::kFar) == 0 && city.Models(City::kInView) == 0);
+        }
         platform::CityShutdownRelease();
     }
 

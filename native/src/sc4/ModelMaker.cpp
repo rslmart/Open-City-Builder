@@ -296,7 +296,8 @@ bool cSC4ModelMaker::Init() {
 bool cSC4ModelMaker::Shutdown() {
     if (!initialized_) return true;
     filterWalk_.clear();
-    filterWaits_ = false;
+    walks_ = 0;
+    filterWaits_ = turned_ = false;
     if (animationCoordinator_) {
         animationCoordinator_->Shutdown();
         animationCoordinator_->Release();
@@ -466,7 +467,11 @@ bool cSC4ModelMaker::DoMessage(cIGZMessage2* message) {
     // delivers are cRZMessage2Standard objects, whose standard interface sits at offset 0).
     auto* msg = static_cast<cIGZMessage2Standard*>(message);
     const std::uint32_t type = msg->GetType();
-    auto occupant = [&]() -> cISC4Occupant* { return static_cast<cISC4Occupant*>(msg->GetVoid1()); };
+    auto occupant = [&]() -> cISC4Occupant* {
+        auto* named = static_cast<cISC4Occupant*>(msg->GetVoid1());
+        TakeOldModels(named);   // port: it comes, goes, moves, is shown ...: nothing old is kept, wherever the walk is
+        return named;
+    };
     auto data2 = [&]() -> std::uint32_t { return static_cast<std::uint32_t>(msg->GetData2()); };
     auto data3 = [&]() -> std::uint32_t { return static_cast<std::uint32_t>(msg->GetData3()); };
 
@@ -548,6 +553,7 @@ bool cSC4ModelMaker::DoMessage(cIGZMessage2* message) {
         if (level < 1) nModelLODOffset = 0;
         shadowsStale_ = true;
     } else if (type == kMessageRegionPictureBegin) {
+        FinishFilterWalk();     // port
         wholeCityNow_ = true;   // port: until EndWholeCityLoads
     } else if (type == kMessageSuspendLoading) {
         loadingSuspended_ = true;
@@ -971,7 +977,8 @@ void cSC4ModelMaker::DoZoomAndRotationChange(int oldZoom, int oldRotation, int z
         return;
     }
     const bool cityReady = cityLoaded_;
-    if (rotation != oldRotation && !cityReady) RemoveModelsInappropriateForRotation(rotation);
+    // Port (mod "simthread"): 0.3 to 0.7 s in a full 512 city. The simulation thread takes them in pieces, those around the view before its picture.
+    if (rotation != oldRotation && !cityReady && !(platform::OnSimThread() && (turned_ = StartWalk(kTurnWalk)))) RemoveModelsInappropriateForRotation(rotation);
     if (cityReady) {
         if (backgroundLoader_) {
             backgroundLoader_->CancelAllLoadTasks();
@@ -1039,17 +1046,10 @@ void cSC4ModelMaker::DoViewFilterChange(void* oldInfo, void* newInfo) {
     if (viewFilter_) viewFilter_->Release();
     viewFilter_ = filter;
     if (deferViewUpdate_ || !occupantManager_) return;
-    // Port (mod "simthread"): the walk takes seconds in a full 512 city. The simulation thread makes it in pieces (FilterWalkPiece), but a
-    // picture of the region wants the city whole, and so does who has stopped the simulation.
-    const platform::CityLockState& lock = platform::CityLockData();
-    if (platform::CityWorkerExists() && lock.mode == platform::SimThreadMode::Normal && lock.parkDepth == 0 && cityInitialized_ && !wholeCityNow_) {
-        int cellsX = 0, cellsZ = 0;
-        occupantManager_->GetOccupantManagerCellCount(cellsX, cellsZ);
-        filterWalk_.assign(static_cast<std::size_t>(cellsX) * static_cast<std::size_t>(cellsZ), 1);
-        filterWaits_ = true;
-        return;
-    }
+    if (StartWalk(kFilterWalk)) return;   // port
+    if (TurnWaits()) RemoveModelsInappropriateForRotation(currentRotation_);
     filterWalk_.clear();
+    walks_ = 0;
     filterWaits_ = false;
     OccupantList list;
     const double start = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
@@ -1071,51 +1071,100 @@ void cSC4ModelMaker::DoViewFilterChange(void* oldInfo, void* newInfo) {
     (void)oldInfo;
 }
 
+// Port (mod "simthread"): the walk takes seconds in a full 512 city. The simulation thread makes it in pieces (FilterWalkPiece), but a
+// picture of the region wants the city whole, and so does who has stopped the simulation.
+bool cSC4ModelMaker::StartWalk(Walk walk) {
+    const platform::CityLockState& lock = platform::CityLockData();
+    if (!platform::CityWorkerExists() || lock.mode != platform::SimThreadMode::Normal || lock.parkDepth != 0 || !cityInitialized_ || wholeCityNow_) return false;
+    int cellsX = 0, cellsZ = 0;
+    occupantManager_->GetOccupantManagerCellCount(cellsX, cellsZ);
+    filterWalk_.resize(static_cast<std::size_t>(cellsX) * static_cast<std::size_t>(cellsZ));
+    for (char& waits : filterWalk_) waits = static_cast<char>(waits | walk);
+    walks_ |= walk;
+    filterWaits_ = true;
+    return true;
+}
+
+bool cSC4ModelMaker::HasOldModels(cISC4Occupant* occupant) const {
+    cISC43DPlaceableObject* placeable = Placeable(occupant);
+    return placeable && placeable->GetModelCount() != 0 && (placeable->GetRotationsCreatedFor() & (1u << (currentRotation_ & 0x1f))) == 0 &&
+           modelFilter_ && modelFilter_->IsOccupantTypeIncluded(occupant->GetType());   // a car's are no concern of the model maker, and have no marks
+}
+
+void cSC4ModelMaker::TakeOldModels(cISC4Occupant* occupant) {
+    if (!turned_ || !HasOldModels(occupant)) return;
+    cISC43DPlaceableObject* placeable = Placeable(occupant);
+    placeable->AddRef();
+    placeable->RemoveAll();
+    placeable->Release();
+}
+
+void cSC4ModelMaker::TakeOldModelsAround(int reach) {
+    float x = 0, z = 0, rect[4] = {};
+    if (!TurnWaits() || !g_host || !g_host->ViewGroundRectangle(x, z, rect)) return;
+    const double start = platform::PerfNowMs();
+    const int cellX = RoundMagic(x * 0.0625f), cellZ = RoundMagic(z * 0.0625f);
+    WalkCells({cellX - reach, cellZ - reach, cellX + reach, cellZ + reach}, kTurnWalk, start, -1.0);
+    if (platform::PerfLogOn()) platform::PerfNote("model maker: old models within %d cells %.1f ms", reach, platform::PerfNowMs() - start);
+}
+
+// False: the time is up (maxMs negative: it never is).
+bool cSC4ModelMaker::WalkCells(const SC4RectT<int>& cityCells, int walks, double start, double maxMs) {
+    int cellsX = 0, cellsZ = 0;
+    occupantManager_->GetOccupantManagerCellCount(cellsX, cellsZ);
+    const auto cellOf = [](int cityCell, int count) { return std::clamp(cityCell >> 2, 0, count - 1); };   // 64 m each
+    const int x1 = cellOf(cityCells.x1, cellsX), z0 = cellOf(cityCells.z0, cellsZ), z1 = cellOf(cityCells.z1, cellsZ);
+    for (int x = cellOf(cityCells.x0, cellsX); x <= x1; ++x) {
+        for (int z = z0; z <= z1; ++z) {
+            char& waits = filterWalk_[static_cast<std::size_t>(x) * static_cast<std::size_t>(cellsZ) + static_cast<std::size_t>(z)];
+            const int now = waits & walks;
+            if (now == 0) continue;
+            waits = static_cast<char>(waits & ~now);
+            const int cell[2] = {x + 0x40, z + 0x40};
+            OccupantList list;
+            occupantManager_->GetOccupantsByOccupantManagerCells(list, cell, cell, modelFilter_, 0xffffffff);
+            inViewIteration_ = true;
+            for (cISC4Occupant* occupant : list) {
+                if ((now & kTurnWalk) != 0) TakeOldModels(occupant);
+                if ((now & kFilterWalk) != 0) OccupantFilterIterationFunction(occupant);
+            }
+            inViewIteration_ = false;
+            occupantManager_->ReleaseOccupantList(list);
+            const double spent = platform::PerfNowMs() - start;
+            if (maxMs >= 0.0 && (spent >= maxMs || (spent >= 2.0 && platform::CityLockWanted()))) return false;
+        }
+    }
+    return true;
+}
+
 // The occupants are listed anew for each cell, so none is kept that goes meanwhile; what comes meanwhile has asked the new filter already.
 // One that lies on several cells is set again, to the same. The terrain comes last, for the whole city as ever
 // (DoTerrainHidingForCells finds the covered cells only so) and as a piece of its own: 13 to 29 ms in a full 512 city.
 bool cSC4ModelMaker::FilterWalkPiece(double maxMs) {
     if (filterWalk_.empty() || !occupantManager_) return false;
     const double start = platform::PerfNowMs();
-    int cellsX = 0, cellsZ = 0;
-    occupantManager_->GetOccupantManagerCellCount(cellsX, cellsZ);
-    const auto walk = [&](int x0, int z0, int x1, int z1) {   // false: the time is up
-        for (int x = x0; x <= x1; ++x) {
-            for (int z = z0; z <= z1; ++z) {
-                char& waits = filterWalk_[static_cast<std::size_t>(x) * static_cast<std::size_t>(cellsZ) + static_cast<std::size_t>(z)];
-                if (!std::exchange(waits, 0)) continue;
-                const int cell[2] = {x + 0x40, z + 0x40};
-                OccupantList list;
-                occupantManager_->GetOccupantsByOccupantManagerCells(list, cell, cell, modelFilter_, 0xffffffff);
-                inViewIteration_ = true;
-                for (cISC4Occupant* occupant : list) OccupantFilterIterationFunction(occupant);
-                inViewIteration_ = false;
-                occupantManager_->ReleaseOccupantList(list);
-                const double spent = platform::PerfNowMs() - start;
-                if (spent >= maxMs || (spent >= 2.0 && platform::CityLockWanted())) return false;
-            }
-        }
-        return true;
-    };
-    const auto cellOf = [](int cityCell, int count) { return std::clamp(cityCell >> 2, 0, count - 1); };   // 64 m each
-    const bool cells = walk(cellOf(groundRect_.x0, cellsX), cellOf(groundRect_.z0, cellsZ), cellOf(groundRect_.x1, cellsX), cellOf(groundRect_.z1, cellsZ)) &&
-                      walk(0, 0, cellsX - 1, cellsZ - 1);
+    constexpr int kBoth = kFilterWalk | kTurnWalk;
+    const bool filter = (walks_ & kFilterWalk) != 0;
+    const bool cells = WalkCells(groundRect_, kBoth, start, maxMs) && WalkCells({0, 0, citySizeX_ - 1, citySizeZ_ - 1}, kBoth, start, maxMs);
     const double walked = platform::PerfNowMs();
-    const bool over = cells && walked - start < 2.0;   // else the next piece finds every cell done
+    const bool over = cells && (!filter || walked - start < 2.0);   // else the next piece finds every cell done
     if (over) {
         filterWalk_.clear();
+        walks_ = 0;
         filterWaits_ = false;
-        DoTerrainHidingForCells({0, 0, citySizeX_ - 1, citySizeZ_ - 1}, false);
+        if (filter) DoTerrainHidingForCells({0, 0, citySizeX_ - 1, citySizeZ_ - 1}, false);
     }
     if (platform::PerfLogOn())
-        platform::PerfNote("model maker: view filter piece %.1f ms, terrain hiding %.1f ms%s", walked - start, platform::PerfNowMs() - walked, over ? ", the last" : "");
-    return over;
+        platform::PerfNote("model maker: %s piece %.1f ms, terrain hiding %.1f ms%s", filter ? "view filter" : "turn", walked - start, platform::PerfNowMs() - walked, over ? ", the last" : "");
+    return over && filter;
 }
 
 bool cSC4ModelMaker::FinishFilterWalk() {
-    if (!FilterWalkWaiting() || platform::OnSimThread()) return false;
-    while (FilterWalkWaiting() && occupantManager_) FilterWalkPiece(1e9);
-    return true;
+    if (platform::OnSimThread()) return false;
+    bool filter = false;
+    while (FilterWalkWaiting() && occupantManager_) filter = FilterWalkPiece(1e9) || filter;
+    turned_ = false;
+    return filter;
 }
 
 void cSC4ModelMaker::UpdateFocusOfBackgroundLoad() {
@@ -1948,6 +1997,7 @@ bool cSC4ModelMaker::CreateOccupantShadow(cISC4Occupant* occupant, int zoom, int
 void cSC4ModelMaker::LoadOccupantModelsForZoomAndRotation(cISC4Occupant* occupant, int zoom, int rotation) {
     if (!occupant || !g_utility) return;
     platform::SimProfileScope profile("model maker: occupant models for zoom and rotation");
+    TakeOldModels(occupant);   // port: else they would only be turned below, which a whole removal never leads to
     const std::uint32_t zoomBit = 1u << (zoom & 0x1f);
     const std::uint32_t rotationBit = 1u << (rotation & 0x1f);
     cISC43DPlaceableObject* placeable = Placeable(occupant);

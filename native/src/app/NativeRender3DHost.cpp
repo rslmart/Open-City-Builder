@@ -11,6 +11,7 @@
 #include "app/NativeModelMaker.h"
 #include "app/NativeTerrainView.h"
 #include "sc4/Exemplar.h"
+#include "sc4/ModelMaker.h"
 #include "sc4/Render3D.h"
 #include "sc4/RenderProperties.h"
 #include "sc4/ServiceLocator.h"
@@ -59,6 +60,16 @@ struct StubRender3D final : IRender3DHost {
     void FollowDrawnView(sc4::cSC43DRender& render) override { CalloutView::FollowView(render.ViewPlace()); native::FollowDrawnView(render); }
     void DrawnViewChanged() override { sc4::cSC4CompassWinProc::RefreshShown(); }
     void FinishViewModels() override { if (NativeModelLoaderHoldsPicture()) NativeModelLoaderPiece(); }   // the main thread's call is whole
+    void FinishModelWalks() override { native::FinishModelWalks(); }
+    bool TurnWaits() override { return CityModelMaker() && CityModelMaker()->TurnWaits(); }
+    bool IsOldModel(s3d::cIS3DModelInstance* model) override {
+        void* occupant = nullptr;
+        cIGZUnknown* const owner = model->GetOwner();
+        if (!owner || !owner->QueryInterface(kGZIID_cISC4Occupant, &occupant) || !occupant) return false;
+        const bool old = CityModelMaker()->HasOldModels(static_cast<cISC4Occupant*>(occupant));
+        static_cast<cISC4Occupant*>(occupant)->Release();
+        return old;
+    }
     bool CityCellCounts(int& x, int& z) override {
         if (const auto painted = PaintedGround()) {
             x = painted->CellsX();

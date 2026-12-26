@@ -59,6 +59,7 @@ double NativeModelLoaderMsUntilPass();   // cSC4ModelBackgroundLoader::MsUntilPa
 bool NativeModelLoaderHoldsPicture();
 void NativeModelLoaderFinishCell();   // a step's, before its picture (sc4::cSC4ModelBackgroundLoader::FinishCell)
 std::pair<double, std::uint32_t> NativeModelLoaderTakePieceStats();
+void FinishModelWalks();   // sc4::cSC4ModelMaker::FinishFilterWalk, and what it wants drawn
 void NativeModelLoaderReport();        // kit verb `modelloader`
 void NativeModelLoaderResume();        // kit verb `modelloader`: a held loader (SC4_SAVECOVER=off) goes on
 // The model maker's hosts and factories, and the renderer its models go into: before the view makes the model maker
