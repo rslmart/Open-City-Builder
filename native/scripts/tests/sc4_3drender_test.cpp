@@ -3659,6 +3659,7 @@ int main() {
             FakeHost host;
             host.citySize = 4096.0f;
             host.settings.maxZoomAll = host.settings.maxZoomTerrain = host.settings.maxZoomBuildings = host.settings.maxZoomFlora = 6;
+            host.settings.maxZoomFlora = 3;   // flora is static below this zoom: a zoom across it changes its bit 0x8, in both directions
             SetRender3DHost(&host);
             auto* render = new cSC43DRender();
             render->AddRef();
@@ -3681,7 +3682,7 @@ int main() {
             FakeModel::lightAt = [&](const cS3DVector3& normal, const cS3DVector3& at) { return ground.LightColorAt(normal, at); };
             FakeModel::project = [render](float* point) { render->GetViewUtilities()->ProjectPointToViewCoordinates(point); };
 
-            std::vector<FakeModel> models(320);
+            std::vector<FakeModel> models(344);   // the last ones are flora
             std::uint32_t seed = 11;
             const auto random = [&seed](std::uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
             const auto place = [&](FakeModel& m) {   // often where another one stands: equal keys; some cover several quadrants
@@ -3690,7 +3691,7 @@ int main() {
                 m.worldBox.min[0] = x - half; m.worldBox.min[1] = 0.0f; m.worldBox.min[2] = z - half;
                 m.worldBox.max[0] = x + half; m.worldBox.max[1] = 8.0f; m.worldBox.max[2] = z + half;
             };
-            for (std::size_t i = 0; i < models.size(); ++i) {
+            for (std::size_t i = 0; i < 320; ++i) {
                 FakeModel& m = models[i];
                 m.id = static_cast<int>(i) + 1;
                 m.properties = i % 5 == 4 ? 0 : 2;
@@ -3700,6 +3701,19 @@ int main() {
                 m.SetLook(i % 2 == 0 ? FakeModel::kPlain : FakeModel::kCalls);
                 place(m);
                 if (i < 260) CHECK(render->InsertModel(&m));
+            }
+            // Flora is put in once and left: a change that is heard between a view's camera and its handlers takes that zoom with the mod on,
+            // and the one before with it off, and then the two runs' elements would not be the same.
+            for (std::size_t i = 320; i < models.size(); ++i) {
+                FakeModel& m = models[i];
+                const float x = 1900.0f + 12.0f * static_cast<float>(i % 25), z = 1900.0f + 12.0f * static_cast<float>(i * 7 % 25);
+                m.id = static_cast<int>(i) + 1;
+                m.properties = 2 | 0x80;
+                m.pickHit = true;
+                m.SetLook(i % 2 == 0 ? FakeModel::kPlain : FakeModel::kCalls);
+                m.worldBox.min[0] = x - 4.0f; m.worldBox.min[1] = 0.0f; m.worldBox.min[2] = z - 4.0f;
+                m.worldBox.max[0] = x + 4.0f; m.worldBox.max[1] = 8.0f; m.worldBox.max[2] = z + 4.0f;
+                CHECK(render->InsertModel(&m));
             }
             const auto element = [](const FakeModel& m) { return static_cast<SC43DGridElement*>(m.customData); };
             const auto elements = [&] {
@@ -3762,8 +3776,8 @@ int main() {
             // What the next new view finds, one row for each view: a lot at a new height that the renderer is told of and one that it
             // is not (SC4_BACKGROUNDLOAD=off turns models so), an icon that turns, an element outside the grid.
             const auto next = [&](FakeModel*& from, std::size_t wanted, auto fits) {
-                for (std::size_t n = 0; n < models.size(); ++n) {
-                    FakeModel& m = models[(wanted + n) % models.size()];
+                for (std::size_t n = 0; n < 320; ++n) {
+                    FakeModel& m = models[(wanted + n) % 320];
                     if (m.customData && !m.follows && fits(m)) return from = &m, true;
                 }
                 return false;
@@ -3814,6 +3828,9 @@ int main() {
                 render->SetCameraControl(nullptr);
                 render->SetCameraControl(control);
                 if (prepared) prepare(static_cast<std::size_t>(toZoom * 7 + toRotation + static_cast<int>(seen.size())));
+                if (prepared && toZoom != zoom)   // static flags that are wrong before the zoom, which nobody hears of
+                    for (FakeModel& m : models)
+                        if (m.customData && m.id % 13 == 6) element(m)->flags ^= 0x8;
                 const std::vector<const void*> before = elements();
                 if (!step) {
                     render->DoViewRotationChange2(zoom, rotation, toZoom, toRotation);

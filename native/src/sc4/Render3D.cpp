@@ -2337,10 +2337,10 @@ bool cSC43DRender::MoveGridElement(SC43DGridElement* element, s3d::cIS3DModelIns
 // ---------------------------------------------------------------------------------------------
 // The quad grid rebuild (zoom / rotation changes)
 // ---------------------------------------------------------------------------------------------
-void cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, int newRotation) {
+bool cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, int newRotation, bool staticFlags) {
     // 0x100765592: only a zoom or rotation change matters; every element is re-created and re-inserted into a fresh
     // grid (the old grid's cell metrics are still used for the cell rectangle, see the header quirk).
-    if (newZoom == oldZoom && newRotation == oldRotation) return;
+    if (newZoom == oldZoom && newRotation == oldRotation) return false;
     if (GridParts::open && quadGrid_) GridParts::open->count[0] = static_cast<std::size_t>(std::max(quadGrid_->ElementCount(), 0));
     const bool classic = moderncamera::PitchGeneration() == 0;   // port: asked before the block below ends a wait for it
     if (viewUtilities_) {
@@ -2366,8 +2366,9 @@ void cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, in
     // Port (built-in mod "simthread"): a fresh grid has the same elements with other cells and lists, so it is made in place, in a
     // fraction of the time the step would hold the city. Off, lockstep and tutorial cities (another mode) and a tilted Modern Camera
     // (`classic`; a grid in a tilted one's order, gridTilted_, is one whose pitch wait has not ended) rebuild as before.
-    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal && classic)
-        ReorderQuadGrid(newRotation);
+    const bool inPlace = platform::CitySimThreadMode() == platform::SimThreadMode::Normal && classic;
+    if (inPlace)
+        ReorderQuadGrid(newRotation, staticFlags);
     else
         ReplaceQuadGrid(newRotation);
     if (moderncamera::LogOn() && quadGrid_) {
@@ -2394,6 +2395,7 @@ void cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, in
         std::fprintf(stderr, "render: grid rebuild, zoom %d -> %d, rotation %d -> %d, pitch %.6f, elements %d, order %08x, set %08x, frame %d\n",
                      oldZoom, newZoom, oldRotation, newRotation, static_cast<double>(gridPitch_), found, ordered, set, changeCounter_);
     }
+    return inPlace && staticFlags;
 }
 
 void cSC43DRender::ReplaceQuadGrid(int newRotation) {
@@ -2470,7 +2472,7 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
     GridParts::Lap(GridPart::Replace);
 }
 
-void cSC43DRender::ReorderQuadGrid(int rotation) {
+void cSC43DRender::ReorderQuadGrid(int rotation, bool staticFlags) {
     int count = quadGrid_ ? quadGrid_->ElementCount() : 0;
     if (count <= 0) return;
     // The order a fresh grid is filled in, which is GetAllElements': by first quadrant, then as that one lists them. Without its marks.
@@ -2494,6 +2496,9 @@ void cSC43DRender::ReorderQuadGrid(int rotation) {
         element->order = static_cast<std::uint32_t>(i);
         const bool turned = OrientIcon(element->model, rotation);   // port
         element->model->GetWorldBounds(worldBox);
+        // At a zoom, while the model is at hand: no second walk for it. Refill's GridFlags reads the new bit; the quadrants' flags it
+        // makes of it are all set anyway (ReevaluateBackingStoreObjectFlags).
+        if (staticFlags) ReevaluateStaticFlag(element);
         if (!turned) continue;
         SetElementBox(element, worldBox);   // a turned icon's old box has its old shape
         if (statics_) statics_->Moved(*element);
@@ -2561,9 +2566,9 @@ void cSC43DRender::DoViewZoomChange3(int oldZoom, int oldRotation, int newZoom, 
     backingStoreValid_ = false;
     stepsStatics_ = turnView_ = false;   // port
     drawContext_->SetZoomAndRotation(newZoom, newRotation);
-    RebuildQuadGrid(oldZoom, oldRotation, newZoom, newRotation);
+    const bool flagsSet = RebuildQuadGrid(oldZoom, oldRotation, newZoom, newRotation, true);
     viewUtilities_->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
-    ReevaluateBackingStoreObjectFlags();
+    ReevaluateBackingStoreObjectFlags(flagsSet);
     viewContainerRectValid_ = false;
     drawContainerRectValid_ = false;
     ++changeCounter_;
@@ -2589,28 +2594,29 @@ void cSC43DRender::DoViewPitchChange() {
     DoViewRotationChange2(zoom, (rotation + 1) & 3, zoom, rotation);
 }
 
-void cSC43DRender::ReevaluateBackingStoreObjectFlags() {
+void cSC43DRender::ReevaluateStaticFlag(SC43DGridElement* element) {
+    const std::uint16_t flags = element->flags;
+    element->flags = static_cast<std::uint16_t>(flags | 0x8);
+    if (!ModelShouldGoIntoBackingStore(element))
+        element->flags = static_cast<std::uint16_t>(flags & ~0x8u);
+    if (statics_ && ((element->flags ^ flags) & 0x8) != 0) {   // port: its quadrants' lists changed, and it may have drawn itself meanwhile
+        quadGrid_->SetQuadrantFlagsForElement(element, 0);
+        if ((element->flags & 0x8) != 0) statics_->Changed(*element);
+        else if (platform::OnMainThread()) statics_->Left(*element);
+    }
+}
+
+void cSC43DRender::ReevaluateBackingStoreObjectFlags(bool flagsSet) {
     // 0x1007657c6: after a zoom change every element's static flag is recomputed, and every quadrant is marked as
     // filled so the dynamic pass walks it.
     if (!quadGrid_) return;
     GridParts::Skip();
-    int count = quadGrid_->ElementCount();
+    int count = flagsSet ? 0 : quadGrid_->ElementCount();
     if (count > 0) {
         std::vector<SC4GridElement*> elements(static_cast<std::size_t>(count));
         quadGrid_->GetAllElements(elements.data(), count);
         GridParts::Lap(GridPart::StaticListing);
-        for (int i = 0; i < count; ++i) {
-            auto* element = static_cast<SC43DGridElement*>(elements[static_cast<std::size_t>(i)]);
-            const std::uint16_t flags = element->flags;
-            element->flags = static_cast<std::uint16_t>(flags | 0x8);
-            if (!ModelShouldGoIntoBackingStore(element))
-                element->flags = static_cast<std::uint16_t>(flags & ~0x8u);
-            if (statics_ && ((element->flags ^ flags) & 0x8) != 0) {   // port: its quadrants' lists changed, and it may have drawn itself meanwhile
-                quadGrid_->SetQuadrantFlagsForElement(element, 0);
-                if ((element->flags & 0x8) != 0) statics_->Changed(*element);
-                else if (platform::OnMainThread()) statics_->Left(*element);
-            }
-        }
+        for (int i = 0; i < count; ++i) ReevaluateStaticFlag(static_cast<SC43DGridElement*>(elements[static_cast<std::size_t>(i)]));
     }
     // The original walks the grid's own quadrant vectors; the port walks the axes.
     const int dimension = quadGrid_->Dimension();
@@ -5293,9 +5299,9 @@ bool cSC43DRender::DoMessage(cIGZMessage2* message) {
                 ++cityView_;
             }
             if (zoomed ? oldView[0] == newView[0] : oldView[1] == newView[1]) return true;
-            RebuildQuadGrid(oldView[0], oldView[1], newView[0], newView[1]);
+            const bool flagsSet = RebuildQuadGrid(oldView[0], oldView[1], newView[0], newView[1], zoomed);
             viewUtilities_->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
-            if (zoomed) ReevaluateBackingStoreObjectFlags();
+            if (zoomed) ReevaluateBackingStoreObjectFlags(flagsSet);
             return true;
         }
         if (type == 0xa6b79601) {   // the rotation changed
