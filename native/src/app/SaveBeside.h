@@ -44,8 +44,6 @@ public:
         std::string failed = {};   // what the player is to be told could not be saved; empty: nothing
     };
 
-    // For the player's own: the city runs by itself and its file has the pictures. Found before anything is asked.
-    static bool Can(const cSC4App& app) { return platform::CityRunsAlone() && app.CityFileHasPictures(); }
     // Wanted, but not asked for yet: Finish writes it. Not while it is on its way.
     void Keep(Work work) {
         const platform::CityLockState& lock = platform::CityLockData();

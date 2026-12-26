@@ -1076,6 +1076,20 @@ int main() {
             --platform::CityLockData().parkDepth;
             leave();
         }
+        for (const bool alternate : {false, true}) {   // the first save of a new city, which has no file: the simulation thread's too, with the stock picture. It is drawn when the city goes
+            next();
+            told.clear();
+            const int drawn = host.drawn, by = notes(beside);
+            native::SavePlayersCity(true, alternate);
+            frame();
+            CHECK(target.writtenOn != mainThread && !std::filesystem::exists(own) && told.empty());
+            frame();
+            const Records first = RecordsOf(host, own);
+            CHECK(told == std::vector<std::string>{"saved (City - A.sc4)"} && notes(beside) == by + 1 && stock(first) && host.drawn == drawn);
+            leave();
+            CHECK(host.drawn == drawn + 1 && split(RecordsOf(host, own)).first.size() == 8 && RecordsOf(host, own).at(picture)[0] == host.drawn);
+            CHECK(split(RecordsOf(host, own)).second == split(first).second);
+        }
         next();
         CHECK(app->SaveCity(cRZString(own.c_str()), false));
         native::SavePlayersCity(false, false);

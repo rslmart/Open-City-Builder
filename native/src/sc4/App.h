@@ -179,7 +179,7 @@ struct CityAside {
     CityAside& operator=(const CityAside&) = delete;
     cRZString written;   // where it is; empty: there is none
     cRZString file;      // the name that it gets
-    bool oldPictures = false;   // of the region: they are those of the file before it
+    bool oldPictures = false;   // of the region: they are those of the file before it, or the stock one
 };
 
 struct AppCityHooks {

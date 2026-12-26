@@ -55,7 +55,7 @@ bool PlayersSave(bool closes) {
 
 bool SavesBeside() {
     const cSC4App* const app = BootApplication();
-    return app && SaveBeside::Can(*app) && !g_shownCity.Now().saveDisabled;
+    return app && platform::CityRunsAlone() && !g_shownCity.Now().saveDisabled;
 }
 
 void SavePlayersCity(bool announce, bool alternate) {
@@ -69,9 +69,11 @@ void SavePlayersCity(bool announce, bool alternate) {
     if (SavesBeside()) {
         app->CityHooks().playersSave = PlayersSave;
         gWish = Wish{.announce = announce, .alternate = alternate};
-        gBeside.Ask({.write = [app, alternate, next = gWish->next]() -> SaveBeside::Rest {   // that it failed shows in `next`
+        // An alternate save keeps the pictures of the city's file. A first one has none to keep: it gets the stock one, and they are drawn when the city goes.
+        const auto pictures = alternate && app->CityFileHasPictures() ? sc4::SavePictures::Alternate : sc4::SavePictures::AllOfFile;
+        gBeside.Ask({.write = [app, pictures, next = gWish->next]() -> SaveBeside::Rest {   // that it failed shows in `next`
             std::function<bool()> rest;
-            app->WriteCityAside(alternate ? sc4::SavePictures::Alternate : sc4::SavePictures::AllOfFile, *next, rest);
+            app->WriteCityAside(pictures, *next, rest);
             if (!rest) return {};
             return [rest = std::move(rest)] { return rest() ? "" : "the city"; };
         }});
