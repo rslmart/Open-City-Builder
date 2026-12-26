@@ -5,6 +5,7 @@
 // the effects' textures are kept for the process.
 #pragma once
 
+#include <atomic>
 #include <mutex>
 #include <utility>
 
@@ -76,8 +77,9 @@ public:
     // The main thread before it draws, with or without the city. True: a newer record is shown from here on. The textures that it
     // was the first to use are in the driver's queue by now: the caller runs that first.
     bool Take() {
+        if (!fresh_.load(std::memory_order_relaxed)) return false;   // nothing new, so no lock: one that comes now is the next picture's
         const std::lock_guard lock(mutex_);
-        if (!std::exchange(fresh_, false)) return false;
+        fresh_ = false;
         std::swap(latest_, shown_);
         return true;
     }
@@ -117,7 +119,7 @@ private:
     Tape_ *writing_ = &records_[0], *latest_ = &records_[1], *shown_ = &records_[2];   // the step's, the exchange's, the main thread's
     friend struct platform::CountedLocksTest;
     platform::CountedMutex<std::mutex, platform::CountedLockId::Effects> mutex_;   // latest_ and fresh_
-    bool fresh_ = false;     // latest_ has not been taken
+    std::atomic<bool> fresh_ = false;     // set under the lock: latest_ has not been taken
     bool asked_ = false;     // with the city lock, as the rest
     SC4DrawContext context_;
     s3d::cS3DCamera camera_;

@@ -372,8 +372,11 @@ public:
         if (!Wait()) return call();
         const std::lock_guard lock(mutex_);
         waiting_.push_back({std::forward<Call>(call), stays});
+        waits_.store(true, std::memory_order_relaxed);
     }
-    void Run(bool aheadOfSave = false) {   // main thread
+    // Main thread, in every picture without the city: no lock when none waits. One that comes just after the look is the next picture's.
+    void Run(bool aheadOfSave = false) {
+        if (!waits_.load(std::memory_order_relaxed)) return;
         std::deque<Reply> calls;
         {
             const std::lock_guard lock(mutex_);
@@ -383,6 +386,7 @@ public:
                 waiting_.assign(std::make_move_iterator(kept), std::make_move_iterator(calls.end()));
                 calls.erase(kept, calls.end());
             }
+            waits_.store(!waiting_.empty(), std::memory_order_relaxed);
         }
         for (const Reply& reply : calls) reply.call();
     }
@@ -390,6 +394,7 @@ public:
         std::deque<Reply> calls;   // gone after the lock, as the events' (ToolEvents::Drop)
         const std::lock_guard lock(mutex_);
         calls.swap(waiting_);
+        waits_.store(false, std::memory_order_relaxed);
     }
 
 private:
@@ -400,6 +405,7 @@ private:
     friend struct CountedLocksTest;
     CountedMutex<std::mutex, CountedLockId::Replies> mutex_;   // as the events'
     std::deque<Reply> waiting_;
+    std::atomic<bool> waits_{false};   // it is not empty; set under the lock
 };
 
 inline ToolReplies& ToolReplyQueue() {

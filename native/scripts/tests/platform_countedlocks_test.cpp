@@ -69,6 +69,21 @@ bool Counts(auto& mutex, CountedLockId id, const std::function<void()>& call) {
     return holder.Seen();
 }
 
+bool Free(auto& mutex, const std::function<void()>& call) {   // it comes back while another thread has the mutex
+    std::atomic<bool> has{false}, back{false}, inTime{false};
+    std::thread holder([&] {
+        const std::lock_guard lock(mutex);
+        has = true;
+        for (int i = 0; i < 2000 && !back; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        inTime = back.load();
+    });
+    while (!has) std::this_thread::yield();
+    call();
+    back = true;
+    holder.join();
+    return inTime;
+}
+
 // What a line of text is laid out and drawn with: each glyph's advance, place and picture, at the sizes of the city's signs and names.
 std::vector<int> Glyphs(IFontFace& face) {
     std::vector<int> out;
@@ -105,7 +120,16 @@ int main() {
     MarkMainThread();
     using Locks = CountedLocksTest;
     ToolReplies replies;
-    CHECK(Counts(Locks::Of(replies), CountedLockId::Replies, [&] { replies.Run(); }));
+    int made = 0;
+    const auto run = [&] { replies.Run(); };
+    CHECK(Free(Locks::Of(replies), run));   // nothing waits: a picture takes no lock for it
+    tAheadOfSave = true;
+    replies.Make([&] { ++made; }, true);
+    replies.Make([&] { ++made; });
+    tAheadOfSave = false;
+    replies.Run(true);   // a save's: one stays
+    CHECK(made == 1 && Counts(Locks::Of(replies), CountedLockId::Replies, run) && made == 2);
+    CHECK(Free(Locks::Of(replies), run) && made == 2);
     {
         cGZMessageServer2 server;
         CHECK(Counts(Locks::Posts(server), CountedLockId::Posts, [&] { server.GetMessageQueueSize(); }));
@@ -114,7 +138,8 @@ int main() {
     scene::TextureRequests requests;
     std::thread([&] { CHECK(Counts(Locks::Of(requests), CountedLockId::TextureKeys, [&] { requests.Set({1, 2}, {}); })); }).join();   // the simulation's side
     sc4::cSC4EffectsRecords records;
-    CHECK(Counts(Locks::Of(records), CountedLockId::Effects, [&] { records.Take(); }));
+    CHECK(Free(Locks::Of(records), [&] { CHECK(!records.Take()); }));   // no new record: as the replies
+    CHECK(Counts(Locks::Of(records), CountedLockId::Effects, [&] { records.Clear(); }));
 
     native::DispatchShownWindows shown;
     std::vector<sc4::DispatchViewChildWindow> windows(2), seen;
