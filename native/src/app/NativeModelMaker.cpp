@@ -728,6 +728,7 @@ public:
     }
     bool HasViewUtilities() override { return g_render && g_render->GetViewUtilities(); }
     int PictureReach() override { return g_render ? g_render->PictureReach() : 0; }
+    bool ShowsView() override { return g_render && g_render->ShowsCityView() && !(native::CityModelMaker() && native::CityModelMaker()->TurnWaits()); }
     void CitySize(int& x, int& z) override {
         sc4::cSTETerrain* terrain = Terrain();
         x = terrain ? static_cast<int>(terrain->CellCountX()) : 64;
@@ -1268,6 +1269,9 @@ void NativeModelLoaderPiece() {
 }
 void NativeModelLoaderFinishCell() {
     if (sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader()) loader->FinishCell();
+}
+void NativeModelLoaderFinishView() {
+    if (sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader(); loader && loader->HalfMade()) loader->ProcessBackgroundThreadToMainThreadCommunications();
 }
 bool NativeModelLoaderHoldsPicture() {
     sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();

@@ -69,6 +69,8 @@ public:
     virtual bool CutsSlices() { return PieceMicroseconds() != 0; }
     // ... and how far from its middle the view's next picture may look, in cells (cSC43DRender::PictureReach); 0: not known.
     virtual int PictureReach() { return 0; }
+    // ... and whether the picture that is shown has the city's zoom and rotation, and no old models of a turn are left to be taken away.
+    virtual bool ShowsView() { return true; }
     // The model maker's side of a waiting cell: its occupants, each with a reference, their release, and one's models.
     virtual void CellOccupants(cSC4ModelMaker* owner, const int* cell, cISC4OccupantFilter* filter, std::list<cISC4Occupant*>& out);
     virtual void ReleaseCellOccupants(cSC4ModelMaker* owner, std::list<cISC4Occupant*>& list);
@@ -133,11 +135,14 @@ public:
     }
     // ... and a picture now would show it half done: the first slice of a load, which fills the view, or a cell that is cut
     // between its objects. The picture from before stays meanwhile, as it did while the slice was one call. A pass that is only
-    // due holds nothing. After a zoom the first slice holds it only until its cells cover the view (CoversPicture).
-    bool HoldsPicture() const { return !cellMade_.empty() || FillsView(); }
+    // due holds nothing. After a zoom the first slice holds it only until its cells cover the view (CoversPicture). A view that has only
+    // moved since the load's first slice was shown (a scroll) holds nothing: the picture from before has scrolled there and shows no more.
+    bool HoldsPicture() const { return !cellMade_.empty() || HoldsView(); }
+    // ... and whether one that may stay for long (a dialog's) should have the rest first: there after a scroll too.
+    bool HalfMade() const { return !cellMade_.empty() || FillsView(); }
     // ... before a step's picture: the rest of a cut cell, and nothing after it. A turn that is waited for comes first; then the picture stays.
     void FinishCell() {
-        if (cellMade_.empty() || FillsView()) return;
+        if (cellMade_.empty() || HoldsView()) return;
         finishing_ = true;
         ProcessBackgroundThreadToMainThreadCommunications();
         finishing_ = false;
@@ -159,6 +164,7 @@ private:
         return pieceMicros_ && ((!finishing_ && now - pieceStart_ >= pieceMicros_) || ModelBackgroundLoaderHost()->InputWaiting());
     }
     bool FillsView() const { return firstSlice_ && (passOpen_ || (sliceOpen_ && !CoversPicture()) || NewLoad()); }
+    bool HoldsView() const { return FillsView() && !(sliceEnded_ && ModelBackgroundLoaderHost()->ShowsView()); }
     bool CoversPicture() const;
     void DropPieces() { passOpen_ = sliceOpen_ = false; cellMade_.clear(); }
     bool NewLoad() const {   // started, and no pass of the thread since: the next call runs one (port)
@@ -203,7 +209,8 @@ private:
     bool finishing_ = false;                      // FinishCell
     bool whole_ = false;                          // CoverViewNow
     bool passOpen_ = false, sliceOpen_ = false;   // the thread's pass, the main thread's slice: cut, to be gone on with
-    bool firstSlice_ = true;                      // no slice of this load has ended
+    bool firstSlice_ = true;                      // no slice of this load has ended since it began or its view moved
+    bool sliceEnded_ = false;                     // one has since it began
     bool zoomed_ = false;                         // this load is for a zoom, and the old zoom's models stand around the view
     SC4Point<int> focus_{0, 0};                   // this load's
     std::uint64_t passSpent_ = 0, sliceSpent_ = 0;   // their time so far

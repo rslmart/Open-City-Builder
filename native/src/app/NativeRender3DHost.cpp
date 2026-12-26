@@ -59,7 +59,7 @@ struct StubRender3D final : IRender3DHost {
     void FollowGroundCopy() override { if (!sc4::cSTETerrainView3D::Follows()) FollowStepGround(); }
     void FollowDrawnView(sc4::cSC43DRender& render) override { CalloutView::FollowView(render.ViewPlace()); native::FollowDrawnView(render); }
     void DrawnViewChanged() override { sc4::cSC4CompassWinProc::RefreshShown(); }
-    void FinishViewModels() override { if (NativeModelLoaderHoldsPicture()) NativeModelLoaderPiece(); }   // the main thread's call is whole
+    void FinishViewModels() override { NativeModelLoaderFinishView(); }
     void FinishModelWalks() override { native::FinishModelWalks(); }
     bool TurnWaits() override { return CityModelMaker() && CityModelMaker()->TurnWaits(); }
     bool IsOldModel(s3d::cIS3DModelInstance* model) override {
