@@ -65,6 +65,13 @@ std::uint32_t LocalPurposeOf(std::uint32_t departmentId) {
 
 cRZString Text(std::uint32_t instance) { return cSLString(kStringGroup, instance, true); }
 
+// A dialog button under its caption: the button and the frame AddImageButton put round it (id + 0x100), as a click must lie in
+// both (Windows 1.1.641 resizes both, 0x007893b7 / 0x007894cd).
+void WidenButton(cIGZWin* window, std::uint32_t id) {
+    for (std::uint32_t part : {id, id + 0x100})
+        if (cIGZWin* win = window->GetChildWindowFromIDRecursive(part)) win->SetSize(0xb4, 0x1e);
+}
+
 void ReleaseItems(std::vector<cSC4LineItem*>& items) {
     for (cSC4LineItem* item : items) item->Release();
     items.clear();
@@ -919,13 +926,13 @@ bool cSC4SubBudgetWindow::OnInit(cIGZWin* window) {
     // OK and Cancel
     AddImageButton(window, kButtonOk, 0xe, height_ - 0x28, kImageOkCancel, true);
     if (cIGZWin* ok = window->GetChildWindowFromIDRecursive(kButtonOk)) {
-        ok->SetSize(0xb4, 0x1e);
+        WidenButton(window, kButtonOk);
         ok->SetCaption(cSLString(0x0a554ae8, 0x2a6cd8fd, true));
         ok->SetNotificationTarget(window);
     }
     AddImageButton(window, kButtonCancel, width_ - 0xc3, height_ - 0x28, kImageOkCancel, true);
     if (cIGZWin* cancel = window->GetChildWindowFromIDRecursive(kButtonCancel)) {
-        cancel->SetSize(0xb4, 0x1e);
+        WidenButton(window, kButtonCancel);
         cancel->SetCaption(cSLString(0x6a231eaa, 0x6a56b0bb, true));
         cancel->SetNotificationTarget(window);
     }
@@ -1224,13 +1231,13 @@ void cSC4SubBudgetWindow::InitOrdinanceBudget(cIGZWin* window) {
     // Accept (0xcd) and Cancel
     AddImageButton(window, 0xcd, 0xe, height_ - 0x28, kImageOkCancel, true);
     if (cIGZWin* ok = window->GetChildWindowFromIDRecursive(0xcd)) {
-        ok->SetSize(0xb4, 0x1e);
+        WidenButton(window, 0xcd);
         ok->SetCaption(cSLString(0x0a554ae8, 0x2a6cd8fd, true));
         ok->SetNotificationTarget(window);
     }
     AddImageButton(window, kButtonCancel, width_ - 0xc3, height_ - 0x28, kImageOkCancel, true);
     if (cIGZWin* cancel = window->GetChildWindowFromIDRecursive(kButtonCancel)) {
-        cancel->SetSize(0xb4, 0x1e);
+        WidenButton(window, kButtonCancel);
         cancel->SetCaption(cSLString(0x6a231eaa, 0x6a56b0bb, true));
         cancel->SetNotificationTarget(window);
     }
@@ -1428,13 +1435,13 @@ void cSC4SubBudgetWindow::InitNeighborBudget(cIGZWin* window) {
     // OK keeps the deals, the second button restores them (on_button_activated 0xcf -> RestoreDeals)
     AddImageButton(window, kButtonOk, 0xe, height_ - 0x28, kImageOkCancel, true);
     if (cIGZWin* ok = window->GetChildWindowFromIDRecursive(kButtonOk)) {
-        ok->SetSize(0xb4, 0x1e);
+        WidenButton(window, kButtonOk);
         ok->SetCaption(cSLString(0x0a554ae8, 0x2a6cd8fd, true));
         ok->SetNotificationTarget(window);
     }
     AddImageButton(window, kButtonDealsCancel, width_ - 0xc3, height_ - 0x28, kImageOkCancel, true);
     if (cIGZWin* cancel = window->GetChildWindowFromIDRecursive(kButtonDealsCancel)) {
-        cancel->SetSize(0xb4, 0x1e);
+        WidenButton(window, kButtonDealsCancel);
         cancel->SetCaption(cSLString(0x6a231eaa, 0x6a56b0bb, true));
         cancel->SetNotificationTarget(window);
     }
@@ -1933,12 +1940,11 @@ void cSC4SubBudgetWindow::InitIndividualBudget(cIGZWin* window) {
     AddImageButton(window, kButtonCancel, width_ - 0xc3, height_ - 0x28, 0x144161eb, true);
     for (std::uint32_t id : {kButtonOk, kButtonCancel}) {
         if (cIGZWin* button = window->GetChildWindowFromIDRecursive(id)) {
-            button->SetSize(0xb4, 0x1e);
+            WidenButton(window, id);
             button->SetNotificationTarget(window);
             button->SetCaption(id == kButtonOk ? cRZString(cSLString(0x0a554ae8, 0x2a6cd8fd, true))
                                                : cRZString(cSLString(0x6a231eaa, 0x6a56b0bb, true)));   // window slot 0x128
         }
-        if (cIGZWin* box = window->GetChildWindowFromIDRecursive(id + 0x100)) box->SetSize(0xb4, 0x1e);
     }
     AddImageButton(window, 0x453, width_ - 0x21, expenseTop_ + 4, 0x140155cb, false);
     AddImageButton(window, 0x454, width_ - 0x21, expenseTop_ + 4 + rowStep_ * 8, 0x140155cc, false);
