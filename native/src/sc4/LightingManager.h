@@ -414,6 +414,7 @@ public:
     // ---- the original's private helpers, kept accessible to the test ---------------------------------
     void ReadProperties();                        // @ 0x100775b44
     void DoZoomAndRotationChange(int zoom, int rotation);   // @ 0x100776e40
+    int Rotation() const { return rotation_; }              // port: the view the light is worked out for (4: none yet)
     void FindHillShadows();                       // @ 0x1007772f4
     void SetTimeDependentLightingValues();        // @ 0x100777a4c
     cS3DVector3 GetModelColor(const cS3DVector3& direction);   // @ 0x1007788e6
@@ -440,6 +441,7 @@ private:
     // +0x00 primary vptr, +0x08 message-target vptr (from the bases)
     bool initialized_ = false;                        // +0x10
     bool zoomRotationValid_ = false;                  // +0x11
+    int rotation_ = 4;                                // port: Rotation()
     [[maybe_unused]] std::uint16_t reserved12_ = 0;                    // +0x12
     std::uint32_t refCount_ = 0;                      // +0x14
     cISCPropertyHolder* properties_ = nullptr;        // +0x18 (referenced)

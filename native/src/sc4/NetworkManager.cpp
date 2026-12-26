@@ -517,34 +517,6 @@ void cSC4NetworkManager::Retrofit() {
     retrofitList_.clear();
 }
 
-// 0x1001700d8. When the view rotation changes, every network occupant in the city is asked to rebuild its
-// rotation-dependent state (occupant manager vslot 0x120 = GetOccupantsByBBox with a null rectangle, type
-// 0xc772bf98, unlimited; then cISC4NetworkOccupant vslot 0x170 on each). The list entries carry one reference:
-// the QI reference is released after the call and the list reference is released by the loop itself; the
-// original then clears the list (the nodes have already lost their references — a double clear is avoided
-// because GetOccupantsByBBox itself does not take references beyond the list's).
-void cSC4NetworkManager::DoViewRotationChange(int oldRotation, int newRotation) {
-    if (oldRotation == newRotation) return;
-    // Port (built-in mod "simthread"): the mark (kNetworkFlagLightingDirty) has no reader and a load drops it, but the walk over all
-    // roads holds up the new view, 54 ms in a 512 city. Off, lockstep and tutorial cities (another mode) are marked as before.
-    if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) return;
-    if (g_host == nullptr) return;
-    INetworkManagerOccupantManager* manager = g_host->OccupantManager();
-    if (manager == nullptr) return;
-    ilist<cISC4Occupant*> occupants;
-    manager->GetOccupantsByBBox(occupants, nullptr, nullptr, kNetworkOccupantType, 0xffffffffu);
-    for (cISC4Occupant* occupant : occupants) {
-        if (occupant == nullptr) continue;
-        INetworkManagerOccupant* networkOccupant = nullptr;
-        if (QueryNetworkOccupant(occupant, &networkOccupant)) {
-            networkOccupant->MarkLightingUpdateNeeded();
-            networkOccupant->Release();
-        }
-        occupant->Release();
-    }
-    occupants.clear();
-}
-
 // 0x100171c50. Takes one reference and prepends (the original links the node right after the sentinel; list
 // order is not observable to any recovered caller).
 void cSC4NetworkManager::AddToRetrofitList(cISC4Occupant* occupant) {
@@ -723,9 +695,8 @@ bool cRefreshBridgeModels::Go(cISC4Occupant* occupant, void* context) {
 //   0x99ef1142 / 0x99ef1143  track the network occupants that answer IsManagedGlobally (+0x28); the tracked
 //                            vector owns the QI reference and drops it on removal (removal swaps the entry
 //                            with the last one, exactly like the original).
-//   0xa6b79602               two payload points whose second int is the view rotation; a change runs
-//                            DoViewRotationChange (the original passes the message as `this`, which the callee
-//                            never reads).
+//   0xa6b79602               view changed. At a turn the original marks every piece here for relighting (0x1001700d8); the
+//                            port's pieces know the view they are lit for (cSC4NetworkOccupant::LightForView): nothing to do.
 //   0xc9da96e8 / 0xc9da96e9  lights off / on: every tracked occupant that supports lighting (+0x1f0) gets
 //                            SetLit(false/true, +0x1e8).
 //   0x26d31ec1               Retrofit(), then — when the 24-hour clock answers "night" (+0xe0) — SetLit(true).
@@ -761,15 +732,6 @@ bool cSC4NetworkManager::DoMessage(cIGZMessage2* message) {
             }
         }
         networkOccupant->Release();
-        break;
-    }
-    case 0xa6b79602: {   // view rotation changed
-        auto* standard = static_cast<cIGZMessage2Standard*>(message);
-        const auto* first = static_cast<const std::int32_t*>(standard->GetVoid1());
-        const auto* second = static_cast<const std::int32_t*>(standard->GetVoid2());
-        if (first != nullptr && second != nullptr && first[1] != second[1]) {
-            DoViewRotationChange(first[1], second[1]);
-        }
         break;
     }
     case 0xc9da96e8:   // lights off

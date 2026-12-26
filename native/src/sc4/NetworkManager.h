@@ -43,7 +43,6 @@
 //    consulted with the fourth argument as key, and the alpha delta comes from the *vector* entry, not the map.
 //  * The construction-crew clear in DoMessage (0x26d31ec2) calls crew->Shutdown() without removing the vector
 //    entry; the original relies on Shutdown calling UnregisterConstructionCrew.
-//  * DoViewRotationChange ignores its own arguments (the decompiler passes the *message* pointer as `this`).
 //
 // PARTIAL (the recovered-partial rows in notes/ledger.csv): DoMessage's city-size / underground-height
 // fan-out, Retrofit, RemoveOrReplaceOccupant, GetAllIntersectionPieces(2), CreateConnectionNode and
@@ -162,7 +161,6 @@ public:
     virtual std::uint32_t GetNetworkFlags() = 0;   // +0x60
     virtual void SetLit(bool lit) = 0;             // +0x1e8 (cSC4NetworkOccupantWithPreBuiltModel::SetLit)
     virtual bool SupportsLighting() = 0;           // +0x1f0
-    virtual void MarkLightingUpdateNeeded() = 0;   // +0x170 (Windows 0x00619540; DoViewRotationChange)
     virtual cISC4Occupant* AsOccupant() { return nullptr; }   // slot 48 (not counted)
 };
 
@@ -356,7 +354,6 @@ public:
     // ---- non-virtual entry points of the class ----
     void Reload();                                                          // 0x10016e1ec
     void Retrofit();                                                        // 0x100170230 (PARTIAL)
-    void DoViewRotationChange(int oldRotation, int newRotation);            // 0x1001700d8
     void DoTerrainChanged(cIGZMessage2* message);                           // i386 0x00112dbe, message 0x278e6003
     void UpdateBuriedPiecesInRegion();                                      // i386 0x00112dbe, LAB_0011357b
     void AddTextureMapping(std::uint32_t matchValue, std::uint32_t matchMask, std::uint32_t addValue,

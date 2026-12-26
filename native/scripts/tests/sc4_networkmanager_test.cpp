@@ -16,7 +16,6 @@
 
 #include <unistd.h>
 
-#include "platform/CityLock.h"
 #include "gz/cIGZMessage2.h"
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
@@ -151,7 +150,6 @@ public:
     bool lighting = false;               // +0x1f0
     bool lit = false;                    // SetLit
     int litCalls = 0;
-    int rotationUpdates = 0;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> posted;
 
     // ---- cIGZUnknown (one counter for both sub-objects) ----
@@ -218,7 +216,6 @@ public:
         ++litCalls;
     }
     bool SupportsLighting() override { return lighting; }
-    void MarkLightingUpdateNeeded() override { ++rotationUpdates; }
 };
 
 // ------------------------------------------------------------------------------------------------------------
@@ -790,22 +787,14 @@ int main() {
         CHECK(NetworkManagerTestAccess::RegionMinX(*manager) == 0x7fffffff);
         CHECK(NetworkManagerTestAccess::RegionMaxZ(*manager) == -1);
 
-        // 0xa6b79602: two rotation payloads; different values run DoViewRotationChange.
+        // 0xa6b79602: a turn walks no pieces (each knows the view it is lit for).
         host.occupants.listed = {static_cast<cISC4Occupant*>(untracked)};
         std::int32_t firstRotation[2] = {0, 1};
         std::int32_t secondRotation[2] = {0, 2};
         auto* rotation = MakeMessage(0xa6b79602, firstRotation, secondRotation);
         CHECK(manager->DoMessage(rotation));
         rotation->Release();
-        CHECK(host.occupants.bboxCalls == 1);
-        CHECK(untracked->rotationUpdates == 1);
-        CHECK(untracked->refs == 1);
-        // Same rotation: no query.
-        secondRotation[1] = 1;
-        rotation = MakeMessage(0xa6b79602, firstRotation, secondRotation);
-        CHECK(manager->DoMessage(rotation));
-        rotation->Release();
-        CHECK(host.occupants.bboxCalls == 1);
+        CHECK(host.occupants.bboxCalls == 0);
 
         // 0x6ab97795: the bridge-model refresh walks the network occupants; Go releases the QI reference it
         // takes (i386 0x00111b8c), so the sanitizer sees no leak with only the test's own references dropped.
@@ -828,22 +817,6 @@ int main() {
         visibleFlagged->Release();
         invisible->Release();
         plain->Release();
-
-        // ---- DoViewRotationChange directly -------------------------------------------------------
-        const int before = untracked->rotationUpdates;
-        manager->DoViewRotationChange(1, 1);   // equal: nothing
-        CHECK(untracked->rotationUpdates == before);
-        manager->DoViewRotationChange(0, 2);
-        CHECK(untracked->rotationUpdates == before + 1);
-        // port, built-in mod "simthread": with the simulation thread at work nobody is asked or marked; in lockstep as without it
-        const int asked = host.occupants.bboxCalls;
-        platform::CityLockData().mode = platform::SimThreadMode::Normal;
-        manager->DoViewRotationChange(0, 2);
-        CHECK(untracked->rotationUpdates == before + 1 && host.occupants.bboxCalls == asked);
-        platform::CityLockData().mode = platform::SimThreadMode::Lockstep;
-        manager->DoViewRotationChange(0, 2);
-        CHECK(untracked->rotationUpdates == before + 2);
-        platform::CityLockData().mode = platform::SimThreadMode::Off;
 
         // ---- Read / Write -------------------------------------------------------------------------
         // Write: version 1, the tracked count, then every tracked occupant.

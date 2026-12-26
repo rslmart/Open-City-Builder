@@ -35,7 +35,7 @@ constexpr std::uint32_t kNetworkFlagUsable = 0x10000000;
 constexpr std::uint32_t kNetworkFlagLit = 0x20000000;
 constexpr std::uint32_t kNetworkFlagSupportPylon = 0x40000000;
 constexpr std::uint32_t kNetworkFlagGeometryDirty = 0x00002000;
-constexpr std::uint32_t kNetworkFlagLightingDirty = 0x00008000;
+constexpr std::uint32_t kNetworkFlagLightingDone = 0x00008000;
 
 // property ids kept on the occupant's property holder
 constexpr std::uint32_t kNetworkPropEdgeTypes = 0x4835c6a7;       // u32[2]
@@ -111,6 +111,7 @@ public:
     virtual ~INetworkOccupantLighting() = default;
     virtual void TerrainLighting(const float position[3], std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) = 0;      // 0x30
     virtual void SurfaceLighting(const float* triangle, const float normal[3], std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) = 0;   // 0x60
+    virtual int View() { return 0; }   // port: the view rotation the light above is worked out for
 };
 
 class cSC4NetworkOccupant : public cSC4Occupant {   // not final: cSC4UndergroundOccupant derives from it
@@ -209,8 +210,13 @@ public:
         networkFlags_ |= kNetworkFlagTranslucent;
         SetTranslucency(true, alpha);
     }
-    void MarkLightingUpdateNeeded() { SetNetworkFlag(kNetworkFlagLightingDirty); }
+    void MarkLightingUpdateNeeded() { ClearNetworkFlag(kNetworkFlagLightingDone); }
     void UpdateLighting(INetworkOccupantLighting& lighting);   // i386 0x001344b2 (vslot 0x188)
+    // Port: lit again if due: flag 0x8000 clear (an added part), or lit for another view than the light's now. (The original clears
+    // every piece's flag at a turn, 0x619540, and the next draw lights it, 0x61a850.)
+    void LightForView(INetworkOccupantLighting& lighting) {
+        if (!HasNetworkFlag(kNetworkFlagLightingDone) || litView_ != lighting.View()) UpdateLighting(lighting);
+    }
     bool IsLit() const { return HasNetworkFlag(kNetworkFlagLit); }
     virtual bool CanBeLit() const { return false; }   // the bridge piece answers true
     // cISC4NetworkOccupant i386 vslot 0x80 (0x100 here): whether the piece's models differ by zoom and rotation (the pre-built
@@ -290,6 +296,7 @@ protected:
     std::int64_t costOfDemolition_ = 0;          // +0x1c8
     std::uint32_t modelStateFlags_ = 0;          // +0x84 (inside the +0x68 cS3DModelInstanceBasic)
     std::uint8_t modelFlags_ = 0;                // +0x88 model instance word
+    std::uint8_t litView_ = 0xff;                // port: the view the corner colours are lit for (not saved)
     s3d::SC4DrawAttributes drawAttributes_;      // the model instance's draw attributes (flag 2 = translucent)
 };
 

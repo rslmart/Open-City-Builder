@@ -801,11 +801,15 @@ public:
         if (dot > 1.0f) dot = 1.0f;
         r = g = b = static_cast<std::uint8_t>(dot * 255.0f);
     }
+    int View() override {
+        const sc4::cSC4LightingManager* lighting = LightingManager();
+        return lighting ? lighting->Rotation() : 4;   // 4: the fixed sun above, no view's
+    }
 };
 
 }  // namespace
 
-// The lighting a network piece takes when it enters the city (cSC4NetworkOccupant::UpdateLighting with the lighting manager).
+// The lighting a network piece takes (cSC4NetworkOccupant::UpdateLighting with the lighting manager).
 sc4::INetworkOccupantLighting& NativeNetworkLighting() {
     static NetworkLighting lighting;
     return lighting;
@@ -822,6 +826,7 @@ public:
         if ((instance & 0xf) == 0) binding->hold.pinned = true;   // the smallest zoom's: its number is the pieces' sort value
         return binding->id;
     }
+    sc4::INetworkOccupantLighting* Lighting() override { return &NativeNetworkLighting(); }
     bool WaterShown() override {
         sc4::cSTETerrain* terrain = native::Terrain();
         return terrain && terrain->GetWaterSurfaceDisplayState();
@@ -1366,8 +1371,6 @@ void InstallModelMakerHosts(sc4::cSC43DRender& render) {
         if (prebuilt >= 0) return prebuilt;
         auto* network = dynamic_cast<sc4::cSC4NetworkOccupant*>(occupant);
         if (!network) return 0;
-        // The lighting manager lights a network piece when it enters the city (cSC4NetworkOccupant::UpdateLighting).
-        network->UpdateLighting(NativeNetworkLighting());
         auto* model = new sc4::cSC4NetworkOccupantModel(*network);
         model->AddRef();
         out[0] = model;

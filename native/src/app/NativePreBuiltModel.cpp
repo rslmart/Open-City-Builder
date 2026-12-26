@@ -370,11 +370,9 @@ public:
         cSC4NetworkOccupantModel model(occupant);
         model.Draw(context, highlight);
     }
-    // cSC4NetworkOccupant::GetModelInstances: the occupant's own model instance (its cSC4NetworkOccupantModel stand-in), lit
-    // as a piece entering the city is.
+    // cSC4NetworkOccupant::GetModelInstances: the occupant's own model instance (its cSC4NetworkOccupantModel stand-in).
     void GetOccupantModelInstances(cSC4NetworkOccupant& occupant, int, int, s3d::cIS3DModelInstance** out, int capacity, int& count) override {
         if (count >= capacity) return;
-        occupant.UpdateLighting(NativeNetworkLighting());
         auto* model = new cSC4NetworkOccupantModel(occupant);
         model->AddRef();
         out[count++] = model;

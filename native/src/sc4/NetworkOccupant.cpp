@@ -803,7 +803,8 @@ void cSC4NetworkOccupant::UpdateLighting(INetworkOccupantLighting& lighting) {
             corner.color[2] = b;
         }
     }
-    SetNetworkFlag(0x8000);
+    litView_ = static_cast<std::uint8_t>(lighting.View());
+    SetNetworkFlag(kNetworkFlagLightingDone);
     LookChanged();
 }
 

@@ -86,6 +86,11 @@ std::uint32_t PartTexture(const SC4AddOnPart& part, bool water, int zoom) {
     return cSC4NetworkOccupantModel::GetTexture(part.id, 0, zoom);
 }
 
+// With the city: what a draw or a record reads of the colours is of the view now.
+void Light(cSC4NetworkOccupant& piece) {
+    if (INetworkOccupantLighting* lighting = g_host ? g_host->Lighting() : nullptr) piece.LightForView(*lighting);
+}
+
 struct OneWayArrow {
     std::uint32_t texture = 0;   // 0: none
     std::uint8_t orientation = 0;
@@ -123,6 +128,7 @@ std::uint32_t cSC4NetworkOccupantModel::GetTexture(std::uint32_t id, std::uint32
 
 int cSC4NetworkOccupantModel::Draw(SC4DrawContext* context, bool highlight) {
     if (!context) return 1;
+    Light(occupant_);
     const int zoom = context->Zoom();
     const cSC4PackedRenderState* state = DrawsBlended(occupant_) ? &PackedStates().blend : &PackedStates().noBlend;
     context->SetRenderState(*state);
@@ -172,6 +178,7 @@ int cSC4NetworkOccupantModel::Draw(SC4DrawContext* context, bool highlight) {
 
 // The light is in the corners' colours, which the city changes.
 bool cSC4NetworkOccupantModel::AddDrawState(const SC4DrawContext& context, DrawState& state) {
+    Light(occupant_);
     const int zoom = context.Zoom();
     state.Add(DrawsBlended(occupant_));
     for (const std::uint32_t flag : {kNetworkFlagQuadDrawA, kNetworkFlagQuadDrawB, 0x1000000u}) state.Add(occupant_.HasNetworkFlag(flag));

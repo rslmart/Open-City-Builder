@@ -78,7 +78,6 @@ public:
         else occupant_->SetLit(lit);
     }
     bool SupportsLighting() override { return occupant_->CanBeLit(); }
-    void MarkLightingUpdateNeeded() override { occupant_->MarkLightingUpdateNeeded(); }
     sc4::cISC4Occupant* AsOccupant() override { return occupant_; }
 
     std::uint32_t refs_ = 0;   // guarded by g_viewsMutex

@@ -21,6 +21,8 @@ struct Host final : INetworkModelHost {
     std::uint32_t NetworkTexture(std::uint32_t instance) override { const auto it = textures.find(instance); return it == textures.end() ? 0 : it->second; }
     bool WaterShown() override { return shown; }
     float WaterLevel(float, float) override { return level; }
+    INetworkOccupantLighting* lighting = nullptr;
+    INetworkOccupantLighting* Lighting() override { return lighting; }
 };
 
 struct PieceHost final : INetworkOccupantHost {
@@ -35,6 +37,19 @@ struct Lighting final : INetworkOccupantLighting {
     std::uint8_t grey = 90;
     void TerrainLighting(const float*, std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) override { r = g = b = grey; }
     void SurfaceLighting(const float*, const float*, std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) override { r = g = b = grey; }
+};
+
+// A light that turns with the view: ground above 1 m is as a slope, the ground at 1 m is as bright from every side.
+struct ViewLighting final : INetworkOccupantLighting {
+    int view = 0, asked = 0;
+    int View() override { return view; }
+    void TerrainLighting(const float* at, std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) override {
+        ++asked;
+        r = g = b = static_cast<std::uint8_t>(at[1] > 1.0f ? 100 + 10 * view + static_cast<int>(at[1]) : 90);
+    }
+    void SurfaceLighting(const float*, const float*, std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) override {
+        r = g = b = static_cast<std::uint8_t>(200 + view);
+    }
 };
 
 struct InstanceHost final : s3d::IModelInstanceHost {
@@ -148,6 +163,58 @@ int main() {
     piece->SetPlaceableObject(nullptr);
     model->Release();
     piece->Release();
+
+    // The light of a piece is that of the view it is drawn or written down for.
+    {
+        ViewLighting sun;
+        host.lighting = &sun;
+        const auto make = [](const float (&at)[4][3]) {
+            auto* made = new cSC4NetworkOccupant();
+            made->AddRef();
+            made->Init(at);
+            made->SetQuadDraw(0x100, 0);
+            return made;
+        };
+        const float level[4][3] = {{16, 1, 32}, {32, 1, 32}, {32, 1, 48}, {16, 1, 48}};
+        auto *slope = make(corners), *flat = make(level), *reference = make(corners);
+        auto *sloped = new cSC4NetworkOccupantModel(*slope), *open = new cSC4NetworkOccupantModel(*flat);
+        sloped->AddRef();
+        open->AddRef();
+        const auto lit = [&] {   // as UpdateLighting lights such a piece in this view
+            const int asked = sun.asked;
+            reference->UpdateLighting(sun);
+            sun.asked = asked;
+            return std::memcmp(&slope->Corner(0), &reference->Corner(0), 4 * sizeof(SC4TileCorner)) == 0;
+        };
+        sc4test::Calls(*sloped, zoom, false);
+        CHECK(lit() && slope->HasNetworkFlag(kNetworkFlagLightingDone));
+        const int asked = sun.asked;
+        sc4test::Calls(*sloped, zoom, false);
+        CHECK(sc4test::KeptState(*sloped, context) != 0 && sun.asked == asked);   // the same view: nothing to do
+        CHECK(sc4test::Moves(*sloped, context, [&] { sun.view = 1; }) && lit());   // a record made after a turn
+        sun.view = 2;
+        sc4test::Calls(*sloped, zoom, false);   // a draw after a turn
+        CHECK(lit());
+        CHECK(sc4test::Calls(*sloped, zoom, false) == sc4test::Calls(*sloped, zoom, true));
+        const float over[3][3] = {{16, 3, 32}, {20, 3, 32}, {16, 3, 40}}, on[3][2] = {{0, 0}, {1, 0}, {0, 1}};
+        const std::uint32_t each[3] = {0, 1, 2};
+        slope->AddPart(over, on, each, 0x300);
+        CHECK(!slope->HasNetworkFlag(kNetworkFlagLightingDone));
+        sc4test::Calls(*sloped, zoom, false);
+        CHECK(slope->AddOnParts()[0].corner[0].color[0] == 202 && slope->HasNetworkFlag(kNetworkFlagLightingDone));
+        SC4TileCorner before[4];
+        sc4test::Calls(*open, zoom, false);
+        std::memcpy(before, &flat->Corner(0), sizeof before);
+        sun.view = 3;
+        sc4test::Calls(*open, zoom, false);
+        CHECK(std::memcmp(before, &flat->Corner(0), sizeof before) == 0);
+        host.lighting = nullptr;
+        sloped->Release();
+        open->Release();
+        slope->Release();
+        flat->Release();
+        reference->Release();
+    }
 
     InstanceHost instanceHost;
     s3d::SetModelInstanceHost(&instanceHost);
