@@ -216,8 +216,12 @@ class cSC4TutorialSystem final : public cISC4TutorialSystem,
                                  public cIGZMessageTarget,
                                  public cIGZSerializable,
                                  public cRZUnknown,
-                                 public platform::MainSide {
+                                 public platform::MainSide,
+                                 public platform::ListenerNeeds {
 public:
+    // Port (simulation thread): a save that it writes sends its messages there. What a save would end here (quitPending_) is a tutorial, and a
+    // tutorial's city has no such thread (platform::CityHideWorker).
+    Need Needs(cIGZMessage2* message) const override;
     cSC4TutorialSystem();                                                // @ 0x10005f0d4
     ~cSC4TutorialSystem() override;                                      // @ 0x10005f1bc (aliases 0x10005f2a8 / 0x10005f2c0,
                                                                          //   thunks 0x10005f2b2 / 0x10005f2ee)

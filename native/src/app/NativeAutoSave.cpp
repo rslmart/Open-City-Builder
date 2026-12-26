@@ -1,6 +1,7 @@
 #include "app/NativeAutoSave.h"
 
 #include <algorithm>
+#include <atomic>
 #include <ctime>
 #include <regex>
 #include <cstdio>
@@ -14,6 +15,7 @@
 #include "app/NativeCityView.h"
 #include "app/NativeGamePause.h"
 #include "app/NativeInput.h"
+#include "app/SaveBeside.h"
 #include "app/ShownCity.h"
 #include "gz/WinBtn.h"
 #include "gz/WinSlider.h"
@@ -162,23 +164,27 @@ std::vector<std::string> AutoSavesBeyond(const std::string& folder, const std::s
 }
 
 namespace {
-bool gFailureShown = false;   // a failed autosave was reported; reset by the next one that works and by a new city
+std::atomic<bool> gFailureShown{false};   // a failed autosave was reported; reset by the next one that works and by a new city
 
 // A failed autosave tells the player once, in the game's own save-failure message ("Save" / "Error saving city.") with the
 // autosave's name, as the original reports a failed save; later failures stay quiet until an autosave works again.
+// Port: from the simulation thread it is asked for, and the main thread shows it in its next frame.
 void ReportFailedAutoSave(const std::string& target) {
-    if (gFailureShown) return;
-    gFailureShown = true;
-    constexpr std::uint32_t kUITextGroup = 0x6a231eaa;
-    sc4::cSLString title(kUITextGroup, 0x2a56cda8, true), text(kUITextGroup, 0x4a56ce71, true);
-    const std::string name = " (" + std::filesystem::path(target).filename().string() + ")";
-    text.AppendChars(name.c_str(), static_cast<std::uint32_t>(name.size()));
-    std::printf("autosave: failure shown: %s - %s\n", title.ToChar(), text.ToChar());
-    nSC4UI::GenericNotificationDialog(title, text);
+    if (gFailureShown.exchange(true)) return;
+    platform::AskPlayer([target] {
+        constexpr std::uint32_t kUITextGroup = 0x6a231eaa;
+        sc4::cSLString title(kUITextGroup, 0x2a56cda8, true), text(kUITextGroup, 0x4a56ce71, true);
+        const std::string name = " (" + std::filesystem::path(target).filename().string() + ")";
+        text.AppendChars(name.c_str(), static_cast<std::uint32_t>(name.size()));
+        std::printf("autosave: failure shown: %s - %s\n", title.ToChar(), text.ToChar());
+        nSC4UI::GenericNotificationDialog(title, text);
+        return true;
+    });
 }
 
 // The save: the folder made, the city written into its new file, the oldest beyond kAutoSaveKeep removed.
-bool SaveAutoSave(cSC4App* app, cISC4City* city) {
+bool SaveAutoSave(cSC4App* app, cISC4City* city, sc4::SavePictures pictures) {
+    if (std::getenv("SC4_DEBUG")) CityStateReport("autosave");   // the state the file holds (the reload kit compares)
     cRZString path;
     city->GetCitySaveFilePath(path);
     const std::string cityFile = path.ToChar();
@@ -199,9 +205,7 @@ bool SaveAutoSave(cSC4App* app, cISC4City* city) {
 #endif
     std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H.%M.%S", &local);
     const std::string target = (std::filesystem::path(folder) / AutoSaveFileName(cityFile, stamp)).string();
-    // Port (simthread): the region's pictures are those of the last full save: to draw the whole city takes most of the time, and nobody sees them
-    // before the save is taken back.
-    const bool saved = app->SaveCityCopy(cRZString(target.c_str()), platform::CityRunsAlone() ? sc4::SavePictures::AllOfFile : sc4::SavePictures::Drawn);
+    const bool saved = app->SaveCityCopy(cRZString(target.c_str()), pictures);
     if (saved)
         for (const std::string& old : AutoSavesBeyond(folder, cityFile, kAutoSaveKeep)) std::filesystem::remove(old, error);
     if (std::getenv("SC4_DEBUG")) std::printf("autosave: %s %s\n", saved ? "saved" : "not saved", target.c_str());
@@ -209,7 +213,31 @@ bool SaveAutoSave(cSC4App* app, cISC4City* city) {
     else ReportFailedAutoSave(target);
     return saved;
 }
+
+SaveBeside gBeside;   // port (simthread): the auto save that the simulation thread writes
+enum class Now { No, Beside, OnMain } gNow = Now::No;   // the main thread's: a script wants one at once (AutoSaveNow)
+
+void NoteAutoSave(const SaveBeside::Written& written) {   // main thread
+    const char* const thread = written.byMain ? "main" : "simulation";
+    platform::PerfNote("autosave: written by the %s thread in %.1f ms, the main thread waited %.1f ms", thread, written.ms, written.waited);
+    if (gNow != Now::No) std::printf("autosavenow: written by the %s thread in %.1f ms, the main thread waited %.1f ms\n", thread, written.ms, written.waited);
+    gNow = Now::No;
+}
+
+void AskAutoSave(cSC4App* app, cISC4City* city) {
+    app->CityHooks().cityCloses = [] {
+        if (const auto written = gBeside.Finish()) NoteAutoSave(*written);
+    };
+    gBeside.Ask({.may = [always = gNow != Now::No] {   // else not in a pause
+                     const sc4::cSC4Simulator* simulator = CitySimulatorObject();
+                     return always || (simulator && !simulator->IsAnyPaused());
+                 },
+                 .write = [app, city] { SaveAutoSave(app, city, sc4::SavePictures::AllOfFile); }});
+}
 }  // namespace
+
+void AutoSaveNow(bool onMain) { gNow = onMain ? Now::OnMain : Now::Beside; }
+bool AutoSaveNowWaits() { return gNow != Now::No; }
 
 void TickAutoSave(double nowMs, bool mouseHeld, void (*over)()) {
     static double last = 0, played = 0;
@@ -239,32 +267,43 @@ void TickAutoSave(double nowMs, bool mouseHeld, void (*over)()) {
         }
     };
     look();
-    if (!Settings().on || !current || disabled) {
+    if (const auto written = gBeside.Take()) NoteAutoSave(*written), played = 0;
+    if (gBeside.OnItsWay()) return;
+    const bool now = gNow != Now::No;
+    if ((!Settings().on && !now) || !current || disabled) {
         played = 0;
+        gBeside.Forget();
+        if (now) std::printf("autosavenow: no city, or one that may not be saved now\n");
+        gNow = Now::No;
         return;
     }
-    if (!counts) return;
+    if (!counts && !now) return;
     played += step;
     static const char* testInterval = std::getenv("SC4_AUTOSAVEMS");
     const double interval = testInterval ? std::atof(testInterval) : Settings().minutes * 60000.0;
-    if (played < interval || mouseHeld) return;
+    if ((played < interval || mouseHeld) && !now) return;
     // Port (simthread): the save comes behind all input made before it. What is still held for the city, and a tool's dialog that has no answer
     // yet, keep it due.
     const platform::CityLockState& lock = platform::CityLockData();
     if (InputHeld() || lock.asking) return;
     static bool saving = false;   // the failure message runs a modal loop: no second autosave from inside it
     if (saving) return;
+    if (gNow != Now::OnMain && SaveBeside::Can(*app)) return AskAutoSave(app, current);
+    const double asked = platform::PerfNowMs();
     const platform::CityExclusive whole("save");   // port (simthread): this is the frame's input boundary; the city is taken for the save
     TakeCameraMail();   // where the drawing's camera went
     platform::FinishCityCalls();   // as every save: what waits for the city comes first
     if (app->GetCity() != current) return;
     look();   // again, as the city is now: a call may have paused it, or a tool asked for a dialog. The save then stays due.
-    if (lock.asking || disabled || !counts) return;
+    if (lock.asking || disabled || (!counts && !now)) return;
     played = 0;
     saving = true;
-    if (std::getenv("SC4_DEBUG")) CityStateReport("autosave");   // the state the file holds (the reload kit compares)
-    SaveAutoSave(app, current);
+    const double began = platform::PerfNowMs();
+    // Port (simthread): the region's pictures are those of the last full save, if the file has any: to draw the whole city takes most of the time, and
+    // nobody sees them before the save is taken back.
+    SaveAutoSave(app, current, platform::CityRunsAlone() ? sc4::SavePictures::AllOfFile : sc4::SavePictures::Drawn);
     saving = false;
+    NoteAutoSave({.ms = platform::PerfNowMs() - began, .waited = platform::PerfNowMs() - asked, .byMain = true});
     if (over) over();   // while the city is still this thread's
 }
 

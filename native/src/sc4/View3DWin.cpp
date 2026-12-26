@@ -4579,6 +4579,10 @@ bool cSC4View3DWin::DoMessage(cIGZMessage2* message) {
         return true;
     }
     if (platform::OnSimThread()) {   // port: Needs' default
+        // A save may be written on this thread (app/SaveBeside.h), and its file is gone when the main one comes. It is a call in the line of
+        // the tools' events, where this thread may end the tools.
+        if (type == 0x26c63344u) return DoSave(static_cast<cIGZPersistDBSegment*>(standard->GetVoid1())), true;
+        if (type == 0x26c63343u) return RemoveAllViewInputControls(false), true;
         if (type == kBudgetFailed && host_ && !host_->PopupModalDialogsSafe()) {   // no dialog now: nothing to take the city for
             platform::ToolReplyQueue().Make([this] {
                 cRZAutoRefCount<cRZMessage2Standard> again(new cRZMessage2Standard());   // its own: a message's count is no atomic one

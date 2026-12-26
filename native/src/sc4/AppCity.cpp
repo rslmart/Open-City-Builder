@@ -524,6 +524,7 @@ bool cSC4App::PartialCloseCity() {
 // ReloadCity of the holder, of GetCity(x, z) for the others).
 bool cSC4App::CloseCity() {
     bool ok = false;
+    if (city_ && cityHooks_.cityCloses) cityHooks_.cityCloses();
     if (PartialCloseCity()) {
         cISC4RegionalCity* regional = regionalCity_ ? regionalCity_->get() : nullptr;
         cISC4Region* region = regional ? GetRegion() : nullptr;
@@ -644,18 +645,32 @@ bool cSC4App::SaveCityCopy(const cRZString& destination, sc4::SavePictures pictu
     return SaveCityTo(path, pictures, &destination);
 }
 
+bool cSC4App::CityFileHasPictures() const { return citySegment_ && citySegment_->TestForRecord({0x8a2482b9, 0x4a2482bb, 0}); }
+
 bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, const cRZString* copyTo) {
     struct Lap {   // SC4_PERFLOG: the whole save, start to end
         double start = platform::PerfNowMs();
         ~Lap() { platform::PerfNote("city: SaveCity took %.1f ms", platform::PerfNowMs() - start); }
     } lap;
     platform::PerfNote("city: SaveCity begins");
-    const platform::CityExclusive whole("save");
-    platform::FinishCityCalls();   // port (simulation thread): what the player changed in a panel is in the city that is written
+    // Port (simulation thread): a save that this thread writes in its own turn (app/SaveBeside.h). It has the city as it is; all that was
+    // asked before has been made. The windows go on meanwhile: their animation is not paused, and no click made in that time is dropped.
+    const bool beside = copyTo && platform::OnSimThread();
+    std::optional<platform::CityExclusive> whole;
+    if (!beside) {
+        whole.emplace(platform::CityName("save"));
+        platform::FinishCityCalls();   // port (simulation thread): what the player changed in a panel is in the city that is written
+    }
+    const struct Inside {
+        int& depth;
+        explicit Inside(int& d) : depth(d) { ++depth; }
+        ~Inside() { --depth; }
+    } inside(saving_);
     // Port (simulation thread): what the tools posted has not reached the city yet, as it has when a frame pumps
     if (platform::CityRunsAlone()) RunMessageServer2Pump(0, 64, 4);
-    sc4::cSC4AutoGamePause pause(false, true, true, true);
-    sc4::cSC4AutoFlushInputMessageQueue flush(1000);
+    sc4::cSC4AutoGamePause pause(false, !beside, true, true);
+    std::optional<sc4::cSC4AutoFlushInputMessageQueue> flush;
+    if (!beside) flush.emplace(1000);
     sc4::cSC4AutoDisableAppSwitching switchBlock;
     (void)switchBlock;
     BusyScope busy(cityHooks_);
@@ -739,7 +754,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
         segment->Release();
     }
 
-    UnregisterCityDBSegment();
+    if (!beside) UnregisterCityDBSegment();   // (a copy does nothing to the city's own file; the main thread may be reading it)
     if (copyTo) {   // the copy: the temporary file becomes it; the city's own file, path and records stay as they were
         if (success) {
             if (cRZFile::FileExists(*copyTo)) cRZFile::Remove(*copyTo);
@@ -748,7 +763,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
         if (tempPath.Strlen() != 0 && cRZFile::FileExists(tempPath)) cRZFile::Remove(tempPath);
         if (std::getenv("SC4_DEBUG")) std::printf("save: copy %s %s\n", copyTo->ToChar(), success ? "done" : "FAILED");
         city_->SetCitySaveFilePath(previousSavePath);
-        RegisterCityDBSegment(previousSavePath);
+        if (!beside) RegisterCityDBSegment(previousSavePath);
         return success;
     }
     cRZString backupPath;

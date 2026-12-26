@@ -1,0 +1,93 @@
+// A save that the simulation thread writes while the picture goes on (built-in mod "simthread", port): into a file of its own (cSC4App::SaveCityCopy),
+// with the region's pictures from the city's file, for only the main thread draws. The auto save is one (app/NativeAutoSave.cpp).
+// It is a call in the line of the tools' events (platform/ToolEvents.h): between two parts of the simulation, behind the input made before it, and
+// never inside another save. Where the call finds that the city may not be saved now, the save stays due, and whoever wants it asks again.
+// All but Write is the main thread's.
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <utility>
+
+#include "app/NativeBoot.h"
+#include "app/NativeCityView.h"
+#include "platform/CityLock.h"
+#include "platform/ToolEvents.h"
+#include "sc4/App.h"
+#include "sc4/ISC4City.h"
+
+namespace native {
+
+class SaveBeside {
+public:
+    struct Work {
+        std::function<bool()> may = {};     // by whoever has the city: now? Not asked when the city goes. None: always
+        std::function<void()> write = {};   // ... writes it
+    };
+    struct Written {
+        double ms = 0;        // it took
+        double waited = 0;    // the main thread for the city, since the save was asked for first; with ms where that one wrote it
+        bool byMain = false;
+    };
+
+    // The city runs by itself and its file has the pictures: found before anything is asked.
+    static bool Can(const cSC4App& app) { return platform::CityRunsAlone() && app.CityFileHasPictures(); }
+    void Ask(Work work) {
+        const platform::CityLockState& lock = platform::CityLockData();
+        if (!way_) way_ = std::make_shared<Way>(BootApplication()->GetCity(), lock.switches, lock.mainWaitAllMs);
+        way_->work = std::move(work);
+        way_->state = Asked;
+        platform::BehindStep([way = way_] { Write(*way, false); });
+    }
+    bool OnItsWay() const { return way_ && way_->switches == platform::CityLockData().switches && way_->state == Asked; }
+    std::optional<Written> Take() {   // once, when it is written
+        if (way_ && way_->switches != platform::CityLockData().switches) way_ = nullptr;   // that city went, and the call with it
+        if (!way_ || way_->state != Done) return std::nullopt;
+        const Written written{way_->ms, platform::CityLockData().mainWaitAllMs - way_->waitedBefore + (way_->byMain ? way_->ms : 0), way_->byMain};
+        way_ = nullptr;
+        return written;
+    }
+    // The city is about to go (cSC4App::CloseCity): one that runs is waited for, one that is due or asked for is written now, by this thread.
+    std::optional<Written> Finish() {
+        if (!way_ || way_->switches != platform::CityLockData().switches) return std::nullopt;
+        const platform::CityExclusive whole("save");
+        Write(*way_, true);
+        return Take();
+    }
+    void Forget() { way_ = nullptr; }   // it is not wanted any more
+
+private:
+    enum State { Due, Asked, Done };
+    struct Way {
+        Way(cISC4City* c, std::uint32_t s, double w) : city(c), switches(s), waitedBefore(w) {}
+        cISC4City* const city;
+        const std::uint32_t switches;   // of the city lock: another number, and the city has gone
+        const double waitedBefore;
+        std::atomic<State> state{Due};
+        Work work;          // changed only while no call has it (Due)
+        double ms = 0;      // these two before Done
+        bool byMain = false;
+    };
+    static void Write(Way& way, bool leaves) {   // whoever has the city
+        if (way.state == Done) return;
+        cSC4App* const app = BootApplication();
+        TakeCameraMail();   // where the drawing's camera went
+        const bool now = leaves || (!platform::CityLockData().asking && (!way.work.may || way.work.may()));
+        if (!now || !app || app->GetCity() != way.city || app->Saving() || way.city->IsSaveDisabled()) {
+            way.state = Due;
+            return;
+        }
+        const double began = platform::PerfNowMs();
+        way.work.write();
+        way.ms = platform::PerfNowMs() - began;
+        way.byMain = platform::OnMainThread();
+        way.state = Done;   // also where the file could not be written: `write` says so
+    }
+
+    std::shared_ptr<Way> way_;
+};
+
+}  // namespace native

@@ -44,7 +44,7 @@ protected:
 };
 // How a listener on the main thread's side hears what the simulation thread sends, as it says itself. Every one that the simulation
 // thread sends anything says it: the message server fails the thread check for one without. Those without hear the main thread alone: the
-// pick-a-sim dialog (it has the city, by name, as long as it is there), the tutorial's (a tutorial city hides the simulation thread,
+// pick-a-sim dialog (it has the city, by name, as long as it is there), the tutorial's window (a tutorial city hides the simulation thread,
 // CityHideWorker). What the listener would ignore is No and is not kept. The city's own listeners are not asked: they hear every message inside
 // the send. Needs is called on the simulation thread, with the city lock held.
 // Free: the handler uses the message's numbers (data 1 to 4) and the figures of app/ShownCity.h, and nothing else of the city. It gets a copy of the

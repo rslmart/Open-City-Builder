@@ -130,6 +130,7 @@ struct CityLockState {
     void (*beforeHook)() = nullptr;            // run each time before it goes for the lock, the city still free (the upload queue)
     // perflog: the main thread's wait and the start of its current hold; the worker's last wait and acquisition
     double mainWaitMs = 0, mainHoldSince = 0, workerWaitMs = 0, workerAcquiredAt = 0;
+    double mainWaitAllMs = 0;                  // ... and the main thread's waits since the start
     // ... and all its holds since the last frame line: the finished parts' sum and count, the start of the part that runs now
     double mainHeldMs = 0, mainPartSince = 0;
     std::uint32_t mainHeldParts = 0;
@@ -274,7 +275,9 @@ inline void AcquireMain(CityLockState& s) {
     s.wanted.store(true, std::memory_order_relaxed);
     MainGoes(s);
     Take(s);
-    s.mainWaitMs += PerfNowMs() - asked;
+    const double waited = PerfNowMs() - asked;
+    s.mainWaitMs += waited;
+    s.mainWaitAllMs += waited;
     MainHasIt(s);
 }
 inline double EndMainPart(CityLockState& s) {   // the main thread is about to let the lock go: the time now

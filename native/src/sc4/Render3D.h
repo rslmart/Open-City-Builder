@@ -826,10 +826,10 @@ private:
     s3d::cS3DCamera* camera_ = nullptr;          // +0xd8
     sc4::cSC4CameraControl* cameraControl_ = nullptr;   // +0xe0
     int projectionState_ = -1;                   // +0xe8
-    int viewState_ = -1;                         // +0xec
+    std::atomic<int> viewState_{-1};             // +0xec; port: this and cameraView_ are the drawing's, and a save on the simulation thread writes them
     float projectionMatrix_[16] = {};            // +0xf0
     s3d::cS3DCamera* uiCamera_ = nullptr;        // +0x130
-    int cameraView_ = 0;                         // +0x138
+    std::atomic<int> cameraView_{0};             // +0x138
     int viewOffsetX_ = 0;                        // +0x13c (DoViewTranslationChange3: the pixels the view moved since the last frame)
     int viewOffsetY_ = 0;                        // +0x140
     // Port: the same movement in frame pixels (the logical offset times the camera's device pixel scale; the camera is snapped to

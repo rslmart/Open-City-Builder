@@ -178,6 +178,8 @@ struct AppCityHooks {
     std::function<bool(const std::string& title, const std::string& text)> confirm;
     // nSC4UI::DoScriptedModalDialog(script instance, window id): the id of the control that closed it
     std::function<int(std::uint32_t scriptInstance, std::uint32_t windowId)> scriptedModal;
+    // port: CloseCity begins, the city is still whole (a save that waits: app/SaveBeside.h)
+    std::function<void()> cityCloses;
     // new cSC4City: the app takes the reference the hook returns
     std::function<cISC4City*()> createCity;
     // cWinSC4App::DestroyCurrentScreen / CreateCityScreen / CreateRegionScreen
@@ -377,6 +379,9 @@ public:
     // its name-changed flag and the neighbor cities' records are left alone, and the city's own file stays mounted.
     bool SaveCityCopy(const cRZString& destination, sc4::SavePictures pictures);
     bool SaveCityTo(const cRZString& path, sc4::SavePictures pictures, const cRZString* copyTo);   // SaveCity's body; copyTo: SaveCityCopy
+    bool Saving() const { return saving_ != 0; }   // port: inside a save. The city's owner
+    // Port: the region's pictures are in the city's own file. The main thread, without the city: only that thread mounts the file and lets it go.
+    bool CityFileHasPictures() const;
     void SavePreferences() override;                               // @ 0x10000f670
     void ReadPreferences();                                        // @ 0x10000f35c
     void EnableFullGamePauseOnAppFocusLoss(bool enable) override;   // @ 0x10000f2ba
@@ -508,6 +513,7 @@ private:
     sc4::AppStartupHooks startupHooks_;
     sc4::AppCityHooks cityHooks_;
     cIGZPersistDBSegment* citySegment_ = nullptr;        // +0x7a8 (the registered city file segment)
+    int saving_ = 0;                                     // port: Saving()
     // the new-city specification's obliterated segment (DoCityObliteration parks the temporary segment here around NewCity;
     // read through ObliterationSegment())
     cIGZPersistDBSegment* obliterationSegment_ = nullptr;

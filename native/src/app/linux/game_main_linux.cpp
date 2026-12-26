@@ -4318,6 +4318,13 @@ int RunScenario(const std::string& path) {
         } else if (command == "savecity") {   // savecity: what the Save menu item does (cSC4App::RequestSaveCity) without the "saved" message box
             cSC4App* app = native::BootApplication();
             std::printf("savecity: %s\n", app && app->RequestSaveCity(false, false) ? "saved" : "not saved");
+        } else if (command == "autosavenow") {   // autosavenow [main]: one auto save at once, into the folder of the others, also in a paused city; prints who wrote it. main: on
+            // the main thread, with the pictures from the city's file as the other way has them. Two within one second have one name, and the second replaces the first.
+            std::string where; words >> where;
+            native::AutoSaveNow(where == "main");
+            const native::ScriptFrames free;
+            const double end = ScriptNowMs() + 120000;
+            while (native::AutoSaveNowWaits() && ScriptNowMs() < end) { Frame(true); Nap(); }
         } else if (command == "establish") {   // establish: the open city becomes established, as the establish dialog's OK does it
             sc4::cSC4City* city = native::HostCity();
             const bool before = city && city->GetEstablished();
