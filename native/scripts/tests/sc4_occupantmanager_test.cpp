@@ -770,7 +770,7 @@ int main() {
         box->Companion<OtherView>();
         CHECK(box->Companion<View>(box) == view && box->FindCompanion<View>() == view && gViews == 1);
         CHECK(city->RemoveOccupant(box, false, 0));
-        CHECK(box->FindCompanion<View>() == view);   // a queued removal message still holds the occupant, and asks for its view
+        CHECK(box->FindCompanion<View>() == view);   // as long as someone holds the occupant, its view is there
         box->Release();
         CHECK(gViews == 0);
         Box* next = new Box(17, 17, 20, 20, 1);   // may sit where the first one did

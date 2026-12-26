@@ -601,6 +601,14 @@ int main() {
         SetSerializableFactory(nullptr);
         fresh.Shutdown();
         back.Shutdown();
+        // the plant is demolished, and its exemplar no longer says what it was (its plugin is gone): it leaves its list all the same
+        cSCPropertyHolder nothing;
+        h4.footprintOk = true;
+        h4.footprint.holder = &nothing;
+        h4.footprint.occupant = &h4.named;
+        int token = 0;
+        adopted.DoOccupantChanged(&token, false);
+        CHECK(adopted.GetIncineratorCount() == 0);
         adopted.Shutdown();
         plantObject->Release();
     }

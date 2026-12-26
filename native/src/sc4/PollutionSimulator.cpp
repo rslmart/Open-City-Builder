@@ -1390,6 +1390,8 @@ void cSC4PollutionSimulator::DoOccupantChanged(void* occupant, bool added) {
         const auto first = std::stable_partition(adopted_.begin(), adopted_.end(), [object](const cRetainedReference& r) { return r.get() != object; });
         released.assign(first, adopted_.end());
         adopted_.erase(first, adopted_.end());
+        // from whatever list its record had it in, also where its exemplar no longer has that property: the lists do not hold it
+        for (auto* plants : {&waterTreatment_, &incinerators_, &wasteToEnergy_, &recyclingCenters_}) plants->remove(plant);
     }
     // GOG 0x006e4680 adds each of these to the plant itself (vslot 0x28) before it sets the value, so a value the building
     // exemplar carries is never written through
