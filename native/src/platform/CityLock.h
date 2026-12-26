@@ -74,29 +74,31 @@ struct CityWorkerHooks {
 constexpr double kStepMs = 1000.0 / 30.0;   // from one step's start to the next: the shortest, and what it is while the simulation keeps up
 constexpr double kStepMaxMs = 100.0;   // ... and the longest, but for a step that costs more than half of it
 constexpr double kAskAgainMs = 250.0;  // from a dialog that could not come to the next try
-constexpr double kStepShare = 0.3;     // of the time, for the steps, while the simulation is behind its speed
+constexpr double kStepShare = 0.25;    // of the time, for the steps, while the simulation is behind its speed (0.3 while ticks ran on past them: the days get as much)
 
 // How the time is shared between the simulation's ticks and what is seen of the city, its steps (the animation). While the simulation is
 // behind, the next step comes when the last one is kStepShare of the time since it began, but never sooner than kStepMs nor later than
-// kStepMaxMs. What a player sees: where a step costs 10 ms or less (a small or middle city, at any speed) the cars move 30 times a second, as
-// smoothly as with time to spare. In a huge city at top speed, where it costs 30 to 50 ms, the cars move 10 times a second and the days get
+// kStepMaxMs. What a player sees: where a step costs 8 ms or less (a small or middle city, at any speed) the cars move 30 times a second, as
+// smoothly as with time to spare. In a huge city at top speed, where it costs 25 to 50 ms, the cars move 10 times a second and the days get
 // the rest; scrolling and the windows are drawn at the display's rate all the same. Where it costs more than half of kStepMaxMs, the next one
 // comes twice its cost after its start: the days get half of the time, else they would all but stop. As soon as the simulation has caught up
-// (a slower speed, a pause) it is 30 times a second again. A drag or a held key asks for every step at the shortest: after such a dear one a
-// tick that is due goes first all the same. Read and changed with the city lock held.
+// (a slower speed, a pause) it is 30 times a second again. A drag or a held key asks for every step at the shortest, a zoom or a turn for one at
+// once: ahead of such a step, and after such a dear one, goes a tick that is due, if none has been since the last. Read and changed with the
+// city lock held.
 struct CityPace {
     bool behind = false;
     bool pressed = false;                 // a press or a key is to be seen: the next step comes at the shortest, whatever holds the others (HoldsSteps)
-    bool owesTick = false;                // the last step was a dear one, and no tick has been since
+    bool dear = false, ticked = false;    // the last step was a dear one; a tick has been since
+    bool served = false;                  // the last step made what was asked for (stepAsked): the next that is asked for waits for its time (StepAtOnce)
+    bool left = false;                    // this step could not make it (AskCityStep's caller): it still may come at once
     double stepAt = 0, every = kStepMs;   // the last step's start as planned; from there to the next while behind
     void StepOver(double start, double now, bool isBehind) {
         const double late = start - Next(), cost = now - start;   // late: a tick ran when it was due: the next one makes up for it
-        const bool dear = cost > kStepMaxMs / 2;                  // ... but not here, where the ticks are to get as long as it took
+        dear = cost > kStepMaxMs / 2;                             // ... but not here, where the ticks are to get as long as it took
         every = dear ? 2 * cost : std::clamp(cost / kStepShare, kStepMs, kStepMaxMs);
         stepAt = !dear && late > 0 && late < kStepMaxMs / 2 ? start - late : start;
         behind = isBehind;
-        owesTick = dear;
-        pressed = false;
+        ticked = pressed = false;
     }
     double Next() const { return stepAt + (behind && !pressed ? every : kStepMs); }
 };
@@ -105,6 +107,7 @@ struct CityLockState {
     std::mutex city, turn;                     // the lock and its turnstile
     std::atomic<bool> wanted{false};           // the main thread is waiting for the lock
     std::atomic<bool> toolEvents{false};       // ... or has sent something to the city's tools (platform/ToolEvents.h): only a gap between two ticks
+    std::atomic<bool> stepAsked{false};        // a zoom or a turn waits for a step, and one could make it now (AskCityStep)
     std::atomic<bool> worker{false};           // a simulation thread exists (from its start to the join at quit) and is not hidden
     std::atomic<std::thread::id> owner{};      // who holds the city lock (empty while nobody does)
     std::atomic<SimThreadMode> mode{SimThreadMode::Off};   // changed by the lock's owner (start, CityHideWorker); any thread reads it
@@ -154,10 +157,13 @@ inline bool CityWorkerExists() { return CityLockData().worker.load(std::memory_o
 inline bool CityWorkerHidden() { return CityLockData().hidden != SimThreadMode::Off; }
 inline SimThreadMode CitySimThreadMode() { return CityLockData().mode.load(std::memory_order_relaxed); }
 inline bool SimThreadActive() { return CitySimThreadMode() != SimThreadMode::Off; }
-// The tick's early end (rule H): an inline relaxed load of a flag that is only ever set while a worker exists.
+// The step that is asked for comes now, whatever the pace and the loader say. Only one does: while each step finds another asked for (a turning wheel,
+// a held key) they come at the pace, and the ticks keep their share. With the city.
+inline bool StepAtOnce(const CityLockState& s) { return s.stepAsked.load(std::memory_order_relaxed) && !s.pace.served; }
+// The tick's early end (rule H): inline relaxed loads of flags that are only ever set while a worker exists.
 inline bool CityLockWanted() {
     const CityLockState& s = CityLockData();
-    return s.wanted.load(std::memory_order_relaxed) || s.toolEvents.load(std::memory_order_relaxed);
+    return s.wanted.load(std::memory_order_relaxed) || s.toolEvents.load(std::memory_order_relaxed) || StepAtOnce(s);
 }
 // The caller owns the city's live state: it holds the lock, or no worker exists and it is the main thread.
 inline bool OwnsCityLock() {
@@ -173,6 +179,8 @@ inline bool CityHasSteps() { return CityWorkerExists() && CitySimThreadMode() ==
 inline bool CityRunsAlone() { return CityHasSteps() && CityLockData().cityUp; }
 // ... and makes them now. (Main thread, or the city's owner.)
 inline bool CityStepsNow() { return CityRunsAlone() && CityLockData().parkDepth == 0; }
+// ... and how long it is until the next is due, for a tick's budget; without end where none comes (the mod off, lockstep, a tutorial city).
+inline double MsUntilCityStep() { return CityStepsNow() ? CityLockData().pace.Next() - PerfNowMs() : std::numeric_limits<double>::infinity(); }
 // Whether a window's tick does its work on the city itself: in a step, and where none comes (the mod off, lockstep, a tutorial city).
 inline bool TickHasCity() { return OwnsCityLock() && !(CityRunsAlone() && OnMainThread()); }
 inline void SetCityReacquireHook(void (*hook)(), void (*before)() = nullptr) {
@@ -305,9 +313,11 @@ inline void HandClock(std::thread::id to) {   // lockstep: the counted clock and
 
 inline void MakeStep(CityLockState& s) {
     StallPoint(StallAt::Sim);
+    const bool asked = s.stepAsked.exchange(false, std::memory_order_relaxed);   // before the step looks for it: what is asked from here on sets it again
     s.hooks->Step();
     s.hooks->EndPart();
     s.pace.StepOver(s.workerAcquiredAt, PerfNowMs(), s.hooks->Behind());
+    if (!std::exchange(s.pace.left, false)) s.pace.served = asked;
 }
 
 // The simulation thread's loop. Normal mode: it ticks when the gates are open and the cadence rule says so, else sleeps until a
@@ -332,9 +342,9 @@ inline void RunWorker() {
         if (s.mode == SimThreadMode::Normal && s.parkDepth == 0 && s.toolEvents.load(std::memory_order_relaxed)) s.hooks->HandleToolEvents();   // also while paused
         double sleepMs = -1.0;   // no deadline: until woken
         const bool stands = s.parkDepth != 0 || s.asking;
-        const bool stepDue = s.mode == SimThreadMode::Normal && !stands && s.cityUp && PerfNowMs() >= s.pace.Next() &&
-                             (s.pace.pressed || !s.hooks->HoldsSteps());   // also while the simulation is paused
-        const bool tickFirst = stepDue && s.pace.owesTick && s.hooks->CanTick() && s.hooks->MsUntilTick() <= 0.0;
+        const bool stepDue = s.mode == SimThreadMode::Normal && !stands && s.cityUp &&   // also while the simulation is paused
+                             (StepAtOnce(s) || (PerfNowMs() >= s.pace.Next() && (s.pace.pressed || !s.hooks->HoldsSteps())));
+        const bool tickFirst = stepDue && !s.pace.ticked && (s.pace.dear || s.pace.pressed || StepAtOnce(s)) && s.hooks->CanTick() && s.hooks->MsUntilTick() <= 0.0;
         if (s.mode == SimThreadMode::Lockstep) {
             if (s.lockstepRequests > lockstepSeen) {
                 lockstepSeen = s.lockstepRequests;
@@ -365,7 +375,7 @@ inline void RunWorker() {
                 s.hooks->EndPart();
                 s.ticksDone.fetch_add(1, std::memory_order_relaxed);
                 s.pace.behind = s.hooks->Behind();
-                s.pace.owesTick = false;
+                s.pace.ticked = true;
                 if (days) {   // counted before the lock goes: a later day wait must not see this day as its own
                     std::lock_guard lock(s.wakeMutex);
                     s.days += days;
@@ -390,6 +400,14 @@ inline void RunWorker() {
     }
 }
 }  // namespace citylock
+
+// A zoom or a turn waits that a step could make now, or none does (sc4/Render3D.cpp). Any thread, with the lock of what is asked. Nothing where no
+// step comes: the mod off, lockstep, a tutorial city, no city.
+inline void AskCityStep(bool asked) {
+    if (!CityRunsAlone()) return;
+    CityLockData().stepAsked.store(asked, std::memory_order_relaxed);
+    if (asked) citylock::Wake(CityLockData());
+}
 
 // The main thread starts the simulation thread once, after the renderer is chosen; it takes the city lock first and keeps it.
 // cityUp false: it starts in nocity, as the game does on its start-up screens (SetCityUp).
@@ -478,6 +496,7 @@ inline bool NoCity() { return !CityLockData().cityUp; }
 inline void SetCityUp(bool up) {
     CityLockState& s = CityLockData();
     s.cityUp = up;
+    s.stepAsked.store(false, std::memory_order_relaxed);
     ++s.switches;
     if (!up) s.pace.behind = false;
 }
@@ -517,6 +536,7 @@ inline void CityHideWorker(bool hide) {
         ThreadCheckFail("CityHideWorker without the city");
     ++s.switches;
     s.toolEvents.store(false, std::memory_order_relaxed);   // an event left over would cut every tick short
+    s.stepAsked.store(false, std::memory_order_relaxed);
     s.pace.behind = false;
     s.mainHoldSince = s.mainPartSince = PerfNowMs();   // the perf log's: no hold of a whole tutorial
     s.hidden = s.mode.exchange(s.hidden, std::memory_order_relaxed);

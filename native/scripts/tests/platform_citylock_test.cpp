@@ -47,7 +47,7 @@ struct Fake final : CityWorkerHooks {
     std::atomic<bool> behind{false};
     bool Behind() override { return behind; }
     std::atomic<int> work{0}, works{0}, worksAfterTick{0};   // pieces left, pieces made (by the owner), ticks among them
-    std::atomic<bool> holds{false};
+    std::atomic<bool> holds{false}, refuses{false};   // refuses: the next step leaves what was asked for to a later one
     std::atomic<double> dueAt{-1.0};   // one piece that the clock brings
     double MsUntilWork() override { return dueAt < 0.0 ? -1.0 : std::max(dueAt - Now(), 0.0); }
     bool HasWork() override { return work > 0 || (dueAt >= 0.0 && Now() >= dueAt); }
@@ -72,6 +72,7 @@ struct Fake final : CityWorkerHooks {
         int none = -1;
         ticksBeforeStep.compare_exchange_strong(none, ticks);
         if (stepMs > 0.0) Sleep(stepMs);
+        if (refuses.exchange(false)) CityLockData().pace.left = true, AskCityStep(true);
     }
     std::atomic<int> events{0};
     void HandleToolEvents() override {
@@ -131,7 +132,7 @@ int main() {
     CHECK(stops("an ordinary frame had the city", [frame] { const CityExclusive whole("save"); frame([] {}); }));
     CHECK(Beside([frame] { frame([] { const CityExclusive whole("save"); }); }).empty());
 
-    // the pace, on a counted clock: ticks of 15 ms and steps that cost what is given. While the simulation is behind, the steps get 30 % of the
+    // the pace, on a counted clock: ticks of 15 ms and steps that cost what is given. While the simulation is behind, the steps get 25 % of the
     // time, but there are 10 a second at least (as long as that leaves the ticks half) and 30 at most; when it is not, 30
     const auto run = [](double step, bool behind) {
         struct { double steps, ticks; } a{0, 0};
@@ -155,8 +156,8 @@ int main() {
     {
         const auto cheap = run(3, true), middle = run(12, true), dear = run(25, true), dearest = run(45, true), over = run(100, true), idle = run(25, false);
         CHECK(cheap.steps > 28 && cheap.steps < 30.5 && cheap.ticks > 0.85);
-        CHECK(middle.steps > 22 && middle.steps < 26 && middle.ticks > 0.68 && middle.ticks < 0.76);
-        CHECK(dear.steps > 11 && dear.steps < 12.5 && dear.ticks > 0.68);
+        CHECK(middle.steps > 19 && middle.steps < 22 && middle.ticks > 0.73 && middle.ticks < 0.79);
+        CHECK(dear.steps > 9.5 && dear.steps < 10.5 && dear.ticks > 0.73);
         CHECK(dearest.steps > 9.5 && dearest.steps < 10.5);   // never fewer, up to a cost of 50 ms
         CHECK(over.ticks > 0.49 && over.steps > 4.5);         // a dearer one leaves the ticks half of the time
         CHECK(idle.steps > 28 && idle.steps < 30.5);
@@ -172,7 +173,7 @@ int main() {
         pace.behind = false;
         CHECK(pace.Next() < 50 + kStepMs + 0.01);
         pace.StepOver(100, 150, true);
-        CHECK(!pace.owesTick);
+        CHECK(!pace.dear);
     }
 
     // no worker: windows do nothing, the main thread owns the city, nothing is wanted
@@ -317,6 +318,18 @@ int main() {
         }
         CHECK(fake.cutByWanted >= 10 && longest < 100.0);
     }
+    // a zoom or a turn: its step comes in the middle of a tick, not after it
+    {
+        fake.tickMs = 1000.0;
+        const WithoutCity free;
+        const int from = fake.ticks;
+        for (const double limit = Now() + 5000; fake.ticks == from && Now() < limit;) Sleep(0.5);
+        const int steps = fake.steps;
+        const double began = Now();
+        AskCityStep(true);
+        while (fake.steps == steps && Now() < began + 5000) Sleep(0.5);
+        CHECK(fake.steps == steps + 1 && Now() - began < 500.0);
+    }
     // the city's steps come by themselves, at their own pace, also while the simulation is paused; one that is due goes before the next tick
     {
         fake.tickMs = 1.0;
@@ -341,7 +354,7 @@ int main() {
         fake.pauses = false;
         // behind, with dear steps: the simulation has its share between two; and gives it up once it has caught up
         fake.behind = true;
-        fake.stepMs = 40.0;
+        fake.stepMs = 30.0;
         window(60);
         CHECK(s.pace.behind && s.pace.every == kStepMaxMs);
         fake.behind = false;
@@ -601,9 +614,16 @@ int main() {
         fake.can = true;
         { const WithoutCity window; Sleep(120); }
         CHECK(fake.works >= 10 && fake.works < 1000 && fake.ticks == 0 && fake.steps == 0);
-        s.pace.pressed = true;   // but the one that shows a press
-        { const WithoutCity window; Sleep(80); }
-        CHECK(fake.steps == 1 && !s.pace.pressed);
+        // but the one that shows a press, and the one that makes a zoom: also when the first could not. The next zoom's waits.
+        struct { bool press, refused; int steps; } const asks[] = {{true, false, 1}, {false, true, 2}, {false, false, 0}};
+        for (const auto& ask : asks) {
+            fake.steps = 0;
+            fake.refuses = ask.refused;
+            ask.press ? void(s.pace.pressed = true) : AskCityStep(true);
+            { const WithoutCity window; Sleep(80); }
+            CHECK(fake.steps == ask.steps && !s.pace.pressed);
+        }
+        fake.ticks = fake.worksAfterTick = 0;   // (a tick goes ahead of such a step)
         {
             const WithoutCity window;
             const int steps = fake.steps;
@@ -743,31 +763,49 @@ int main() {
     { WithoutCity window; CHECK(!window.Open()); }   // quit is final
     CityShutdownRelease();                                   // a second call does nothing
 
-    // a drag: a press with every step, and steps that cost more than half of kStepMaxMs. A tick that is due comes between each two, ahead of
-    // the work that waits as well
-    Reset();
-    struct Drag final : CityWorkerHooks {
-        std::atomic<int> steps{0}, starved{0};
-        int ticks = 1;   // since the last step
+    // a drag and a wheel that is turned without a pause: with every step comes the next press or zoom. A tick that is due comes between each two
+    // steps, in a drag ahead of the work that waits as well, and it runs to its end; but for the one step of the wheel that comes at once
+    struct Hurry final : CityWorkerHooks {
+        const bool wheel;
+        const double cost;   // a step's: one that leaves time to the next, one over kStepMs, one over half of kStepMaxMs
+        std::atomic<int> steps{0}, bare{0}, starved{0};   // steps with no tick since the last one; with none that ran to its end
+        int ticks = 1, whole = 1;
+        Hurry(bool turns, double ms) : wheel(turns), cost(ms) {}
         bool CanTick() override { return true; }
         double MsUntilTick() override { return 0.0; }
-        std::uint32_t Tick(std::uint32_t) override { return ++ticks, 0; }
+        std::uint32_t Tick(std::uint32_t) override {
+            ++ticks;
+            for (const double end = Now() + 5; Now() < end; Sleep(0.2))
+                if (CityLockWanted()) return 0;
+            return ++whole, 0;
+        }
         bool Behind() override { return true; }
-        void HandleToolEvents() override { CityLockData().pace.pressed = true; }
-        bool HasWork() override { return true; }
+        void HandleToolEvents() override { CityLockData().toolEvents = false, CityLockData().pace.pressed = true; }
+        bool HasWork() override { return !wheel; }
         void Work() override { Sleep(1); }
         void Step() override {
-            starved += std::exchange(ticks, 0) == 0;
+            bare += std::exchange(ticks, 0) == 0;
+            starved += std::exchange(whole, 0) == 0;
             ++steps;
-            Sleep(kStepMaxMs / 2 + 2);
+            Sleep(cost);
+            wheel ? AskCityStep(true) : CityLockData().toolEvents.store(true);
         }
-    } drag;
-    CityStartWorker(SimThreadMode::Normal, &drag);
-    s.toolEvents = true;
-    CHECK(LetTheOwner([&] { return drag.steps >= 5; }));
-    CHECK(drag.starved == 0);
-    s.toolEvents = false;
-    CityShutdownRelease();
+    };
+    for (const bool wheel : {false, true}) {
+        for (const double cost : {10.0, 40.0, kStepMaxMs / 2 + 2}) {
+            Reset();
+            s.pace = {};
+            Hurry hurry(wheel, cost);
+            CityStartWorker(SimThreadMode::Normal, &hurry);
+            {
+                const WithoutCity window;   // (its end cuts a tick)
+                for (int i = 0; i < 5000 && hurry.steps < 6; ++i) Sleep(1);
+                CHECK(hurry.steps >= 6 && hurry.bare == 0 && hurry.starved == wheel);
+            }
+            CityShutdownRelease();
+            s.toolEvents = s.stepAsked = false;
+        }
+    }
 
     // quit with the worker asleep (no deadline)
     Reset();
@@ -883,8 +921,11 @@ int main() {
         });
         released(20);   // the worker sleeps
         const int steps = tutorial.steps;
-        s.toolEvents = true;   // what an event left behind
+        s.toolEvents = s.stepAsked = true;   // what an event and a zoom left behind
         CityHideWorker(true);
+        CHECK(!s.stepAsked && MsUntilCityStep() > 1e9);
+        AskCityStep(true);
+        CHECK(!s.stepAsked);
         CHECK(!CityWorkerExists() && CityWorkerHidden() && !SimThreadActive() && OwnsCityLock() && !CityLockWanted());
         CHECK(!CityRunsAlone() && TickHasCity());   // the main thread makes the steps
         tutorial.can = true;
@@ -931,6 +972,8 @@ int main() {
     { WithoutCity window; CHECK(!window.Open()); }
     {
         CHECK(!CityRunsAlone() && TickHasCity() && !CityHandOver([] {}));   // the city is the main thread's, between two ticks
+        AskCityStep(true);
+        CHECK(!s.stepAsked && MsUntilCityStep() > 1e9);
         CHECK(CityLockstepTick(7, true) && step.ticks == 1 && step.lastNumber == 7);
         CHECK(CityLockstepTick(8, true) && CityLockstepTick(9, true) && step.ticks == 3 && step.lastNumber == 9);
         CHECK(step.clockInTick == 3 && step.ownedInTick == 3 && OwnsCityLock());

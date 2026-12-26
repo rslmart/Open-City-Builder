@@ -1199,6 +1199,37 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             return now;
         };
         for (const sc4::CameraZoomRotation& view : kAskedViews) pictures.push_back(ask(view));
+        // A step that cannot make the view, for the last picture is not taken or a mouse event waits, leaves it: it is asked for again when one can, and
+        // that one still may come at once (platform::CityPace::left). The other way it is back at the view of before.
+        for (const bool mouse : {false, true}) {
+            platform::CityLockState& city = platform::CityLockData();
+            const int zoom = mouse ? 1 : 2;
+            if (mouse) platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Move});
+            step([&] {
+                if (!mouse) publish();
+                render->AskView({zoom, 0});
+                CHECK(city.stepAsked == mouse);
+                city.stepAsked = city.pace.left = false;   // a step begins
+                render->TakeViewMail();
+                CHECK(city.pace.left && city.stepAsked == mouse && control->GetVirtualZoom() != zoom);
+                platform::ToolEventQueue().Drain([](const platform::ToolEvent&) {});
+                city.asking = true;   // no other step until this has looked
+            });
+            CHECK(mouse || (takes() && !frame(false).empty()));
+            CHECK(city.stepAsked);
+            city.asking = false;
+            step([&] { render->TakeViewMail(); CHECK(control->GetVirtualZoom() == zoom); publish(); });
+            CHECK(takes() && !frame(false).empty() && !render->ViewWaits(false));
+        }
+        step([&] {   // one that only tilts waits for its time
+            render->AskCamera({.settle = true});
+            CHECK(!platform::CityLockData().stepAsked);
+            render->AskCamera({.level = 1});
+            CHECK(platform::CityLockData().stepAsked);
+            render->TakeViewMail();
+            publish();
+        });
+        CHECK(takes() && !frame(false).empty());
         for (const bool on : {true, false}) {   // another pitch is another view: the old picture until the step's whole one of it
             const std::vector<std::string> old = frame(false);
             const float offset = render->FixedViewToContainerY(0);

@@ -800,10 +800,19 @@ void cSC43DRender::DropOldAsks() {
 void cSC43DRender::NoteAsk() {
     if (platform::OnMainThread() && !ViewMailed() && cityView_ == shownView_) scrolledTo_.reset();
 }
+// A zoom or a turn that waits gets its step at once, not one that only tilts: a drag does that in every picture. While the last step's picture is not
+// taken no step could make it (TakeViewMail), so this is also called when one is made and when it is taken. With mailMutex_.
+void cSC43DRender::AskStep() { platform::AskCityStep(made_ == taken_ && StepMailed()); }
+bool cSC43DRender::StepMailed() const {
+    return mailedView_ || std::ranges::any_of(mailedCamera_, [](const moderncamera::Ask& ask) {
+        return ask.zoomBy != 0 || ask.turnBy != 0 || ask.level >= 0 || ask.notches != 0.0f;
+    });
+}
 void cSC43DRender::AskView(const CameraZoomRotation& view) {
     const std::lock_guard lock(mailMutex_);
     NoteAsk();
     mailedView_ = view;
+    AskStep();
 }
 void cSC43DRender::AskCamera(const moderncamera::Ask& ask) {
     const std::lock_guard lock(mailMutex_);
@@ -815,21 +824,30 @@ void cSC43DRender::AskCamera(const moderncamera::Ask& ask) {
     }
     mailedCamera_.push_back(ask);
     mailedTurns_ += ask.turnBy;
+    AskStep();
 }
 
 // The drawing has taken the last step's picture: nothing of its view's is read while this one becomes another (DoMessage).
 void cSC43DRender::TakeViewMail() {
     platform::AssertCityOwner("cSC43DRender::TakeViewMail");
-    if (!movers_ || !cameraControl_ || made_ != taken_) return;
+    if (!movers_ || !cameraControl_) return;
+    // What stays for a later step is asked for again when that can take it: at once here, or when the picture is taken.
+    const auto leave = [this] {
+        const std::lock_guard lock(mailMutex_);
+        platform::CityLockData().pace.left = StepMailed();
+        AskStep();
+    };
+    if (made_ != taken_) return leave();
     const bool told = !Differ(cameraControl_->ViewTarget(), toldTarget_);   // else a tick has moved it
     const int zoom = cameraControl_->GetVirtualZoom(), rotation = cameraControl_->Rotation();
     CameraZoomRotation view{zoom, rotation};
     std::vector<moderncamera::Ask> asks;
     std::optional<moderncamera::Ask> switched;
     const bool whole = asksWhole_ && ground_;
-    bool another = false;
+    bool another = false, waits = true;
     platform::ToolEventQueue().WhileNoMouseWaits([&] {   // else the mail stays for a later step
         const std::lock_guard lock(mailMutex_);
+        waits = false;
         switched = std::exchange(mailedSwitch_, std::nullopt);
         if (switched && switched->on == moderncamera::On()) switched.reset();   // a named take has done it, or it was changed back
         if (switched) moderncamera::SetOn(*switched->on);
@@ -846,6 +864,7 @@ void cSC43DRender::TakeViewMail() {
         takenView_ = view;
         ++cityView_;
     });
+    if (waits) leave();
     if (whole && another) stepsStatics_ = turnView_ = true;   // the view that is there, as another one: all of it is sent (PublishStatics)
     if (view.zoom != zoom && view.rotation != rotation) cameraControl_->SetZoomAndRotation(view.zoom, view.rotation);
     else if (view.zoom != zoom) cameraControl_->SetZoom(static_cast<float>(view.zoom));
@@ -3675,7 +3694,7 @@ bool cSC43DRender::DrawKept() {
     if (takes) {
         statics_->drawing.Finish();   // what this step's picture replaced: the next Extract frees it (cStaticScene::FreeReplaced)
         platform::PictureTaken(true);
-        taken_ = made_.load();   // the city may make the next one
+        PictureWaits(false);   // the city may make the next one
     }
     scene::MoverPicture& picture = movers_->drawing.link.Current().body;
     movingStats.extractMs = 0;
@@ -3797,7 +3816,7 @@ void cSC43DRender::PublishPicture() {
         inStep_ = false;
     } else {   // nothing is made: a view that was asked for stays asked for, and the old one and its picture stay
         drains_ = true;
-        ++made_;
+        PictureWaits(true);
     }
     if (!drains_) {
         deferredSince_ = 0.0;
@@ -3847,7 +3866,14 @@ void cSC43DRender::LeaveOut() {
     if (ground_) ground_->link.HoldNext();
     statics_->drawing.link.HoldNext();
     movers_->drawing.link.HoldNext();
-    taken_ = made_.load();
+    PictureWaits(false);
+}
+
+void cSC43DRender::PictureWaits(bool made) {
+    const std::lock_guard lock(mailMutex_);
+    if (made) ++made_;
+    else taken_ = made_.load();
+    AskStep();
 }
 
 void cSC43DRender::DrawViewObjects(int list, int pass, SC4DrawContext& context) {
@@ -3993,7 +4019,7 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
     const std::size_t tapeBytes = picture.tape.Bytes();
     movers_->Publish();
     drains_ = movers_->drawing.link.Lost();   // a step's only
-    ++made_;
+    PictureWaits(true);
     if (!platform::OnMainThread()) return;
     movingStats.tapeBytes = tapeBytes;
     movingStats.count = movers_->Count();
