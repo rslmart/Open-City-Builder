@@ -269,9 +269,9 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "The simulation runs on its own thread, so the picture goes on while the city is simulated, also while you scroll, zoom "
          "or turn. The city keeps running while you move the view, follow a car or fly, and neither Auto Save nor Save City stops "
          "the picture; a 512 city itself stands a second or two while it is saved. At cheetah speed with Faster Cheetah on, a "
-         "Windows laptop drew 110 pictures a second, not 15, in 256 and 512 cities, days as before. Needs 80 to 400 MB more "
-         "memory. A city's region picture is drawn when you leave it: 8 seconds, not 3, for a 512. Smoother Frames does "
-         "nothing with this; tutorial cities run as before. "
+         "Windows laptop drew about 110 pictures a second, not 15, in 256 and 512 cities, days about as before. Needs more memory: "
+         "in a 512 about 350 MB at first, up to 850 MB after half an hour. A city's region picture is drawn when you leave it: "
+         "8 seconds, not 3, for a 512. Smoother Frames does nothing with this; tutorial cities run as before. "
          "Experimental: tested on macOS and Windows, off with the Vulkan renderer. Takes effect when the game starts.",
          kCity, {}, {}, nullptr, true},
         {"viewmovesim", "City Keeps Running While the View Moves",
