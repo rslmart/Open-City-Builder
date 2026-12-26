@@ -135,8 +135,11 @@ bool cGZDBSegmentPackedFile::Close() {
     bool ok = true;
     if (openFlags_ & 3) {
         if (openFlags_ & 2) {
-            if (!CloseOpenRecords()) ok = false;
-            else ok = Flush();
+            ok = CloseOpenRecords();
+            if (!held_.empty()) recordWriteFailed_ = true;
+            held_.clear();
+            holding_ = false;
+            if (ok) ok = Flush();
         }
         index_.clear();
         holes_.clear();
@@ -168,7 +171,7 @@ bool cGZDBSegmentPackedFile::CloseOpenRecords() {
 
 bool cGZDBSegmentPackedFile::Flush() {
     if (!(openFlags_ & 2)) return true;
-    if (!WriteCompressedSetRecord()) return false;
+    if (holding_ || !WriteCompressedSetRecord()) return false;
     if (holeUseFlags_ & kCompactOnFlush) {
         if (ShouldCompactDatabase()) CompactDatabase();
     }
@@ -632,7 +635,7 @@ std::uint32_t cGZDBSegmentPackedFile::ReadRecord(const cGZPersistResourceKey& ke
 
 bool cGZDBSegmentPackedFile::DoTestForRecord(const cGZPersistResourceKey& key) {
     if (!(openFlags_ & 3)) return false;
-    return index_.find(key) != index_.end() || openRecords_.find(key) != openRecords_.end();
+    return Exists(key) || openRecords_.find(key) != openRecords_.end();
 }
 
 std::uint32_t cGZDBSegmentPackedFile::DoGetRecordSize(const cGZPersistResourceKey& key) {
@@ -643,6 +646,7 @@ std::uint32_t cGZDBSegmentPackedFile::DoGetRecordSize(const cGZPersistResourceKe
             std::uint32_t size = open->second->GetSize();
             if (size != 0xffffffffu) return size;
         }
+        if (const HeldWrite* held = NewestHeld(key)) return held->record ? held->record->GetSize() : 0xffffffffu;
     }
     auto c = compressed_.find(key);
     if (c != compressed_.end()) return c->second;
@@ -659,7 +663,13 @@ bool cGZDBSegmentPackedFile::DoOpenRecord(const cGZPersistResourceKey& key, cIGZ
 
     cGZPersistDBSerialRecord* record = nullptr;
     auto open = openRecords_.find(key);
-    if (open == openRecords_.end()) {
+    if (const HeldWrite* held = open == openRecords_.end() ? NewestHeld(key) : nullptr) {
+        if (!held->record) return false;
+        const std::uint32_t size = held->record->GetSize();
+        auto buffer = std::make_shared<std::vector<std::uint8_t>>(size);
+        if (!held->record->ReadSpan(buffer->data(), 0, size)) return false;
+        record = new cGZDBReadRecordRAM(buffer, size, key, this, true);
+    } else if (open == openRecords_.end()) {
         auto it = index_.find(key);
         if (it == index_.end()) return false;
         if (compressed_.find(key) == compressed_.end()) {
@@ -699,11 +709,13 @@ bool cGZDBSegmentPackedFile::DoOpenRecord(const cGZPersistResourceKey& key, cIGZ
 bool cGZDBSegmentPackedFile::DoOpenRecordForWrite(const cGZPersistResourceKey& key, cIGZPersistDBRecord** out) {
     if (!(openFlags_ & 2)) return false;
     if (openRecords_.find(key) != openRecords_.end()) return false;
+    if (!Exists(key)) return DoCreateNewRecord(key, out);
     auto it = index_.find(key);
-    if (it == index_.end()) return DoCreateNewRecord(key, out);
 
     cGZPersistDBSerialRecord* record;
-    if (compressed_.find(key) == compressed_.end()) {
+    if (const HeldWrite* held = NewestHeld(key)) {
+        record = new cGZDBWriteRecordPackedFile(0, held->record->GetSize(), key, this, true, held->record.get());
+    } else if (compressed_.find(key) == compressed_.end()) {
         record = new cGZDBWriteRecordPackedFile(it->second.offset, it->second.size, key, this, true);
     } else {
         std::vector<std::uint8_t> plain;
@@ -719,7 +731,7 @@ bool cGZDBSegmentPackedFile::DoOpenRecordForWrite(const cGZPersistResourceKey& k
 
 bool cGZDBSegmentPackedFile::DoCreateNewRecord(const cGZPersistResourceKey& key, cIGZPersistDBRecord** out) {
     if (!(openFlags_ & 2)) return false;
-    if (index_.find(key) != index_.end()) return false;
+    if (Exists(key)) return false;
     if (openRecords_.find(key) != openRecords_.end()) return false;
     auto* record = new cGZDBWriteRecordPackedFile(std::uint32_t{0}, std::uint32_t{0}, key, this, true);
     record->AddRef();
@@ -743,9 +755,9 @@ void cGZDBSegmentPackedFile::RemoveIndexedRecord(
 bool cGZDBSegmentPackedFile::DoDeleteRecord(const cGZPersistResourceKey& key) {
     if (!(openFlags_ & 2)) return false;
     if (openRecords_.find(key) != openRecords_.end()) return false;
-    auto it = index_.find(key);
-    if (it == index_.end()) return false;
-    RemoveIndexedRecord(key, it);
+    if (!Exists(key)) return false;
+    if (holding_) held_.push_back({key, nullptr});
+    else RemoveIndexedRecord(key, index_.find(key));
     return true;
 }
 
@@ -756,7 +768,7 @@ bool cGZDBSegmentPackedFile::DoCloseRecord(cIGZPersistDBRecord* view) {
     for (auto it = range.first; it != range.second; ++it) {
         cGZPersistDBSerialRecord* record = it->second;
         if (static_cast<cIGZPersistDBRecord*>(record) != view) continue;
-        if ((view->GetAccessFlags() & 2) && !WriteRecordInternal(record, key)) recordWriteFailed_ = true;
+        if ((view->GetAccessFlags() & 2) && !(holding_ ? HoldClosed(record, key) : WriteRecordInternal(record, key))) recordWriteFailed_ = true;
         precompressed_.erase(record);
         openRecords_.erase(it);
         record->DoPostClose();
@@ -780,6 +792,44 @@ bool cGZDBSegmentPackedFile::DoAbortRecord(cIGZPersistDBRecord* view) {
         return true;
     }
     return false;
+}
+
+// ------------------------------------------------------------------------------ held writes (port)
+
+bool cGZDBSegmentPackedFile::HoldWrites() { return holding_ = (openFlags_ & 2) != 0; }
+
+const cGZDBSegmentPackedFile::HeldWrite* cGZDBSegmentPackedFile::NewestHeld(const cGZPersistResourceKey& key) const {
+    const auto it = std::find_if(held_.rbegin(), held_.rend(), [&](const HeldWrite& write) { return write.key == key; });
+    return it == held_.rend() ? nullptr : &*it;
+}
+
+bool cGZDBSegmentPackedFile::Exists(const cGZPersistResourceKey& key) const {
+    const HeldWrite* held = NewestHeld(key);
+    return held ? held->record != nullptr : index_.find(key) != index_.end();
+}
+
+// Takes the bytes before DoPostClose lets go of them. A temporary file that is not whole fails here, as in WriteRecordInternal.
+bool cGZDBSegmentPackedFile::HoldClosed(cGZPersistDBSerialRecord* record, const cGZPersistResourceKey& key) {
+    auto* closed = static_cast<cGZDBWriteRecordPackedFile*>(record);   // the only kind that is open for writing
+    if (!closed->FlushTemporaryFile()) return false;
+    held_.push_back({key, closed->TakeBytes()});
+    return true;
+}
+
+bool cGZDBSegmentPackedFile::WriteHeld() {
+    if (!holding_ || !openRecords_.empty()) return false;
+    holding_ = false;
+    std::vector<HeldWrite> held;
+    held.swap(held_);
+    for (HeldWrite& write : held) {
+        if (recordWriteFailed_) break;   // the save has failed: the rest is dropped
+        const bool ok = !write.record ? DoDeleteRecord(write.key)
+                        : write.whole ? DoWriteRecord(write.key, write.record->Data(), write.record->GetSize())
+                                      : WriteRecordInternal(write.record.get(), write.key);
+        if (!ok) recordWriteFailed_ = true;
+        write.record.reset();
+    }
+    return !recordWriteFailed_;
 }
 
 void cGZDBSegmentPackedFile::PrecompressOpenWriteRecords() {
@@ -883,7 +933,15 @@ std::uint32_t cGZDBSegmentPackedFile::DoReadRecord(const cGZPersistResourceKey& 
             auto open = openRecords_.find(key);
             if (open != openRecords_.end() && (open->second->GetAccessFlags() & 2)) blocked = true;
         }
-        if (!blocked) {
+        if (const HeldWrite* held = blocked ? nullptr : NewestHeld(key)) {
+            if (held->record) {
+                result = held->record->GetSize();
+                if (buffer) {
+                    const std::uint32_t n = std::min(size, result);
+                    copied = result = held->record->ReadSpan(buffer, 0, n) ? n : 0;
+                }
+            }
+        } else if (!blocked) {
             auto it = index_.find(key);
             if (it != index_.end()) {
                 bool isCompressed = compressed_.find(key) != compressed_.end();
@@ -911,6 +969,10 @@ std::uint32_t cGZDBSegmentPackedFile::DoReadRecord(const cGZPersistResourceKey& 
 bool cGZDBSegmentPackedFile::DoWriteRecord(const cGZPersistResourceKey& key, void* buffer, std::uint32_t size) {
     if (!(openFlags_ & 2)) return false;
     if (openRecords_.find(key) != openRecords_.end()) return false;
+    if (holding_) {   // a copy: the bytes may be the city's
+        held_.push_back({key, std::make_unique<cGZDBWriteRecordPackedFile>(static_cast<const std::uint8_t*>(buffer), size, key, nullptr, true), true});
+        return true;
+    }
     auto old = index_.find(key);
     if (old != index_.end()) {
         RemoveIndexedRecord(key, old);
@@ -972,7 +1034,7 @@ bool cGZDBSegmentPackedFile::DoReadRecordToFile(const cGZPersistResourceKey& key
 
 bool cGZDBSegmentPackedFile::DoWriteRecordFromFile(const cGZPersistResourceKey& key, const cIGZString& path) {
     std::lock_guard<std::recursive_mutex> guard(mutex_);
-    if (!(openFlags_ & 2) || openRecords_.find(key) != openRecords_.end()) return false;
+    if (!(openFlags_ & 2) || holding_ || openRecords_.find(key) != openRecords_.end()) return false;
     auto old = index_.find(key);
     if (old != index_.end()) RemoveIndexedRecord(key, old);
     cRZFile in(path);
@@ -1018,7 +1080,7 @@ std::uint32_t cGZDBSegmentPackedFile::ReadRecordRaw(const cGZPersistResourceKey&
 bool cGZDBSegmentPackedFile::WriteRecordRaw(const cGZPersistResourceKey& key, const void* buffer,
                                             std::uint32_t size) {
     std::lock_guard<std::recursive_mutex> guard(mutex_);
-    if (!(openFlags_ & 2) || openRecords_.find(key) != openRecords_.end()) return false;
+    if (!(openFlags_ & 2) || holding_ || openRecords_.find(key) != openRecords_.end()) return false;
     auto old = index_.find(key);
     if (old != index_.end()) RemoveIndexedRecord(key, old);
     std::uint32_t offset = 0;
@@ -1253,7 +1315,7 @@ std::uint32_t cGZDBSegmentPackedFile::GetCompressedRecordLength(const cGZPersist
 
 bool cGZDBSegmentPackedFile::CompactDatabase() {
     std::lock_guard<std::recursive_mutex> guard(mutex_);
-    if (compacting_) return false;
+    if (compacting_ || holding_) return false;
     compacting_ = true;
     struct Reset { bool& f; ~Reset() { f = false; } } reset{compacting_};
 

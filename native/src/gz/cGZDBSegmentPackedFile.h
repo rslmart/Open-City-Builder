@@ -38,6 +38,8 @@
 
 constexpr std::uint32_t kPackedFileHeaderFileIdentifier = 0x46504244;  // 'DBPF'
 
+class cGZDBWriteRecordPackedFile;
+
 class cGZDBSegmentPackedFile : public cGZPersistDBSegment {
 public:
     enum OpenFlags : std::uint32_t { kOpenRead = 1, kOpenWrite = 2 };
@@ -129,6 +131,16 @@ public:
     // here. The records still close one by one in the caller's order, so the file is the one a record-by-record
     // compression writes.
     void PrecompressOpenWriteRecords();
+
+    // The port's: from HoldWrites() on, closing a write record, WriteRecord and DeleteRecord leave the file alone and go into a list, each
+    // with its own copy of the bytes. WriteHeld() does them in their order with the same functions, so the file is the one that writing at
+    // once gives. Meanwhile testing for, sizing, opening and reading a record give the newest held one; the key list, the raw access and the
+    // compressed flags still tell of the file, a ReadRecord into too small a buffer gives the first bytes also of a record that will be
+    // compressed, and Flush, WriteRecordRaw and CompactDatabase are refused. No locks: another thread may call WriteHeld() once it has the
+    // segment to itself. False: a write failed (Close says so too), HoldWrites() was not called, or a record is still open (then all stays held).
+    // A segment closed without WriteHeld() drops what it holds, and its Close answers false.
+    bool HoldWrites();
+    bool WriteHeld();
 protected:
     ~cGZDBSegmentPackedFile() override;
     void FinalRelease() override;
@@ -172,6 +184,14 @@ private:
     bool VerifyIndexRecordIntegrity();
     bool VerifyHoleRecordIntegrity();
     bool WriteRecordInternal(cGZPersistDBSerialRecord* record, const cGZPersistResourceKey& key);
+    struct HeldWrite {
+        cGZPersistResourceKey key;
+        std::unique_ptr<cGZDBWriteRecordPackedFile> record;   // none: the key is deleted
+        bool whole = false;                                   // by WriteRecord, not by closing a record
+    };
+    const HeldWrite* NewestHeld(const cGZPersistResourceKey& key) const;
+    bool Exists(const cGZPersistResourceKey& key) const;   // held or in the file
+    bool HoldClosed(cGZPersistDBSerialRecord* record, const cGZPersistResourceKey& key);
     struct Stored {   // where a record of a package open for reading only lies: good without the lock, and after a Close
         std::shared_ptr<const cRZFile::ReadHandle> file;
         std::uint64_t at = 0;
@@ -198,6 +218,8 @@ private:
     bool recordWriteFailed_ = false;   // a record closed for writing could not be written; Close reports it
     std::map<cGZPersistResourceKey, RecordDataInfo, cGZPersistResourceKeyOrder> index_;
     bool indexDirty_ = false;
+    bool holding_ = false;
+    std::vector<HeldWrite> held_;   // oldest first
     cRZString path_;
     cRZFile file_;
     std::uint32_t fileStartingOffset_ = 0;

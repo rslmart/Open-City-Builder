@@ -67,9 +67,9 @@ private:
 
 class cGZDBWriteRecordPackedFile final : public cGZPersistDBSerialRecord {
 public:
-    // Loads the existing record bytes [fileOffset, fileOffset+size) of the segment (size 0: empty).
+    // Loads the existing record bytes [fileOffset, fileOffset+size) of the segment (size 0: empty), or of `held`, which keeps them.
     cGZDBWriteRecordPackedFile(std::uint32_t fileOffset, std::uint32_t size, const cGZPersistResourceKey& key,
-                               cGZDBSegmentPackedFile* segment, bool littleEndian);
+                               cGZDBSegmentPackedFile* segment, bool littleEndian, cGZDBWriteRecordPackedFile* held = nullptr);
     // Starts from caller-supplied bytes (a decompressed record).
     cGZDBWriteRecordPackedFile(const std::uint8_t* data, std::uint32_t size, const cGZPersistResourceKey& key,
                                cGZDBSegmentPackedFile* segment, bool littleEndian);
@@ -88,6 +88,13 @@ public:
     bool WriteRecordToParent(std::uint32_t fileOffset, std::uint32_t size);
     // port: false when the disk refused a write to the temporary file, which then holds old bytes (the original does not look).
     bool FlushTemporaryFile() { return !tempFile_ || tempFile_->Flush(); }
+    // port, for a write that is held (cGZDBSegmentPackedFile::HoldWrites): a record that has this one's bytes, its memory or its
+    // temporary file, and no reference to the segment. This one is left empty.
+    std::unique_ptr<cGZDBWriteRecordPackedFile> TakeBytes();
+    bool ReadSpan(void* destination, std::uint32_t at, std::uint32_t byteCount) {
+        return byteCount == 0 || (SeekAbsolute(at) && GetFieldVoid(destination, byteCount));
+    }
+    std::uint8_t* Data() { return buffer_.data(); }   // of a record made from the caller's bytes, which never has a temporary file
 
 private:
     bool SpillToTemporaryFile();

@@ -3,6 +3,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -210,6 +211,127 @@ static void ReadsSideBySide(const std::filesystem::path& root) {
     CHECK(readsOneAtATime == 0);
     seg->Shutdown();
     seg->Release();
+}
+
+#if !defined(_WIN32)   // Windows has no such limit
+// `writes` with no file allowed to grow over 1,000,000 bytes: a full disk.
+static void WithFileLimit(const std::function<void()>& writes) {
+    rlimit limit{};
+    CHECK(getrlimit(RLIMIT_FSIZE, &limit) == 0);
+    rlimit low = limit;
+    low.rlim_cur = 1000000;
+    const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+    CHECK(setrlimit(RLIMIT_FSIZE, &low) == 0);
+    writes();
+    CHECK(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+    std::signal(SIGXFSZ, handler);
+}
+#endif
+
+// Opens `key` for writing, as the save does, and adds `bytes` at its end.
+static bool Append(cGZDBSegmentPackedFile& seg, const cGZPersistResourceKey& key, const std::vector<std::uint8_t>& bytes) {
+    cIGZPersistDBRecord* rec = nullptr;
+    void* raw = nullptr;
+    if (!seg.OpenRecord(key, &rec, 2) || !rec->QueryInterface(kGZIID_cIGZPersistDBSerialRecord, &raw)) return false;
+    auto* serial = static_cast<cIGZPersistDBSerialRecord*>(raw);
+    bool ok = serial->SeekAbsolute(serial->GetSize()) && serial->SetFieldVoid(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
+    serial->Release();
+    cIGZPersistDBRecord* again = nullptr;   // open: refused, and WriteHeld() waits for it
+    std::uint8_t byte = 0;
+    ok = ok && !seg.OpenRecord(key, &again, 1) && !seg.OpenRecord(key, &again, 2) && !seg.DeleteRecord(key) && !seg.WriteRecord(key, &byte, 1) && !seg.WriteHeld();
+    return seg.CloseRecord(&rec) && ok;
+}
+
+// HoldWrites and WriteHeld: a list of calls done at once and held gives the same answers on the way and the same file but for its two dates.
+static void HeldWrites(const std::filesystem::path& root) {
+    constexpr std::uint32_t kType = 0x5a7e0001;   // the temporary files of these records alone
+    int before = 0;   // what a run that crashed left
+    const auto temporaryFiles = [&before] {
+        int count = -before;
+        for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::temp_directory_path()))
+            count += entry.path().filename().string().rfind("Record_5a7e0001_", 0) == 0;
+        return count;
+    };
+    before = temporaryFiles();
+    enum Do { kAppend, kWhole, kDelete };
+    const struct Call { Do what; std::uint32_t id; std::vector<std::uint8_t> bytes; } calls[] = {
+        {kAppend, 1, Payload(5000, 0, 1)},      // new, will be compressed
+        {kWhole, 2, Payload(300, 0, 2)},        // whole, will be compressed
+        {kWhole, 3, Payload(5000, 1, 3)},       // whole, does not compress
+        {kAppend, 4, Payload(2100000, 1, 4)},   // new, in a temporary file
+        {kDelete, 3, {}},
+        {kDelete, 3, {}},                       // gone already: refused
+        {kAppend, 5, Payload(4000, 1, 5)},      // fits the hole of 3
+        {kAppend, 1, Payload(3000, 1, 6)},      // to one that is compressed
+        {kAppend, 4, Payload(100000, 0, 7)},    // to one over 2 MB, twice
+        {kAppend, 4, Payload(7, 1, 8)},
+        {kDelete, 2, {}},
+        {kAppend, 2, Payload(900, 1, 9)},       // deleted, then written again
+        {kWhole, 3, Payload(2100000, 1, 10)},   // the same, whole and over 2 MB
+        {kAppend, 3, Payload(50, 0, 11)},
+        {kWhole, 6, {}},                        // empty, whole and closed
+        {kAppend, 7, {}},
+        {kAppend, 6, Payload(60, 0, 12)},
+        {kAppend, 7, Payload(60, 1, 13)},       // (a file with a record that was closed empty does not open again)
+    };
+    std::filesystem::create_directories(root);
+    std::vector<std::vector<std::uint8_t>> answers[2];
+    std::vector<std::vector<char>> files[2];
+    for (const bool hold : {false, true}) {
+        const std::string path = (root / (hold ? "held.dat" : "direct.dat")).string();
+        auto* seg = NewSegment(path);
+        for (int round = 0; round < 2; ++round) {   // the second one over the file of the first
+            CHECK(seg->Open(true, true) && seg->SetHoleUseFlags(2));   // not compacted at the end, which would hide the order
+            CHECK(!hold || seg->HoldWrites());
+            const auto length = std::filesystem::file_size(path);
+            std::deque<std::vector<std::uint8_t>> city;
+            for (const Call& call : calls) {
+                const cGZPersistResourceKey key{kType, 1, call.id};
+                std::vector<std::uint8_t>& mine = city.emplace_back(call.bytes);
+                bool ok = call.what == kDelete ? seg->DeleteRecord(key)
+                          : call.what == kAppend ? Append(*seg, key, mine) : seg->WriteRecord(key, mine.data(), static_cast<std::uint32_t>(mine.size()));
+                std::fill(mine.begin(), mine.end(), 0xee);   // the city goes on: the bytes are no longer the save's
+                answers[hold].push_back({ok});
+                for (std::uint32_t id = 1; id <= 7; ++id) {
+                    const cGZPersistResourceKey asked{kType, 1, id};
+                    std::uint32_t size = 0, got = seg->GetRecordSize(asked);
+                    std::vector<std::uint8_t> whole(got == 0xffffffffu ? 4 : got);
+                    const std::uint32_t answered = seg->ReadRecord(asked, nullptr, size);
+                    size = static_cast<std::uint32_t>(whole.size());
+                    ok = seg->TestForRecord(asked) == (got != 0xffffffffu) && answered == got && (size == 0 || seg->ReadRecord(asked, whole.data(), size) == got);
+                    whole.push_back(ok);
+                    answers[hold].push_back(whole);
+                    answers[hold].push_back(Bytes(*seg, asked));
+                }
+            }
+            CHECK(!hold || std::filesystem::file_size(path) == length);
+            bool wrote = false;
+            if (hold) std::thread([&] { wrote = seg->WriteHeld(); }).join();
+            CHECK(wrote == hold && temporaryFiles() == 0 && seg->Close());
+            std::ifstream in(path, std::ios::binary);
+            files[hold].emplace_back(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            CHECK(files[hold].back().size() > 4200000);
+            std::fill_n(files[hold].back().begin() + 0x18, 8, 0);   // created, modified
+        }
+        seg->Shutdown();
+        seg->Release();
+    }
+    CHECK(answers[0] == answers[1] && answers[0][0] == std::vector<std::uint8_t>{1} && answers[0][1].back() == 1);
+    CHECK(files[0] == files[1]);
+
+    for (const int end : {0, 1, 2}) {   // dropped, closed, or a write failed midway: no temporary file stays, and the close says no
+        auto* seg = NewSegment((root / "failed.dat").string());
+        CHECK(seg->Open(true, true) && seg->HoldWrites());
+        for (std::uint32_t id : {1, 2, 3}) CHECK(Append(*seg, {kType, 1, id}, Payload(id == 1 ? 5000 : 2100000, 1, id)));
+        CHECK(temporaryFiles() == 2);
+#if !defined(_WIN32)
+        if (end == 2) WithFileLimit([&] { CHECK(!seg->WriteHeld() && temporaryFiles() == 0 && seg->TestForRecord({kType, 1, 1}) && !seg->TestForRecord({kType, 1, 3})); });
+#endif
+        if (end != 0) CHECK(!seg->Close());
+        seg->Release();
+        CHECK(temporaryFiles() == 0);
+        std::filesystem::remove(root / "failed.dat");
+    }
 }
 
 int main(int argc, char** argv) {
@@ -645,7 +767,7 @@ int main(int argc, char** argv) {
     // A record of 2,000,000 bytes or more is kept in a temporary file while it is written. When the disk refuses a write to that
     // file (here a file size limit) the segment's close answers false, and the segment keeps what it had: an existing record its
     // old bytes, a new one (compressed ahead of its close) no entry.
-    for (const bool existing : {true, false}) {
+    for (const auto& [existing, hold] : {std::pair{true, false}, {false, false}, {true, true}, {false, true}}) {   // `hold`: the same with the writes held
         const std::string file = (dir / "refused.dat").string();
         std::filesystem::remove(file);
         const cGZPersistResourceKey oldKey{0x12, 0x22, 8}, newKey{0x12, 0x22, 9};
@@ -654,27 +776,22 @@ int main(int argc, char** argv) {
         seg->EnableCompressionForAllRecords(false);
         CHECK(seg->Open(true, true) && seg->WriteRecord(oldKey, data.data(), 2100000) && seg->Close());
         seg->EnableCompressionForAllRecords(!existing);
-        CHECK(seg->Open(true, true));
+        CHECK(seg->Open(true, true) && (!hold || seg->HoldWrites()));
         cIGZPersistDBRecord* rec = nullptr;
         CHECK(seg->OpenRecord(existing ? oldKey : newKey, &rec, 2));
         void* raw = nullptr;
         CHECK(rec && rec->QueryInterface(kGZIID_cIGZPersistDBSerialRecord, &raw));
         auto* record = static_cast<cIGZPersistDBSerialRecord*>(raw);
-        rlimit limit{};
-        CHECK(getrlimit(RLIMIT_FSIZE, &limit) == 0);
-        rlimit low = limit;
-        low.rlim_cur = 1000000;
-        const auto handler = std::signal(SIGXFSZ, SIG_IGN);
-        CHECK(setrlimit(RLIMIT_FSIZE, &low) == 0);
-        const std::uint32_t patch = 0xdeadbeef;
-        if (existing) CHECK(record->SeekAbsolute(1500000) && record->SetFieldVoid(&patch, 4));
-        else record->SetFieldVoid(data.data(), 2100000);
-        record->SeekAbsolute(0);   // the waiting bytes are written here at the latest, and refused
-        CHECK(setrlimit(RLIMIT_FSIZE, &limit) == 0);
-        std::signal(SIGXFSZ, handler);
+        WithFileLimit([&, existing = existing] {
+            const std::uint32_t patch = 0xdeadbeef;
+            if (existing) CHECK(record->SeekAbsolute(1500000) && record->SetFieldVoid(&patch, 4));
+            else record->SetFieldVoid(data.data(), 2100000);
+            record->SeekAbsolute(0);   // the waiting bytes are written here at the latest, and refused
+        });
         record->Release();
         seg->PrecompressOpenWriteRecords();
         seg->CloseRecord(&rec);
+        CHECK(!seg->WriteHeld());
         CHECK(!seg->Close());
         CHECK(seg->Open(true, false));
         std::vector<std::uint8_t> back(2100000);
@@ -687,6 +804,7 @@ int main(int argc, char** argv) {
     }
 #endif
     ReadsSideBySide(dir / "side");
+    HeldWrites(dir / "held");
     std::filesystem::remove_all(dir);
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::puts("gz_packedfile: all tests passed");

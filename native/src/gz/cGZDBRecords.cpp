@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 #include "gz/cGZDBSegmentPackedFile.h"
 #include "rz/cRZFile.h"
@@ -137,12 +138,16 @@ void cGZDBReadRecordPackedFile::DoPostClose() {
 
 cGZDBWriteRecordPackedFile::cGZDBWriteRecordPackedFile(std::uint32_t fileOffset, std::uint32_t size,
                                                        const cGZPersistResourceKey& key,
-                                                       cGZDBSegmentPackedFile* segment, bool littleEndian)
+                                                       cGZDBSegmentPackedFile* segment, bool littleEndian,
+                                                       cGZDBWriteRecordPackedFile* held)
     : cGZPersistDBSerialRecord(key, segment ? static_cast<cIGZPersistDBSegment*>(segment) : nullptr, littleEndian),
       packed_(segment) {
     kind_ = kKindWrite;
     accessFlags_ = 3;
     if (size == 0) return;
+    const auto read = [&](std::uint8_t* to, std::uint32_t at, std::uint32_t n) {
+        return held ? held->ReadSpan(to, at, n) : packed_->ReadFileSpan(to, fileOffset + at, n);
+    };
     if (size >= kInitialSpillSize && !triedSpill_) {
         triedSpill_ = true;
         char name[64];
@@ -160,7 +165,7 @@ cGZDBWriteRecordPackedFile::cGZDBWriteRecordPackedFile(std::uint32_t fileOffset,
                 bool wrote = true;
                 while (done < size && wrote) {
                     std::uint32_t n = std::min<std::uint32_t>(size - done, 0x4000);
-                    if (!packed_->ReadFileSpan(chunk.data(), fileOffset + done, n)) { ok = false; break; }
+                    if (!read(chunk.data(), done, n)) { ok = false; break; }
                     wrote = tempFile_->Write(chunk.data(), n);
                     done += n;
                 }
@@ -172,7 +177,7 @@ cGZDBWriteRecordPackedFile::cGZDBWriteRecordPackedFile(std::uint32_t fileOffset,
     }
     if (!tempFile_) {
         buffer_.resize(size);
-        packed_->ReadFileSpan(buffer_.data(), fileOffset, size);
+        read(buffer_.data(), 0, size);
     }
 }
 
@@ -187,6 +192,14 @@ cGZDBWriteRecordPackedFile::cGZDBWriteRecordPackedFile(const std::uint8_t* data,
 }
 
 cGZDBWriteRecordPackedFile::~cGZDBWriteRecordPackedFile() { DiscardTemporaryFile(); }
+
+std::unique_ptr<cGZDBWriteRecordPackedFile> cGZDBWriteRecordPackedFile::TakeBytes() {
+    auto own = std::make_unique<cGZDBWriteRecordPackedFile>(nullptr, 0u, key_, nullptr, littleEndian_);
+    own->packed_ = packed_;   // where WriteRecordToParent writes
+    if (tempFile_) own->tempFile_ = std::exchange(tempFile_, nullptr);   // (the buffer is empty then, but still has its 2 MB)
+    else own->buffer_.swap(buffer_);
+    return own;
+}
 
 void cGZDBWriteRecordPackedFile::DiscardTemporaryFile() {
     if (!tempFile_) return;
