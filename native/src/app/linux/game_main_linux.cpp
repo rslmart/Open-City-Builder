@@ -1185,10 +1185,6 @@ void Frame() {
         native::TickSimulatorServices(++tickNumber);
     }
     gLaps.Lap("sim");
-    // In a city the animation tick manager is ticked here (the region screen ticks it from its GZPaint; the city view's per-frame call is
-    // not recovered). Init is idempotent: the region screen shut it down when the city replaced it.
-    if (gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks()) native::TickAnimation();
-    gLaps.Lap("anim");
     native::EndFrameJobs();
     native::TickAudio();   // the framework's tick of the radio and the soundscape and ambience managers
     native::TickScriptServer();   // the framework's tick of the script server (its scripts run here)
@@ -1231,6 +1227,12 @@ void Frame() {
         gDriver->Clear(gd::kClearColor);
         InvalidateTree(gMgr->GetMainWindow());
     }
+    // The city view's GZPaint (Windows 0x007f6200) ticks the animations (0x007f6367) right before it draws (0x007f6388), so the messages
+    // above come after a draw and before the next tick: a tick can track a My Sim anew, and only a draw gives the new track the place
+    // on screen that the Sim's balloon asks for. Here and not in GZPaint: the scene is prepared before the paint.
+    // Init is idempotent: the region screen shut the ticks down when the city replaced it.
+    if (gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks()) native::TickAnimation();
+    gLaps.Lap("anim");
     gMgr->Pump();
     gLaps.Lap("pump");
     if (!native::GraphicsDrawPaused()) gMgr->Plot();   // cGZGraphicSystem::Draw returns at once while the draw is paused

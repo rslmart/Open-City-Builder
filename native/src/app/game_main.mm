@@ -415,9 +415,6 @@ void Frame() {
         static std::uint32_t tickNumber = 0;
         native::TickSimulatorServices(++tickNumber);
     }
-    // In a city the animation tick manager is ticked here (the region screen ticks it from its GZPaint; the city view's per-frame call is
-    // not recovered). Init is idempotent: the region screen shut it down when the city replaced it.
-    if (gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks()) native::TickAnimation();
     native::EndFrameJobs();
     native::TickAudio();   // the framework's tick of the radio and the soundscape and ambience managers
     PumpTimers();
@@ -432,6 +429,8 @@ void Frame() {
     if (regionScreen) InvalidateTree(gMgr->GetMainWindow());   // the backdrop draws the map under the windows every frame
     // The city view redraws the 3D scene into the whole screen every frame, so the windows over it repaint every frame too.
     if (gAppWindow && gAppWindow->View3D() && !regionScreen) InvalidateTree(gMgr->GetMainWindow());
+    // The city view's animation tick, right before the draw (Windows 0x007f6367); why, see Frame in linux/game_main_linux.cpp.
+    if (gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks()) native::TickAnimation();
     gMgr->Pump();
     gMgr->Plot();
 }

@@ -4,7 +4,7 @@
 #include "gz/Buffer.h"
 #include "gz/Font.h"
 
-struct FakeCountedBuffer final : cIGZBuffer {
+struct FakeCountedBuffer : cIGZBuffer {
     int refs = 0;
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return ++refs; }
