@@ -85,12 +85,15 @@ public:
     float DetailX() const { return detailX_; }
     float DetailY() const { return detailY_; }
     cRZRect ToPixels(const cRZRect& r) const;
-    // every live buffer (debug dumps of private buffers)
+    // Every window's private buffer, the main thread's list (BufferDetailScale, debug dumps). A buffer made elsewhere is in none: the
+    // simulation thread draws a call number or a sign's text in one of its own (built-in mod "simthread").
     static const std::vector<Buffer*>& All();
 
 private:
+    friend class Graphics;   // DrawSystemCreateBuffer lists what it makes
     int refs_ = 1;
     bool onScreen_;
+    bool listed_ = false;
     bool detailed_ = false;
     float detailX_ = 1.0f, detailY_ = 1.0f;
     cRZRect logical_{};
@@ -112,9 +115,7 @@ public:
     IWinBuffer* PrimaryBuffer() override { return primary_.get(); }
     bool DrawSystemActive() override { return true; }
     // An empty window has no private buffer (cGZBuffer::Init refuses a zero size; the native buffer crashed on one).
-    IWinBuffer* DrawSystemCreateBuffer(int width, int height) override {
-        return width > 0 && height > 0 ? new Buffer(width, height, false, detailX_, detailY_) : nullptr;
-    }
+    IWinBuffer* DrawSystemCreateBuffer(int width, int height) override;
     bool BufferDetailScale(IWinBuffer* buffer, float& sx, float& sy) override;
     // Phase 9: private buffers made from now on hold this many pixels per game pixel (window pixels / game resolution), so
     // windows are drawn at the frame's resolution. SC4_UIDETAIL=0 keeps them at the game's resolution.

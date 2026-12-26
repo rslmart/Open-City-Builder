@@ -8,6 +8,7 @@
 #include "gz/DrawContextRenderToBuffer.h"
 #include "gz/DrawSystem.h"
 #include "gz/GZFramework.h"
+#include "platform/CityLock.h"
 
 namespace native {
 
@@ -63,7 +64,7 @@ private:
 // The screen buffer's pixels (its context asks for the engine lazily, when it first needs a target, so the choice is made by
 // the target rather than by when the request arrives).
 gz::IDrawTargetBuffer* g_screenTarget = nullptr;
-std::vector<Buffer*> g_buffers;
+std::vector<Buffer*> g_buffers;   // Buffer::All
 
 }  // namespace
 
@@ -91,7 +92,6 @@ std::uint32_t DriverServices::BufferCacheClock() {
 const std::vector<Buffer*>& Buffer::All() { return g_buffers; }
 
 Buffer::Buffer(int width, int height, bool onScreen, float detailX, float detailY) : onScreen_(onScreen) {
-    g_buffers.push_back(this);
     detailed_ = !onScreen && (std::fabs(detailX - 1.0f) > 1e-4f || std::fabs(detailY - 1.0f) > 1e-4f);
     if (detailed_) {
         detailX_ = detailX;
@@ -135,7 +135,10 @@ bool Buffer::IsPixelTransparent(int x, int y) {
 }
 
 Buffer::~Buffer() {
-    g_buffers.erase(std::remove(g_buffers.begin(), g_buffers.end(), this), g_buffers.end());
+    if (listed_) {
+        platform::AssertMainSide("the end of a window's buffer");
+        g_buffers.erase(std::remove(g_buffers.begin(), g_buffers.end(), this), g_buffers.end());
+    }
     if (asBuffer_) asBuffer_->Release();
     if (context_) context_->Release();
     if (buffer_) buffer_->Release();
@@ -191,6 +194,15 @@ void Graphics::SetDetailScale(float sx, float sy) {
     if (off && off[0] == '0') sx = sy = 1.0f;
     detailX_ = sx > 0.0f ? sx : 1.0f;
     detailY_ = sy > 0.0f ? sy : 1.0f;
+}
+
+IWinBuffer* Graphics::DrawSystemCreateBuffer(int width, int height) {
+    if (width <= 0 || height <= 0) return nullptr;
+    platform::AssertMainSide("a window's new buffer");
+    auto* buffer = new Buffer(width, height, false, detailX_, detailY_);
+    g_buffers.push_back(buffer);
+    buffer->listed_ = true;
+    return buffer;
 }
 
 bool Graphics::BufferDetailScale(IWinBuffer* buffer, float& sx, float& sy) {
