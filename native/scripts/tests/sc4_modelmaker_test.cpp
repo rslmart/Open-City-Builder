@@ -391,7 +391,12 @@ struct FakeBuildingOccupant final : sc4::cISC4BuildingOccupant {
     sc4::BuildingProfile profile;
     cRZString name;
     std::uint32_t refs = 1;
-    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    bool QueryInterface(std::uint32_t id, void** out) override {
+        if (id != sc4::kGZIID_cISC4BuildingOccupant) return false;
+        AddRef();
+        *out = static_cast<sc4::cISC4BuildingOccupant*>(this);
+        return true;
+    }
     std::uint32_t AddRef() override { return ++refs; }
     std::uint32_t Release() override { return refs > 1 ? --refs : refs; }
     cISC4Occupant* AsOccupant() override { return occupant; }
@@ -2484,6 +2489,22 @@ int main() {
                 CHECK(city.Models(City::kTwoCells) == 0 || !pieces);
                 list.push_back(city.made[City::kTwoCells]);
                 city.Tell(sc4::kMessageOccupantInserted, City::kTwoCells);
+                ends.push_back(city.State());
+            }
+            {   // a building goes up whose cell waits: the message names it by its own interface, not as an occupant
+                City city(pieces);
+                city.Turn(2);
+                FakeBuildingOccupant building;
+                building.occupant = city.made[City::kFar];
+                building.completion = 0.5f;
+                CHECK(city.Old(City::kFar) == pieces);
+                city.Do([&] {
+                    FakeMessage message;
+                    message.type = sc4::kMessageBuildingCompletionChanged;
+                    message.void1 = static_cast<sc4::cISC4BuildingOccupant*>(&building);
+                    city.maker->DoMessage(&message);
+                });
+                CHECK(city.Models(City::kFar) == 0 && building.refs == 1);
                 ends.push_back(city.State());
             }
             for (bool turnFirst : {false, true}) {   // the view's filter changes too
