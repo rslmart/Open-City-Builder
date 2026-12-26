@@ -385,7 +385,7 @@ bool cGZMessageServer2::GeneralMessagePostToTarget(cIGZMessage2* message, cIGZMe
 }
 
 // Known limit (port, with windows held for): a post that the other side is just handing over or sending is missed by the cancel. It has a
-// reference to its target all the while, so that one hears one late message and is not gone.
+// reference to its target all the while, so that one hears one late message and is not gone (one that posts to itself again would go on: no such overlap is known).
 bool cGZMessageServer2::CancelGeneralMessagePostsToTarget(cIGZMessageTarget2* target) {
     const auto toTarget = [&](const GeneralMessageTargetInfo& info) { return info.target.get() == target; };
     const bool onMain = platform::OnMainThread(), city = !isWindow_ || !onMain || platform::OwnsCityLock();
@@ -475,6 +475,7 @@ bool cGZMessageServer2::OnTick(std::uint32_t) {
     }
     if (lock) lock.unlock();
 general:
+    if (isWindow_) MakeChanges(city_);   // what the last one posted to one target goes in this tick too
     std::size_t pending;
     {
         const auto guard = Guard(generalLock_);

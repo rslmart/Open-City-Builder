@@ -227,6 +227,14 @@ int main() {
         CHECK(window.got.size() == 3 && late.got.size() == 5 && subject.refs == 0);
         server->SendFree(true);
         CHECK(window.got.size() == 4 && late.got.size() == 5);
+        // the last message of a tick, whose handler posts to one target: that goes in the same tick, also where the queue is not always cleared (the game)
+        server->SetAlwaysClearQueueOnTick(false);
+        late.got.clear();
+        late.onMessage = [&] { server->GeneralMessagePostToTarget(eleven, &late); late.onMessage = nullptr; };
+        std::thread([&] { Post(server, Msg(10), false); server->OnTick(0); }).join();
+        CHECK((late.got == std::vector<std::uint32_t>{10, 11}));
+        server->SetAlwaysClearQueueOnTick(true);
+        server->DropFree();
         // what a window ignores is not kept; the city's listener hears all of it inside the send
         {
             static Bar bar;

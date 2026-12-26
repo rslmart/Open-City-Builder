@@ -127,6 +127,7 @@ bool cSC4AnimationTickManager::NoteChange(Change change, cIGZMessageTarget2* obj
     if (main && city && inTick_) return false;   // the tick skips it (QueueDelayed), and it comes here again behind it
     if (change != Change::Move) platform::AssertMainSide("a window's place in the animation ticks");
     if (change == Change::Add) object->AddRef();
+    // Known limit: a move by the simulation between whose two pushes the main thread takes the window out and in again leaves it with two rates.
     forFree_.Push({change, object, priority});   // first: what is out of the buckets is in there by then (ChangeFree)
     forBuckets_.Push({change, object, priority});
     if (city && !inTick_) ChangeBuckets();
