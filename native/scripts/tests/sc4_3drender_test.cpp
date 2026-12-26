@@ -1138,6 +1138,25 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             step(redraws);
             CHECK(takes() && frame(false) == pictures[1]);
         }
+        if (withStore) {   // A load's step at a far view: many places that the view does not show, and behind them one that it does. Only that one is drawn again.
+            const int zoomNow = render->GetViewUtilities()->Zoom(), age = std::exchange(host.settings.dirtyMaxAge, 0);
+            const unsigned drawn = render->Statics()->stepped;
+            step([&] {
+                for (int i = 0; i < 20000; ++i) render->RedrawPlace({{16.0f, 0.0f, 16.0f}, {24.0f, 8.0f, 24.0f}});
+                fixed.id = 9;
+                CHECK(render->ChangeModel(&fixed, 2));
+                publish();
+            });
+            render->wholeMs[zoomNow] = 0.0;   // a whole one notes its time
+            CHECK(takes() && frame(false) == pictures[1] && render->DirtyRectangleCount() == 1);
+            step(publish);   // the place is due
+            CHECK(takes() && std::ranges::any_of(frame(false), [](const std::string& call) { return call.starts_with("texture 10180 "); }));
+            CHECK(render->wholeMs[zoomNow] == 0.0 && render->Statics()->stepped == drawn + 1 && render->DirtyRectangleCount() == 0 && render->PictureKept());
+            fixed.id = 3;
+            host.settings.dirtyMaxAge = age;
+            step([&] { CHECK(render->ChangeModel(&fixed, 2)); redraws(); });
+            CHECK(takes() && frame(false) == pictures[1] && render->wholeMs[zoomNow] > 0.0);
+        }
         {   // The green copy of a hidden car (cSC4Automaton::InitGhostModel), static by its properties, moves by one step and goes by the next,
             // each redraw due alone: every picture has the copy of its own step only, and the kept static view never has one.
             FakeModel green;

@@ -249,16 +249,16 @@ private:
         Count(cell.ready.texture, by);
     }
     void Take(const StaticRedraws& news) {
+        constexpr std::size_t kMost = 4096;   // that wait from the packets before: nothing is drawn. One packet's own are any number
+        redrawAll |= news.all || redraws.size() > kMost;
+        if (redrawAll) redraws.clear();
         for (const std::uint32_t thing : news.gone) {
             if (thing < cells_.size()) Count(std::exchange(cells_[thing], {}), -1);   // it names no texture any more
             for (StaticRedraw& redraw : redraws)
                 if (redraw.thing == thing + 1) redraw.thing = 0;
         }
         gone.insert(gone.end(), news.gone.begin(), news.gone.end());
-        constexpr std::size_t kMost = 4096;   // the view moves on for long
-        redrawAll |= news.all || redraws.size() + news.places.size() > kMost;
-        if (redrawAll) redraws.clear();
-        else redraws.insert(redraws.end(), news.places.begin(), news.places.end());
+        if (!redrawAll) redraws.insert(redraws.end(), news.places.begin(), news.places.end());
     }
     template <class T>
     static void Put(std::vector<const T*>& list, std::uint32_t at, const T* now) {

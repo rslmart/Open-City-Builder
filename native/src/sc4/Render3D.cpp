@@ -1944,7 +1944,9 @@ void cSC43DRender::QueueDirtyRectangleForBox(int kind, const float* boxMin, cons
     // 0x100761a4e: ProjectBoundingBoxToViewportRectangle writes the rectangle's top-left and bottom-right corners into
     // two adjacent pairs, which is exactly a cRZRect.
     if (HoldsRedraws()) {   // port
-        constexpr std::size_t kMost = 4096;   // the view moves on for long, or nothing is drawn
+        // Nothing is drawn for long. Until then every place goes, also one that the step's view does not show: the drawing's may by then. The loader brings
+        // thousands in a step, at the farthest view mostly outside it: the drawing drops those (AddDirtyRectangle).
+        constexpr std::size_t kMost = 65536;
         if (redrawAll_) return;
         if (redraws_.size() == kMost) return DoFullViewUpdate(kViewUpdateDirtyRectOverflow);
         Redraw redraw{kind, extra, {}, model};
