@@ -12,6 +12,9 @@
 #include "gz/WinGen.h"
 #include "gz/WinSlider.h"
 #include "gz/WinText.h"
+#include "sc4/NeighborDeal.h"
+#include "sc4/NeighborsSimulator.h"
+#include "sc4/Ordinance.h"
 #include "sc4/Budget.h"
 #include "sc4/BudgetSimulator.h"
 #include "sc4/SC4Utilities.h"
@@ -46,9 +49,31 @@ struct TestEnv final : sc4::IBudgetSimEnvironment {
     std::string BuildingName(std::uint32_t) override { return std::string(); }
 };
 
+struct TestDealHost final : sc4::INeighborDealHost {
+    bool CityHasBudget() override { return false; }
+    double DealCost(double, std::uint32_t, void*) override { return 0; }
+    bool CityEntryAtCell(int, int, void*&) override { return false; }
+    void* CurrentCity() override { return nullptr; }
+    double CurrentCityFunds() override { return 0; }
+    void ReportDealStatus(bool, sc4::cSC4NeighborDeal*) override {}
+};
+
+// one power sale in the neighbor deal dialog
+struct TestNeighbors final : sc4::cSC4NeighborsSimulator {
+    sc4::cSC4NeighborDeal* deal = nullptr;
+    bool ProposeDeals(sc4::DealList&, bool) override { return false; }
+    void FindDeals(std::uint32_t type, sc4::DealList& out) override {
+        if (type == 0x4773ffe1) out.push_back(cRZAutoRefCount<sc4::cISC4NeighborDeal>(deal));
+    }
+};
+
 struct Host final : sc4::ISubBudgetWindowHost {
     FakeMgr2* mgr = nullptr;
     sc4::cSC4BudgetSimulator* budget = nullptr;
+    sc4::cSC4OrdinanceSimulator* ordinances = nullptr;
+    sc4::cSC4NeighborsSimulator* neighbors = nullptr;
+    sc4::cSC4OrdinanceSimulator* OrdinanceSimulator() override { return ordinances; }
+    sc4::cSC4NeighborsSimulator* NeighborsSimulator() override { return neighbors; }
     cGZBuffer strip;   // every art strip: 500 x 20 (rows of 10)
     Host() {
         cGZBufferColorType type;
@@ -141,6 +166,23 @@ std::string Caption(cIGZWin* root, std::uint32_t id) {
 
 constexpr std::uint32_t kGroup = 0x4a357b40;
 
+// A mouse press at the middle of the button, given to the dialog's parent, reaches the button (not only its left end).
+bool ClickReaches(FakeMgr2& mgr, cIGZWin* parent, cIGZWin* dialog, std::uint32_t id) {
+    cIGZWin* button = dialog->GetChildWindowFromIDRecursive(id);
+    if (!button || button->GetW() != 180) return false;
+    int x = button->GetW() / 2, y = button->GetH() / 2;
+    button->WindowToScreenCoordinates(x, y);
+    cGZMessage message;
+    message.type = kGZMsgMouseDownL;
+    message.param1 = static_cast<std::uint32_t>(x);
+    message.param2 = static_cast<std::uint32_t>(y);
+    message.param3 = 0;
+    mgr.mouseWin = nullptr;
+    parent->ProcessCursorMessage(message);
+    mgr.capture = nullptr;
+    return mgr.mouseWin == button;
+}
+
 }  // namespace
 
 int main() {
@@ -182,6 +224,8 @@ int main() {
     CHECK(window != nullptr);
     view->ChildAdd(window);
     CHECK(window->Init());   // the created message runs on_init
+    CHECK(ClickReaches(mgr, view, window, 0x67));   // Accept
+    CHECK(ClickReaches(mgr, view, window, 0x6d));   // Cancel
 
     // ---- on_init: two department rows and two item rows on the expense side, a slider per row
     CHECK(dialog->IncomeRows() == 0);
@@ -272,6 +316,48 @@ int main() {
         list->Destroy();
         win->Shutdown();
         list->Release();
+    }
+
+    // ---- the ordinance and neighbor deal dialogs: their two buttons take a click too
+    {
+        auto* sim = new sc4::cSC4OrdinanceSimulator();
+        sim->AddRef();
+        auto* ordinance = new sc4::cSC4OrdinanceSimple();
+        ordinance->AddRef();
+        ordinance->ForceID(1);
+        sim->AddOrdinance(ordinance);
+        sim->SetOrdinanceAvailable(1, true);
+        host.ordinances = sim;
+        TestDealHost dealHost;
+        sc4::SetNeighborDealHost(&dealHost);
+        auto* deal = new sc4::cSC4NeighborDeal();
+        deal->AddRef();
+        deal->SetType(0x4773ffe1);
+        TestNeighbors neighbors;
+        neighbors.deal = deal;
+        host.neighbors = &neighbors;
+        const struct { std::uint32_t purpose, accept, cancel; } kinds[] = {{1, 0xcd, 0x6d}, {2, 0x67, 0xcf}};
+        for (const auto& kind : kinds) {
+            auto* other = new sc4::cSC4SubBudgetWindow();
+            other->AddRef();
+            cIGZWin* win = nullptr;
+            CHECK(other->Create(&win, kind.purpose, 0, 0));
+            view->ChildAdd(win);
+            CHECK(win->Init());
+            CHECK(ClickReaches(mgr, view, win, kind.accept));
+            CHECK(ClickReaches(mgr, view, win, kind.cancel));
+            view->ChildRemove(win);
+            win->Release();
+            other->Destroy();
+            win->Shutdown();
+            other->Release();
+        }
+        host.ordinances = nullptr;
+        host.neighbors = nullptr;
+        deal->Release();
+        sc4::SetNeighborDealHost(nullptr);
+        ordinance->Release();
+        sim->Release();
     }
 
     // ---- the single-building dialog (purpose 0, a department id): twelve hospitals, nine rows shown
