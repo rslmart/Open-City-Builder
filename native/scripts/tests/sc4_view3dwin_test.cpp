@@ -3122,9 +3122,9 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
                 CHECK(view.GZOnMouseWheel(20, 60, 0, 120) && view.GZOnMouseWheel(20, 60, 0, 120) && view.GZOnMouseWheel(20, 60, 0, -120));
             }
             CHECK(asks.size() == 10 && asks[7].notches == 1.0f && asks[8].notches == 1.0f && asks[9].notches == -1.0f);   // behind the last key, each turn of the wheel by itself
-            const std::uint32_t switched = moderncamera::g_state.switched;
+            const std::uint32_t switched = moderncamera::g_switched;
             moderncamera::SetOn(false);
-            CHECK(moderncamera::g_state.switched == switched + 1);   // by which the renderer drops what was asked before
+            CHECK(moderncamera::g_switched == switched + 1);   // by which the renderer drops what was asked before
             host.freeCameras.clear();
             host.freeView = {2, 0};
         }

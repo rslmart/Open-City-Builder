@@ -40,13 +40,13 @@ constexpr float kMaximumMagnification = 10.0f;
 // The city's owner's: with the built-in mod "simthread" the drawing goes by its own camera (cSC4CameraControl::Mirror) and reads none
 // of it but whether it is on, which changes with the city.
 inline std::atomic<bool> g_on{false};   // the mod is on (the city view asks its host every frame)
+inline std::atomic<std::uint32_t> g_switched{0};   // counts the times it went on or off: what was asked of it before is not done after (cSC43DRender::CameraMail::DropOld)
 struct State {
     bool synced = false;        // `pitch` is the player's (the mod's anglesInitialized); until then the table angle shows
     bool classicHold = false;   // the region thumbnail is being drawn: the table angle shows
     float pitch = kDefaultPitch;
     std::uint32_t generation = 0;   // counts the changes of what EffectivePitch answers
     float terrainLow = 0.0f, terrainHigh = 0.0f;   // the city's lowest and highest terrain (the tilted clip planes)
-    std::uint32_t switched = 0;     // counts the times it went on or off: what was asked of it before is not done after (cSC43DRender::DropOldAsks)
 };
 inline State g_state;
 
@@ -85,7 +85,7 @@ inline void SetOn(bool on) {
     if (on == On()) return;
     const bool was = Tilted();
     g_on.store(on, std::memory_order_relaxed);
-    ++g_state.switched;
+    ++g_switched;
     PitchChanged(was);
     if (on) Reset();
 }

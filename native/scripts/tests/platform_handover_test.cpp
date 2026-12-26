@@ -1,0 +1,84 @@
+// platform/HandOver.h: what is pushed comes once and in its order, and who holds what both threads change makes nobody wait: the other's
+// changes are made by it, right behind.
+#include <atomic>
+#include <cstdio>
+#include <thread>
+#include <vector>
+
+#include "platform/HandOver.h"
+
+using namespace platform;
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
+
+namespace {
+template <class Fn> void Elsewhere(Fn&& work) { std::thread(work).join(); }   // it comes back: so nothing there waited for this thread
+struct Seen {
+    std::vector<int> all;
+};
+}  // namespace
+
+int main() {
+    MarkMainThread();
+    {
+        HandOver<int> over;
+        CHECK(over.Empty() && over.Take().empty());
+        std::atomic<bool> done{false};
+        std::thread other([&] {
+            for (int i = 0; i < 100000; ++i) over.Push(i);
+            done = true;
+        });
+        int next = 0;
+        for (bool last = false; !last;) {
+            last = done;
+            for (const int i : over.Take()) CHECK(i == next++);
+        }
+        other.join();
+        CHECK(next == 100000 && over.Empty());
+        over.Push(1);   // not taken: it goes with it
+    }
+    {   // one side is put aside in the middle of it: the other goes on, sees its own changes, and loses none
+        TwoSided<Seen> both;
+        const auto add = [&](int i) { both.Do([i](Seen& seen, bool) { seen.all.push_back(i); }); };
+        add(0);
+        Elsewhere([&] { CHECK(both.See().all == std::vector<int>({0})); });
+        CHECK(both.Try([&](Seen& seen) {
+            Elsewhere([&] {
+                CHECK(!both.Try([](Seen&) { CHECK(false); }));
+                add(1);
+                add(2);
+                CHECK(both.Last().all == std::vector<int>({0, 1, 2}) && both.See().all == std::vector<int>({0, 1, 2}));
+            });
+            CHECK(seen.all == std::vector<int>({0}));
+            seen.all.push_back(9);
+        }));
+        CHECK(both.See().all == std::vector<int>({0, 9, 1, 2}));
+        Elsewhere([&] { CHECK(both.See().all == std::vector<int>({0, 9, 1, 2})); });
+    }
+    {   // both at once: every change is made once, in its side's order, and none stays behind
+        TwoSided<Seen> both;
+        constexpr int kEach = 2000;
+        std::atomic<int> made{0};
+        const auto side = [&](int from) {
+            for (int i = 0; i < kEach; ++i) {
+                both.Do([&made, n = from + i](Seen& seen, bool now) {
+                    if (now) ++made;
+                    if (seen.all.size() >= 32) seen.all.erase(seen.all.begin());   // (each look copies them)
+                    seen.all.push_back(n);
+                });
+                CHECK(!both.Last().all.empty());
+            }
+        };
+        std::vector<int> order[2];
+        std::thread other(side, 1000000);
+        side(0);
+        other.join();
+        CHECK(made == 2 * kEach);
+        for (const int n : both.See().all) order[n >= 1000000].push_back(n);
+        CHECK(both.See().all.back() % 1000000 == kEach - 1);
+        for (const std::vector<int>& mine : order)
+            for (std::size_t i = 1; i < mine.size(); ++i) CHECK(mine[i] == mine[i - 1] + 1);
+    }
+    std::printf(failures ? "%d failure(s)\n" : "ok\n", failures);
+    return failures != 0;
+}

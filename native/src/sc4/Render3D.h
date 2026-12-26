@@ -130,6 +130,7 @@
 
 #include "gz/StreamOps.h"
 #include "gz/cIGZMessage2.h"
+#include "platform/HandOver.h"
 #include "platform/MainSide.h"
 #include "platform/PerfLog.h"
 #include "platform/PictureCount.h"
@@ -977,17 +978,44 @@ private:
     ViewUtilitiesCameraHost pictureCameraHost_;
     s3d::cS3DCamera* DrawnCamera() { return GetCamera(); }
     void MirrorView();
-    platform::CountedMutex<std::mutex, platform::CountedLockId::Mail> mailMutex_;   // of the next
-    std::optional<cS3DVector3> mailed_;
-    std::optional<sc4::CameraZoomRotation> mailedView_;
-    std::vector<sc4::moderncamera::Ask> mailedCamera_;   // in their order: a step does all that wait
-    int mailedTurns_ = 0;                           // the sum of theirs
-    std::optional<sc4::moderncamera::Ask> mailedSwitch_;   // the mod goes on or off, before all of them
-    std::uint32_t mailedSwitched_ = 0;              // moderncamera::State::switched when they were asked
-    // A zoom whose step takes long is shown ahead of it: the kept scene, seen as the zoom will see it. All but these two, which mailMutex_ guards,
-    // is the main thread's alone. The simulation thread sees that in held_, and nothing of the city's goes by it.
-    double mailedAt_ = 0.0, takenAt_ = 0.0;         // when the first zoom that waits was asked for, and the first of those that a step has taken; 0: none
-    CameraLook takenLook_;                          // (mailMutex_ too) the city's look after those
+    struct CityMove {
+        cS3DVector3 target, velocity;
+        std::uint32_t heard = 0;                    // of scrolls_
+        std::uint32_t number = 0;                   // of moves_
+        bool Follows() const;                       // else it is a jump
+    };
+    // What the main thread and the simulation's tell each other of the view, but for the scrolling: neither waits for the other (platform/HandOver.h).
+    // A picture for which it cannot be had just now stays as it is, and a step leaves what was asked to the next.
+    struct CameraMail {
+        std::optional<sc4::CameraZoomRotation> view;    // asked for, and not taken by a step yet; so are:
+        std::vector<sc4::moderncamera::Ask> camera;     // in their order: a step does all that wait
+        int turns = 0;                                  // the sum of theirs
+        std::optional<sc4::moderncamera::Ask> onOff;    // the mod goes on or off, before all of them
+        std::uint32_t switched = 0;                     // moderncamera::g_switched when they were asked
+        double askedAt = 0.0;                           // when the first zoom of them was asked for; 0: none
+        double takenAt = 0.0;                           // ... and the first of those that a step has taken
+        sc4::CameraZoomRotation takenView;              // (its last)
+        CameraLook takenLook;                           // the city's look after those
+        std::uint32_t cityView = 0;                     // cityView_ after them
+        std::optional<CityMove> move;                   // the newest: with the step's picture that waits
+        bool Asked() const { return view || !camera.empty() || onOff; }
+        bool StepAsked() const;                         // a zoom or a turn waits
+        void DropOld();
+    };
+    platform::TwoSided<CameraMail> mail_;
+    friend struct HoldsMail;                        // the test of that (scripts/tests/sc4_3drender_test.cpp)
+    // The scrolls on their way, by themselves: the city's side always gets them. The last is the one that counts.
+    struct Scroll {
+        cS3DVector3 target;
+        std::uint32_t number = 0, moves = 0;            // scrolls_, movesSeen_
+    };
+    platform::HandOver<Scroll> scrolled_;
+    std::uint32_t scrolls_ = 0;                     // the main thread's: counts them
+    std::uint32_t movesSeen_ = 0;                   // ... and the last of the city's moves that the drawing knows of
+    std::uint32_t heardScroll_ = 0;                 // the city's: the last that it knows of
+    std::uint32_t moves_ = 0, jump_ = 0;            // the city's: counts its moves; the newest, if it was a jump
+    // A zoom whose step takes long is shown ahead of it: the kept scene, seen as the zoom will see it. That is the main thread's alone.
+    // The simulation thread sees it in held_, and nothing of the city's goes by it.
     struct Preview {
         CameraLook from, look;                      // the kept scene's own, and the one shown
         cS3DVector3 at, target;                     // the view's target before its bounds moved it, and after
@@ -1006,12 +1034,8 @@ private:
     void LeavePreview(const char* by);
     bool InReach() const;
     void SeeScene(const SC4ViewUtilities& view, SC4RectFloat& rect) const;
-    bool ViewMailed() const { return mailedView_ || !mailedCamera_.empty() || mailedSwitch_; }
-    bool StepMailed() const;                        // a zoom or a turn waits
-    void AskStep();
+    void AskStep(CameraMail& mail, double now, bool made);
     void NoteAsk();
-    void DropOldAsks();
-    sc4::CameraZoomRotation takenView_;             // (its last)
     // The views that were asked for, counted: the city's camera has the first of these, the drawing shows the second.
     std::atomic<std::uint32_t> cityView_{0}, shownView_{0};
     std::uint32_t sentView_ = 0;                    // the city's: the static view was sent for it
@@ -1019,14 +1043,6 @@ private:
     struct StepView;
     std::unique_ptr<StepView> stepView_;            // the city's camera as that picture has it
     std::optional<cS3DVector3> scrolledTo_;         // the drawing's: since a view was asked for
-    struct CityMove {
-        cS3DVector3 target, velocity;
-        std::uint32_t heard = 0;                    // of scrolls_
-        bool Follows() const;                       // else it is a jump
-    };
-    std::optional<CityMove> cityMove_;              // of mailMutex_, the newest: with the step's picture that waits
-    std::uint32_t scrolls_ = 0;                     // the same: counts the mails
-    std::uint32_t heardScroll_ = 0;                 // the city's: the last that it knows of
     cS3DVector3 toldTarget_{};                      // the city's: where the drawing knows its camera to be, or is told
     bool CityJumped() const;                        // ... and no picture is made of that yet
     std::optional<CityMove> glide_;                 // the drawing's, between two pictures while the player drives

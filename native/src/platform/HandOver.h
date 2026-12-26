@@ -3,8 +3,11 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <functional>
 #include <utility>
 #include <vector>
+
+#include "platform/MainThread.h"
 
 namespace platform {
 
@@ -35,6 +38,54 @@ private:
         Node* next;
     };
     std::atomic<Node*> newest_{nullptr};
+};
+
+// What the main thread and the simulation's both read and change. One at a time is at it, and the other does not wait: a change that comes
+// meanwhile is made by the one that is at it, right behind; who only looks has what it saw last, with its own changes.
+template <class State>
+class TwoSided {
+public:
+    // False: the other side is at it, and nothing was done.
+    template <class Fn>
+    bool Try(Fn&& work) {
+        if (busy_.exchange(true)) return false;
+        MakeChanges();
+        work(state_);
+        Leave();
+        return true;
+    }
+    // Made twice: on this side's copy at once, and then (made) on the state itself, by either thread, in the order they came.
+    void Do(std::function<void(State&, bool made)> change) {
+        change(Seen(), false);
+        changes_.Push(std::move(change));
+        Settle();
+    }
+    const State& See() {   // the newest that this side can have; it stays until this side's next call
+        Try([](State&) {});
+        return Seen();
+    }
+    const State& Last() { return Seen(); }   // as of this side's last call
+
+private:
+    State& Seen() { return seen_[platform::OnMainThread() ? 0 : 1]; }
+    void MakeChanges() {
+        for (const auto& change : changes_.Take()) change(state_, true);
+    }
+    void Leave() {
+        Seen() = state_;
+        busy_ = false;
+        Settle();
+    }
+    void Settle() {   // who brought a change and found the other at it leaves it to that one, which looks here after it has let go
+        while (!changes_.Empty() && !busy_.exchange(true)) {
+            MakeChanges();
+            Seen() = state_;
+            busy_ = false;
+        }
+    }
+    State state_{}, seen_[2]{};
+    HandOver<std::function<void(State&, bool)>> changes_;
+    std::atomic<bool> busy_{false};
 };
 
 }  // namespace platform

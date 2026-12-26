@@ -667,11 +667,12 @@ void cSC43DRender::MirrorView() {
     drawnView_.SetHost(&pictureCameraHost_);
     std::copy_n(fixedViewToContainerY_, 4, drawnContainerY_);
     glide_.reset();
-    {
-        const bool jumped = CityJumped();
-        const std::lock_guard lock(mailMutex_);
-        if (jumped || (cityMove_ && !cityMove_->Follows())) along_ = false;
-        if (!along_) cityMove_.reset();
+    const std::optional<CityMove> move = mail_.See().move;   // (with the city: nobody else is at it)
+    if (CityJumped() || (move && !move->Follows())) along_ = false;
+    if (!along_) {
+        movesSeen_ = moves_;
+        jump_ = 0;
+        mail_.Do([](CameraMail& mail, bool) { mail.move.reset(); });
     }
     if (along_) return GoAlong(movers_->drawing.at);   // it stays where the last picture has it, and goes on from there
     toldTarget_ = cameraControl_->ViewTarget();
@@ -707,27 +708,23 @@ void cSC43DRender::LookFreely(const cS3DVector3& target) {
 void cSC43DRender::MailTarget() {
     glide_.reset();
     along_ = false;
-    const std::lock_guard lock(mailMutex_);
-    ++scrolls_;
-    mailed_ = drawnControl_->ViewTarget();
-    if (ViewMailed() || cityView_ != shownView_) scrolledTo_ = mailed_;
+    const cS3DVector3 target = drawnControl_->ViewTarget();
+    scrolled_.Push({target, ++scrolls_, movesSeen_});
+    bool waits = true;   // also where a step is just taking what was asked
+    mail_.Try([&](const CameraMail& mail) { waits = mail.Asked() || mail.cityView != shownView_; });
+    if (waits) scrolledTo_ = target;
     else scrolledTo_.reset();
 }
-bool cSC43DRender::ViewWaits(bool scroll) {
-    const std::lock_guard lock(mailMutex_);
-    return (scroll && mailed_) || ViewMailed() || cityView_ != shownView_ || held_;
-}
+bool cSC43DRender::ViewWaits(bool scroll) { return (scroll && !scrolled_.Empty()) || mail_.See().Asked() || cityView_ != shownView_ || held_; }
 bool cSC43DRender::ScrollsFreely() const { return drawnControl_ && kept_ && stepsStatics_ && platform::CityRunsAlone(); }
 
 void cSC43DRender::TakeCameraMail() {
     platform::AssertCityOwner("cSC43DRender::TakeCameraMail");
-    std::optional<cS3DVector3> target;
-    {
-        const std::lock_guard lock(mailMutex_);
-        target = std::exchange(mailed_, std::nullopt);
-        heardScroll_ = scrolls_;
-        if (cityMove_ && !cityMove_->Follows()) target.reset();   // scrolled before the drawing has seen the jump: it goes on from there
-    }
+    const std::vector<Scroll> scrolls = scrolled_.Take();
+    if (scrolls.empty()) return;
+    const cS3DVector3* target = &scrolls.back().target;
+    heardScroll_ = scrolls.back().number;
+    if (jump_ > scrolls.back().moves) target = nullptr;   // scrolled before the drawing has seen the jump: it goes on from there
     if (!target || !cameraControl_ || CityJumped()) return;   // (the drawing comes to where that went, and scrolls on from there)
     cameraControl_->SetViewTargetPosition(*target);
     toldTarget_ = *target;
@@ -741,12 +738,11 @@ bool cSC43DRender::CityJumped() const {
 // once and on at its speed until the next. A scroll that the city had not heard of then ends a follow (its message
 // does that in the city), and goes on from where a jump came to: the original scrolls from the target there is (Windows 0x7cd330).
 void cSC43DRender::TakeCityMove() {
-    std::optional<CityMove> move;
-    bool scrolled = false;
-    {
-        const std::lock_guard lock(mailMutex_);
-        move = std::exchange(cityMove_, std::nullopt);
-        scrolled = move && move->heard != scrolls_;
+    const std::optional<CityMove> move = mail_.Last().move;   // (TakesStep has just looked)
+    const bool scrolled = move && move->heard != scrolls_;
+    if (move) {
+        movesSeen_ = move->number;
+        mail_.Do([](CameraMail& mail, bool) { mail.move.reset(); });
     }
     if (move ? scrolled && move->Follows() : !glide_) return;
     along_ = move && move->Follows() && movers_->drawing.link.Next().body.ViewRow();
@@ -784,56 +780,65 @@ void cSC43DRender::GoAlong(double now) {
 bool cSC43DRender::CityMove::Follows() const { return Differ(velocity, {}); }
 
 CameraZoomRotation cSC43DRender::AskedView() {
-    const std::lock_guard lock(mailMutex_);
+    const CameraMail* mail = &mail_.See();
     const bool city = platform::OwnsCityLock();
     const cSC4CameraControl* control = city ? cameraControl_ : drawnControl_.get();
     const CameraLook look = !city && preview_ ? preview_->from : control ? control->Look() : CameraLook{};
-    CameraZoomRotation view = mailedView_ ? *mailedView_ : !control || (!city && cityView_ != shownView_) ? takenView_ : CameraZoomRotation{look.VirtualZoom(), look.rotation};
+    CameraZoomRotation view = mail->view ? *mail->view : !control || (!city && mail->cityView != shownView_) ? mail->takenView : CameraZoomRotation{look.VirtualZoom(), look.rotation};
     // (the zoom that the mod's asks end at is known when they are done: a key's step waits with them, and is made from there)
-    DropOldAsks();
-    view.rotation = (view.rotation + mailedTurns_) & 3;
+    if (mail->switched != moderncamera::g_switched) {
+        mail_.Do([](CameraMail& changed, bool) { changed.DropOld(); });
+        mail = &mail_.Last();
+    }
+    view.rotation = (view.rotation + mail->turns) & 3;
     return view;
 }
-// What was asked of the mod "moderncamera" before it went off counts no more, nor when it is on again by now. With mailMutex_.
-void cSC43DRender::DropOldAsks() {
-    const std::uint32_t switched = moderncamera::g_state.switched;   // (the main thread with the city changes it, or a step with this lock)
-    if (std::exchange(mailedSwitched_, switched) == switched) return;
-    mailedCamera_.clear();
-    mailedTurns_ = 0;
-    if (!mailedView_) mailedAt_ = 0.0;
+// What was asked of the mod "moderncamera" before it went off counts no more, nor when it is on again by now.
+void cSC43DRender::CameraMail::DropOld() {
+    const std::uint32_t now = moderncamera::g_switched;
+    if (std::exchange(switched, now) == now) return;
+    camera.clear();
+    turns = 0;
+    if (!view) askedAt = 0.0;
 }
-// scrolledTo_ is still of an ask that came to nothing (the drawing's own: the simulation thread leaves it). With mailMutex_.
+// scrolledTo_ is still of an ask that came to nothing (the drawing's own: the simulation thread leaves it).
 void cSC43DRender::NoteAsk() {
-    if (platform::OnMainThread() && !ViewMailed() && cityView_ == shownView_) scrolledTo_.reset();
+    if (!platform::OnMainThread()) return;
+    mail_.Try([this](const CameraMail& mail) {
+        if (!mail.Asked() && mail.cityView == shownView_) scrolledTo_.reset();
+    });
 }
 // A zoom or a turn that waits gets its step at once, not one that only tilts: a drag does that in every picture. While the last step's picture is not
-// taken no step could make it (TakeViewMail), so this is also called when one is made and when it is taken. With mailMutex_.
-void cSC43DRender::AskStep() {
-    if (mailedAt_ == 0.0 && StepMailed()) mailedAt_ = platform::PerfNowMs();
-    platform::AskCityStep(made_ == taken_ && StepMailed());
+// taken no step could make it (TakeViewMail), so this is also called when one is made and when it is taken. In a change of the mail (TwoSided::Do).
+void cSC43DRender::AskStep(CameraMail& mail, double now, bool made) {
+    if (mail.askedAt == 0.0 && mail.StepAsked()) mail.askedAt = now;
+    if (made) platform::AskCityStep(made_ == taken_ && mail.StepAsked());
 }
-bool cSC43DRender::StepMailed() const {
-    return mailedView_ || std::ranges::any_of(mailedCamera_, [](const moderncamera::Ask& ask) {
+bool cSC43DRender::CameraMail::StepAsked() const {
+    return view || std::ranges::any_of(camera, [](const moderncamera::Ask& ask) {
         return ask.zoomBy != 0 || ask.turnBy != 0 || ask.level >= 0 || ask.notches != 0.0f;
     });
 }
 void cSC43DRender::AskView(const CameraZoomRotation& view) {
-    const std::lock_guard lock(mailMutex_);
     NoteAsk();
-    mailedView_ = view;
-    AskStep();
+    mail_.Do([this, view, now = platform::PerfNowMs()](CameraMail& mail, bool made) {
+        mail.view = view;
+        AskStep(mail, now, made);
+    });
 }
 void cSC43DRender::AskCamera(const moderncamera::Ask& ask) {
-    const std::lock_guard lock(mailMutex_);
     NoteAsk();
-    DropOldAsks();
-    if (ask.on) {
-        mailedSwitch_ = ask;
-        return;
-    }
-    mailedCamera_.push_back(ask);
-    mailedTurns_ += ask.turnBy;
-    AskStep();
+    mail_.Do([this, ask, now = platform::PerfNowMs(), switched = moderncamera::g_switched.load()](CameraMail& mail, bool made) {
+        mail.DropOld();
+        if (ask.on) {
+            mail.onOff = ask;
+            return;
+        }
+        if (switched != mail.switched) return;
+        mail.camera.push_back(ask);
+        mail.turns += ask.turnBy;
+        AskStep(mail, now, made);
+    });
 }
 
 // The drawing has taken the last step's picture: nothing of its view's is read while this one becomes another (DoMessage).
@@ -842,9 +847,10 @@ void cSC43DRender::TakeViewMail() {
     if (!movers_ || !cameraControl_) return;
     // What stays for a later step is asked for again when that can take it: at once here, or when the picture is taken.
     const auto leave = [this] {
-        const std::lock_guard lock(mailMutex_);
-        platform::CityLockData().pace.left = StepMailed();
-        AskStep();
+        bool left = true;   // also where the main thread is just asking
+        mail_.Try([&](const CameraMail& mail) { left = mail.StepAsked(); });
+        platform::CityLockData().pace.left = left;
+        mail_.Do([this, now = platform::PerfNowMs()](CameraMail& mail, bool made) { AskStep(mail, now, made); });
     };
     if (made_ != taken_) return leave();
     const bool told = !Differ(cameraControl_->ViewTarget(), toldTarget_);   // else a tick has moved it
@@ -854,27 +860,27 @@ void cSC43DRender::TakeViewMail() {
     std::optional<moderncamera::Ask> switched;
     const bool whole = asksWhole_ && ground_;
     bool another = false, waits = true;
-    platform::ToolEventQueue().WhileNoMouseWaits([&] {   // else the mail stays for a later step
-        const std::lock_guard lock(mailMutex_);
-        waits = false;
-        switched = std::exchange(mailedSwitch_, std::nullopt);
-        if (switched && switched->on == moderncamera::On()) switched.reset();   // a named take has done it, or it was changed back
-        if (switched) moderncamera::SetOn(*switched->on);
-        DropOldAsks();
-        view = std::exchange(mailedView_, std::nullopt).value_or(view);
-        asks = std::exchange(mailedCamera_, {});
-        mailedTurns_ = 0;
-        const double askedAt = std::exchange(mailedAt_, 0.0);
-        const auto idle = [zoom](const moderncamera::Ask& ask) {   // a key's step at the end of the range, while nothing came before it
-            return ask.zoomBy != 0 && !ask.ZoomFrom(zoom);
-        };
-        if (view.zoom == zoom) asks.erase(asks.begin(), std::find_if_not(asks.begin(), asks.end(), idle));
-        another = whole || view.zoom != zoom || view.rotation != rotation || !asks.empty() || switched;
-        if (!another) return;
-        takenLook_ = LookAfter(cameraControl_->Look(), view, asks);
-        if (takenAt_ == 0.0) takenAt_ = askedAt;
-        takenView_ = view;
-        ++cityView_;
+    platform::ToolEventQueue().WhileNoMouseWaits([&] {   // else the mail stays for a later step, as where the main thread is at it
+        waits = !mail_.Try([&](CameraMail& mail) {
+            switched = std::exchange(mail.onOff, std::nullopt);
+            if (switched && switched->on == moderncamera::On()) switched.reset();   // a named take has done it, or it was changed back
+            if (switched) moderncamera::SetOn(*switched->on);
+            mail.DropOld();
+            view = std::exchange(mail.view, std::nullopt).value_or(view);
+            asks = std::exchange(mail.camera, {});
+            mail.turns = 0;
+            const double askedAt = std::exchange(mail.askedAt, 0.0);
+            const auto idle = [zoom](const moderncamera::Ask& ask) {   // a key's step at the end of the range, while nothing came before it
+                return ask.zoomBy != 0 && !ask.ZoomFrom(zoom);
+            };
+            if (view.zoom == zoom) asks.erase(asks.begin(), std::find_if_not(asks.begin(), asks.end(), idle));
+            another = whole || view.zoom != zoom || view.rotation != rotation || !asks.empty() || switched;
+            if (!another) return;
+            mail.takenLook = LookAfter(cameraControl_->Look(), view, asks);
+            if (mail.takenAt == 0.0) mail.takenAt = askedAt;
+            mail.takenView = view;
+            mail.cityView = ++cityView_;
+        });
     });
     if (waits) leave();
     if (whole && another) stepsStatics_ = turnView_ = true;   // the view that is there, as another one: all of it is sent (PublishStatics)
@@ -912,12 +918,12 @@ void cSC43DRender::TakeViewMail() {
     if (another) TakeCameraMail();   // where the view has scrolled to while this was made: the step's picture is of that place
     const bool turnedPitch = PitchTurned();
     if (!settles && !turnedPitch) return;
-    {   // a pitch or a magnification is another view, as a zoom is
-        const std::lock_guard lock(mailMutex_);
-        takenView_ = {cameraControl_->GetVirtualZoom(), cameraControl_->Rotation()};
-        takenLook_ = cameraControl_->Look();
-        ++cityView_;
-    }
+    // a pitch or a magnification is another view, as a zoom is
+    mail_.Do([taken = CameraZoomRotation{cameraControl_->GetVirtualZoom(), cameraControl_->Rotation()}, look = cameraControl_->Look(), number = ++cityView_](CameraMail& mail, bool) {
+        mail.takenView = taken;
+        mail.takenLook = look;
+        mail.cityView = number;
+    });
     if (!turnedPitch) return;   // else DoViewPitchChange's part that is the city's; the drawing's is ShowStepView's
     if (!modelChanges_.empty()) ProcessModelChangeQueue();
     const int stage = viewUtilities_->Zoom(), turned = viewUtilities_->Rotation();
@@ -959,7 +965,7 @@ void cSC43DRender::TakeCityView(bool whole) {
     stepsStatics_ = turnView_ = false;
     sentView_ = cityView_;
     shownView_ = sentView_;
-    takenAt_ = 0.0;
+    mail_.Do([](CameraMail& mail, bool) { mail.takenAt = 0.0; });
     scrolledTo_.reset();
     if (platform::CitySimThreadMode() == platform::SimThreadMode::Normal) Render3DHost()->DrawnViewChanged();   // as in ShowStepView
 }
@@ -984,10 +990,7 @@ int cSC43DRender::PictureReach() const {
 // is more than a step's scroll, but for one that runs on while the view zooms in from the farthest stage to the nearest; for that the
 // fourth picture is shown where it was made, and what was scrolled since is given up, for the city's camera too.
 bool cSC43DRender::ReachesScroll() {
-    {
-        const std::lock_guard lock(mailMutex_);
-        if (cityMove_ && !cityMove_->Follows()) scrolledTo_.reset();   // (TakeCityMove)
-    }
+    if (const std::optional<CityMove>& move = mail_.Last().move; move && !move->Follows()) scrolledTo_.reset();   // (TakeCityMove)
     if (!scrolledTo_ || !quadGrid_) return true;
     const scene::MoverPicture& picture = movers_->drawing.link.Next().body;
     const cS3DVector3& made = stepView_->control.ViewTarget();
@@ -1041,14 +1044,15 @@ double cSC43DRender::ExpectedMs(const CameraLook& look) const {
 // the mod "moderncamera" goes on or off, where the static view was not sent as far as this one would look, and where its picture would take too long:
 // the main thread would stand still for it, and then for the real one. (Unless the way back from the one shown takes longer.)
 void cSC43DRender::ShowAskedZoom(double now) {
+    if (!mail_.Try([](const CameraMail&) {})) return;   // a step is just taking what was asked
     const CameraLook from = preview_ ? preview_->from : drawnControl_->Look();
     CameraLook asked = from;
     double first = 0.0, last = 0.0;   // the clicks: of all that is not shown, and of what waits yet
     {
-        const std::lock_guard lock(mailMutex_);
-        if (cityView_ != shownView_) asked = takenLook_, first = last = takenAt_;
-        if (ViewMailed()) asked = mailedSwitch_ ? from : LookAfter(asked, mailedView_, mailedCamera_);
-        if (mailedAt_ != 0.0) last = mailedAt_, first = first == 0.0 ? last : first;
+        const CameraMail& mail = mail_.Last();
+        if (mail.cityView != shownView_) asked = mail.takenLook, first = last = mail.takenAt;
+        if (mail.Asked()) asked = mail.onOff ? from : LookAfter(asked, mail.view, mail.camera);
+        if (mail.askedAt != 0.0) last = mail.askedAt, first = first == 0.0 ? last : first;
     }
     if (first == 0.0) hurries_ = false;
     if (first == 0.0 || asked == from || asked.rotation != from.rotation || !ScrollsFreely()) {
@@ -1122,17 +1126,13 @@ void cSC43DRender::ShowStepView() {
     if (DrawsLevel()) drawnControl_->SetCameraPositionTweakAdd(subpixelImageBiasX_, subpixelImageBiasY_);
     if (scrolledTo_) {
         drawnControl_->SetViewTargetPosition(*scrolledTo_);
-        const std::lock_guard lock(mailMutex_);
-        mailed_ = drawnControl_->ViewTarget();
-        if (!ViewMailed()) scrolledTo_.reset();
+        scrolled_.Push({drawnControl_->ViewTarget(), scrolls_, movesSeen_});
+        if (!mail_.Last().Asked()) scrolledTo_.reset();   // (TakesStep has just looked)
     }
     storeAt_ = ViewAt();
     keptStored_ = mbBackingStoreEnabled;
     keptKey_ = KeyOf(*drawContext_);
-    {
-        const std::lock_guard lock(mailMutex_);
-        takenAt_ = 0.0;   // (no step takes another ask before this one's picture is taken)
-    }
+    mail_.Do([](CameraMail& mail, bool) { mail.takenAt = 0.0; });   // (no step takes another ask before this one's picture is taken)
     shownView_ = madeView_;
     kept_ = true;   // after a load it is the first
     awaitsStep_ = false;
@@ -3681,14 +3681,17 @@ void cSC43DRender::EndMoverEpoch() {
     preview_.reset();
     hurries_ = storeStale_ = false;
     std::ranges::fill(wholeMs, 0.0);   // another city, other costs
-    const std::lock_guard lock(mailMutex_);
-    mailedAt_ = takenAt_ = 0.0;
-    cityMove_.reset();
-    mailed_.reset();
-    mailedView_.reset();
-    mailedCamera_.clear();
-    mailedSwitch_.reset();
-    mailedTurns_ = 0;
+    mail_.Do([](CameraMail& mail, bool) {
+        mail.askedAt = mail.takenAt = 0.0;
+        mail.move.reset();
+        mail.view.reset();
+        mail.camera.clear();
+        mail.onOff.reset();
+        mail.turns = 0;
+    });
+    movesSeen_ = moves_;
+    jump_ = 0;
+    scrolled_.Take();
     scrolledTo_.reset();
     sentView_ = cityView_;
     shownView_ = sentView_;
@@ -3814,9 +3817,11 @@ bool cSC43DRender::AwaitStep(scene::GroundDrawing& ground) {
     kept_ = false;
     taken_ = made_.load();
     platform::PictureTaken(true);   // the textures that the waiting picture names stay
-    const std::lock_guard lock(mailMutex_);
-    takenView_ = {cameraControl_->GetVirtualZoom(), cameraControl_->Rotation()};
-    ++cityView_;   // a view of which nothing is sent yet: the step sends all of it (PublishStatics)
+    // a view of which nothing is sent yet: the step sends all of it (PublishStatics)
+    mail_.Do([taken = CameraZoomRotation{cameraControl_->GetVirtualZoom(), cameraControl_->Rotation()}, number = ++cityView_](CameraMail& mail, bool) {
+        mail.takenView = taken;
+        mail.cityView = number;
+    });
     return true;
 }
 
@@ -4081,9 +4086,10 @@ void cSC43DRender::PublishPicture() {
             stepView_->number = madeView_;
         }
         if (cameraControl_ && Differ(cameraControl_->ViewTarget(), toldTarget_)) {
-            const std::lock_guard lock(mailMutex_);
             toldTarget_ = cameraControl_->ViewTarget();
-            cityMove_ = CityMove{toldTarget_, cameraControl_->ViewTargetVelocity(), heardScroll_};
+            const CityMove move{toldTarget_, cameraControl_->ViewTargetVelocity(), heardScroll_, ++moves_};
+            jump_ = move.Follows() ? 0 : moves_;
+            mail_.Do([move](CameraMail& mail, bool) { mail.move = move; });
         }
         inStep_ = true;
         platform::PerfParts<PublishPart>::Skip();
@@ -4118,6 +4124,7 @@ bool cSC43DRender::TakesStep() {
     takesStep_ = false;
     Glide();
     if (made_ == taken_) return false;
+    if (!mail_.Try([](const CameraMail&) {})) return false;   // the simulation's is at it: the next picture takes the step's
     if (drains_) return LeaveOut(), false;
     // One for another view than the kept picture's cannot be drawn over it, nor one for a view that is given up already: it is left out.
     // But a whole one of a view that was asked for takes its place.
@@ -4146,10 +4153,9 @@ void cSC43DRender::LeaveOut() {
 }
 
 void cSC43DRender::PictureWaits(bool made) {
-    const std::lock_guard lock(mailMutex_);
     if (made) ++made_;
     else taken_ = made_.load();
-    AskStep();
+    mail_.Do([this, now = platform::PerfNowMs()](CameraMail& mail, bool done) { AskStep(mail, now, done); });
 }
 
 void cSC43DRender::DrawViewObjects(int list, int pass, SC4DrawContext& context) {
@@ -5526,10 +5532,11 @@ bool cSC43DRender::DoMessage(cIGZMessage2* message) {
             GridParts::Lap(GridPart::Queue);
             const bool zoomed = type == 0xa6b79602;
             if (zoomed) {
-                const std::lock_guard lock(mailMutex_);
-                takenView_ = {cameraControl_->GetVirtualZoom(), cameraControl_->Rotation()};
-                if (takenAt_ == 0.0) takenLook_ = cameraControl_->Look();   // the city's own: else TakeViewMail knows where it ends
-                ++cityView_;
+                mail_.Do([taken = CameraZoomRotation{cameraControl_->GetVirtualZoom(), cameraControl_->Rotation()}, look = cameraControl_->Look(), number = ++cityView_](CameraMail& mail, bool) {
+                    mail.takenView = taken;
+                    if (mail.takenAt == 0.0) mail.takenLook = look;   // the city's own: else TakeViewMail knows where it ends
+                    mail.cityView = number;
+                });
             }
             if (zoomed ? oldView[0] == newView[0] : oldView[1] == newView[1]) return true;
             const bool flagsSet = RebuildQuadGrid(oldView[0], oldView[1], newView[0], newView[1], zoomed);

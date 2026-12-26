@@ -43,7 +43,7 @@ std::uint32_t Waits(CountedLockId id, bool mainSide) { return TakeLockWait(id, m
 bool Has(const std::string& line, const char* part) { return line.find(part) != std::string::npos; }
 
 void SmallLocks() {
-    constexpr CountedLockId kMail = CountedLockId::Mail;
+    constexpr CountedLockId kMail = CountedLockId::Messages;   // any of them
     CountedMutex<std::recursive_mutex, kMail> mail;
     {   // free, or this thread's: no wait
         const std::lock_guard first(mail);

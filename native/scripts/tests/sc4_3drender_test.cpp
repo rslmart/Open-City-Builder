@@ -66,6 +66,10 @@ std::uint32_t sc4::cSC4ModelMaker::Release() { return 1; }
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
+struct sc4::HoldsMail {   // the camera's mail, by this thread while the work is done: as where it is put aside in the middle of it
+    static void While(cSC43DRender& render, const std::function<void()>& work) { CHECK(render.mail_.Try([&](auto&) { work(); })); }
+};
+
 namespace {
 bool Near(float a, float b) { return std::fabs(a - b) < 1e-5f; }
 
@@ -1531,9 +1535,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 CHECK(render->AskedView().rotation == turned);
                 sc4::moderncamera::SetOn(true);
                 CHECK(render->AskedView().rotation == turned);
-                const std::uint32_t switched = sc4::moderncamera::g_state.switched;
                 sc4::moderncamera::g_state = state;   // (the player's pitch as it was: the grid stays)
-                sc4::moderncamera::g_state.switched = switched;
             }
             {   // what was asked of the mod before it went off is not done once it is on again
                 const sc4::moderncamera::State state = sc4::moderncamera::g_state;
@@ -1543,9 +1545,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                     render->AskCamera({.notches = 9.0f});
                     sc4::moderncamera::SetOn(false);
                     sc4::moderncamera::SetOn(true);
-                    const std::uint32_t switched = sc4::moderncamera::g_state.switched;
                     sc4::moderncamera::g_state = state;   // (the player's pitch as it was: the grid stays)
-                    sc4::moderncamera::g_state.switched = switched;
                     if (asksOn) render->AskCamera({.notches = 1.0f});
                     step([&] { render->TakeViewMail(); });
                     CHECK(control->Zoom() == 2 && control->GetCustomMagnification() == (asksOn ? sc4::moderncamera::kMagnificationScalePerWheelNotch : 1.0f));
@@ -1572,9 +1572,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 render->AskCamera({.settle = true});   // the view as it is: no pitch of the player's comes of it
                 step([&] { render->TakeViewMail(); publish(); });
                 CHECK(takes() && !frame(false).empty() && !sc4::moderncamera::g_state.synced);
-                const std::uint32_t switched = sc4::moderncamera::g_state.switched;
                 sc4::moderncamera::g_state = state;
-                sc4::moderncamera::g_state.switched = switched;
             }
             render->AskView({1, 0});
             step([&] { render->TakeViewMail(); publish(); });
@@ -1604,6 +1602,36 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         CHECK(!render->ViewWaits());
         CHECK(takes() && control->ViewTarget().x == target.x && control->ViewTarget().z == target.z);
         frame(false);
+        {   // One side is put aside while it has the camera's mail: the other goes on, the newest scroll comes at once, and what was asked with the next.
+            const auto askedZoom = [&] { return render->AskedView().zoom; };
+            for (const float by : {40.0f, 80.0f}) render->LookFreely({target.x + by, target.y, target.z});
+            render->AskView({3, 0});
+            HoldsMail::While(*render, [&] {   // the main thread
+                step([&] { render->TakeCameraMail(); render->TakeViewMail(); publish(); });
+                CHECK(control->ViewTarget().x == target.x + 80.0f && control->GetVirtualZoom() == 2);
+            });
+            CHECK(takes() && !frame(false).empty() && askedZoom() == 3 && render->GetCameraControl()->Zoom() == 2);
+            step([&] { render->TakeViewMail(); publish(); });
+            CHECK(control->GetVirtualZoom() == 3);
+            std::atomic<bool> has{false}, over{false};
+            std::thread sim([&] { step([&] { HoldsMail::While(*render, [&] { for (has = true; !over;) std::this_thread::yield(); }); }); });
+            while (!has) std::this_thread::yield();
+            CHECK(!takes() && !frame(false).empty() && render->GetCameraControl()->Zoom() == 2);   // the step's picture of the zoom comes with the next
+            render->LookFreely({target.x + 60.0f, target.y, target.z});
+            render->AskView({2, 0});
+            CHECK(askedZoom() == 2 && render->ViewWaits());
+            over = true;
+            sim.join();
+            CHECK(takes() && render->GetCameraControl()->Zoom() == 3 && render->GetCameraControl()->ViewTarget().x == target.x + 60.0f && askedZoom() == 2);
+            frame(false);
+            step([&] { render->TakeCameraMail(); render->TakeViewMail(); publish(); });
+            CHECK(takes() && control->GetVirtualZoom() == 2 && control->ViewTarget().x == target.x + 60.0f && !render->ViewWaits(false));
+            frame(false);
+            render->LookFreely(target);
+            step([&] { render->TakeCameraMail(); publish(); });
+            CHECK(takes());
+            frame(false);
+        }
         {   // It scrolls further than the step looked for the other view's picture: the old view stays, scrolls on and takes no click, until a
             // step's picture is there that was made where the scroll has come to.
             platform::ToolEvents& events = platform::ToolEventQueue();
@@ -5789,7 +5817,7 @@ int main() {
                                 for (int id = 0; id < static_cast<int>(platform::CountedLockId::Count); ++id)
                                     for (const bool mainSide : {true, false}) {
                                         const platform::LockWait wait = platform::TakeLockWait(static_cast<platform::CountedLockId>(id), mainSide);
-                                        is = is && (id < static_cast<int>(platform::CountedLockId::Mail) ? wait.count == 0 : wait.longestMs <= 0.1);
+                                        is = is && (id < static_cast<int>(platform::CountedLockId::Messages) ? wait.count == 0 : wait.longestMs <= 0.1);
                                     }
                                 return is;
                             };

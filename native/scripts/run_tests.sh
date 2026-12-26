@@ -335,6 +335,7 @@ declare -a TESTS=(
  "app_inputqueue:$T/app_inputqueue_test.cpp"
  "app_paintcalls:$T/app_paintcalls_test.cpp $S/app/NativeWinMgr.cpp $S/gz/RZServices.cpp $S/gz/cGZMessageServer.cpp $S/gz/MessageQueue.cpp $S/gz/cGZMessageServer2.cpp $S/gz/cGZMessageQueue2.cpp $S/gz/GZCOMDirector.cpp $S/rz/cRZCOMDllDirector.cpp $S/rz/cRZMessage2Standard.cpp $S/rz/nRZHash.cpp $S/rz/Threading.cpp $S/rz/RZConvert.cpp -lpthread $S/gz/WinMgrBase.cpp $S/gz/Cursor.cpp $S/rz/cRZKeyboard.cpp $S/rz/cRZCriticalSection.cpp $S/gz/WinMsgBox.cpp $S/gz/SmallObjects.cpp $S/gz/WinCtrlMgr.cpp $S/gz/WinLineInput.cpp $S/gz/WinKnob.cpp $S/rz/TextEncoding.cpp $S/rz/UTF16Text.cpp $S/rz/CharLength.cpp $S/gz/WinListBox.cpp $S/gz/WinCtrlFactory.cpp $S/gz/WinOptGrp.cpp $S/gz/WinSpinner.cpp $S/gz/WinScrollbar.cpp $S/gz/WinScrollbar2.cpp $S/gz/WinSlider.cpp $S/gz/WinBMP.cpp $S/gz/WinText.cpp $S/gz/WinBtn.cpp $S/gz/RZDraw.cpp $S/gz/Buffer.cpp $S/gz/Win.cpp $S/gz/DrawContext.cpp $S/rz/SpanList.cpp $S/rz/cRZTimer.cpp $S/platform/MacTools.cpp $S/rz/cRZCallbackTimer.cpp $S/rz/cRZString.cpp $S/rz/cRZVariant.cpp $S/rz/cRZFile.cpp -I$T"
  "platform_citylock:$T/platform_citylock_test.cpp -lpthread"
+ "platform_handover:$T/platform_handover_test.cpp -lpthread"
  "platform_toolevents:$T/platform_toolevents_test.cpp -lpthread"
  "platform_waitprobe:$T/platform_waitprobe_test.cpp -lpthread"
  "app_pictureparts:$T/app_pictureparts_test.cpp -lpthread"

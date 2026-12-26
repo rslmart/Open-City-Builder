@@ -13,7 +13,7 @@
 
 namespace platform {
 
-// The frame line's fields: " mainwait=N/MS simwait=N/MS waitnamed=excl.main:N/MS,... contend=mail.main:N/MS,msg.sim:N/MS": the city by side,
+// The frame line's fields: " mainwait=N/MS simwait=N/MS waitnamed=excl.main:N/MS,... contend=msg.main:N/MS,msg.sim:N/MS": the city by side,
 // the accepted waits and the small locks by side ("-": none). MS to a tenth of a microsecond, rounded up: never less than it was. A wait still
 // open when a line is written is counted in that line, with its time so far, and again in the line in which it ends: two lines, one wait.
 inline std::string TakeLockWaitFields() {
@@ -31,8 +31,8 @@ inline std::string TakeLockWaitFields() {
                     all += (all.empty() ? "" : ",") + std::string(kCountedLockNames[id]) + (mainSide ? ".main:" : ".sim:") + text(wait);
         out += label + (all.empty() ? "-" : all);
     };
-    list(" waitnamed=", CountedLockId::Exclusive, CountedLockId::Mail);
-    list(" contend=", CountedLockId::Mail, CountedLockId::Count);
+    list(" waitnamed=", CountedLockId::Exclusive, CountedLockId::Messages);
+    list(" contend=", CountedLockId::Messages, CountedLockId::Count);
     return out;
 }
 
