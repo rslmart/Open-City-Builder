@@ -273,6 +273,7 @@ inline void Give(CityLockState& s) {
 inline void MainGoes(CityLockState& s) { s.label.store(CityStateLabel(s), std::memory_order_relaxed); }
 inline void MainCame(CityLockState& s) {
     ++s.mainTakes;
+    tWaitsForNone = false;   // no ordinary picture any more
     if (s.label == CountedLockId::City) ++s.unnamedTakes, ThreadCheckFail("the main thread took the city by no name (platform/CityNames.h)");
     s.mainHoldSince = s.mainPartSince = PerfNowMs();
 }
@@ -318,7 +319,9 @@ inline void HandClock(std::thread::id to) {   // lockstep: the counted clock and
 inline void MakeStep(CityLockState& s) {
     StallPoint(StallAt::Sim);
     const bool asked = s.stepAsked.exchange(false, std::memory_order_relaxed);   // before the step looks for it: what is asked from here on sets it again
+    tWaitsForNone = true;
     s.hooks->Step();
+    tWaitsForNone = false;
     s.hooks->EndPart();
     s.pace.StepOver(s.workerAcquiredAt, PerfNowMs(), s.hooks->Behind(), s.hooks->HoldsSteps());
     if (!std::exchange(s.pace.left, false)) s.pace.served = asked;
@@ -559,8 +562,9 @@ public:
         had_ = OwnsCityLock();
         takes_ = s.unnamedTakes;
         switches_ = s.switches;
+        waits_ = std::exchange(tWaitsForNone, counts_ && !had_);
     }
-    ~CityFrameCheck() { --CityLockData().frames; }
+    ~CityFrameCheck() { --CityLockData().frames, tWaitsForNone = waits_; }
     void Ends() const {
         CityLockState& s = CityLockData();
         if (!counts_ || !s.cityUp) return;
@@ -571,7 +575,7 @@ public:
     CityFrameCheck& operator=(const CityFrameCheck&) = delete;
 
 private:
-    bool counts_ = false, had_ = false;
+    bool counts_ = false, had_ = false, waits_ = false;
     std::uint64_t takes_ = 0;
     std::uint32_t switches_ = 0;
 };

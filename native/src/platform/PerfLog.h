@@ -120,12 +120,28 @@ private:
     double began_ = 0;
 };
 
+// Set in an ordinary picture without the city and in a step (platform/CityLock.h): neither may wait for the other side there. A thread-check build
+// stops at the take of a small lock that is not one of these, held for a few instructions or a copy each. A new one is not: hand over (HandOver.h).
+inline thread_local bool tWaitsForNone = false;
+inline void CheckSmallLock([[maybe_unused]] CountedLockId id) {
+#if defined(OCB_THREADCHECK)
+    using enum CountedLockId;
+    if (!tWaitsForNone) return;
+    for (const CountedLockId may : {Tools, Timers, Wake, TextureKeys, Shown, TextureCounts, Fonts, PerfLog, Services, Com, Sounds}) if (id == may) return;
+    std::fprintf(stderr, "thread check: an ordinary picture or step takes the lock \"%s\"\n", kCountedLockNames[static_cast<int>(id)]);
+    std::abort();
+#endif
+}
+
 // A condition variable on one is a std::condition_variable_any on the CountedMutex itself: taking it again after the sleep counts as any
 // other take, the sleep does not.
 template <class Mutex, CountedLockId Id>
 class CountedMutex {
 public:
-    void lock() { CountedWait().Lock(mutex_, [] { return Id; }); }
+    void lock() {
+        CheckSmallLock(Id);
+        CountedWait().Lock(mutex_, [] { return Id; });
+    }
     void unlock() { mutex_.unlock(); }
     bool try_lock() { return mutex_.try_lock(); }
 

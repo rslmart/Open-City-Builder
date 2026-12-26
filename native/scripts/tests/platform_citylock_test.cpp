@@ -131,6 +131,13 @@ int main() {
     CHECK(stops("took the city by no name", [] { citylock::AcquireMain(CityLockData()); }));
     CHECK(stops("an ordinary frame had the city", [frame] { const CityExclusive whole("save"); frame([] {}); }));
     CHECK(Beside([frame] { frame([] { const CityExclusive whole("save"); }); }).empty());
+    // ... and one that takes a small lock which is not on the list; with the city, and between two frames, it may
+    CHECK(stops("takes the lock \"msg\"", [frame] { frame([] { CountedMutex<std::mutex, CountedLockId::Messages>().lock(); }); }));
+    CHECK(Beside([frame] {
+        frame([] { CountedMutex<std::mutex, CountedLockId::Tools>().lock(); });
+        frame([] { const CityExclusive whole("save"); CountedMutex<std::mutex, CountedLockId::Messages>().lock(); });
+        CountedMutex<std::mutex, CountedLockId::Messages>().lock();
+    }).empty());
 
     // the pace, on a counted clock: ticks of 15 ms and steps that cost what is given. While the simulation is behind, the steps get 30 % of the
     // time, but there are 10 a second at least (as long as that leaves the ticks half) and 30 at most; when it is not, 30
