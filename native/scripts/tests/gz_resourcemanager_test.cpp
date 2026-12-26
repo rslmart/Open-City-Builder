@@ -320,19 +320,22 @@ struct LookedAt final : cGZPersistResource {
 };
 
 // A collection on the simulation thread is made in pieces (OCB-P5): the main thread asks for, adds and removes resources during it. What is
-// left is what one in one go leaves, and what the main thread holds. Every tenth of the resources is held.
+// left is what one in one go leaves, and what the main thread holds. Every tenth of the resources is held. Until the main thread is through,
+// each look puts one more resource behind the first: however late that thread comes, the collection is still there.
 static std::set<std::uint32_t> WhatACollectionLeaves(bool inPieces) {
     constexpr std::uint32_t kCount = 200, kAsked = 199;
-    const auto key = [](std::uint32_t instance) { return cGZPersistResourceKey{0x57a17001, 1, instance}; };
+    const auto key = [](std::uint32_t number, std::uint32_t more = 0) { return cGZPersistResourceKey{0x57a17001, 1, (number << 16) + more}; };
     std::atomic<std::uint32_t> looks{0};
     std::atomic<bool> asking{!inPieces}, through{!inPieces}, over{false};
-    const std::function<void()> look = [&] {   // with the lock held; until the main thread got through each one is a piece of its own
-        ++looks;
-        WaitUntil([&] { return asking.load(); });
-        if (!through) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    };
     auto* mgr = new cGZPersistResourceManager();
     mgr->AddRef();
+    std::function<void()> look = [&] {   // with the lock held; until the main thread is through each one is a piece of its own
+        const std::uint32_t more = ++looks;
+        WaitUntil([&] { return asking.load(); });
+        if (through || more > 10000) return;   // the end is for a collection that lets nobody in
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        mgr->RegisterResource(key(1, more), *new LookedAt(look));
+    };
     std::vector<cIGZUnknown*> held;
     const auto add = [&](std::uint32_t instance, bool hold) {
         auto* resource = new LookedAt(look);
@@ -348,7 +351,7 @@ static std::set<std::uint32_t> WhatACollectionLeaves(bool inPieces) {
         CHECK(WaitUntil([&] { return looks > 0; }));
         asking = true;
         cIGZUnknown* asked = Load(mgr, key(kAsked));
-        CHECK(looks < kCount);   // it did not wait for the end
+        CHECK(!over);            // it did not wait for the end
         CHECK(asked);
         if (asked) held.push_back(asked);
         add(0, true);            // before the place where the collection is, and behind it
@@ -361,7 +364,7 @@ static std::set<std::uint32_t> WhatACollectionLeaves(bool inPieces) {
     std::set<std::uint32_t> left;
     cIGZPersistResourceKeyList* list = nullptr;
     mgr->GetResourceList(&list, nullptr);
-    for (std::uint32_t i = 0; i < list->Size(); ++i) left.insert(list->GetKey(i)->instance);
+    for (std::uint32_t i = 0; i < list->Size(); ++i) left.insert(list->GetKey(i)->instance >> 16);
     list->Release();
     CHECK(LookedAt::alive == static_cast<int>(left.size()));
     for (cIGZUnknown* one : held) one->Release();
