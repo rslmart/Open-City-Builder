@@ -3,6 +3,7 @@
 // they were told.
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <set>
 #include <vector>
@@ -82,7 +83,7 @@ struct Effect final : ICoverageRingEffect {
 int Effect::alive = 0;
 
 struct City final : ICoverageRadiusHost {
-    std::map<int, std::vector<TestBuilding>> buildings;   // category -> list (with hasRadius/radius below)
+    std::map<int, std::deque<TestBuilding>> buildings;   // category -> list; an occupant does not move (it owns its companions)
     std::set<sc4::cISC4Occupant*> police, fire, noLot;
     std::map<sc4::cISC4Occupant*, std::pair<bool, float>> radius;
     std::vector<float> shares[4];
