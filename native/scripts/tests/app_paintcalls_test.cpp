@@ -232,7 +232,8 @@ int main() {
     }
     {   // the check reports a read by what shows, not one by the copy
         bool copied = true, showed = false;
-        platform::CopyFromCity([&] { copied = platform::NoteShownRead("a copied value"); }, [&] { showed = platform::NoteShownRead("a live value"); });
+        { const platform::ShowScope city(false); copied = platform::NoteShownRead("a copied value"); }
+        { const platform::ShowScope window(true); showed = platform::NoteShownRead("a live value"); }
         CHECK(!copied && showed && !platform::tShowing);
     }
     platform::CityShutdownRelease();

@@ -13,7 +13,7 @@
 // so UnProject is only meaningful for the orthographic types.
 // Port: the original works the view transform and the two matrices out when they are first asked for (its three stamps). Here every
 // change brings them up to date, so that asking only reads: the main thread's windows and the simulation thread ask the city's
-// camera at the same time (built-in mod "simthread"), and it changes in the main thread's turns only.
+// camera at the same time (built-in mod "simthread"), and only the city's owner changes it.
 #pragma once
 #include <cstdint>
 

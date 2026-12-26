@@ -1243,7 +1243,7 @@ void RunGraphicOptionsDialog(std::function<std::uint8_t*()> preferences) {
 // #City# #Mayor# #Year# #Population# #Region# for the string detokenizer (cSCStringDetokenizerDefault): the loaded city, its
 // simulator date, its residential population (numbers grouped as the game's language does) and the app's region name.
 class DetokenizerHost final : public sc4::IDetokenizerHost {
-    // Port (mod "simthread"): a window's text made without the city (a data view's legend) takes them from the last turn's figures.
+    // Port (mod "simthread"): a window's text made without the city (a data view's legend) takes them from the published figures.
     static bool Shown() { return !platform::OwnsCityLock() && platform::OnMainThread(); }
     static bool ShownText(bool city, const std::string& text, cIGZString& out) {
         if (city) out.AssignFromCString(text.c_str());

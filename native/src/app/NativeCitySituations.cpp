@@ -411,7 +411,7 @@ public:
         }
         return true;
     }
-    // Asked in the simulation thread's step too. No copy is needed: the view utilities change in the main thread's turns only
+    // Asked in the simulation thread's step too. No copy is needed: the view utilities change only by the city's owner
     // (cSC4CameraControl::UpdateCameraPosition asserts it), and the step holds the city.
     bool ViewFrustumBox(float boxMin[3], float boxMax[3]) override {
         SC4ViewUtilities* view = SL::spViewUtilities ? static_cast<SC4ViewUtilities*>(SL::spViewUtilities) : nullptr;

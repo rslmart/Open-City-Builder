@@ -124,7 +124,7 @@ public:
         driver_->ClearDepth(1.0);
         driver_->Clear(0x5000);
         // PARTIAL: the renderer's camera / city notifications (DoMessage) are not recovered; the view utilities follow the camera here.
-        // A picture without the city (built-in mod "simthread") leaves them alone: the camera moves in turns only, and a tick reads them.
+        // A picture without the city (built-in mod "simthread") leaves them alone: they are the city owner's, and a tick reads them.
         if (SC4ViewUtilities* utilities = platform::OwnsCityLock() ? render_->GetViewUtilities() : nullptr) utilities->UpdateCameraPosition(control_);
         if (platform::OwnsCityLock() && std::getenv("SC4_DEBUG")) {
             static int printed = 0, lastRotation = -1, lastZoom = -1;

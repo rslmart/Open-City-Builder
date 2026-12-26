@@ -44,7 +44,7 @@ public:
     explicit ShownCity(void (*fill)(CityFigures&)) : fill_(fill) {}
 
     // One packet of one moment. Who owns the city gets this moment's, so a handler called by a change shows that change. Everyone else (a
-    // paint that must not touch the city) gets that of the end of the city's last turn: main thread only.
+    // paint that must not touch the city) gets the last published one: main thread only.
     CityFigures Take() {
         const platform::ShowScope city(false);
         return Now();

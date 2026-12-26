@@ -96,15 +96,4 @@ inline bool NoteShownRead(const char* what) { return tShowing && NotePaintRead(w
 inline bool NoteShownRead(const char*) { return false; }
 #endif
 
-// What a window shows, in two steps: copy takes plain values from the city, show builds the window from them.
-template <class Copy, class Show>
-void CopyFromCity(Copy&& copy, Show&& show) {
-    {
-        const ShowScope city(false);
-        copy();
-    }
-    const ShowScope window(true);
-    show();
-}
-
 }  // namespace platform
