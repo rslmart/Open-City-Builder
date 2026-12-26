@@ -38,9 +38,13 @@ bool PlayersSave(bool closes) {
     const platform::CityExclusive whole("save");   // one that is being written is waited for
     Wish wish = *std::exchange(gWish, std::nullopt);
     const std::optional<Wish> again = std::exchange(gAgain, std::nullopt);
-    if (closes && !again)
-        if (const auto written = gBeside.Take()) return Finish(wish, *written), false;
-    gBeside.Cancel();
+    if (const auto written = gBeside.Take()) {   // it is whole: it takes its place, whatever becomes of the one behind it
+        const bool last = closes && !again;
+        Wish first = wish;
+        first.announce = wish.announce && last;   // else one message for both, but for a failure
+        Finish(first, *written);
+        if (last) return false;
+    } else gBeside.Cancel();
     wish.announce = wish.announce || (again && again->announce);
     if (closes) gWorked = BootApplication()->RequestSaveCity(wish.announce, wish.alternate && (!again || again->alternate));
     return wish.announce;

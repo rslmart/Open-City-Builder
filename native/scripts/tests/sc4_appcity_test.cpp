@@ -927,6 +927,33 @@ int main() {
             named = own;
             CHECK(app->SaveCity(cRZString(other.c_str()), false) && host.drawn == 10 && std::filesystem::exists(own));
         }
+        {   // ... but never in the place of a file that came there meanwhile
+            const std::string other = (region / "City - B.sc4").string();
+            const Records old = RecordsOf(host, own);
+            told.clear();
+            named = other;
+            native::SavePlayersCity(true, false);
+            frame();
+            std::ofstream(other) << "another city";
+            frame();
+            CHECK(told == std::vector<std::string>{"failed (City - A.sc4)"} && RecordsOf(host, own) == old && app->CityFileHasPictures());
+            CHECK(std::filesystem::file_size(other) == 12 && !std::filesystem::exists(other + ".new"));
+            std::filesystem::remove(other);
+            named = own;
+        }
+        {   // one that is written already takes its place before the next one, which may fail, is begun by the main thread
+            const Records old = RecordsOf(host, own);
+            told.clear();
+            rename("first");
+            native::SavePlayersCity(true, false);
+            frame();
+            native::SavePlayersCity(false, false);
+            Records then;
+            target.during = [&] { then = RecordsOf(host, own); };
+            CHECK(app->RequestSaveCity(false, false) && told.size() == 1 && !native::PlayersSaveWaits());
+            CHECK(!then.empty() && split(then).second != split(old).second && split(then).second == split(RecordsOf(host, own)).second);
+        }
+        host.drawn = 10;
         {   // another save by the main thread stands for the one that waits
             told.clear();
             ++platform::CityLockData().parkDepth;

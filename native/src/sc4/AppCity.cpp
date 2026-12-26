@@ -864,11 +864,13 @@ bool cSC4App::ReplaceCityFile(sc4::CityAside& next) {
     cRZString before;
     city_->GetCitySaveFilePath(before);
     UnregisterCityDBSegment();
-    const bool success = next.written.Strlen() != 0 && cRZFile::RenameReplacing(next.written, next.file);
+    const bool renamed = std::strcmp(before.ToChar(), next.file.ToChar()) != 0;   // ... since: no other city's file is ever replaced
+    const bool success = next.written.Strlen() != 0 &&
+                         (renamed ? cRZFile::RenameNoReplace(next.written, next.file) : cRZFile::RenameReplacing(next.written, next.file));
     if (success) {
         next.written = cRZString();
         city_->SetCitySaveFilePath(next.file);
-        if (std::strcmp(before.ToChar(), next.file.ToChar()) != 0 && cRZFile::FileExists(before)) cRZFile::Remove(before);   // renamed since
+        if (renamed && cRZFile::FileExists(before)) cRZFile::Remove(before);
     }
     RegisterCityDBSegment(success ? next.file : before);
     if (std::getenv("SC4_DEBUG")) std::printf("save: %s put in its place: %s\n", next.file.ToChar(), success ? "done" : "FAILED");
