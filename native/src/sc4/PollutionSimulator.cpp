@@ -1352,8 +1352,20 @@ void cSC4PollutionSimulator::DoMonthlySimulation() {
 // start with no used capacity. PARTIAL: the maintenance line item (spBudgetSim vslots 0xcc / 0xdc / 0xe0) is not booked.
 void cSC4PollutionSimulator::DoOccupantChanged(void* occupant, bool added) {
     PollutionOccupantFootprint footprint;
-    if (!occupant || !host_->OccupantFootprint(occupant, footprint) || !footprint.holder) return;
+    if (!occupant || !host_->OccupantFootprint(occupant, footprint)) return;
+    IPollutionOccupant* const plant = footprint.occupant;
+    cRetainedReferences released;   // a removed plant's adopted reference: dropped when this function is done with the plant
+    if (!added && plant) {
+        cIGZUnknown* const object = plant->Object();
+        const auto first = std::stable_partition(adopted_.begin(), adopted_.end(), [object](const cRetainedReference& r) { return r.get() != object; });
+        released.assign(first, adopted_.end());
+        adopted_.erase(first, adopted_.end());
+        // from whatever list its record had it in, whatever its exemplar says today: the lists do not hold it
+        for (auto* plants : {&waterTreatment_, &incinerators_, &wasteToEnergy_}) plants->remove(plant);
+        if (recyclingCenters_.remove(plant) != 0) recyclingCenterCountSnapshot = static_cast<std::uint32_t>(recyclingCenters_.size());
+    }
     cISCPropertyHolder* holder = footprint.holder;
+    if (!holder) return;
     bool exempt = false;
     if (cSCPropertyHelp::GetPropertyValue(holder, 0x029244db, exempt) && exempt) return;
     std::vector<std::int32_t> centre;
@@ -1382,17 +1394,7 @@ void cSC4PollutionSimulator::DoOccupantChanged(void* occupant, bool added) {
             AddRadiusEffect(grid.GetGridData(), grid.GetTractCountX(), grid.GetTractCountZ(), tx, tz, radius[type], peak, edge);
         }
     }
-    IPollutionOccupant* plant = footprint.occupant;
     if (!plant) return;
-    cRetainedReferences released;   // a removed plant's adopted reference: dropped when this function is done with the plant
-    if (!added) {
-        cIGZUnknown* const object = plant->Object();
-        const auto first = std::stable_partition(adopted_.begin(), adopted_.end(), [object](const cRetainedReference& r) { return r.get() != object; });
-        released.assign(first, adopted_.end());
-        adopted_.erase(first, adopted_.end());
-        // from whatever list its record had it in, also where its exemplar no longer has that property: the lists do not hold it
-        for (auto* plants : {&waterTreatment_, &incinerators_, &wasteToEnergy_, &recyclingCenters_}) plants->remove(plant);
-    }
     // GOG 0x006e4680 adds each of these to the plant itself (vslot 0x28) before it sets the value, so a value the building
     // exemplar carries is never written through
     const auto startEmpty = [&](std::uint32_t usedProperty, std::uint32_t savedProperty) {

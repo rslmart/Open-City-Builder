@@ -601,14 +601,18 @@ int main() {
         SetSerializableFactory(nullptr);
         fresh.Shutdown();
         back.Shutdown();
-        // the plant is demolished, and its exemplar no longer says what it was (its plugin is gone): it leaves its list all the same
-        cSCPropertyHolder nothing;
+        // the plant is demolished, and its exemplar (a plugin changed since) does not say what it was: it leaves its lists all the same,
+        // and the count that is saved follows
+        cSCPropertyHolder exempt;
+        cSCPropertyHelp::SetPropertyValue(&exempt, 0x029244db, true);
         h4.footprintOk = true;
-        h4.footprint.holder = &nothing;
+        h4.footprint.holder = &exempt;
         h4.footprint.occupant = &h4.named;
+        adopted.RecyclingList().push_back(&h4.named);
+        adopted.recyclingCenterCountSnapshot = 1;
         int token = 0;
         adopted.DoOccupantChanged(&token, false);
-        CHECK(adopted.GetIncineratorCount() == 0);
+        CHECK(adopted.GetIncineratorCount() == 0 && adopted.RecyclingList().empty() && adopted.recyclingCenterCountSnapshot == 0);
         adopted.Shutdown();
         plantObject->Release();
     }
