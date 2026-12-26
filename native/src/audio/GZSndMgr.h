@@ -24,6 +24,7 @@
 #include "audio/interfaces/cIGZSndSys.h"
 #include "audio/interfaces/cIGZSndUpdateTarget.h"
 #include "gz/cIGZPersistRecord.h"
+#include "platform/HandOver.h"
 #include "platform/PerfLog.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZSystemService.h"
@@ -91,7 +92,8 @@ public:
 
 private:
     friend struct platform::CountedLocksTest;
-    mutable platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Sounds> lock_;   // +0xb0 critical section; port: a button asks for its sound without the city
+    mutable platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Sounds> lock_;   // +0xb0 critical section
+    platform::LookUps lookUps_;                                  // port: systemSounds_ is read without it: a button asks for its sound without the city
     bool initialised_ = false;                                   // +0x38
     cRZAutoRefCount<cIGZSndSys> soundSystem_;                    // +0x40
     cRZAutoRefCount<cIGZPersistRecordService> persist_;          // +0x48

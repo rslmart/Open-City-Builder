@@ -46,8 +46,10 @@ bool cGZSndMgr::Shutdown() {
     // Move the contents out first so releases that re-enter the manager see consistent state.
     auto autoPlay = std::move(autoPlay_);
     autoPlay_.clear();
-    auto systemSounds = std::move(systemSounds_);
-    systemSounds_.clear();
+    {
+        const platform::LookUps::Change change(lookUps_);
+        systemSounds_.clear();
+    }
     auto sounds = std::move(sounds_);
     sounds_.clear();
     auto soundCreators = std::move(soundCreators_);
@@ -65,13 +67,18 @@ bool cGZSndMgr::GetResource(const cGZPersistResourceKey& key, std::uint32_t iid,
 }
 
 std::uint32_t cGZSndMgr::SystemSndID(std::int32_t index) {
-    std::lock_guard guard(lock_);
-    const auto it = systemSounds_.find(index);
-    return it == systemSounds_.end() ? 0u : it->second;
+    std::uint32_t id = 0;
+    const auto look = [&] { if (const auto it = systemSounds_.find(index); it != systemSounds_.end()) id = it->second; };
+    if (!lookUps_.Look(look)) {
+        const std::lock_guard guard(lock_);
+        look();
+    }
+    return id;
 }
 
 bool cGZSndMgr::SetSystemSndID(std::int32_t index, std::uint32_t id) {
     std::lock_guard guard(lock_);
+    const platform::LookUps::Change change(lookUps_);
     systemSounds_[index] = id;
     return true;
 }
@@ -180,13 +187,7 @@ bool cGZSndMgr::SndAutoPlayWithVolume(std::uint32_t id, std::int32_t volume) {
 
 // @ 0x1004a9ab0: the system sound index maps to a sound id (0 when unmapped).
 bool cGZSndMgr::SystemSndAutoPlayWithVolume(std::uint32_t index, std::int32_t volume) {
-    std::uint32_t id = 0;
-    {
-        std::lock_guard guard(lock_);
-        const auto it = systemSounds_.find(static_cast<std::int32_t>(index));
-        if (it != systemSounds_.end()) id = it->second;
-    }
-    return SndAutoPlayWithVolume(id, volume);
+    return SndAutoPlayWithVolume(SystemSndID(static_cast<std::int32_t>(index)), volume);
 }
 
 // cGZSndMgr::Update(int) @ 0x1004a9f00: only the oldest autoplay sound is examined per tick.

@@ -229,7 +229,11 @@ int main() {
         void* object = nullptr;
         CHECK(theirs && made == 60000 && com.GetClassObject(4999, 1, &object) && object == &made);
         cGZSndMgr sounds;
-        CHECK(Counts(Locks::Lock(sounds), CountedLockId::Sounds, [&] { sounds.SystemSndID(1); }));
+        CHECK(Counts(Locks::Lock(sounds), CountedLockId::Sounds, [&] { sounds.SetSystemSndID(1, 5); }));
+        CHECK(GoesOnWhileHeld(Locks::Lock(sounds), [&] { CHECK(sounds.SystemSndID(1) == 5 && sounds.SystemSndID(2) == 0); }));   // a button's
+        std::thread sets([&] { for (std::int32_t i = 2; i < 3000; ++i) sounds.SetSystemSndID(i, 5); });
+        for (std::int32_t i = 1; i < 3000; ++i) CHECK((sounds.SystemSndID(i) | 5) == 5);
+        sets.join();
     }
 
     struct Idle final : CityWorkerHooks {
