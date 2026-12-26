@@ -82,6 +82,10 @@ public:
     virtual void SetDrawAttributes(const SC4DrawAttributes& attributes) = 0;   // [16]
     virtual void GetSortValue(std::uint32_t& out) const = 0;                 // [17]
     virtual cIS3DResModel* GetResModel() const = 0;                          // [18]
+    // Port: true where a model in the renderer answers GetWorldBounds, GetProperties and GetDrawAttributes by reading only, so that several
+    // threads may ask at once while the city stands still (cSC43DRender::ReorderQuadGrid). A getter that keeps what it works out (a power
+    // pole's) or reads what a draw writes (a sprite's) leaves it false.
+    virtual bool OnlyReads() const { return false; }
 };
 
 // Port (built-in mod "simthread", else null): told by whoever changes what a model draws, with the city held, because the drawing keeps
@@ -160,6 +164,7 @@ public:
     void SetDrawAttributes(const SC4DrawAttributes& attributes) override { attributes_ = attributes; LookChanged(this); }   // @ 0x1000d8ca2
     void GetSortValue(std::uint32_t& out) const override;          // @ 0x1000d8d16
     cIS3DResModel* GetResModel() const override { return resModel_; }   // @ 0x1001a6fdc
+    bool OnlyReads() const override { return true; }               // port: the box is worked out at the first ask, the renderer's InsertModel
 
     void RecalculateBounds();                                      // @ 0x1000d8ee0
     void SetModelResource(cIS3DResModel* resource);                // @ 0x1000d91ea

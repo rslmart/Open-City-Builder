@@ -153,6 +153,9 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     void* customData = nullptr;
     s3d::SC4DrawAttributes attributes;
     bool follows = false;   // its box follows the view, and it tells nobody (an animated sprite's)
+    bool onlyReads = false;
+    int asks = 0, partAsks = 0;   // for its world box, and those of them in a part of a parallel pass
+    bool OnlyReads() const override { return onlyReads; }
     int draws = 0;
     int highlightDraws = 0;
     int drawResult = 1;
@@ -193,6 +196,8 @@ struct FakeModel final : s3d::cIS3DModelInstance, IKeptDraw {
     void SetCustomData(void* data) override { customData = data; }
     void GetBounds(cS3DBoundingBox& out) override { out = worldBox; }
     void GetWorldBounds(cS3DBoundingBox& out) override {
+        ++asks;
+        if (jobs::InParallelChunk()) ++partAsks;
         out = worldBox;
         if (transformBox) SC4ViewUtilities::TransformBoundingBox(transform, out);
     }
@@ -3893,6 +3898,7 @@ int main() {
             FakeModel::project = [render](float* point) { render->GetViewUtilities()->ProjectPointToViewCoordinates(point); };
 
             std::vector<FakeModel> models(344);   // the last ones are flora
+            for (std::size_t i = 0; i < models.size(); ++i) models[i].onlyReads = i % 3 != 1;   // icons, flora and followers of both kinds
             std::uint32_t seed = 11;
             const auto random = [&seed](std::uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
             const auto place = [&](FakeModel& m) {   // often where another one stands: equal keys; some cover several quadrants
@@ -4162,6 +4168,18 @@ int main() {
                 render->RebuildQuadGrid(3, 3, 4, 3);
                 CHECK(told.empty());
                 g.changes = changes;
+
+                // Each model is asked once for its box: in the parts those that only read, but no icon, which may turn first.
+                for (FakeModel& m : models) m.asks = m.partAsks = 0;
+                render->RebuildQuadGrid(3, 3, 4, 3, true);
+                int inParts = 0, alone = 0;
+                for (const FakeModel& m : models) {
+                    if (!m.customData) continue;
+                    const bool part = m.onlyReads && (m.properties & sc4::moderncamera::kStatusIconModel) == 0;
+                    CHECK(m.asks == 1 && m.partAsks == (part ? 1 : 0));
+                    ++(part ? inParts : alone);
+                }
+                CHECK(inParts > 100 && alone > 50);
             }
             CHECK(render->Shutdown());
             CHECK(render->Release() == 0);

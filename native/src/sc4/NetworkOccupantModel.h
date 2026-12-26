@@ -34,6 +34,7 @@ public:
     explicit cSC4NetworkOccupantModel(cSC4NetworkOccupant& occupant);
 
     void GetWorldBounds(cS3DBoundingBox& out) override;          // 0x10019ef44
+    bool OnlyReads() const override { return true; }   // port
     void GetTransform(cS3DTransform& out) override;
     int Draw(SC4DrawContext* context, bool highlight) override;  // 0x10019e09a
     bool AddDrawState(const SC4DrawContext& context, DrawState& state) override;   // port: what Draw reads

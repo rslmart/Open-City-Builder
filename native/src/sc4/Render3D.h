@@ -682,7 +682,8 @@ public:
     void FitContainerToCity(float sizeX, float sizeZ);
     void SetFixedViewToContainerOffsets();
     void ReevaluateBackingStoreObjectFlags(bool flagsSet = false);   // @ 0x1007657c6
-    void ReevaluateStaticFlag(SC43DGridElement* element);            // its body for one element
+    void ReevaluateStaticFlag(SC43DGridElement* element);            // its body for one element,
+    void SetStaticFlag(SC43DGridElement* element, bool goesIn);      // and what it does with the answer
     // The two camera-change notifications the zoom / rotation message handler calls (DoMessage is still PARTIAL):
     // (oldZoom, oldRotation, newZoom, newRotation), each ignoring the axis that did not change.
     void DoViewRotationChange2(int oldZoom, int oldRotation, int newZoom, int newRotation);   // @ 0x10076385e

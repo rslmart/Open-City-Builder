@@ -195,6 +195,7 @@ public:
     std::uint32_t AddRef() override;                                  // @ 0x100168834 (the base's, +8)
     std::uint32_t Release() override;                                 // @ 0x100168842
     void GetWorldBounds(cS3DBoundingBox& out) override;               // @ 0x100167452
+    bool OnlyReads() const override { return true; }   // port
     bool Pick(cSC4PickContext* context) override;                     // @ 0x1001674ac (always false)
     void GetSortValue(std::uint32_t& out) const override;             // @ 0x1001674c4
     int Draw(SC4DrawContext* context, bool highlight) override;       // @ 0x100167510

@@ -82,6 +82,7 @@ public:
 
     // cIS3DModelInstance
     void GetWorldBounds(cS3DBoundingBox& out) override;             // @ 0x1000b5482
+    bool OnlyReads() const override { return true; }   // port
     bool Pick(cSC4PickContext*) override { return false; }          // @ 0x1000b54dc
     int Draw(SC4DrawContext* context, bool highlight) override;     // @ 0x1000b54f4
     void GetSortValue(std::uint32_t& out) const override;           // @ 0x1000b57f8

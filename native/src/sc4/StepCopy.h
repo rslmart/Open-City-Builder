@@ -1,5 +1,5 @@
 // The copying of a picture's data out of the city on several threads (built-in mod "simthread", port): the ground's overlays
-// (sc4/GroundScene.h) and the moving models (sc4/MoverScene.h).
+// (sc4/GroundScene.h) and the moving models (sc4/MoverScene.h); and a new view's grid (cSC43DRender::ReorderQuadGrid).
 //
 // The caller holds the city lock and waits for the pass, so the city stands still: the threads may read live objects, against
 // ParallelFor's rule, but write only their own items' places and take no reference. What has an order or is shared (references, handles,
