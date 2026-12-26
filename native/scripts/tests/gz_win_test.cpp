@@ -76,6 +76,19 @@ struct Filter final : cIGZWinMessageFilter {
     bool DoMessage(cIGZWin*, cGZMessage&) override { ++seen; return consume; }
 };
 
+// deletes the window whose message it is asked about, at the second message: the first is sent on, to find the pass inside a pass
+struct ClosingFilter final : cIGZWinMessageFilter {
+    int refs = 1; bool consume = false; int depth = 0;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return ++refs; }
+    std::uint32_t Release() override { return --refs; }
+    bool DoMessage(cIGZWin* window, cGZMessage& message) override {
+        if (++depth == 1) window->DoMessage(message);
+        else window->Release();
+        return consume;
+    }
+};
+
 std::vector<std::uint32_t> Order(cGZWin& w) {
     std::vector<std::uint32_t> ids;
     w.EnumChildren(kGZIID_cIGZWin, [](cIGZWin*, std::uint32_t id, void*, void* ctx) { static_cast<std::vector<std::uint32_t>*>(ctx)->push_back(id); return true; }, &ids);
@@ -203,6 +216,15 @@ int main() {
     a->log.clear();
     CHECK(a->DoMessage(down) && a->log.empty());
     CHECK(a->RemoveMessageFilter(&filter) && !a->RemoveMessageFilter(&filter) && filter.refs == 1);
+    // a filter deletes the window (a menu that its own button closes), whether or not it says that it took the message
+    for (const bool consume : {true, false}) {
+        ClosingFilter closing;
+        closing.consume = consume;
+        auto* const menu = Make(mgr, 9, 0, 0, 10, 10);
+        menu->AddRef();
+        menu->AddMessageFilter(&closing);
+        CHECK(menu->DoMessage(down) && closing.depth == 2 && closing.refs == 1);
+    }
     cGZMessage cmd; cmd.type = kGZMsgCommand; cmd.param1 = 5; cmd.param2 = 99;
     CHECK(a->DoMessage(cmd) && a->log.back() == "cmd 5,99");
     cGZMessage wheel; wheel.type = kGZMsgMouseWheel; wheel.param1 = 1; wheel.param2 = 2; wheel.param3 = (std::uint64_t(7) << 16) | 0xfffe;
