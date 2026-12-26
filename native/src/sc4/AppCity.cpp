@@ -223,10 +223,10 @@ bool cSC4App::RequestSaveCity(bool announce, bool alternate) {
         Notify(cityHooks_, 0xaa666afd, 0xca666b15);
         return false;
     }
+    if (cityHooks_.playersSave && cityHooks_.playersSave(false)) announce = true;   // first: it may give the city's file another name
     cRZString path;
     city_->GetCitySaveFilePath(path);
     if (path.Strlen() == 0) return false;
-    if (cityHooks_.playersSave && cityHooks_.playersSave(false)) announce = true;
     const bool saved = SaveCity(path, alternate);
     if (!saved || announce) TellSaved(saved);
     return saved;

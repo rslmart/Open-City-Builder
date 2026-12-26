@@ -953,6 +953,18 @@ int main() {
             CHECK(app->RequestSaveCity(false, false) && told.size() == 1 && !native::PlayersSaveWaits());
             CHECK(!then.empty() && split(then).second != split(old).second && split(then).second == split(RecordsOf(host, own)).second);
         }
+        {   // ... and under the name that one gave the file: what comes to its old place meanwhile is not the city's
+            const std::string other = (region / "City - B.sc4").string();
+            named = other;
+            native::SavePlayersCity(true, false);
+            frame();
+            target.during = [&] { std::ofstream(own) << "another city"; };
+            CHECK(app->RequestSaveCity(false, false) && std::filesystem::exists(other));
+            CHECK(std::filesystem::exists(own) && std::filesystem::file_size(own) == 12);
+            std::filesystem::remove(own);
+            named = own;
+            CHECK(app->SaveCity(cRZString(other.c_str()), false) && std::filesystem::exists(own) && !std::filesystem::exists(other));
+        }
         host.drawn = 10;
         {   // another save by the main thread stands for the one that waits
             told.clear();
