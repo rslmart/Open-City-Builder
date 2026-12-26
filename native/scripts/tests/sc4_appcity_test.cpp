@@ -1,5 +1,7 @@
 // cSC4App city life cycle: new city, close with / without saving, the quit requests and the application messages.
+#include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -122,6 +124,26 @@ int main() {
     CHECK(app->DoMessage(&quit));
     CHECK(quits == 1 && app->GetCity() == nullptr);
     CHECK(!app->Quit());
+
+    {   // port: a save that fails ends "save and quit" and "save and leave", and the city stays; after a good one they go on
+        std::string folder = (std::filesystem::temp_directory_path() / "sc4_appcity_XXXXXX").string();
+        CHECK(mkdtemp(folder.data()) != nullptr);   // its own: another run may be beside this one
+        const std::string file = folder + "/save.sc4";
+        bool writes = false;
+        hooks.createSavePathForCity = [&](const cRZString&, std::uint32_t, cRZString& out) { out.AssignFromCString(file.c_str()); };
+        hooks.writeRegionalCity = [&](cIGZPersistDBSegment*, cISC4RegionalCity*) { return writes; };
+        const auto quitPosted = [] { return std::any_of(g_events.begin(), g_events.end(), [](const Event& e) { return e.how == "target"; }); };
+        CHECK(app->RequestNewCity(&holder) && app->GetCity() == city);
+        city->path = file;
+        modalAnswer = static_cast<int>(0x8a921f5b);   // yes, save
+        g_events.clear();
+        CHECK(!app->RequestQuit(true, false) && !quitPosted());
+        CHECK(!app->RequestGoToRegionView(true) && app->GetCity() == city && city->shutdowns == 0);
+        writes = true;
+        CHECK(app->RequestQuit(true, false) && quitPosted());
+        CHECK(app->RequestGoToRegionView(true) && app->GetCity() == nullptr);
+        std::filesystem::remove_all(folder);
+    }
 
     // application state messages
     cRZMessage2Standard state;
