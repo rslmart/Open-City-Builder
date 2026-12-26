@@ -153,7 +153,11 @@ int main() {
         CHECK(Counts(Locks::Lock(framework), CountedLockId::Services, [&] { framework.AddRef(); }));
         // a service is looked up while another thread has that lock, by two threads at once, and no reference is lost
         struct Service final : cRZSystemService {
-            Service() : cRZSystemService(77, 0) {}
+            explicit Service(std::uint32_t id = 77) : cRZSystemService(id, 0) {}
+            bool OnTick(std::uint32_t number) override { return last = number, ++ticks > 0; }
+            bool OnIdle(std::uint32_t) override { return ++idles > 0; }
+            std::atomic<int> ticks{0}, idles{0};
+            std::atomic<std::uint32_t> last{0};
         };
         auto* const service = new Service;
         service->AddRef();
@@ -170,6 +174,28 @@ int main() {
             look();
             other.join();
         }));
+        // the services of a picture and those of a step tick meanwhile, each once a pass
+        auto* const steps = new Service(79);
+        steps->AddRef();
+        CHECK(framework.AddToTick(service) && framework.AddToTick(steps) && framework.AddToOnIdle(service));
+        constexpr std::uint32_t kPicture = 77, kStep = 79;
+        CHECK(GoesOnWhileHeld(Locks::Lock(framework), [&] {
+            std::thread other([&] { for (int i = 0; i < 1000; ++i) framework.TickServices(&kStep, 1); });
+            for (int i = 0; i < 1000; ++i) framework.TickServices(&kPicture, 1);
+            other.join();
+            framework.TickService(kPicture);
+        }));
+        CHECK(service->ticks == 1001 && steps->ticks == 1000 && service->last == 2000 && service->idles > 0);
+        std::atomic<bool> stop{false};
+        std::thread ticks([&] { while (!stop) framework.TickServices(&kStep, 1); });
+        for (int i = 0; i < 200; ++i) {   // one comes and goes while the other side goes through the list
+            auto* const comes = new Service(80);
+            comes->AddRef();
+            CHECK(framework.AddToTick(comes) && framework.RemoveFromTick(comes) && comes->Release() == 0);
+        }
+        stop = true;
+        ticks.join();
+        CHECK(framework.RemoveFromTick(steps) && steps->Release() == 0 && framework.RemoveFromOnIdle(service) && framework.RemoveFromTick(service));
         void* none = nullptr;
         CHECK(service->RefCount() == before && !framework.GetSystemService(78, kGZIID_cIGZSystemService, &none));
         CHECK(framework.RemoveSystemService(service) && !framework.GetSystemService(77, kGZIID_cIGZSystemService, &none));

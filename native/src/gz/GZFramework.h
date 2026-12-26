@@ -21,6 +21,7 @@
 //  * AbortiveQuit calls Quit(code) and then _exit with the stored code.
 //  * SetCommandLine copies the command line object including its reference count field.
 #pragma once
+#include <atomic>
 #include <cstdio>
 #include <cstdint>
 #include <functional>
@@ -200,7 +201,7 @@ private:
     ServiceList tickPending_;                                            // +0x168 removed during a tick pass
     bool tickEnabled_ = false;                                           // +0x180
     int idleInterval_ = 4;                                               // +0x184
-    std::uint32_t partialTickCounter_ = 0;                               // port-only (TickServices)
+    std::atomic<std::uint32_t> partialTickCounter_{0};                   // port-only (TickServices)
     std::uint32_t idleCounter_ = 0;                                      // +0x188
     std::uint32_t idleServiceCounter_ = 0;                               // +0x18c
     bool isInstall_ = false;                                             // +0x190
@@ -208,7 +209,13 @@ private:
     bool servicesLocked_ = false, idMapLocked_ = false, idleLocked_ = false, tickLocked_ = false, hooksLocked_ = false;   // +0x198..0x19c
     int idleDepth_ = 0, tickDepth_ = 0;                                  // +0x1a0, +0x1a4
     platform::CountedMutex<std::recursive_mutex, platform::CountedLockId::Services> lock_;   // +0x1a8 (a critical section)
-    platform::LookUps lookUps_;                                          // port: servicesById_ is looked up without lock_
+    platform::LookUps lookUps_;                                          // port: these are read without lock_: servicesById_, tickList_, idleList_
+    template <class Fn>
+    void LookUp(Fn&& look) {
+        if (lookUps_.Look(look)) return;
+        const std::lock_guard guard(lock_);
+        look();
+    }
     cRZCmdLine commandLine_{"X"};                                        // +0x1b8
     bool installArgument_ = false;                                       // +0x230
     cIGZDebugStream* debugStream_ = nullptr;                             // +0x238
