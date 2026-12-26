@@ -35,6 +35,23 @@ void SetWinClock(WinClockFn fn) { g_clock = fn; }
 
 namespace {
 constexpr std::uint32_t kFadeAlphaKey = 0xe6e998fb, kFadeStartKey = 0xe6e998fc, kFadePeriodKey = 0xe6e998fd;
+
+// A message on its way through a window's filters. The window's mark keeps a filter that is removed meanwhile in the list. A filter may also delete
+// the window (Reconcile Edges closes the menu that its click came from): `gone` says so, and nothing of the window may be touched any more.
+struct FilterPass {
+    FilterPass(const cGZWin* window, bool& dispatching)
+        : window(window), dispatching(dispatching), was(dispatching), outer(innermost) { dispatching = true; innermost = this; }
+    ~FilterPass() { if (!gone) dispatching = was; innermost = outer; }
+    FilterPass(const FilterPass&) = delete;
+    FilterPass& operator=(const FilterPass&) = delete;
+
+    const cGZWin* const window;
+    bool& dispatching;
+    const bool was;
+    FilterPass* const outer;
+    bool gone = false;
+    static inline FilterPass* innermost = nullptr;   // of all windows: messages and painting are the main thread's
+};
 }
 
 cGZWin::cGZWin(cIGZWinMgr* mgr, cIGZKeyboard* keyboard)
@@ -45,6 +62,8 @@ cGZWin::cGZWin(cIGZWinMgr* mgr, cIGZKeyboard* keyboard)
 
 cGZWin::~cGZWin() {
     OCB_LIVE_DEC("cGZWin");
+    for (FilterPass* pass = FilterPass::innermost; pass; pass = pass->outer)
+        if (pass->window == this) pass->gone = true;
     ChildDeleteAll();
     Shutdown();
     mgr_->CleanUpWindowReferences(this);
@@ -586,15 +605,11 @@ void cGZWin::InvalidateSelfAndParents() {
 
 bool cGZWin::DoMessage(cGZMessage& m) {
     platform::AssertMainSide("cGZWin::DoMessage");
-    const bool wasDispatching = dispatching_;
-    dispatching_ = true;
-    for (cIGZWinMessageFilter* filter : filters_) {
-        if (filter->DoMessage(this, m)) {
-            dispatching_ = wasDispatching;
-            return true;
-        }
+    {
+        FilterPass pass(this, dispatching_);
+        for (cIGZWinMessageFilter* filter : filters_)
+            if (filter->DoMessage(this, m) || pass.gone) return true;
     }
-    dispatching_ = wasDispatching;
     const int a = static_cast<int>(m.param1), b = static_cast<int>(m.param2);
     const short sa = static_cast<short>(m.param1), sb = static_cast<short>(m.param2);
     const std::uint16_t flags16 = static_cast<std::uint16_t>(m.param3 >> 16);
@@ -1157,14 +1172,16 @@ bool cGZWin::PlotComposite() {
     cGZMessage paint;
     paint.type = kGZMsgPaint;
     paint.param1 = paint.param2 = paint.param3 = 0;
-    const bool wasDispatching = dispatching_;
-    dispatching_ = true;
     bool consumed = false;
-    for (cIGZWinMessageFilter* filter : filters_) {
-        if (filter->DoMessage(this, paint)) { consumed = true; break; }
+    {
+        FilterPass pass(this, dispatching_);
+        for (cIGZWinMessageFilter* filter : filters_) {
+            consumed = filter->DoMessage(this, paint);
+            if (pass.gone) return true;
+            if (consumed) break;
+        }
     }
-    dispatching_ = wasDispatching;
-    if (!wasDispatching) {
+    if (!dispatching_) {
         // filters removed while dispatching are dropped now
         for (cIGZWinMessageFilter* pending : pendingRemove_) {
             pending->AddRef();
