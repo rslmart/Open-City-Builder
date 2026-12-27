@@ -4433,8 +4433,8 @@ void cSTETerrain::ComputeEdgeVerticesToReconcile(TerrainEdgeHeights& heights, bo
             } else {
                 ComputeMaxHeightsForEdgeVertices(edge, cityVertRect, neighbour, heights);
             }
-            x += kDirectionX[edge * 2];
-            z += kDirectionZ[edge * 2];
+            // along the edge (Windows 0x00ab3ee0 / 0x00ab3ed0): down the west and east edges, right on the north and south ones
+            ((edge & 1) == 0 ? z : x) += 1;
         }
     }
     // Drop the vertices that already match (or are within the threshold) when at least one vertex really
@@ -4574,11 +4574,12 @@ void cSTETerrain::ComputeMaxHeightsForEdgeVertices(int edge, const TerrainRect& 
 void cSTETerrain::UpdateMaxHeightsForEdgeVerticesAssumingDefaultNeighborHt(int edge, int startX, int startZ,
                                                                            int x, int z, float defaultHeight,
                                                                            TerrainEdgeHeights& heights) {
-    // 0x100740ada: walk up to 0x41 vertices along the edge and record the default height where the map
-    // does not already hold a higher value.
+    // 0x100740ada, Windows 0x0074b000: walk up to 0x41 vertices along the edge (a row apart on the west and east
+    // edges, side by side on the north and south ones) and record the default height where the map does not already
+    // hold a higher value.
     std::int32_t index = 0;
-    std::int32_t step = 1;
     const std::int32_t width = static_cast<std::int32_t>(vertsX_);
+    const std::int32_t step = (edge & 1) == 0 ? width : 1;
     if ((edge & 1) == 0) {
         index = (z - startZ) * width * 0x40;
         if (edge == 2) index += static_cast<std::int32_t>(cellsX_);
