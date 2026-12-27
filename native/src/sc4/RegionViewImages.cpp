@@ -1,6 +1,8 @@
 // The region view thumbnail's picture steps (see RegionViewImages.h).
 #include "sc4/RegionViewImages.h"
 
+#include <cmath>
+
 namespace sc4 {
 namespace {
 cIGZBuffer::eLockFlags Flags(std::uint32_t flags) { return static_cast<cIGZBuffer::eLockFlags>(flags); }
@@ -10,9 +12,10 @@ constexpr int kSnapshotPixelBottomHeights[4] = {32, 64, 128, 256};
 constexpr int kSnapshotPixelWidths[4] = {128, 256, 512, 1024};
 }  // namespace
 
-RegionViewThumbnailArea SC4RegionViewThumbnailArea(int frameWidth, int frameHeight, int citySizeType) {
+RegionViewThumbnailArea SC4RegionViewThumbnailArea(int viewportWidth, int viewportHeight, float pixelScale, int citySizeType) {
+    const auto half = [&](int viewport) { return static_cast<int>(std::lround(static_cast<float>(viewport) * pixelScale)) / 2; };
     const int width = kSnapshotPixelWidths[citySizeType] + 2;
-    return {frameWidth / 2 - width / 2, width, frameHeight / 2 + kSnapshotPixelBottomHeights[citySizeType]};
+    return {half(viewportWidth) - width / 2, width, half(viewportHeight) + kSnapshotPixelBottomHeights[citySizeType]};
 }
 
 // i386 0x001573f0

@@ -320,10 +320,9 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
         camera->SetViewTargetPosition(center);
         Pump(host);
         lap.emplace("save thumbnail: the pictures");
-        int frameWidth = 0, frameHeight = 0;
-        host.FrameSize(frameWidth, frameHeight);
-        const RegionViewThumbnailArea area = SC4RegionViewThumbnailArea(frameWidth, frameHeight, city->GetCitySizeType());
-        const float pixelScale = cSC4CameraControl::DevicePixelScale();   // port: the jitter is of the frame's pixels too
+        const float pixelScale = cSC4CameraControl::DevicePixelScale();   // port: the jitter is of the camera's pixels too
+        const RegionViewThumbnailArea area =
+            SC4RegionViewThumbnailArea(utilities->ViewportWidth(), utilities->ViewportHeight(), pixelScale, city->GetCitySizeType());
         cIGZBuffer* images[4] = {};
         cIGZBuffer* masks[4] = {};
         cIGZBuffer* layerImages[4] = {};

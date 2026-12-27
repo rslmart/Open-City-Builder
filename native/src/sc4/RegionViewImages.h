@@ -21,11 +21,12 @@ public:
     virtual bool CreateBuffer(cIGZBuffer** out) = 0;
 };
 
-// The rectangle SC4WriteCityRegionViewThumbnail (i386 0x0015856e) photographs, from the frame's top: the city, aimed at the frame's
-// center, with a pixel more on each side. In the frame's own pixels (port: the camera draws the city at the original's size in those
-// whatever the UI scale; the original's viewport is its frame). `citySizeType` is GetCitySizeType, 0..3.
+// The rectangle SC4WriteCityRegionViewThumbnail (i386 0x0015856e) photographs, from the viewport's top: the city, aimed at the viewport's
+// center, with a pixel more on each side. Port: in the camera's pixels, `pixelScale` (DevicePixelScale) to one of the viewport's, in which the
+// city has the original's size whatever the UI scale. They are the frame's own, except across a frame that the smallest game resolution
+// (800x600) stretches. Known limit: what does not fit into the frame is black. `citySizeType` is GetCitySizeType, 0..3.
 struct RegionViewThumbnailArea { int left, width, height; };
-RegionViewThumbnailArea SC4RegionViewThumbnailArea(int frameWidth, int frameHeight, int citySizeType);
+RegionViewThumbnailArea SC4RegionViewThumbnailArea(int viewportWidth, int viewportHeight, float pixelScale, int citySizeType);
 
 // SC4CropImage: `rect` of `image` as a new buffer of the same color type (one reference); `image` itself (AddRef'd) when the
 // rectangle is its whole area; null when no buffer could be made or locked.

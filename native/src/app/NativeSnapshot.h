@@ -10,8 +10,8 @@ namespace native {
 using FrameReader = bool (*)(std::vector<std::uint8_t>& bgra, std::uint32_t& width, std::uint32_t& height);
 void SetSnapshotFrameReader(FrameReader reader);
 // The driver color-buffer extension over that reader (an IWinAnimationColorBuffer*), for the GL driver's Punt(0xe69bfe2a). Its
-// rectangles are in the main window's coordinates, or with `framePixels` in the frame's own pixels (finer with a UI scale).
-void* SnapshotColorBufferExtension(bool framePixels = false);
+// rectangles are in the main window's coordinates, or with `cameraPixels` in the city camera's pixels (finer with a UI scale).
+void* SnapshotColorBufferExtension(bool cameraPixels = false);
 // The frame's pixels through the reader above (top-down BGRA); false without a reader or a frame.
 bool NativeReadFrame(std::vector<std::uint8_t>& bgra, std::uint32_t& width, std::uint32_t& height);
 // Installs the snapshot host and the picture view's host.

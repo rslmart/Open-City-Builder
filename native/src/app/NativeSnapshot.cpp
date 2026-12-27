@@ -4,6 +4,7 @@
 #include "app/NativeSnapshot.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -29,6 +30,7 @@
 #include "rz/cRZVersion.h"
 #include "sc4/AutoHelpers.h"
 #include "sc4/App.h"
+#include "sc4/CameraControl.h"
 #include "sc4/Region.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/WinLocationSaver.h"
@@ -55,16 +57,17 @@ bool Trace() {
 }
 
 // The frame's pixels inside the main-window rect (left, top, w, h) into `out` (made ARGB8888 w x h when null), scaled to the
-// frame's pixel size; outside the frame reads black. Null when no frame can be read. `framePixels`: the rect is the frame's own.
-cIGZBuffer* CopyFrameRect(int left, int top, int w, int h, cIGZBuffer* out, bool framePixels = false) {
+// frame's pixel size; outside the frame reads black. Null when no frame can be read. `perUnit`: the rect's pixels to one of the window's.
+cIGZBuffer* CopyFrameRect(int left, int top, int w, int h, cIGZBuffer* out, float perUnit = 1.0f) {
     if (!g_readFrame || w <= 0 || h <= 0) return nullptr;
     std::vector<std::uint8_t> frame;
     std::uint32_t frameW = 0, frameH = 0;
     if (!g_readFrame(frame, frameW, frameH) || frameW == 0 || frameH == 0) return nullptr;
     WinMgr* manager = ActiveWinMgr();
-    cIGZWin* main = manager && !framePixels ? manager->GetMainWindow() : nullptr;
-    const double scaleX = main && main->GetW() > 0 ? double(frameW) / main->GetW() : 1.0;
-    const double scaleY = main && main->GetH() > 0 ? double(frameH) / main->GetH() : 1.0;
+    cIGZWin* main = manager ? manager->GetMainWindow() : nullptr;
+    const auto pixels = [&](int units) { return double(std::lround(static_cast<float>(units) * perUnit)); };   // whole: the frame's own then need no scaling
+    const double scaleX = main && main->GetW() > 0 ? double(frameW) / pixels(main->GetW()) : 1.0;
+    const double scaleY = main && main->GetH() > 0 ? double(frameH) / pixels(main->GetH()) : 1.0;
     cIGZBuffer* picture = out;
     if (!picture) {
         auto* made = new cGZBuffer();
@@ -100,7 +103,7 @@ cIGZBuffer* CopyFrameRect(int left, int top, int w, int h, cIGZBuffer* out, bool
 // cSC43DRender keeps it in mpDriverSnapshotExtension for TakeSnapshot.
 class DriverColorBuffer final : public IWinAnimationColorBuffer {
 public:
-    explicit DriverColorBuffer(bool framePixels) : framePixels_(framePixels) {}
+    explicit DriverColorBuffer(bool cameraPixels) : cameraPixels_(cameraPixels) {}
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (!out || (iid != 0xe69bfe2a && iid != 1)) return false;
         *out = this;
@@ -109,12 +112,12 @@ public:
     std::uint32_t AddRef() override { return 1; }    // one static object
     std::uint32_t Release() override { return 1; }
     cIGZBuffer* CopyColorBuffer(int x, int y, int width, int height, cIGZBuffer* destination) override {
-        cIGZBuffer* picture = CopyFrameRect(x, y, width, height, destination, framePixels_);
+        cIGZBuffer* picture = CopyFrameRect(x, y, width, height, destination, cameraPixels_ ? cSC4CameraControl::DevicePixelScale() : 1.0f);
         if (Trace()) std::fprintf(stderr, "snapshot: driver color buffer %dx%d at %d,%d -> %s\n", width, height, x, y, picture ? "copied" : "none");
         return picture;
     }
 private:
-    const bool framePixels_;
+    const bool cameraPixels_;
 };
 
 template <class T> T* Component(CityComponent c) {
@@ -323,9 +326,9 @@ bool NativeReadFrame(std::vector<std::uint8_t>& bgra, std::uint32_t& width, std:
     return g_readFrame && g_readFrame(bgra, width, height);
 }
 
-void* SnapshotColorBufferExtension(bool framePixels) {
-    static DriverColorBuffer extension(false), frame(true);
-    return static_cast<IWinAnimationColorBuffer*>(framePixels ? &frame : &extension);
+void* SnapshotColorBufferExtension(bool cameraPixels) {
+    static DriverColorBuffer window(false), camera(true);
+    return static_cast<IWinAnimationColorBuffer*>(cameraPixels ? &camera : &window);
 }
 
 void InstallSnapshotHost() {

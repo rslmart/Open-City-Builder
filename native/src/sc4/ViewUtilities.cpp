@@ -525,9 +525,9 @@ void SC4ViewUtilities::GetFrustumAABBCityClipped(bool useView, cS3DVector3& outM
     }
 
     const float clip[4][2] = {{0.0f, 0.0f}, {0.0f, citySizeZ_}, {citySizeX_, citySizeZ_}, {citySizeX_, 0.0f}};
-    // Port: the original's area begins under the top corners of the near plane. A view much larger than the
-    // city (the region view's picture in a tall window) has part of the city behind them, and its ground was not drawn; the
-    // area then begins under the bottom corners, which are behind everything the view shows.
+    // Port: the original's area begins under the top corners of the near plane. A view that is large beside the city has part of the
+    // city behind them, and its ground was not drawn: the region view's picture in a tall window, the farthest zoom in one of 2560 lines, or a
+    // view that the mod "moderncamera" tilted steeper. The area then begins under the bottom corners, which are behind everything the view shows.
     const float* const top = frustum.corner[0];
     bool behind = false;
     for (const float (&city)[2] : clip) behind |= (city[0] - top[0]) * (hit0[0] - top[0]) + (city[1] - top[2]) * (hit0[2] - top[2]) < 0.0f;
