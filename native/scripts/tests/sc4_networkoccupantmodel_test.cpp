@@ -163,6 +163,9 @@ int main() {
     CHECK(before == sc4test::Calls(*model, zoom, true, false, [&] { piece->SetVertexHeights((float[]){0.0f, 0.0f, 0.0f, 0.0f}); }));
     CHECK(before != sc4test::Calls(*model, zoom, false));
     piece->SetPlaceableObject(nullptr);
+    model->SetOwner(nullptr);   // as RemoveAll, with the renderer still holding the model: the piece lasts as long
+    piece->AddRef();
+    CHECK(piece->Release() == 2);
     model->Release();
     piece->Release();
 

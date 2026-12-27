@@ -21,7 +21,7 @@
 #include "app/NativeCitySystems.h"
 #include "app/NativeViewFilterSet.h"
 #include "sc4/View3DWin.h"
-#include "sc4/UndergroundOccupant.h"
+#include "sc4/UndergroundPieceModel.h"
 #include "app/NativeModelMaker.h"
 #include "app/TextureCounts.h"
 #include "app/NativeMoverModels.h"
@@ -761,28 +761,6 @@ LoaderHost& BackgroundLoaderHost() {
 // manager's GetTerrainLighting (slot 0x30) per corner and GetColor(position, normal) (slot 0x4c) per add-on triangle.
 // Before the city's lighting manager exists: the terrain's shade under a corner (TerrainShade below) and a fixed sun.
 std::uint8_t TerrainShade(int x, int z);
-// An underground piece's model: in the original the piece is its own model instance; here the model forwards to it
-// (bounds, position, sort value and its two-pass Draw: trench and walls, then the piece).
-class UndergroundPieceModel final : public s3d::cS3DModelInstanceBasic, public IKeptDraw {
-public:
-    explicit UndergroundPieceModel(sc4::cSC4UndergroundOccupant& piece) : piece_(piece) {
-        SetOwner(static_cast<sc4::cISC4Occupant*>(&piece));
-    }
-    void GetWorldBounds(cS3DBoundingBox& out) override { piece_.GetBoundingBox(out.min, out.max); }
-    void GetTransform(cS3DTransform& out) override {
-        cS3DModelInstanceBasic::GetTransform(out);
-        float position[3];
-        piece_.GetPosition(position);
-        for (int i = 0; i < 3; ++i) out.translation[i] = position[i];
-    }
-    int Draw(SC4DrawContext* context, bool highlight) override { return context ? piece_.Draw(context, highlight) : 1; }
-    void GetSortValue(std::uint32_t& out) const override { piece_.GetSortValue(out); }
-    bool AddDrawState(const SC4DrawContext& context, DrawState& state) override { return piece_.AddDrawState(context, state); }
-
-private:
-    sc4::cSC4UndergroundOccupant& piece_;   // the piece's placeable object owns this model
-};
-
 class NetworkLighting final : public sc4::INetworkOccupantLighting {
 public:
     void TerrainLighting(const float p[3], std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) override {
@@ -1361,7 +1339,7 @@ void InstallModelMakerHosts(sc4::cSC43DRender& render) {
             return out[0] ? 1 : 0;
         }
         if (auto* underground = dynamic_cast<sc4::cSC4UndergroundOccupant*>(occupant)) {   // pipes and subway pieces
-            auto* model = new UndergroundPieceModel(*underground);
+            auto* model = new sc4::cSC4UndergroundPieceModel(*underground);
             model->AddRef();
             out[0] = model;
             return 1;
