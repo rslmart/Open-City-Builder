@@ -263,6 +263,7 @@ bool gScriptPresent = false;
 // hidden window under Xvfb comes or not with the machine's load, and the game pauses on focus loss (a gate kit sat paused).
 bool gScripted = false;
 bool gCloseWaits = false;   // the window's close button, Cmd+Q, the system's quit
+bool gAsksToClose = false;  // AskToClose presses the quit button now
 constexpr Sint32 kScriptedFocus = 0x0cb5;   // SDL_Event window.data1 of the focus verb's events
 void Present();
 float GameToWindowX(float x);   // a game point in window points (where FramePlacement puts the frame)
@@ -1916,7 +1917,8 @@ bool Boot() {
         app->CityHooks().scriptedModal = [](std::uint32_t instance, std::uint32_t window) {
             if (std::getenv("SC4_DEBUG")) std::fprintf(stderr, "app: scripted dialog %08x window %08x\n", instance, window);
             const int answer = static_cast<int>(nSC4UI::DoScriptedModalDialog(instance, window));
-            if (instance == 0x0a55161du || instance == 0x4a89b3f2u) gCloseWaits = false;   // asked whether to quit: also a close under the question is done with
+            // asked whether to quit: also a close under the question is done with (the second question, for a city that is not saved, is also "to the region"'s)
+            if (instance == 0x0a55161du || (gAsksToClose && instance == 0x4a89b3f2u)) gCloseWaits = false;
             return answer;
         };
         app->CityHooks().quitFramework = &Quit;
@@ -2167,7 +2169,9 @@ void AskToClose() {
     if (gMgr->IsModal()) return;
     sc4::cSC4PanelUIWinProc options;
     cGZMessage press{kGZMsgCommand, 0x287259f6u, 0x26c10a3eu, 0};
+    gAsksToClose = true;
     options.DoWinProcMessage(nullptr, press);
+    gAsksToClose = false;
 }
 
 void HandleEvent(const SDL_Event& e) {
