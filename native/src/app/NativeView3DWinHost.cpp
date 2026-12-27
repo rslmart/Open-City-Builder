@@ -1381,7 +1381,7 @@ public:
         return advisor;
     }
     bool LlamaCheatActive() override { return NativeLlamaCheatActive(); }
-    s3d::cIS3DModelInstanceAnimated* CreateModel(const cGZPersistResourceKey& key) override { return NativeCreateAnimatedModel(key); }
+    s3d::cIS3DModelInstanceAnimated* CreateModel(const cGZPersistResourceKey& key) override { return NativeCreateAnimatedModel(key, true); }
     void AddTickable(cIGZMessageTarget2* target, std::uint32_t priority) override {
         if (auto* ticks = AnimationTickManager()) ticks->AddTickableObject(target, priority);
     }

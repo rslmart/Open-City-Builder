@@ -165,7 +165,7 @@ void NativeAnimationReport(int limit) {
     }
 }
 
-s3d::cIS3DModelInstanceAnimated* NativeCreateAnimatedModel(const cGZPersistResourceKey& key) {
+s3d::cIS3DModelInstanceAnimated* NativeCreateAnimatedModel(const cGZPersistResourceKey& key, bool head) {
     if (key.type == s3d::kGZIID_cIS3DResSpriteAnim) {
         s3d::cS3DModelInstanceAnimatedSprite* sprite = NativeCreateSpriteInstance(key);
         if (Trace()) std::fprintf(stderr, "anim: sprite %08x/%08x/%08x -> %p\n", key.type, key.group, key.instance, static_cast<void*>(sprite));
@@ -173,7 +173,7 @@ s3d::cIS3DModelInstanceAnimated* NativeCreateAnimatedModel(const cGZPersistResou
     }
     if (key.type == 0x5ad0e817) {   // GetMeshAnimFromResourceKey (i386 0x00138656): the S3D resource's slot 5
         void* raw = nullptr;
-        if (!SL::spRM || !ModelResourceForThisThread(*SL::spRM, key, 0x9ad0e7e3, &raw) || !raw) return nullptr;
+        if (!SL::spRM || !ModelResourceForThisThread(*SL::spRM, key, 0x9ad0e7e3, &raw, head) || !raw) return nullptr;
         auto* resource = static_cast<s3d::cIS3DResModel*>(static_cast<cIGZUnknown*>(raw));
         s3d::cIS3DModelInstanceAnimated* animated = nullptr;
         if (!resource->CreateAnimatedModelInstance(0, &animated)) animated = nullptr;

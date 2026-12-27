@@ -153,17 +153,18 @@ static void LoadsSideBySide(const std::string& path, const std::string& log, con
     factory->onRead = nullptr;
 
     // the model of an advisor's head
-    const auto model = [&] {
+    const auto model = [&](bool head = false) {
         void* raw = nullptr;
-        CHECK(native::ModelResourceForThisThread(*mgr, hit, kGZIID_cIGZPersistResource, &raw));
+        CHECK(native::ModelResourceForThisThread(*mgr, hit, kGZIID_cIGZPersistResource, &raw, head));
         auto* resource = static_cast<cIGZUnknown*>(raw);
         const bool shared = resource == kept;
         if (resource) resource->Release();
         return shared;
     };
-    CHECK(model());   // the mod off: the cache's own
+    CHECK(model(true));   // the mod off: the cache's own, a head's too
     startWorker();
     CHECK(model());   // with the city too
+    CHECK(!model(true));   // but a head is always a copy of its own
 
     // the simulation thread's copy that came too late dies on the main thread
     reading = 0;
@@ -180,7 +181,7 @@ static void LoadsSideBySide(const std::string& path, const std::string& log, con
     {
         WithoutCity window;
         CHECK(WaitUntil([&] { return reading == 1; }));
-        CHECK(!model());   // an advisor's head: a copy of its own
+        CHECK(!model());   // without the city: a copy of its own
         std::thread([&] { if (cIGZUnknown* r = Load(mgr, stuck)) r->Release(); }).join();   // into the city's cache, first
         if (cIGZUnknown* r = Load(mgr, stuck)) r->Release();
         CHECK(!late);

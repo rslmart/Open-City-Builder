@@ -12,11 +12,12 @@ namespace sc4 { class IModelAnimationCoordinator; }
 namespace native {
 
 sc4::IModelAnimationCoordinator* NativeCreateAnimationCoordinator();                  // one reference, not initialised
-s3d::cIS3DModelInstanceAnimated* NativeCreateAnimatedModel(const cGZPersistResourceKey& key);   // one reference or null
-// A model resource for this thread, one reference. The main thread without the city (an advisor's head) gets a copy of its own: the cache's
-// object counts the uses of its vertex arrays for one thread, the city's owner.
-inline bool ModelResourceForThisThread(cIGZPersistResourceManager& manager, const cGZPersistResourceKey& key, std::uint32_t iid, void** out) {
-    if (platform::OnMainThread() && !platform::OwnsCityLock()) return manager.GetPrivateResource(key, iid, out, 0, nullptr);
+s3d::cIS3DModelInstanceAnimated* NativeCreateAnimatedModel(const cGZPersistResourceKey& key, bool head = false);   // one reference or null
+// A model resource for this thread, one reference. The main thread without the city gets a copy of its own, and beside a simulation thread an
+// advisor's head (head) always does: the cache's object counts the uses of its vertex arrays for one thread, the city's owner.
+inline bool ModelResourceForThisThread(cIGZPersistResourceManager& manager, const cGZPersistResourceKey& key, std::uint32_t iid, void** out,
+                                       bool head = false) {
+    if (platform::OnMainThread() && (!platform::OwnsCityLock() || (head && platform::CityWorkerExists()))) return manager.GetPrivateResource(key, iid, out, 0, nullptr);
     return manager.GetResource(key, iid, out, 0, nullptr);
 }
 void NativeAnimationReport(int limit);   // the kit's `animated [N]`
