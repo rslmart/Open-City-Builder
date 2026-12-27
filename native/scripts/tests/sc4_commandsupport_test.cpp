@@ -5,9 +5,12 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
 
+#include "city_owner.h"
 #include "fake_occupant.h"
 #include "gz/CommandParameterSet.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZVariant.h"
 #include "sc4/CommandSystemSupport.h"
@@ -59,8 +62,11 @@ struct MiscHostFake final : ICommandSystemSupportHost {
     void GetDesktopDirectory(cIGZString& out) override { out.AssignFromCString("/home/test/Desktop/"); }
     bool ReadRegistry(const cIGZString&, cIGZString&) override { return false; }
     bool WriteRegistry(const cIGZString&, const cIGZString&) override { return false; }
+    std::string shown;   // what was made with the main thread's window
+    bool works = true;
     bool ViewExternalWebBrowser(const cIGZString&, bool) override { return false; }
-    bool TakeSnapshot(const cIGZString&, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) override { return true; }
+    bool TakeSnapshot(const cIGZString& path, std::uint32_t, std::uint32_t, std::uint32_t w, std::uint32_t) override { return w == 640 && Note(path); }
+    bool Note(const cIGZString& what) { shown += std::string(platform::OnMainThread() ? "" : "!") + what.ToChar() + ";"; return works; }
     bool AppWindowFrames(float& rate, std::uint32_t& count) override { rate = 30.0f; count = 1234; return true; }
     bool WindowManagerIsModal() override { return modal; }
     bool CityUILockCount(std::uint32_t& count) override { count = locks; return hasCity; }
@@ -92,6 +98,13 @@ struct ToolHostFake final : IToolCommandSupportHost {
     void ProjectPointToViewport(float*) override {}
 };
 
+// The command made in a step of the simulation thread (built-in mod "simthread"); what it leaves for the main thread waits.
+void InStep(cGZCommandSystemSupport* support, Command& command) {
+    platform::CityLockState& city = platform::CityLockData();
+    city.mode = platform::SimThreadMode::Normal, city.worker = true, city.owner = std::this_thread::get_id();
+    std::thread([&] { const AsTheOwner step; support->DoMessage(&command.message); }).join();
+}
+void EndSteps() { platform::CityLockData().worker = false, platform::CityLockData().mode = platform::SimThreadMode::Off; }
 std::string SourceOf(const char* path) {
     std::ifstream file(path);
     return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
@@ -100,6 +113,7 @@ std::string SourceOf(const char* path) {
 }  // namespace
 
 int main() {
+    platform::MarkMainThread();
     // argument line: separated by spaces, an argument with a space or tab quoted unless it already is
     {
         std::vector<cRZString> args{cRZString("one"), cRZString("two words"), cRZString("\"kept quoted\""), cRZString("tab\there")};
@@ -202,6 +216,22 @@ int main() {
         registry.Text(0, "HKEY_CURRENT_USER\\Software\\x");
         support->DoMessage(&registry.message);
         CHECK(registry.Status() == 2);
+    }
+    // TakeSnapshot: at once and with its answer; from the simulation thread it is asked for, and the main thread takes it in its next frame
+    {
+        struct Snapshot : Command {
+            explicit Snapshot(const char* path, int height = 480) : Command(0x2bb17574) { Text(0, path).Number(1, 0).Number(2, 0).Number(3, 640).Number(4, height); }
+        } now("a"), fails("b"), later("c"), empty("d", 0);
+        support->DoMessage(&now.message);
+        misc.works = false;
+        support->DoMessage(&fails.message);
+        CHECK(now.Status() == 0 && fails.Status() == 2 && misc.shown == "a;b;");
+        InStep(support, later);
+        InStep(support, empty);
+        CHECK(later.Status() == 0 && empty.Status() == 2 && misc.shown == "a;b;" && !platform::CityLockData().asking);
+        platform::ToolReplyQueue().Run();
+        CHECK(misc.shown == "a;b;c;");
+        EndSteps();
     }
     // WaitForMessage2: waiting (1), the message arrives, the next call answers 0 and the entry goes
     {

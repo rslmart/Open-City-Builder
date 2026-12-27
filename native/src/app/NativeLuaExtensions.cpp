@@ -501,7 +501,8 @@ bool ViewportSize(std::uint32_t& width, std::uint32_t& height) {
     renderer->GetViewportSize(width, height);
     return true;
 }
-// take_snapshot(path[, x, y, width, height]): the TakeSnapshot command over the whole view or an area inside it.
+// take_snapshot(path[, x, y, width, height]): the TakeSnapshot command over the whole view or an area inside it. (Port, simthread: true says that
+// it was asked for.)
 bool TakeSnapshot(cIGZCommandParameterSet* in, cIGZCommandParameterSet* out) {
     bool result = false;
     cRZString path;

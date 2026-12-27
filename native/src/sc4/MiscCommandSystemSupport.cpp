@@ -14,6 +14,7 @@
 #include "gz/cIGZFrameWork.h"
 #include "gz/cIGZPersistDBSegment.h"
 #include "gz/cIGZPersistResourceManager.h"
+#include "platform/ToolEvents.h"
 #include "rz/RZStringUtils.h"
 #include "rz/cRZDate.h"
 #include "rz/cRZFile.h"
@@ -396,8 +397,13 @@ bool cGZMiscCommandSystemSupport::DoMessage(cIGZMessage2* message) {
         if (path.Strlen() != 0) {
             const std::uint32_t x = Parameter(in, 1).GetValUint32(), y = Parameter(in, 2).GetValUint32();
             const std::uint32_t width = Parameter(in, 3).GetValUint32(), height = Parameter(in, 4).GetValUint32();
-            if (width != 0 && height != 0 && g_host && g_host->TakeSnapshot(path, x, y, width, height))
-                out->SetStatusParameterValue(0);
+            if (width == 0 || height == 0) return true;
+            const auto take = [path, x, y, width, height] { return g_host && g_host->TakeSnapshot(path, x, y, width, height); };
+            // Port (simthread): the picture is the main thread's, which takes it before it draws the next one. The script goes on at once: its answer
+            // says that it was asked for.
+            const bool later = platform::ToolReplies::Wait();
+            if (later) platform::ToolReplyQueue().Make([take] { take(); });
+            if (later || take()) out->SetStatusParameterValue(0);
         }
         return true;
     }
