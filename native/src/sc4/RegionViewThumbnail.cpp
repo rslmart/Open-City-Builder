@@ -46,10 +46,6 @@ constexpr std::uint32_t kARGBInstanceIds[3] = {0x6a231946, 0xea23195d, 0x0a2312d
 constexpr std::uint32_t kMaskInstanceIds[3] = {0x6a231947, 0xea23195e, 0x0a2312d8};
 // The 4-point jitter's sub-pixel offsets (i386 0x00845960, x / y pairs).
 constexpr float kJitterOffsets[4][2] = {{1.0f / 6, 1.0f / 3}, {1.0f / 3, -1.0f / 6}, {-1.0f / 6, -1.0f / 3}, {-1.0f / 3, 1.0f / 6}};
-// The snapshot below the viewport's center and its width, per city size (i386 0x00845980 / 0x0084598c).
-// Port (phase 14): a fourth entry for size code 3, the 512-cell city, twice the large one.
-constexpr int kSnapshotPixelBottomHeights[4] = {32, 64, 128, 256};
-constexpr std::uint32_t kSnapshotPixelWidths[4] = {128, 256, 512, 1024};
 // SC4RenderRegionBorderMasks: the ring colors (sBorderColors, i386 0x00ab9024; the second set by its guarded initializer)
 // and the two triangles of a cell (sFlippedIndices i386 0x008458f4, sNormalIndices 0x00845900).
 constexpr std::uint32_t kBorderColors[2] = {0xffffffff, 0xffffff00};
@@ -324,26 +320,27 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
         camera->SetViewTargetPosition(center);
         Pump(host);
         lap.emplace("save thumbnail: the pictures");
-        const int size = city->GetCitySizeType();
-        const unsigned long height = static_cast<unsigned long>(utilities->ViewportHeight() / 2 + kSnapshotPixelBottomHeights[size]);
-        const int halfWidth = utilities->ViewportWidth() / 2;
-        const int right = halfWidth + 1 + static_cast<int>(kSnapshotPixelWidths[size] >> 1);
-        const int left = halfWidth - static_cast<int>(kSnapshotPixelWidths[size] >> 1) - 1;
-        const unsigned long width = static_cast<unsigned long>(right - left);
+        int frameWidth = 0, frameHeight = 0;
+        host.FrameSize(frameWidth, frameHeight);
+        const RegionViewThumbnailArea area = SC4RegionViewThumbnailArea(frameWidth, frameHeight, city->GetCitySizeType());
+        const float pixelScale = cSC4CameraControl::DevicePixelScale();   // port: the jitter is of the frame's pixels too
         cIGZBuffer* images[4] = {};
         cIGZBuffer* masks[4] = {};
         cIGZBuffer* layerImages[4] = {};
         cIGZBuffer* layerMasks[4] = {};
+        auto snap = [&] {
+            return SC4TakeSnapshot(host, area.left, 0, static_cast<unsigned long>(area.width), static_cast<unsigned long>(area.height));
+        };
         // four jittered frames, each snapped as it is drawn and again with the border masks over it
         auto snapPasses = [&](cIGZBuffer* (&colors)[4], cIGZBuffer* (&borders)[4]) {
             for (int i = 0; i < 4; ++i) {
-                renderer->SetSubpixelImageBias(kJitterOffsets[i][0], kJitterOffsets[i][1]);
+                renderer->SetSubpixelImageBias(kJitterOffsets[i][0] / pixelScale, kJitterOffsets[i][1] / pixelScale);
                 host.ForceFullRedraw();
                 host.Draw();
-                colors[i] = SC4TakeSnapshot(host, left, 0, width, height);
+                colors[i] = snap();
                 if (!colors[i]) return false;
                 SC4RenderRegionBorderMasks(host);
-                borders[i] = SC4TakeSnapshot(host, left, 0, width, height);
+                borders[i] = snap();
                 if (!borders[i]) return false;
             }
             return true;
@@ -368,7 +365,7 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
             if (image && mask) {
                 int top = 0;
                 if (SC4MarkRegionViewThumbnailOpaque(image, top) && top != 0) {
-                    const cRZRect crop{0, top, static_cast<std::int32_t>(width), static_cast<std::int32_t>(height)};
+                    const cRZRect crop{0, top, area.width, area.height};
                     auto replace = [&](cIGZBuffer*& buffer) {
                         if (cIGZBuffer* cropped = SC4CropImage(host, buffer, crop)) {
                             buffer->Release();

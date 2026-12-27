@@ -4,7 +4,16 @@
 namespace sc4 {
 namespace {
 cIGZBuffer::eLockFlags Flags(std::uint32_t flags) { return static_cast<cIGZBuffer::eLockFlags>(flags); }
+// The snapshot below the frame's center and its width, per city size (i386 0x00845980 / 0x0084598c).
+// Port (phase 14): a fourth entry for size code 3, the 512-cell city, twice the large one.
+constexpr int kSnapshotPixelBottomHeights[4] = {32, 64, 128, 256};
+constexpr int kSnapshotPixelWidths[4] = {128, 256, 512, 1024};
 }  // namespace
+
+RegionViewThumbnailArea SC4RegionViewThumbnailArea(int frameWidth, int frameHeight, int citySizeType) {
+    const int width = kSnapshotPixelWidths[citySizeType] + 2;
+    return {frameWidth / 2 - width / 2, width, frameHeight / 2 + kSnapshotPixelBottomHeights[citySizeType]};
+}
 
 // i386 0x001573f0
 cIGZBuffer* SC4CropImage(IThumbnailBufferSource& graphics, cIGZBuffer* image, const cRZRect& rect) {
