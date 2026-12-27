@@ -274,6 +274,7 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
         return false;
     }
 
+    const bool closing = segment && segment == RegionPicturesOfClosingCity::into;   // port: asked before anything is sent
     cSC4ViewLevelInformation savedLevel{0};
     cSC4ViewFilterInformation savedFilter{nullptr};
     SC4GamePause(true, true, true, true, true);
@@ -458,22 +459,29 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
     terrainView->SetWaterGlareStatus(savedWaterGlare);
     renderer->SetBackgroundPicture(savedBackground, savedBackgroundVisible);
     moderncamera::SetClassicHold(false);
-    camera->SetViewTargetPosition(savedTarget);
-    camera->SetCustomMagnification(savedMagnification);
-    view->SetCurrentViewLevelInfo(savedLevel);
-    view->SetCurrentViewFilterInfo(savedFilter);
+    // Port: a city that closes now does not get the player's view back (walks, models of the player's zoom and a drawing).
+    if (!closing) {
+        camera->SetViewTargetPosition(savedTarget);
+        camera->SetCustomMagnification(savedMagnification);
+        view->SetCurrentViewLevelInfo(savedLevel);
+        view->SetCurrentViewFilterInfo(savedFilter);
+    }
     if (savedFilter.filter) savedFilter.filter->Release();
     host.EndWholeCityModelLoads();   // port: the player's zoom loads the view first, the rest of the city in slices
     // the magnification is also put back above, for what runs in between
-    SC4RestoreThumbnailZoom(*view, *camera, savedZoom, savedRotation, savedMagnification);
+    if (!closing) SC4RestoreThumbnailZoom(*view, *camera, savedZoom, savedRotation, savedMagnification);
+    if (closing) host.HoldModelViewUpdates(true);   // the pop brings a data view back: no walk for its filter
     PopView(host, kViewManagerBaseView);
+    if (closing) host.HoldModelViewUpdates(false);
     Pump(host);
-    host.CoverViewWithModels();
-    host.ForceFullRedraw();
-    host.Draw();
+    if (!closing) {
+        host.CoverViewWithModels();
+        host.ForceFullRedraw();
+        host.Draw();
+    }
     SC4GamePause(false, true, true, true, true);
     if (savedBackground) savedBackground->Release();
-    putBack.Part("the player's view put back");
+    putBack.Part(closing ? "what outlives the city put back" : "the player's view put back");
     return written;
 }
 

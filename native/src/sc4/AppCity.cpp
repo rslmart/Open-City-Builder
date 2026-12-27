@@ -42,6 +42,7 @@
 #include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
 #include "sc4/Region.h"
+#include "sc4/RegionViewThumbnail.h"
 #include "sc4/RegionalCity.h"
 #include "sc4/SaveGame.h"
 #include "sc4/ServiceLocator.h"
@@ -1013,6 +1014,7 @@ void cSC4App::DrawOldPictures() {
     bool drawn = false;
     if (cRZFile::Copy(next.file, next.written, true) && segment->Init() && segment->SetPath(next.written) && segment->Open(true, true)) {
         cRZAutoRefCount<cRZString> written(new cRZString(next.written)), file(new cRZString(next.file));
+        const sc4::RegionPicturesOfClosingCity closing(segment);
         SendSaveMessage(kSaveStartedMessage, segment, written.get(), file.get(), sc4::SavePictures::Drawn);   // who hears it writes them
         SendSaveMessage(kSaveFinishedMessage, segment, written.get(), file.get(), sc4::SavePictures::Drawn);
         drawn = segment->Close() && cRZFile::FlushToDisk(next.written.ToChar());

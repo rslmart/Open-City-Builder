@@ -7,7 +7,7 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
-class FakeRender3D final : public cISC43DRender {
+class FakeRender3D : public cISC43DRender {
 public:
     struct Rectangle { cRZRect rect; float color[4]; bool depthMask, colorMask; };
     std::uint32_t width = 640, height = 480;

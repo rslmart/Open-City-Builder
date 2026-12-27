@@ -8,7 +8,7 @@
 //    jitter (kJitterOffsets), each time snapping the color and, after SC4RenderRegionBorderMasks, the mask; again with the
 //    view manager's layer 0xf3 pushed; averages each set of four (SC4Make4PtAntialiasedImage), makes the city's pixels opaque,
 //    cuts the rows above the first one away (SC4CropImage) and writes the four pictures (SC4WriteCityRegionViewThumbnails).
-//    Every setting is restored afterwards and the view drawn again. Messages 0x4ab04cbe / 0x4ab04cbf frame the view change.
+//    Every setting is restored afterwards and the view drawn again (port: but see RegionPicturesOfClosingCity). Messages 0x4ab04cbe / 0x4ab04cbf frame the view change.
 //    When the render fails it writes the stock pictures (SC4WriteDefaultCityRegionViewThumbnail).
 //  * SC4WriteDefaultCityRegionViewThumbnail (i386 0x001578a4): the stock PNGs {0x856ddbac, 0x6a1eed2c, kARGBInstanceIds /
 //    kMaskInstanceIds[city size]}.
@@ -43,6 +43,15 @@ class cSTETerrainView3D;
 class IWinAnimationColorBuffer;
 
 constexpr std::uint32_t kMsgRegionViewThumbnailBegin = 0x4ab04cbe, kMsgRegionViewThumbnailEnd = 0x4ab04cbf;
+
+// Port (mod "simthread"): while one stands (cSC4App::DrawOldPictures, main thread only), the pictures written into `segment` are those of a city
+// that is closed right after. The player's view, which goes with the city, is not put back then; what outlives the city, or is counted, is.
+struct RegionPicturesOfClosingCity {
+    explicit RegionPicturesOfClosingCity(const cIGZPersistDBSegment* segment) { into = segment; }
+    ~RegionPicturesOfClosingCity() { into = nullptr; }
+    RegionPicturesOfClosingCity(const RegionPicturesOfClosingCity&) = delete;
+    static inline const cIGZPersistDBSegment* into = nullptr;
+};
 
 // The services the original reaches through the service locator.
 class IRegionViewThumbnailHost : public IThumbnailBufferSource {

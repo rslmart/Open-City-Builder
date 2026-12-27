@@ -24,6 +24,7 @@
 #include "city_owner.h"
 #include "tool_in_hand.h"
 #include "app/ShownCity.h"
+#include "region_pictures.h"
 #include "gz/cGZMessageServer2.h"
 #include "gz/cGZPersistResourceKeyList.h"
 #include "gz/cGZPersistResourceManager.h"
@@ -166,7 +167,10 @@ struct PictureHost final : sc4::ICityHost {
             segment.WriteRecord({instance % 2 ? 0x2026960bu : 0x8a2482b9u, 0x4a2482bb, instance}, picture, sizeof picture);
         }
     }
-    bool WriteRegionViewThumbnail(cIGZPersistDBSegment& segment) override { return Write(segment, static_cast<std::uint32_t>(++drawn), 8), true; }
+    bool WriteRegionViewThumbnail(cIGZPersistDBSegment& segment) override {
+        if (scene) return sc4::SC4WriteCityRegionViewThumbnail(&segment, *scene);
+        return Write(segment, static_cast<std::uint32_t>(++drawn), 8), true;
+    }
     void WriteDefaultRegionViewThumbnail(cIGZPersistDBSegment& segment) override { Write(segment, 0, 4); }   // the stock picture
     cIGZPersistDBSegment* OpenSaveGame(const cIGZString& path) override {
         auto* segment = new sc4::cSC4DBSegment();
@@ -180,6 +184,7 @@ struct PictureHost final : sc4::ICityHost {
     void CloseSaveGame(cIGZPersistDBSegment* segment) override { segment->Close(), segment->Shutdown(), segment->Release(); }
     bool FileExists(const cIGZString& path) override { return std::filesystem::exists(path.ToChar()); }
     int drawn = 0;
+    PictureScene* scene = nullptr;   // the pictures by the real function (region_pictures.h)
 };
 // What the game has between the save's messages and the city (app/NativeCity.cpp, CitySaveTarget).
 ToolInHand* g_tool = nullptr;
@@ -1328,6 +1333,66 @@ int main() {
             native::SavePlayersCity(true, false);
             CHECK(told.size() == 1 && host.drawn == drawn + 1 && target.saves == saves + 1 && !native::PlayersSaveWaits() && notes("city save: by") == 0);
             CHECK(app->CloseCity() && host.drawn == drawn + 1);
+        }
+        {   // the pictures by the real function, a data view open: an ordinary save puts the player's view back, a city that closes does not; what is
+            // counted, or outlives the city, is even both times
+            next();
+            PictureScene scene(target.city);
+            sc4::cSC4CameraControl& camera = scene.render.camera;
+            const float magnification = camera.GetCustomMagnification();
+            const int zoom = camera.Zoom();
+            host.scene = &scene;
+            const auto putBack = [&] {   // the player's view is as it was, and drawn
+                return camera.Zoom() == zoom && camera.Rotation() == 1 && camera.GetCustomMagnification() == magnification && scene.view.level == 3 &&
+                       scene.view.filter == scene.dataView && scene.view.walks == 2 && scene.draws == 9 && scene.covers == 1 && scene.Even();
+            };
+            const auto again = [&] { scene.view.walks = scene.draws = scene.covers = 0, scene.loading = 1; };
+            CHECK(app->SaveCity(cRZString(own.c_str()), false));
+            CHECK(putBack() && scene.pumps > 0);
+            sc4::CityAside aside;
+            std::function<bool()> rest;
+            CHECK(app->WriteCityAside(sc4::SavePictures::AllOfFile, aside, rest) && (!rest || rest()) && app->PutCityInPlace(aside));
+            again();
+            // ... and the city's file cannot be put in place; what was posted meanwhile is still heard before the city is shut down
+            struct Heard final : cIGZMessageTarget2 {
+                bool QueryInterface(std::uint32_t, void**) override { return false; }
+                std::uint32_t AddRef() override { return 1; }
+                std::uint32_t Release() override { return 1; }
+                bool DoMessage(cIGZMessage2* m) override { return types.push_back(m->GetType()), true; }
+                std::vector<std::uint32_t> types;
+            } heard;
+            constexpr std::uint32_t kPosted = 0x0bad0001, kCityShutsDown = 0x26d31ec2;
+            messages->AddNotification(&heard, kPosted);
+            messages->AddNotification(&heard, kCityShutsDown);
+            target.during = [&] {
+                {   // a save into another segment, made inside the closing city's broadcast, puts the view back
+                    auto* other = (new sc4::cSC4DBSegment())->AsIGZPersistDBSegment();
+                    other->AddRef();
+                    CHECK(other->Init() && other->SetPath(cRZString((work / "other.sc4").string().c_str())) && other->Open(true, true));
+                    sc4::SC4WriteCityRegionViewThumbnail(other, scene);
+                    CHECK(putBack());
+                    again();
+                    other->Close(), other->Shutdown(), other->Release();
+                }
+                std::filesystem::remove(own);
+                std::filesystem::create_directories(std::filesystem::path(own) / "full");
+                auto* posted = new cRZMessage2Standard();
+                posted->AddRef();
+                posted->SetType(kPosted);
+                messages->MessagePost(posted, false);
+                posted->Release();
+            };
+            CHECK(app->CloseCity() && !app->GetCity() && !sc4::RegionPicturesOfClosingCity::into);
+            CHECK(std::filesystem::is_directory(own) && !std::filesystem::exists(own + ".new"));
+            CHECK((heard.types == std::vector<std::uint32_t>{kPosted, kCityShutsDown}));
+            CHECK(camera.Zoom() == 0 && camera.GetCustomMagnification() == 0.25f && scene.view.level == 1);
+            CHECK(scene.view.filter == scene.dataView && scene.view.walks == 1 /* the pictures' own */ && scene.draws == 8 && scene.covers == 0);
+            CHECK(scene.Even());
+            CHECK(notes("region pictures: version 2: ") == 3 && notes("region pictures: what outlives the city put back") == 1);
+            host.scene = nullptr;
+            messages->RemoveNotification(&heard, kPosted);
+            messages->RemoveNotification(&heard, kCityShutsDown);
+            std::filesystem::remove_all(own);
         }
         hooks.loadText = loadText;
         hooks.notify = notify;
