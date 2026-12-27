@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/MySimDispatch.h"
 
@@ -150,7 +151,8 @@ struct FakeOccupant final : cISC4Occupant {
     std::uint32_t Release() override { return static_cast<std::uint32_t>(--refs); }
     bool Init() override { return true; }
     bool Shutdown() override { return true; }
-    bool IsInitialized() const override { return true; }
+    bool initialized = true;
+    bool IsInitialized() const override { return initialized; }
     sc4::cISCPropertyHolder* AsPropertyHolder() override { return nullptr; }
     std::uint32_t GetType() const override { return type; }
     void GetPosition(float* xyz) override { std::memcpy(xyz, position, sizeof(position)); }
@@ -466,7 +468,10 @@ struct FakeHost final : IMySimDispatchHost {
     cISC4Occupant* CallbackOccupant(void* automaton) override {
         return automaton ? static_cast<IMySimDispatchAutomaton*>(automaton)->AsOccupant() : nullptr;
     }
-    void EnterUDriveView(IMySimDispatchAutomaton*, cIGZMessageTarget2*) override { ++enterViewCalls; }
+    void EnterUDriveView(IMySimDispatchAutomaton* automaton, cIGZMessageTarget2*) override {   // as cSC4AutomataManager::EnterPlayerDriveView
+        platform::FinishToolEvents();
+        enterViewCalls += automaton->AsOccupant()->IsInitialized();
+    }
     void ShowUDriveAdvice() override { ++adviceCalls; }
     void ClearVehiclePlayerDrive() override { ++clearDriveCalls; }
     bool WriteSerializable(cIGZOStream&, const cIGZUnknown* object) override {
@@ -497,6 +502,7 @@ struct Fixture {
         SetMySimDispatchHost(&host);
         owner.refs = 0;
         dispatch = new cSC4MySimDispatch(&owner);   // ctor takes one owner reference
+        dispatch->AddRef();   // its sim's
     }
     ~Fixture() {
         if (dispatch) dispatch->Release();
@@ -1146,6 +1152,55 @@ int main() {
         CHECK(dispatch.ExitUDriveIt());
         CHECK(!dispatch.CheckFlags(0x30000));
         current.occupant = nullptr;
+    }
+
+    // ---- port, the simulation thread: U-Drive-It of a sim in its car while a question waits. Under the question's dialog nothing happens (0), the car
+    // leaves the city (1), or the city ends (2): only the first is a drive
+    for (int under = 0; under < 3; ++under) {
+        struct Idle final : platform::CityWorkerHooks {
+            bool CanTick() override { return false; }
+            double MsUntilTick() override { return 0; }
+            std::uint32_t Tick(std::uint32_t) override { return 0; }
+            void HandleToolEvents() override { platform::ToolEventQueue().Drain([](const platform::ToolEvent&) {}); }
+        } idle;
+        Fixture fixture;
+        cSC4MySimDispatch& dispatch = *fixture.dispatch;
+        FakeOccupant& residence = newOccupant();
+        residence.isBuilding = true;
+        FakeOccupant& job = newOccupant();
+        job.isBuilding = true;
+        FakeOccupant& carOccupant = newOccupant();
+        carOccupant.group = 0x420b;
+        fixture.host.vehicleManager.automatonOccupant = &carOccupant;
+        fixture.host.findPathRoute = {RouteData{10, 10, 1}, RouteData{11, 10, 1}, RouteData{12, 10, 1}};
+        dispatch.Init();
+        dispatch.SetCurrentCommuteDestination(MakeLocation(&residence, 10, 10), false);
+        dispatch.TeleportToCommuteLocation();
+        dispatch.SetDefaultDestination(MakeLocation(&job, 12, 10));
+        dispatch.GoTo(MakeLocation(&job, 12, 10));
+        for (int i = 0; i < 3; ++i) dispatch.updateState();
+        CHECK(dispatch.GetState() == 2 && dispatch.GetTravelType() == 1 && dispatch.CanUDriveIt());
+
+        auto& city = platform::CityLockData();
+        city.hooks = &idle;
+        city.mode = platform::SimThreadMode::Normal;
+        city.worker = true;
+        const auto owner = city.owner.exchange(std::this_thread::get_id());
+        platform::ToolEventQueue().Ask([&] {
+            if (under == 1) carOccupant.initialized = false;
+            if (under == 2) {
+                dispatch.Shutdown();
+                std::exchange(fixture.dispatch, nullptr)->Release();
+            }
+            return platform::ToolEvents::Answer();
+        });
+        CHECK(dispatch.EnterUDriveIt() == (under == 0) && fixture.host.enterViewCalls == (under == 0));
+        if (fixture.dispatch) CHECK(dispatch.CheckFlags(kMySimDispatchFlagUDriveIt) == (under == 0));
+        platform::ToolEventQueue().Drop();
+        city.owner = owner;
+        city.worker = false;
+        city.mode = platform::SimThreadMode::Off;
+        city.hooks = nullptr;
     }
 
     if (failures == 0) std::printf("cSC4MySimDispatch: all checks passed\n");

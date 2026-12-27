@@ -14,6 +14,7 @@
 #include "sc4/GeometryUtilities.h"
 #include "sc4/SCPropertyHelp.h"
 #include "platform/LiveCount.h"
+#include "platform/ToolEvents.h"
 
 namespace sc4 {
 namespace {
@@ -1438,8 +1439,11 @@ bool cSC4MySimDispatch::CanUDriveIt() {
     if (state_ == kMySimTripTravelling) {
         if (automataOccupant_ && travelType_ == 1) {
             if (IMySimDispatchAutomaton* automaton = acquireAutomaton()) {
+                // Port (mod "simthread"): not a car that has left the city or is about to; its Shutdown clears the mark.
+                const bool left = platform::CitySimThreadMode() == platform::SimThreadMode::Normal &&
+                                  (automaton->CheckAutomataFlag(1) || !automaton->AsOccupant()->IsInitialized());
                 automaton->Release();
-                return true;
+                return !left;
             }
         }
     }
@@ -1450,6 +1454,9 @@ bool cSC4MySimDispatch::CanUDriveIt() {
 }
 
 bool cSC4MySimDispatch::EnterUDriveIt() {
+    // Port (mod "simthread"): a question that waits is asked before the car is looked at, not between that and its drive. It may be the city's end.
+    const cRZAutoRefCount<cSC4MySimDispatch> held(this);
+    platform::FinishToolEvents();
     if (!CanUDriveIt()) return false;
     if (state_ == kMySimTripIdle) {
         if (currentLocation_ == defaultDestination_) {
