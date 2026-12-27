@@ -80,6 +80,13 @@ public:
     }
     // The built-in visual effects' pass over the city view (ViewEffects.h); null: the driver has none.
     virtual IViewEffects* ViewEffects() { return nullptr; }
+    // The region's pictures (built-in mod "simthread", sc4/RegionViewThumbnail.h): a cleared target of four samples, each shaded by itself, takes the
+    // frame's place until EndFourSamples. `places`: where the samples lie in a pixel, 0 to 1 from its bottom left. False: the driver or the card has
+    // no such target, and all is as before. ReadBack then reads what ResolveFourSamples last put into the frame: the colours, a pixel's four made one;
+    // the samples and their depth stay.
+    virtual bool BeginFourSamples(float (&)[4][2]) { return false; }
+    virtual bool ResolveFourSamples() { return false; }
+    virtual void EndFourSamples() {}
     // The color-buffer extension object the host provides (it reads this driver's frame back); the driver does not own it.
     void SetColorBufferExtension(void* extension) { colorBufferExtension_ = extension; }
 

@@ -73,9 +73,11 @@ struct PictureRender final : FakeRender3D {
         shown = visible;
         return true;
     }
+    bool GetBackingStoreEnabled() override { return store; }
+    void SetBackingStoreEnabled(bool enable) override { store = enable; }
     mutable sc4::cSC4CameraControl camera;
     cIGZBuffer* background = nullptr;
-    bool shown = false;
+    bool shown = false, store = true;
 };
 
 struct PictureLight final : FakeLighting {
@@ -115,15 +117,17 @@ struct PictureScene final : sc4::IRegionViewThumbnailHost {
         std::uint32_t AddRef() override { return 1; }
         std::uint32_t Release() override { return 1; }
         cIGZBuffer* CopyColorBuffer(int, int, int, int, cIGZBuffer*) override {
+            if (scene->sampling && !scene->reads) return nullptr;
             auto* buffer = new cGZBuffer();
             buffer->AddRef();
             buffer->Init(8, 8, cGZBufferColorType{kBufferColorARGB8888, 0x20});
             return buffer;
         }
+        PictureScene* scene = nullptr;
     } colors;
 
     explicit PictureScene(sc4::cSC4City* city) : city_(city) {
-        views.scene = this;
+        views.scene = colors.scene = this;
         sc4::SetCameraControlHost(&cameraHost);
         render.camera.Init({512, 0, 512}, new s3d::cS3DCamera());
         render.camera.SetZoomAndRotation(3, 1);
@@ -151,7 +155,7 @@ struct PictureScene final : sc4::IRegionViewThumbnailHost {
         dataView->AddRef();
         const std::uint32_t refs = dataView->Release();
         return refs == 2 /* ours and the view's */ && paused == 0 && views.depth == 0 && !view.held && loading == 0 &&
-               !properties->BoolValue(0x1c) && light.time == 21.0f && terrainView.IsWaterGlareEnabled() && !sc4::moderncamera::g_state.classicHold && !render.background;
+               !properties->BoolValue(0x1c) && light.time == 21.0f && !sampling && render.store && terrainView.IsWaterGlareEnabled() && !sc4::moderncamera::g_state.classicHold && !render.background;
     }
 
     bool CreateBuffer(cIGZBuffer** out) override {
@@ -165,7 +169,10 @@ struct PictureScene final : sc4::IRegionViewThumbnailHost {
     SC4ViewUtilities* ViewUtilities() override { return &utilities; }
     cISC43DRender* Renderer() override { return &render; }
     void ForceFullRedraw() override {}
-    void Draw() override { ++draws; }
+    void Draw() override { ++draws, sampled += sampling && !render.store; }
+    bool BeginFourSamples(float (&)[4][2]) override { return ++begins, sampling = card; }
+    bool ResolveFourSamples() override { return sampling; }
+    void EndFourSamples() override { sampling = false; }
     void EndWholeCityModelLoads() override { --loading; }
     void CoverViewWithModels() override { ++covers; }
     void HoldModelViewUpdates(bool hold) override { view.held = hold; }
@@ -187,6 +194,9 @@ struct PictureScene final : sc4::IRegionViewThumbnailHost {
     sc4::cSC4RenderProperties* properties = [] { auto* p = new sc4::cSC4RenderProperties(); p->AddRef(); return p; }();
     cIGZUnknown* dataView = static_cast<sc4::cISC4OccupantFilter*>(new sc4::cSC4RealisticOccupantFilter());   // any that is not the pictures'
     int paused = 0, pumps = 0, draws = 0, covers = 0, loading = 1;   // the whole-city loading that the pictures' begin asks for, still on
+
+    bool card = false, reads = true, sampling = false;   // whether the card has four samples to a pixel and they can be read; they are drawn into
+    int begins = 0, sampled = 0;                         // asked for; pictures drawn into them, with the renderer's store off
 
 private:
     sc4::ICameraControlHost* before_ = sc4::CameraControlHost();

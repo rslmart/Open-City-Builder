@@ -25,6 +25,7 @@
 #include "tool_in_hand.h"
 #include "app/ShownCity.h"
 #include "region_pictures.h"
+#include "render/gd/ViewEffects.h"
 #include "gz/cGZMessageServer2.h"
 #include "gz/cGZPersistResourceKeyList.h"
 #include "gz/cGZPersistResourceManager.h"
@@ -1348,7 +1349,26 @@ int main() {
             };
             const auto again = [&] { scene.view.walks = scene.draws = scene.covers = 0, scene.loading = 1; };
             CHECK(app->SaveCity(cRZString(own.c_str()), false));
-            CHECK(putBack() && scene.pumps > 0);
+            CHECK(putBack() && scene.pumps > 0 && scene.begins == 2);   // asked for, and not to be had
+            // The way they are drawn: each of the two versions once where the card has four samples to a pixel (and then the player's view); four times
+            // where these cannot be read, and with the visual effects or without the mod, when nobody asks for them.
+            const auto drawn = [&](int draws, int sampled, int begins) {
+                again();
+                scene.sampled = scene.begins = 0;
+                return app->SaveCity(cRZString(own.c_str()), false) && scene.draws == draws && scene.sampled == sampled && scene.begins == begins && scene.Even();
+            };
+            scene.card = true;
+            CHECK(drawn(3, 2, 2));
+            scene.reads = false;
+            CHECK(drawn(11, 2, 2));
+            scene.reads = true;
+            gd::SetViewEffectSettings({.sharpen = true});
+            CHECK(drawn(9, 0, 0));
+            gd::SetViewEffectSettings({});
+            platform::CityLockData().mode = platform::SimThreadMode::Off;
+            CHECK(drawn(9, 0, 0));
+            platform::CityLockData().mode = platform::SimThreadMode::Normal;
+            scene.card = false;
             sc4::CityAside aside;
             std::function<bool()> rest;
             CHECK(app->WriteCityAside(sc4::SavePictures::AllOfFile, aside, rest) && (!rest || rest()) && app->PutCityInPlace(aside));
@@ -1388,7 +1408,7 @@ int main() {
             CHECK(camera.Zoom() == 0 && camera.GetCustomMagnification() == 0.25f && scene.view.level == 1);
             CHECK(scene.view.filter == scene.dataView && scene.view.walks == 1 /* the pictures' own */ && scene.draws == 8 && scene.covers == 0);
             CHECK(scene.Even());
-            CHECK(notes("region pictures: version 2: ") == 3 && notes("region pictures: what outlives the city put back") == 1);
+            CHECK(notes("region pictures: version 2: ") == 7 && notes("region pictures: what outlives the city put back") == 1);
             host.scene = nullptr;
             messages->RemoveNotification(&heard, kPosted);
             messages->RemoveNotification(&heard, kCityShutsDown);

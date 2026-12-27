@@ -19,6 +19,7 @@
 #include "render/gd/TextureTable.h"
 #include "platform/LiveCount.h"
 #include "platform/CityLock.h"
+#include "platform/PerfLog.h"
 #include "render/dx7/dx7_to_metal_bridge.h"
 
 // The thread check (OCB_THREADCHECK): every driver entry point runs on the main thread, except the texture table's, which the
@@ -292,6 +293,7 @@ struct cGLGDriver::Impl {
     int PX(std::uint32_t x) const { return int(std::lround(double(x) * pixelWidth / width)); }
     int PY(std::uint32_t y) const { return int(std::lround(double(y) * pixelHeight / height)); }
     GLuint frameFbo = 0, frameColor = 0, frameDepth = 0;
+    GLuint plainFbo = 0, sampled[2] = {};   // BeginFourSamples .. EndFourSamples: the frame's own, and what frameFbo then has: colour, depth
     GLuint vao = 0;
     StreamRing vertexRing, indexRing, stateRing;
     GLint stateAlign = 256;   // GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT
@@ -1382,7 +1384,7 @@ RendererFacts cGLGDriver::ContextFacts() { GL_ON_MAIN();
 bool cGLGDriver::ReadBack(std::vector<std::uint8_t>& bgra, std::uint32_t& width, std::uint32_t& height) { GL_ON_MAIN();
     Impl& s = *impl_;
     s.Dirty();
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, s.frameFbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, s.plainFbo ? s.plainFbo : s.frameFbo);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     const std::size_t rowBytes = std::size_t(s.pixelWidth) * 4;
     std::vector<std::uint8_t> bottomUp(rowBytes * s.pixelHeight);
@@ -1394,6 +1396,72 @@ bool cGLGDriver::ReadBack(std::vector<std::uint8_t>& bgra, std::uint32_t& width,
     for (std::uint32_t y = 0; y < s.pixelHeight; ++y)
         std::memcpy(&bgra[y * rowBytes], &bottomUp[(s.pixelHeight - 1 - y) * rowBytes], rowBytes);
     return glGetError() == GL_NO_ERROR;
+}
+
+// ---- four samples in the frame's place ----
+// No other programs are needed: at a minimum of 1.0 every sample has its own colours and texture coordinates, taken where it lies (OpenGL 4.0,
+// "Sample Shading"), and the texture level stays, for the derivatives are still those from pixel to pixel.
+static void ForgetErrors() {   // (a context that is lost gives them for ever)
+    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {}
+}
+bool cGLGDriver::BeginFourSamples(float (&places)[4][2]) { GL_ON_MAIN();
+    Impl& s = *impl_;
+    if (s.contextGone || s.plainFbo || (epoxy_gl_version() < 40 && !epoxy_has_gl_extension("GL_ARB_sample_shading"))) return false;
+    ForgetErrors();   // what came before is not this target's
+    s.Dirty();
+    s.plainFbo = std::exchange(s.frameFbo, 0);
+    glGenFramebuffers(1, &s.frameFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, s.frameFbo);
+    glGenRenderbuffers(2, s.sampled);
+    for (int i = 0; i < 2; ++i) {   // in the frame's own formats, as a resolve asks for
+        glBindRenderbuffer(GL_RENDERBUFFER, s.sampled[i]);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, i ? GL_DEPTH_COMPONENT32F : GL_RGBA8, GLsizei(s.pixelWidth), GLsizei(s.pixelHeight));
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, i ? GL_DEPTH_ATTACHMENT : GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, s.sampled[i]);
+    }
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    GLint samples = 0;   // a card may give more than were asked for
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) glGetIntegerv(GL_SAMPLES, &samples);
+    if (samples == 4) {
+        for (GLuint i = 0; i < 4; ++i) glGetMultisamplefv(GL_SAMPLE_POSITION, i, places[i]);
+        glEnable(GL_SAMPLE_SHADING);
+        glMinSampleShading(1.0f);
+        glDisable(GL_SCISSOR_TEST);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDepthMask(GL_TRUE);
+        glClearColor(0, 0, 0, 0);
+        glClearDepth(1.0);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        if (glGetError() == GL_NO_ERROR) return true;
+    }
+    EndFourSamples();
+    return false;
+}
+
+bool cGLGDriver::ResolveFourSamples() { GL_ON_MAIN();
+    Impl& s = *impl_;
+    if (!s.plainFbo) return false;
+    s.Dirty();
+    const GLint w = GLint(s.pixelWidth), h = GLint(s.pixelHeight);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, s.frameFbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s.plainFbo);
+    glDisable(GL_SCISSOR_TEST);
+    glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, s.frameFbo);
+    if (platform::PerfLogOn()) glFinish();   // the log tells the card's work from the reading, which would wait for it
+    return glGetError() == GL_NO_ERROR;
+}
+
+void cGLGDriver::EndFourSamples() { GL_ON_MAIN();
+    Impl& s = *impl_;
+    if (!s.plainFbo) return;
+    s.Dirty();
+    glDisable(GL_SAMPLE_SHADING);
+    glMinSampleShading(0.0f);
+    glDeleteFramebuffers(1, &s.frameFbo);
+    glDeleteRenderbuffers(2, s.sampled);
+    s.frameFbo = std::exchange(s.plainFbo, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, s.frameFbo);
+    ForgetErrors();   // nor are its own, too little memory among them, the next texture's
 }
 
 // ---- video modes (list contents and order: VideoModes.h) ----

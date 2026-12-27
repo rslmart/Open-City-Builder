@@ -1,0 +1,98 @@
+// cGLGDriver's target of four samples (BeginFourSamples) over an OpenGL that keeps what is bound, enabled and alive: where the card does not give
+// one, all is as before it was asked for, and the frame is read as ever.
+#include <epoxy/gl.h>
+
+#include <cstdio>
+#include <map>
+#include <set>
+#include <vector>
+
+#include "platform/MainThread.h"
+#include "render/gd/GLGDriver.h"
+
+static int failures = 0;
+#define CHECK(cond) \
+    do { \
+        if (!(cond)) std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond), ++failures; \
+    } while (0)
+
+// The calls that the driver's file names: each does nothing, but for those that main and Card take over.
+template <class F> struct Nothing;
+template <class R, class... A> struct Nothing<R(EPOXY_CALLSPEC*)(A...)> { static R EPOXY_CALLSPEC Call(A...) { return R(); } };
+#define N(f) decltype(f) f = &Nothing<decltype(f)>::Call;
+N(glActiveTexture) N(glAttachShader) N(glBindBuffer) N(glBindBufferRange) N(glBindFramebuffer) N(glBindRenderbuffer) N(glBindSampler) N(glBindTexture)
+N(glBindVertexArray) N(glBlendFunc) N(glBlitFramebuffer) N(glBufferData) N(glBufferStorage) N(glBufferSubData) N(glCheckFramebufferStatus) N(glClear)
+N(glClearColor) N(glClearDepth) N(glClientWaitSync) N(glColorMask) N(glCompileShader) N(glCompressedTexSubImage2D) N(glCreateProgram) N(glCreateShader)
+N(glCullFace) N(glDeleteBuffers) N(glDeleteFramebuffers) N(glDeleteProgram) N(glDeleteRenderbuffers) N(glDeleteShader) N(glDeleteSync) N(glDeleteTextures)
+N(glDepthFunc) N(glDepthMask) N(glDisable) N(glDisableVertexAttribArray) N(glDrawArrays) N(glDrawElementsBaseVertex) N(glEnable)
+N(glEnableVertexAttribArray) N(glFenceSync) N(glFinish) N(glFramebufferRenderbuffer) N(glFramebufferTexture2D) N(glFrontFace) N(glGenBuffers)
+N(glGenFramebuffers) N(glGenRenderbuffers) N(glGenSamplers) N(glGenTextures) N(glGenVertexArrays) N(glGetError) N(glGetIntegerv) N(glGetMultisamplefv)
+N(glGetProgramInfoLog) N(glGetProgramiv) N(glGetShaderInfoLog) N(glGetShaderiv) N(glGetString) N(glGetUniformBlockIndex) N(glGetUniformLocation)
+N(glLinkProgram) N(glMapBufferRange) N(glMinSampleShading) N(glPixelStorei) N(glReadPixels) N(glRenderbufferStorageMultisample) N(glSamplerParameteri)
+N(glScissor) N(glShaderSource) N(glTexImage2D) N(glTexParameteri) N(glTexStorage2D) N(glTexSubImage2D) N(glUniform1i) N(glUniform4f) N(glUniform4fv)
+N(glUniformBlockBinding) N(glUnmapBuffer) N(glUseProgram) N(glVertexAttrib2f) N(glVertexAttrib4f) N(glVertexAttribPointer) N(glViewport)
+int epoxy_gl_version() { return 41; }
+bool epoxy_has_gl_extension(const char*) { return false; }
+
+namespace {
+struct Card {
+    GLuint next = 0, draw = 0, read = 0, renderbuffer = 0, readFrom = 0;
+    std::set<GLuint> framebuffers, renderbuffers;
+    bool shading = false, memory = true;
+    float least = 0.0f;
+    GLenum error = GL_NO_ERROR;
+} card;
+
+void TakeOver() {
+    glGenFramebuffers = [](GLsizei n, GLuint* out) { for (int i = 0; i < n; ++i) card.framebuffers.insert(out[i] = ++card.next); };
+    glGenRenderbuffers = [](GLsizei n, GLuint* out) { for (int i = 0; i < n; ++i) card.renderbuffers.insert(out[i] = ++card.next); };
+    glDeleteFramebuffers = [](GLsizei n, const GLuint* names) { for (int i = 0; i < n; ++i) card.framebuffers.erase(names[i]); };
+    glDeleteRenderbuffers = [](GLsizei n, const GLuint* names) { for (int i = 0; i < n; ++i) card.renderbuffers.erase(names[i]); };
+    glBindFramebuffer = [](GLenum target, GLuint name) {
+        if (target != GL_READ_FRAMEBUFFER) card.draw = name;
+        if (target != GL_DRAW_FRAMEBUFFER) card.read = name;
+    };
+    glBindRenderbuffer = [](GLenum, GLuint name) { card.renderbuffer = name; };
+    glRenderbufferStorageMultisample = [](GLenum, GLsizei, GLenum, GLsizei, GLsizei) { if (!card.memory) card.error = GL_OUT_OF_MEMORY; };
+    glCheckFramebufferStatus = [](GLenum) -> GLenum { return GL_FRAMEBUFFER_COMPLETE; };
+    glGetIntegerv = [](GLenum what, GLint* out) { *out = what == GL_SAMPLES ? 4 : 256; };
+    glGetError = []() -> GLenum { return std::exchange(card.error, GLenum(GL_NO_ERROR)); };
+    glEnable = [](GLenum what) { if (what == GL_SAMPLE_SHADING) card.shading = true; };
+    glDisable = [](GLenum what) { if (what == GL_SAMPLE_SHADING) card.shading = false; };
+    glMinSampleShading = [](GLfloat least) { card.least = least; };
+    glReadPixels = [](GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*) { card.readFrom = card.read; };
+}
+}  // namespace
+
+int main() {
+    platform::MarkMainThread();
+    TakeOver();
+    const std::unique_ptr<gd::cGLGDriver> driver = gd::cGLGDriver::Create(64, 48);
+    CHECK(driver != nullptr);
+    if (!driver) return 1;
+    driver->Clear(gd::kClearColor);
+    const GLuint frame = card.draw;
+    const std::set<GLuint> framebuffers = card.framebuffers;
+    std::vector<std::uint8_t> pixels;
+    std::uint32_t width = 0, height = 0;
+    const auto asBefore = [&] {   // the frame's own is drawn to and read from, and nothing is left of the other
+        const bool bound = card.draw == frame && card.read == frame && card.renderbuffer == 0 && !card.shading && card.least == 0.0f;
+        driver->Clear(gd::kClearColor);
+        return bound && card.draw == frame && driver->ReadBack(pixels, width, height) && card.readFrom == frame && card.framebuffers == framebuffers && card.renderbuffers.empty();
+    };
+    CHECK(frame != 0 && asBefore());
+    float places[4][2] = {};
+    card.memory = false;
+    CHECK(!driver->BeginFourSamples(places) && !driver->ResolveFourSamples());
+    CHECK(asBefore());
+    card.memory = true;
+    CHECK(driver->BeginFourSamples(places) && card.shading && card.least == 1.0f && card.renderbuffers.size() == 2);
+    driver->Clear(gd::kClearColor);
+    const GLuint samples = card.draw;
+    CHECK(samples != frame && driver->ResolveFourSamples() && driver->ReadBack(pixels, width, height));
+    CHECK(card.readFrom == frame && card.draw == samples);   // read where the four are one, and drawn on where they are not
+    driver->EndFourSamples();
+    CHECK(asBefore());
+    if (failures == 0) std::puts("gd_foursamples: all passed");
+    return failures != 0;
+}

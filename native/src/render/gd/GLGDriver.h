@@ -38,6 +38,9 @@ public:
     void DetachContext() override;
     const char* ApiName() const override { return "OpenGL"; }
     IViewEffects* ViewEffects() override;
+    bool BeginFourSamples(float (&places)[4][2]) override;
+    bool ResolveFourSamples() override;
+    void EndFourSamples() override;
     // The facts of the current context (call with it current).
     static RendererFacts ContextFacts();
     RendererFacts Facts() const override { return ContextFacts(); }

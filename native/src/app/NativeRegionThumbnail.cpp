@@ -56,12 +56,15 @@ struct Host final : sc4::IRegionViewThumbnailHost {
     cISC43DRender* Renderer() override { return CityRenderer(); }
     void ForceFullRedraw() override { if (sc4::IRenderer3D* renderer = ViewRenderer()) renderer->ForceFullRedraw(); }
     void Draw() override { if (sc4::IRenderer3D* renderer = ViewRenderer()) renderer->Draw(); }
-    std::uint32_t DrawCalls() override {
+    static gd::cHostGDriver* Driver() {
         sc4::cSC43DRender* render = CityRenderer();
         SC4DrawContext* context = render ? render->GetDrawContext() : nullptr;
-        auto* driver = context ? dynamic_cast<gd::cHostGDriver*>(context->Driver()) : nullptr;
-        return driver ? driver->DrawCalls() : 0;
+        return context ? dynamic_cast<gd::cHostGDriver*>(context->Driver()) : nullptr;
     }
+    std::uint32_t DrawCalls() override { gd::cHostGDriver* driver = Driver(); return driver ? driver->DrawCalls() : 0; }
+    bool BeginFourSamples(float (&places)[4][2]) override { gd::cHostGDriver* driver = Driver(); return driver && driver->BeginFourSamples(places); }
+    bool ResolveFourSamples() override { gd::cHostGDriver* driver = Driver(); return driver && driver->ResolveFourSamples(); }
+    void EndFourSamples() override { if (gd::cHostGDriver* driver = Driver()) driver->EndFourSamples(); }
     void EndWholeCityModelLoads() override { if (sc4::cSC4ModelMaker* maker = CityModelMaker()) maker->EndWholeCityLoads(); }
     void CoverViewWithModels() override { NativeModelLoaderCoverView(); }
     void HoldModelViewUpdates(bool hold) override { if (sc4::cSC4ModelMaker* maker = CityModelMaker()) maker->HoldViewUpdates(hold); }

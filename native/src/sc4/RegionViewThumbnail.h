@@ -9,6 +9,8 @@
 //    view manager's layer 0xf3 pushed; averages each set of four (SC4Make4PtAntialiasedImage), makes the city's pixels opaque,
 //    cuts the rows above the first one away (SC4CropImage) and writes the four pictures (SC4WriteCityRegionViewThumbnails).
 //    Every setting is restored afterwards and the view drawn again (port: but see RegionPicturesOfClosingCity). Messages 0x4ab04cbe / 0x4ab04cbf frame the view change.
+//    Port: with the mod "simthread" and OpenGL each version is drawn once, into four samples to a pixel that the card shades one by one and makes one
+//    (BeginFourSamples); where that cannot be, and with the visual effects on (their pass reads the frame's depth), four times as above.
 //    When the render fails it writes the stock pictures (SC4WriteDefaultCityRegionViewThumbnail).
 //  * SC4WriteDefaultCityRegionViewThumbnail (i386 0x001578a4): the stock PNGs {0x856ddbac, 0x6a1eed2c, kARGBInstanceIds /
 //    kMaskInstanceIds[city size]}.
@@ -72,6 +74,10 @@ public:
     virtual void HoldModelViewUpdates(bool) {}
     // Port (SC4_PERFLOG): the graphics driver's draw calls so far.
     virtual std::uint32_t DrawCalls() { return 0; }
+    // Port (mod "simthread"): gd::cHostGDriver's, for a version that is drawn once.
+    virtual bool BeginFourSamples(float (&)[4][2]) { return false; }
+    virtual bool ResolveFourSamples() { return false; }
+    virtual void EndFourSamples() {}
     virtual cISC4LightingManager* LightingManager() = 0;          // SL::spRenderer vslot 0x24 GetLightingManager
     virtual cSC4RenderProperties* RenderProperties() = 0;         // SL::spRenderProperties
     virtual cSTETerrainView3D* TerrainView() = 0;                 // SL::TerrainView()

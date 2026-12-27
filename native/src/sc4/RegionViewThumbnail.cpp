@@ -1,4 +1,5 @@
 // The city's region view thumbnail (see RegionViewThumbnail.h).
+#include "platform/CityLock.h"
 #include "platform/PerfLog.h"
 #include "platform/SimProfile.h"
 #include "sc4/RegionViewThumbnail.h"
@@ -8,6 +9,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <utility>
 #include <vector>
 
 #include "gz/Buffer.h"
@@ -16,6 +19,7 @@
 #include "rz/cRZFile.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZString.h"
+#include "render/gd/ViewEffects.h"
 #include "sc4/AutoHelpers.h"
 #include "sc4/CameraControl.h"
 #include "sc4/DrawContext.h"
@@ -92,6 +96,36 @@ struct PictureMarks {
         at = now;
     }
 };
+
+// Port (SC4_PERFLOG, for comparing the two ways): SC4_REGPIC_FOUR=1 draws every version four times, SC4_REGPIC_CARDPLACES=1 does so at the card's places.
+bool Compares(const char* name) { return platform::PerfLogOn() && std::getenv(name); }
+
+// Port: while one stands and is `on`, the view is drawn into four samples to a pixel. The renderer's store keeps out: it has one to a pixel.
+struct FourSamples {
+    explicit FourSamples(IRegionViewThumbnailHost& to)
+        : host(to), store(to.Renderer()->GetBackingStoreEnabled()),
+          on(platform::CitySimBeside() && !gd::CurrentViewEffectSettings().Any() && to.BeginFourSamples(places)) {
+        if (on) host.Renderer()->SetBackingStoreEnabled(false);
+    }
+    ~FourSamples() {
+        if (!on) return;
+        host.EndFourSamples();
+        host.Renderer()->SetBackingStoreEnabled(store);
+    }
+    FourSamples(const FourSamples&) = delete;
+    IRegionViewThumbnailHost& host;
+    float places[4][2] = {};
+    const bool store, on;
+};
+
+// Port: a picture that is no average has an average's alpha too, 0 (RegionViewImages.h).
+void ClearAlpha(cIGZBuffer* picture) {
+    if (!picture->Lock(Flags(0x8040))) return;
+    auto* row = static_cast<std::uint8_t*>(picture->GetColorSurfaceBits());
+    for (std::uint32_t y = 0; y < picture->Height(); ++y, row += picture->GetColorSurfaceStride())
+        for (std::uint32_t x = 0; x < picture->Width(); ++x) reinterpret_cast<std::uint32_t*>(row)[x] &= 0xffffff;
+    picture->Unlock(Flags(0x8040));
+}
 
 void ReleaseAll(cIGZBuffer* (&buffers)[4]) {
     for (int i = 3; i >= 0; --i)
@@ -359,14 +393,54 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
         auto snap = [&] {
             return SC4TakeSnapshot(host, area.left, 0, static_cast<unsigned long>(area.width), static_cast<unsigned long>(area.height));
         };
+        float bias[4][2];
+        std::memcpy(bias, kJitterOffsets, sizeof bias);
+        if (Compares("SC4_REGPIC_CARDPLACES"))
+            if (const FourSamples card(host); card.on)
+                for (int i = 0; i < 4; ++i) {
+                    for (int axis = 0; axis < 2; ++axis) bias[i][axis] = card.places[i][axis] - 0.5f;   // (a bias moves the picture the other way)
+                    platform::PerfNote("region pictures: drawn at the card's place %d: %.4f %.4f from the pixel's middle", i, bias[i][0], bias[i][1]);
+                }
+        // Port: a version in one drawing. False: not to be had, or it failed; then in four.
+        auto snapOnce = [&](int version, cIGZBuffer*& color, cIGZBuffer*& border) {
+            if (Compares("SC4_REGPIC_FOUR") || Compares("SC4_REGPIC_CARDPLACES")) return false;
+            const FourSamples samples(host);
+            if (!samples.on) return false;
+            renderer->SetSubpixelImageBias(0.0f, 0.0f);
+            const std::uint32_t before = Draws(host);
+            const double start = Now();
+            host.ForceFullRedraw();
+            host.Draw();
+            const double drawn = Now();
+            const std::uint32_t draws = Draws(host) - before;
+            const bool made = host.ResolveFourSamples();
+            const double resolved = Now();
+            if (!made || !(color = snap())) return false;
+            const double taken = Now();
+            SC4RenderRegionBorderMasks(host);
+            const double masked = Now();
+            const bool madeMask = host.ResolveFourSamples();
+            const double maskResolved = Now();
+            if (!madeMask || !(border = snap())) return false;
+            const double end = Now();
+            ClearAlpha(color);
+            ClearAlpha(border);
+            if (platform::PerfLogOn())
+                platform::PerfNote("region pictures: version %d: one drawing of four samples %.1f ms, %u draws; resolved %.1f ms, read back %.1f ms; "
+                                   "masks drawn %.1f ms, resolved %.1f ms, read back %.1f ms",
+                                   version, drawn - start, draws, resolved - drawn, taken - resolved, masked - taken, maskResolved - masked, end - maskResolved);
+            return true;
+        };
         // four jittered frames, each snapped as it is drawn and again with the border masks over it
         // Port (SC4_PERFLOG): a line per version. A picture's read back is where the card is waited for; the mask's, right after next to
         // no drawing, is about the read alone. Index 0: the first drawing, 1: the other three.
         auto snapPasses = [&](int version, cIGZBuffer* (&colors)[4], cIGZBuffer* (&borders)[4]) {
+            if (snapOnce(version, colors[0], borders[0])) return true;
+            if (colors[0]) std::exchange(colors[0], nullptr)->Release();
             double drawing[2] = {}, read[2] = {}, masking = 0.0, maskRead = 0.0;
             std::uint32_t draws[2] = {};
             for (int i = 0; i < 4; ++i) {
-                renderer->SetSubpixelImageBias(kJitterOffsets[i][0] / pixelScale, kJitterOffsets[i][1] / pixelScale);
+                renderer->SetSubpixelImageBias(bias[i][0] / pixelScale, bias[i][1] / pixelScale);
                 const std::uint32_t before = Draws(host);
                 const double start = Now();
                 host.ForceFullRedraw();
@@ -407,10 +481,13 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
         renderer->SetSubpixelImageBias(0.0f, 0.0f);
         marks.at = Now();
         if (snapped) {
-            cIGZBuffer* image = SC4Make4PtAntialiasedImage(host, images);
-            cIGZBuffer* mask = SC4Make4PtAntialiasedImage(host, masks);
-            cIGZBuffer* layerImage = SC4Make4PtAntialiasedImage(host, layerImages);
-            cIGZBuffer* layerMask = SC4Make4PtAntialiasedImage(host, layerMasks);
+            const auto whole = [&](cIGZBuffer* (&drawn)[4]) {   // port: one drawing is it already
+                return drawn[1] ? SC4Make4PtAntialiasedImage(host, drawn) : std::exchange(drawn[0], nullptr);
+            };
+            cIGZBuffer* image = whole(images);
+            cIGZBuffer* mask = whole(masks);
+            cIGZBuffer* layerImage = whole(layerImages);
+            cIGZBuffer* layerMask = whole(layerMasks);
             if (image && mask) {
                 int top = 0;
                 if (SC4MarkRegionViewThumbnailOpaque(image, top) && top != 0) {
