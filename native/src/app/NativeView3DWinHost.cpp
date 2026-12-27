@@ -850,7 +850,8 @@ struct StubView3DWin final : IView3DWinHost {
         button->Release();
     }
     void SetDrawContextFrameMarker(void* drawContext, std::uint32_t frame) override {}
-    void OnView3DCreate(cISC4View3DWin* view) override {}
+    // port: the host outlives the city, the original's mark is a byte of the view, cleared by its constructor
+    void OnView3DCreate(cISC4View3DWin* view) override { rewardsUnlocked_ = false; }
     void OnView3DShutdown() override { SL::OnView3DShutdown(); }
     void OnView3DInit() override { native::CityViewInit(); }   // SL::OnView3DInit with the view's objects
     void GetCityName(cIGZString& out) override { if (cSC4City* city = LoadedCity()) city->GetCityName(out); }
