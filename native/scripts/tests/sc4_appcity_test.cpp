@@ -681,7 +681,9 @@ int main() {
         newCity();
         change(5);   // the window is closed: the thread is joined first, then the app closes the city (game_main_linux.cpp)
         platform::CityShutdownRelease();
-        CHECK(app->CloseCity() && platform::ToolEventQueue().Empty() && funding == 3);
+        CHECK(app->RequestSaveCity(false, false) && written.back() == 5);   // as CloseCity writes the player's save, or an auto save, that was still due
+        platform::BehindStep([&funding] { funding = 6; });
+        CHECK(app->CloseCity() && platform::ToolEventQueue().Empty() && funding == 5);
         std::remove(file);
     }
 

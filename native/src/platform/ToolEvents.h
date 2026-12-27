@@ -413,10 +413,9 @@ inline void BehindStep(std::function<void()>&& call) {
 // Before a save is written, also one that an event being handled has asked for: the calls for the city that wait are made now, by this
 // thread, which has it. Clicks and keys stay, and count as made after the save, with the reads that wait for them (`stays`) and the answers
 // of those. What a call does to the city is in the file; a dialog that it opens comes in the next frame (AskPlayer), and a window
-// (cSC4View3DWin::HearLink).
+// (cSC4View3DWin::HearLink). Also once the simulation thread is joined (the mode stays): the window is closed, and the save is one that was due.
 inline void FinishCityCalls() {
-    const CityLockState& city = CityLockData();
-    if (city.mode != SimThreadMode::Normal || !CityWorkerExists() || !OwnsCityLock()) return;
+    if (CitySimThreadMode() != SimThreadMode::Normal || !OwnsCityLock()) return;
     const bool outer = tAheadOfSave, shows = OnMainThread() && !outer;
     if (shows) ToolReplyQueue().Run(true);   // what was answered before is shown first
     tAheadOfSave = true;
