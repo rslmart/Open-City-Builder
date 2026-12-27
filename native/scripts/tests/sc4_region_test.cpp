@@ -75,6 +75,7 @@ struct FakeHost final : IRegionHost {
     }
     bool WriteRegionalCity(const cIGZString& path, cISC4RegionalCity* city) override {
         writtenCities.push_back(std::string(path.ToChar()) + "|" + static_cast<FakeCity*>(city)->name.ToChar());
+        byPath.erase(path.ToChar());   // the moved city: its region, read again (it has no bitmap here), leaves the file alone
         return true;
     }
     void CreateSavePathForCity(const cIGZString& directory, const cIGZString& cityName, std::uint32_t serial,
@@ -83,12 +84,6 @@ struct FakeHost final : IRegionHost {
         std::snprintf(buffer, sizeof buffer, "%s%s-%08x.sc4", directory.ToChar(), cityName.ToChar(), serial);
         out = cRZString(buffer);
         renameCalls.push_back(std::string("download:") + buffer);
-    }
-    void CreateSavePathForCity(const cIGZString& cityName, std::uint32_t serial, cRZString& out) override {
-        char buffer[1024];
-        std::snprintf(buffer, sizeof buffer, "%s%s-%08x.sc4", downloadDirectory.ToChar(), cityName.ToChar(), serial);
-        out = cRZString(buffer);
-        renameCalls.push_back(std::string("city:") + buffer);
     }
     std::uint32_t CreateCitySerialNumber() override { return serialSeed; }
     int ReadBinaryRecordToFile(const cGZPersistResourceKey& key, const cIGZString& path) override {
@@ -536,7 +531,7 @@ int main() {
         host.serialSeed = 0xabc;
         host.writtenCities.clear();
         host.readPaths.clear();
-        const std::string expectedPath = downloadsDir + "Mover-00000abc.sc4";
+        const std::string expectedPath = regionsDir + "MoveDst/Mover-00000abc.sc4";   // in the folder of the region it moves into
         host.byPath[expectedPath] = mover;
 
         CHECK(region->MoveCity(nullptr, mover, 2, 2));
@@ -577,7 +572,7 @@ int main() {
         mover->savePath = cRZString((regions / "Move2" / "N.sc4").string().c_str());
         Touch(mover->savePath.ToChar());
         host.serialSeed = 0x1234;
-        const std::string expectedPath = downloadsDir + "Mover2-00000309.sc4";
+        const std::string expectedPath = regionsDir + "Move2/Mover2-00000309.sc4";
         host.byPath[expectedPath] = mover;
         host.writtenCities.clear();
         CHECK(region->MoveCity(nullptr, mover, 1, 1));

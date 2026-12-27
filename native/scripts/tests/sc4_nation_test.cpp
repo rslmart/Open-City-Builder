@@ -12,12 +12,14 @@
 #include <string>
 #include <vector>
 
+#include "gz/Buffer.h"
 #include "gz/cGZDate.h"
 #include "rz/cRZDirectory.h"
 #include "sc4/Nation.h"
 #include "sc4/Region.h"
 #include "sc4/SCProperty.h"
 #include "sc4/SCPropertyHelp.h"
+#include "sc4/SLBuffer.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -54,9 +56,17 @@ struct FakeCity final : cISC4RegionalCity {
     int shutdowns = 0;
 };
 
+static std::string FirstLine(const std::string& path) {
+    std::ifstream in(path);
+    std::string line;
+    std::getline(in, line);
+    return line;
+}
+
 struct FakeRegionHost final : IRegionHost {
     cRZString regionDirectory, downloadDirectory;
     FakeCity* readResult = nullptr;
+    std::map<std::string, FakeCity> byContent;
     std::vector<std::string> renamed, written;
     std::uint32_t serialSeed = 0x1000;
 
@@ -65,6 +75,11 @@ struct FakeRegionHost final : IRegionHost {
 
     bool ReadRegionalCity(const cIGZString& path, cISC4RegionalCity** out) override {
         readPaths.push_back(path.ToChar());
+        const auto made = byContent.find(FirstLine(path.ToChar()));
+        if (made != byContent.end()) {   // a city of its own, by the file's contents
+            *out = new FakeCity(made->second);
+            return true;
+        }
         if (!readResult) return false;
         readResult->AddRef();
         *out = readResult;
@@ -72,7 +87,7 @@ struct FakeRegionHost final : IRegionHost {
     }
     bool WriteRegionalCity(const cIGZString& path, cISC4RegionalCity*) override {
         written.push_back(path.ToChar());
-        std::ofstream(path.ToChar()).put('x');
+        if (byContent.empty()) std::ofstream(path.ToChar()).put('x');
         return true;
     }
     void CreateSavePathForCity(const cIGZString& directory, const cIGZString& cityName, std::uint32_t serial,
@@ -80,9 +95,6 @@ struct FakeRegionHost final : IRegionHost {
         char buffer[1024];
         std::snprintf(buffer, sizeof buffer, "%s%s-%08x.sc4", directory.ToChar(), cityName.ToChar(), serial);
         out = cRZString(buffer);
-    }
-    void CreateSavePathForCity(const cIGZString& cityName, std::uint32_t serial, cRZString& out) override {
-        CreateSavePathForCity(downloadDirectory, cityName, serial, out);
     }
     std::uint32_t CreateCitySerialNumber() override { return serialSeed; }
     int ReadBinaryRecordToFile(const cGZPersistResourceKey&, const cIGZString&) override { return -1; }
@@ -212,6 +224,19 @@ struct FakeNationHost final : INationHost {
     cGZPersistResourceKey lastExemplarKey{}, lastRecordKey{};
     int languageSeen = -1;
     std::vector<std::string> readPaths;
+};
+
+struct BitmapHost final : ISLBufferHost {   // every region's config.bmp
+    cIGZBuffer* buffer = nullptr;
+    bool LoadBufferFromFile(const std::string&, std::int32_t, cIGZBuffer** out) override {
+        buffer->AddRef();
+        *out = buffer;
+        return true;
+    }
+    bool GetBufferResource(const cGZPersistResourceKey&, std::int32_t, bool, cIGZBuffer**) override { return false; }
+    bool HasResource(const cGZPersistResourceKey&) override { return false; }
+    bool PreferOpaque() override { return false; }
+    cIGZBuffer* CreateBuffer() override { return nullptr; }
 };
 
 //---------------------------------------------------------------------------------------------------------------------
@@ -738,6 +763,78 @@ int main() {
         cSC4Nation::msRegionDownloadDirectory = cRZString();
         CHECK(!nation.CopyNewUserRegions());
         nation.Shutdown();
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // 7b. the tutorials beside a region of the player's own: a first start, then Reset Tutorials with that region open. The
+    // tutorial city takes its tile in the tutorials' folder, which becomes the active region; the player's folder stays as it is.
+    // ---------------------------------------------------------------------------------------------------------
+    {
+        ResetStatics();
+        const fs::path directory = root / "scenario7b", data = root / "scenario7b_data";
+        fs::create_directories(directory / "Mine");
+        fs::create_directories(data / "Regions" / "timbuktu");
+        for (const fs::path& region : {directory / "Mine", data / "Regions" / "timbuktu"}) {
+            WriteFile(region / "region.ini", "[Regional Settings]\n");
+            WriteFile(region / "config.bmp", "bitmap");
+        }
+        WriteFile(directory / "Mine" / "Town.sc4", "town");
+        WriteFile(data / "Regions" / "timbuktu" / "Shipped.sc4", "shipped");
+
+        cGZBuffer bitmap;   // both regions: one small city tile at (0,0)
+        cGZBufferColorType colors;
+        colors.type = kBufferColorXRGB8888;
+        colors.bitsPerPixel = 32;
+        bitmap.AddRef();
+        bitmap.Init(1, 1, colors);
+        bitmap.SetPixel(0, 0, 0x00ff0000);
+        BitmapHost bitmaps;
+        bitmaps.buffer = &bitmap;
+        SetSLBufferHost(&bitmaps);
+
+        FakeNationHost host;
+        host.regionDirectory = cRZString((directory.string() + "/").c_str());
+        host.dataDirectory = cRZString((data.string() + "/").c_str());
+        host.firstRun = true;
+        host.defaultTutorialDirectory = cRZString("timbuktu");
+        host.tutorialDirectories = {cRZString("timbuktu")};
+        NationTutorialItem item{};
+        item.guid = 0x2345;
+        host.tutorialItems["timbuktu"] = {item};
+        FakeCity tutorial("Tutorial", 0, 0);   // its record's file holds "x"
+        tutorial.serial = 7;
+        host.readCity = &tutorial;
+        SetNationHost(&host);
+        FakeRegionHost regionHost;
+        regionHost.regionDirectory = host.regionDirectory;
+        regionHost.downloadDirectory = cRZString((directory.string() + "/Downloads/").c_str());
+        regionHost.byContent = {{"town", FakeCity("Town", 0, 0)}, {"shipped", FakeCity("Shipped", 0, 0)}, {"x", tutorial}};
+        SetRegionHost(&regionHost);
+
+        const auto files = [&](const char* folder) {   // what the saves of a folder hold
+            std::string list;
+            for (const auto& entry : fs::directory_iterator(directory / folder))
+                if (entry.path().extension() == ".sc4") list += FirstLine(entry.path().string()) + ";";
+            return list;
+        };
+        const auto check = [&](cSC4Nation& nation) {
+            CHECK(files("timbuktu") == "x;");
+            CHECK(files("Mine") == "town;");
+            CHECK(files("") == "" && files("Downloads") == "");
+            CHECK(nation.GetActiveRegionIndex() == IndexOfRegion(nation, "timbuktu"));
+        };
+        {
+            cSC4Nation nation;
+            CHECK(nation.Init());
+            check(nation);
+            nation.SetActiveRegion(static_cast<std::uint32_t>(IndexOfRegion(nation, "Mine")));
+            nation.ResetTutorialCities();
+            check(nation);
+            nation.Shutdown();
+        }
+        SetSLBufferHost(nullptr);
+        SetRegionHost(nullptr);
+        SetNationHost(nullptr);
     }
 
     // ---------------------------------------------------------------------------------------------------------

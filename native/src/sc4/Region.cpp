@@ -475,8 +475,11 @@ bool cSC4Region::MoveCity(cISC4Region* source, cISC4RegionalCity* city, int x, i
     Shutdown();
 
     bool ok;
+    // Port: in this region's folder. The original asks for the active region's, which is this one in all its callers; here the
+    // nation resets the tutorials of a first start before the app knows it, so none was active and they went into Regions/.
+    const cRZString directory(RegionDirectoryPath());
     cRZString newPath;
-    RegionHost()->CreateSavePathForCity(cityName, serial, newPath);
+    RegionHost()->CreateSavePathForCity(directory, cityName, serial, newPath);
     ok = cRZFile::Rename(savePath, newPath);
     if (ok) {
         cRZFile::SetAttribute(newPath, cRZFile::kAttrWritable, true);

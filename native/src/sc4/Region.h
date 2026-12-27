@@ -97,8 +97,6 @@ public:
     // SC4CreateSavePathForCity(directory, cityName, serial, out) @ 0x1001e9aa9.
     virtual void CreateSavePathForCity(const cIGZString& directory, const cIGZString& cityName,
                                        std::uint32_t serial, cRZString& out) = 0;
-    // SC4CreateSavePathForCity(cityName, serial, out) @ 0x1001e98a4 (default city directory).
-    virtual void CreateSavePathForCity(const cIGZString& cityName, std::uint32_t serial, cRZString& out) = 0;
     // SC4CreateCitySerialNumber @ 0x1001e9ff4.
     virtual std::uint32_t CreateCitySerialNumber() = 0;
     // SC4ReadBinaryRecord(cGZPersistResourceKey const&, cIGZString const&) @ 0x1001e93c7: -1 on failure.

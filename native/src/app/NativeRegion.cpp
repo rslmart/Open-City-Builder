@@ -372,9 +372,6 @@ public:
     void CreateSavePathForCity(const cIGZString& directory, const cIGZString& cityName, std::uint32_t serial, cRZString& out) override {
         sc4::SC4CreateSavePathForCity(directory, cityName, serial, out);
     }
-    void CreateSavePathForCity(const cIGZString& cityName, std::uint32_t serial, cRZString& out) override {
-        ActiveRegionSavePathForCity(cityName, serial, out);
-    }
     std::uint32_t CreateCitySerialNumber() override { return sc4::SC4CreateCitySerialNumber(); }
     // SC4ReadBinaryRecord(key, path): ResetTutorialCity copies the tutorial city back out of the data; a new region its bitmap
     int ReadBinaryRecordToFile(const cGZPersistResourceKey& key, const cIGZString& path) override { return static_cast<int>(sc4::SC4ReadBinaryRecord(key, path)); }
