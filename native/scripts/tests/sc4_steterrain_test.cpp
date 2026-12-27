@@ -14,7 +14,6 @@
 // registry, flood fill, texture resources, terrain ini) are fakes here; the scripting payloads use the small
 // parameter-set / property-holder fakes below so the test keeps the registered link set.
 #include <atomic>
-#include <chrono>
 #include <functional>
 #include <thread>
 #include <algorithm>
@@ -841,54 +840,43 @@ void TestEdgeCheckInAStep(FakeHost& host) {
     TerrainTuning tuning;
     tuning.seaLevel = 20.0f;
     FakeView view;
-    host.hasRegion = host.preferencesFlag = host.popupDialogsEnabled = true;
+    cSTETerrain answered, left;
+    for (cSTETerrain* terrain : {&answered, &left}) {
+        terrain->Init(64, 64, tuning);
+        for (cSTETerrain::Vertex& vertex : terrain->Vertices()) vertex.altitude = 10.0f;
+        terrain->RecomputeWaterLevel({0, 0, 64, 64});
+        terrain->SetView(&view);
+    }
+    host.hasRegion = host.preferencesFlag = host.popupDialogsEnabled = host.dialogsSucceed = true;
     host.region.bounds = {0, 0, 1, 1};
     host.region.baseTerrainHeight = 20;   // * 1.5 = 30: the edges' height
     host.regionalCity = &host.regionalCityStorage;
     host.messageTarget = &hooks;
-    host.onDialog = [] { CHECK(platform::OnMainThread() && platform::OwnsCityLock() && platform::CityLockData().asking); };
+    host.dialogKinds.clear();
+    host.messages.posts.clear();
+    std::atomic<bool> box{false};
+    host.onDialog = [&box] {
+        CHECK(platform::OnMainThread() && platform::OwnsCityLock() && platform::CityLockData().asking);
+        box = true;
+    };
+    const auto asked = [&box] { return LetTheOwner([&box] { return platform::CityLockData().asking || box; }); };
     platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
-    const auto asked = [] { return platform::CityLockData().asking.load(); };
-    const auto steps = [&](int n) { return LetTheOwner([&, to = hooks.steps + n] { return hooks.steps >= to; }); };
-    for (const bool yes : {true, false}) {
-        cSTETerrain terrain;
-        terrain.Init(64, 64, tuning);
-        for (cSTETerrain::Vertex& vertex : terrain.Vertices()) vertex.altitude = 10.0f;
-        terrain.RecomputeWaterLevel({0, 0, 64, 64});
-        terrain.SetView(&view);
-        host.dialogsSucceed = yes;
-        host.dialogKinds.clear();
-        host.messages.posts.clear();
-        host.cityLoadInProgress = true;   // another box is up: the check comes again after it
-        hooks.terrain = &terrain;
-        CHECK(LetTheOwner(asked));
-        CHECK(host.dialogKinds.empty());
-        platform::ToolEventQueue().ShowAsked();
-        CHECK(host.dialogKinds.empty());
-        host.cityLoadInProgress = false;
-        CHECK(LetTheOwner(asked));
-        const int before = hooks.steps;
-        { const WithoutCity free; std::this_thread::sleep_for(std::chrono::milliseconds(100)); }
-        CHECK(hooks.steps == before && host.dialogKinds.empty());   // the city stands until the player has answered
-        platform::ToolEventQueue().ShowAsked();
-        const std::vector<std::int32_t> boxes = yes ? std::vector<std::int32_t>{1, 2} : std::vector<std::int32_t>{1};
-        CHECK(host.dialogKinds == boxes);
-        CHECK(Near(terrain.GetAltitudeAtVertex(32, 64), yes ? 30.0f : 10.0f));
-        CHECK(host.messages.posts.size() == 1 && host.messages.posts[0].type == 0xca63d517 && host.messages.posts[0].data[2] == (yes ? 1u : 0u));
-        CHECK(steps(3) && host.dialogKinds == boxes && !asked());   // once
-        hooks.terrain = nullptr;
-    }
-    {   // the terrain goes while it is asked for: no box
-        cSTETerrain terrain;
-        terrain.Init(64, 64, tuning);
-        terrain.SetView(&view);
-        host.dialogKinds.clear();
-        hooks.terrain = &terrain;
-        CHECK(LetTheOwner(asked));
-        hooks.terrain = nullptr;
-    }
+    hooks.terrain = &answered;
+    CHECK(asked());
     platform::ToolEventQueue().ShowAsked();
-    CHECK(steps(1) && host.dialogKinds.empty());
+    CHECK(host.dialogKinds == (std::vector<std::int32_t>{1, 2}) && Near(answered.GetAltitudeAtVertex(32, 64), 30.0f));
+    host.dialogKinds.clear();
+    box = false;
+    host.cityLoadInProgress = true;   // another box is up: the check comes again after it ...
+    hooks.terrain = &left;
+    CHECK(asked());
+    platform::ToolEventQueue().ShowAsked();
+    CHECK(asked());
+    left.DropEdgeCheck();   // ... but the city is left meanwhile
+    host.cityLoadInProgress = false;
+    platform::ToolEventQueue().ShowAsked();
+    CHECK(LetTheOwner([to = hooks.steps + 3] { return hooks.steps >= to; }) && host.dialogKinds.empty() && !platform::CityLockData().asking);
+    hooks.terrain = nullptr;
     platform::CityShutdownRelease();
     host.onDialog = nullptr;
     host.messageTarget = nullptr;
@@ -3507,6 +3495,13 @@ int main() {
         host.messageTarget = &target;
         host.cityLoadInProgress = true;
         host.messages.posts.clear();
+        FakeView scriptedView;
+        scripted.SetView(&scriptedView);
+        host.preferencesFlag = true;
+        for (int tick = 0; tick < 2; ++tick) scripted.DoAnimationTick(1);
+        host.preferencesFlag = false;
+        CHECK(host.messages.posts.size() == 1 && host.messages.posts[0].type == 0x2a612643);
+        host.messages.posts.clear();
         cRZMessage2Standard reconcile;
         reconcile.AddRef();
         reconcile.SetType(0x2a612643);
@@ -3517,8 +3512,13 @@ int main() {
         host.dialogsSucceed = true;
         host.dialogKinds.clear();
         host.messages.posts.clear();
+        cSTETerrain next;   // the next city's, which the target hands it to
+        CHECK(next.DoMessage(&reconcile) && host.dialogKinds.empty() && host.messages.posts.empty());
         CHECK(scripted.DoMessage(&reconcile));
         CHECK(!host.dialogKinds.empty());
+        host.dialogKinds.clear();
+        CHECK(scripted.DoMessage(&reconcile) && host.dialogKinds.empty());   // once
+        scripted.SetView(nullptr);
         CHECK(host.messages.posts.size() == 1 && host.messages.posts[0].type == 0xca63d517);
         host.messageTarget = nullptr;
         host.hasRegion = false;

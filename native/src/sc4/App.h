@@ -193,6 +193,8 @@ struct AppCityHooks {
     std::function<int(std::uint32_t scriptInstance, std::uint32_t windowId)> scriptedModal;
     // port: CloseCity begins, the city is still whole (a save that waits: app/SaveBeside.h)
     std::function<void()> cityCloses;
+    // port: the city goes now, also to be obliterated: what still waits asks the player nothing about it
+    std::function<void()> cityLeaves;
     // port: the player's save that is on its way (app/NativeCitySave.h). closes: CloseCity begins, it is finished now. Else another save of the
     // player's begins, which stands for it too. True: the player is to be told of that one
     std::function<bool(bool closes)> playersSave;

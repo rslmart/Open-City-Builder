@@ -666,6 +666,8 @@ public:
     bool DoMessage(cIGZMessage2* message);                             // 0x100737d3e (+ thunk 0x10073846c)
     bool DoMessageThunk(cIGZMessage2* message) { return DoMessage(message); }   // 0x10073846c (this - 8)
     void DoAnimationTick(std::uint32_t elapsedMs);                     // 0x10073759e
+    // Port: the city is being left: its edge check (0x2a612643), posted or asked for, asks the player nothing any more.
+    void DropEdgeCheck() { edgeCheckDue_ = false; }
     bool IsPostCityInitDone() const { return postCityInitDone_; }      // +0x20
     cIGZUnknown* City() const { return city_; }                        // +0x28
     cIGZUnknown* SurfaceWaterObject() const { return surfaceWater_; }  // +0x38
@@ -1125,6 +1127,7 @@ private:
     bool displayWater_ = true;                    // +0xfd
     bool displayEnabled_ = false;                 // +0x118 (set by DoPostCityInit)
     std::uint32_t animationTick_ = 0;             // +0xf8
+    bool edgeCheckDue_ = false;                   // PORT-ONLY: from the second tick until the edge check is made
     std::uint32_t waterProximityTick_ = 0;        // +0xc8
     float brushPhase_[8] = {};                    // +0x248..+0x264
     // +0x170 / +0x188: the two per-row triangle-normal scratch buffers CalculateNormals... swaps. Each holds

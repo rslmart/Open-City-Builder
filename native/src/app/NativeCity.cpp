@@ -70,6 +70,7 @@
 namespace native {
 void SetTerrainHostCity(cISC4City* city);   // NativeTerrainHost.cpp
 void ForgetTerrainHostCity(cISC4City* city);
+void DropTerrainEdgeCheck();
 cIGZSerializable* NativeCreateAircraftSerializable(std::uint32_t classId);   // NativeAircraft.cpp
 cIGZSerializable* NativeCreateWatercraftSerializable(std::uint32_t classId);   // NativeWatercraft.cpp
 static cISC4City* g_hostCity = nullptr;
@@ -446,6 +447,7 @@ void InstallCityServices(cSC4App& app) {
     g_missingClasses = &g_factoryObject.missing;
     auto& hooks = app.CityHooks();
     hooks.createCity = []() -> cISC4City* { auto* city = new sc4::cSC4City(&g_cityHostObject); city->AddRef(); g_hostCity = city; SetTerrainHostCity(city); return city; };
+    hooks.cityLeaves = &DropTerrainEdgeCheck;
     hooks.createCitySegment = []() -> cIGZPersistDBSegment* {
         auto* segment = new sc4::cSC4DBSegment();
         segment->AddRef();

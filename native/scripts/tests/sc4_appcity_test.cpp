@@ -65,8 +65,9 @@ struct Server final : cIGZMessageServer2 {
     bool RemoveNotification(cIGZMessageTarget2*, std::uint32_t) override { return true; }
     bool GeneralMessagePostToTarget(cIGZMessage2* m, cIGZMessageTarget2* t) override { g_events.push_back({"target", m->GetType()}); target = t; return true; }
     bool CancelGeneralMessagePostsToTarget(cIGZMessageTarget2*) override { return true; }
-    bool OnTick(std::uint32_t) override { return true; }
-    std::uint32_t GetMessageQueueSize() override { return 0; }
+    bool OnTick(std::uint32_t) override { g_events.push_back({"tick", 0}); waits = 0; return true; }
+    std::uint32_t GetMessageQueueSize() override { return waits; }
+    std::uint32_t waits = 0;
     void SetAlwaysClearQueueOnTick(bool) override {}
     std::uint32_t GetRefCount() const override { return 1; }
     bool CreateMessage(std::uint32_t, std::uint32_t, void**) override { return false; }
@@ -521,8 +522,13 @@ int main() {
             return made;
         };
         CHECK(app->LoadCity(cRZString(file), &holder) && !platform::NoCity());
+        app->CityHooks().cityLeaves = [] { g_events.push_back({"leaves", 0}); };
+        g_events.clear();
+        server.waits = 1;
         app->CloseCity();
+        app->CityHooks().cityLeaves = nullptr;
         CHECK(platform::NoCity());
+        CHECK(g_events.size() > 1 && g_events[0].how == "leaves" && g_events[1].how == "tick");   // before what waits is handed on
         sc4::SetCellsForSaveVersion(0x41);
         CHECK(!sc4::WideCells() && sc4::CityTableSide() == 256);
         std::remove(file);

@@ -520,6 +520,7 @@ bool cSC4App::PartialCloseCity() {
     bool result = false;
     if (city_) {
         sc4::SC4GamePause(true, false, true, true, true);
+        if (cityHooks_.cityLeaves) cityHooks_.cityLeaves();   // before the pumps hand on what waits
         RunMessageServerPump(100, 500, 5000);
         RunMessageServer2Pump(100, 500, 5000);
         platform::ToolEventQueue().Drop();   // port (simulation thread): what still waits was for this city; a save has it already

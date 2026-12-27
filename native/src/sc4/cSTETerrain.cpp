@@ -1483,7 +1483,9 @@ bool cSTETerrain::DoMessage(cIGZMessage2* message) {
     if (type == 0x66956816 || type == 0x6716a4e6) return true;
     if (type == 0x2a612643) {
         ITerrainHost* host = TerrainHost();
-        if (!host) return true;
+        // Port: once, and only for the city that posted it: one put off may come when that is left (DropEdgeCheck) or when the next one is up, for
+        // the target is the same. The original posts to the terrain itself, but asks in the pump of a city that is left too (Windows 0x00454a60).
+        if (!host || !edgeCheckDue_) return true;
         // Port (built-in mod "simthread"): its boxes are the main thread's, which takes the city for the whole check. Through the target: it knows
         // whether the terrain is still there.
         if (platform::OnSimThread()) {
@@ -1497,6 +1499,7 @@ bool cSTETerrain::DoMessage(cIGZMessage2* message) {
                 PostMessageToTarget(0x2a612643, target);
             return true;
         }
+        edgeCheckDue_ = false;
         ReconcileEdgesWithNeighboringCities(false, true, true);   // vslot 0x2c8
         return true;
     }
@@ -1615,6 +1618,7 @@ void cSTETerrain::DoAnimationTick(std::uint32_t elapsedMs) {
                 PostMessageA(0xca63d517, 0, 0, 0, 0);        // kRegionalCityMessageCityChanged
             } else if (host) {
                 // i386 0x004ebdec: the edge check (DoMessage 0x2a612643 -> ReconcileEdgesWithNeighboringCities(0, 1, 1))
+                edgeCheckDue_ = true;
                 if (cIGZMessageTarget2* target = host->TerrainMessageTarget()) PostMessageToTarget(0x2a612643, target);
             }
         }

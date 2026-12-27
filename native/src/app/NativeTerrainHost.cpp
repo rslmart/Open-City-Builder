@@ -584,5 +584,6 @@ struct NativeTerrainHost final : ITerrainHost {
 void InstallTerrainStub() { static NativeTerrainHost s; static NativeSurfaceWaterHost water; static NativeMySimAgentHost agent; sc4::SetTerrainHost(&s); gzcom::SetSurfaceWaterHost(&water); gzcom::SetMySimAgentHost(&agent); }
 void SetTerrainHostCity(cISC4City* city) { g_city = city; }
 void ForgetTerrainHostCity(cISC4City* city) { if (g_city == city) g_city = nullptr; }
+void DropTerrainEdgeCheck() { if (g_terrainTarget.terrain) g_terrainTarget.terrain->DropEdgeCheck(); }
 
 }  // namespace native
