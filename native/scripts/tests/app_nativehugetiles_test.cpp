@@ -52,7 +52,6 @@ struct RegionFiles final : IRegionHost {
     bool ReadRegionalCity(const cIGZString&, cISC4RegionalCity**) override { return false; }
     bool WriteRegionalCity(const cIGZString&, cISC4RegionalCity*) override { return false; }
     void CreateSavePathForCity(const cIGZString&, const cIGZString&, std::uint32_t, cRZString&) override {}
-    void CreateSavePathForCity(const cIGZString&, std::uint32_t, cRZString&) override {}
     std::uint32_t CreateCitySerialNumber() override { return 1; }
     int ReadBinaryRecordToFile(const cGZPersistResourceKey&, const cIGZString&) override { return -1; }
     bool HasResource(const cGZPersistResourceKey&) override { return false; }

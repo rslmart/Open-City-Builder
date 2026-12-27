@@ -65,7 +65,7 @@ struct FakeHost final : IRegionHost {
     std::uint32_t serialSeed = 0;
     int recordResult = 0;
     bool writeFails = false;
-    std::map<std::string, FakeCity*> byContent;              // a file not in byPath is read by its contents up to '|'
+    std::map<std::string, FakeCity*> byContent;              // a .new file is read by its contents up to '|'
     std::function<void(const std::string&)> onWrite;         // runs before a record is written (another program's file)
 
     void GetRegionDirectory(cRZString& out) override { out = regionDirectory; }
@@ -75,6 +75,7 @@ struct FakeHost final : IRegionHost {
         readPaths.push_back(path.ToChar());
         auto it = byPath.find(path.ToChar());
         if (it == byPath.end()) {
+            if (fs::path(path.ToChar()).extension() != ".new") return false;   // (MoveCity's copy)
             std::ifstream file(path.ToChar());
             std::string key;
             std::getline(file, key, '|');
@@ -98,16 +99,10 @@ struct FakeHost final : IRegionHost {
         char buffer[1024];
         // as SC4CreateSavePathForCity: without a serial a name no file has, with one that of the city's older copy
         std::snprintf(buffer, sizeof buffer, "%s%s.sc4", directory.ToChar(), cityName.ToChar());
+        if (serial != 0) std::snprintf(buffer, sizeof buffer, "%s%s-%08x.sc4", directory.ToChar(), cityName.ToChar(), serial);
         for (int n = 2; serial == 0 && fs::exists(buffer); ++n) std::snprintf(buffer, sizeof buffer, "%s%s (%d).sc4", directory.ToChar(), cityName.ToChar(), n);
         out = cRZString(buffer);
         renameCalls.push_back(std::string("download:") + buffer);
-    }
-    void CreateSavePathForCity(const cIGZString& cityName, std::uint32_t serial, cRZString& out) override {
-        char buffer[1024];
-        std::snprintf(buffer, sizeof buffer, "%s%s-%08x.sc4", downloadDirectory.ToChar(), cityName.ToChar(), serial);
-        for (int n = 2; serial == 0 && fs::exists(buffer); ++n) std::snprintf(buffer, sizeof buffer, "%s%s (%d).sc4", downloadDirectory.ToChar(), cityName.ToChar(), n);
-        out = cRZString(buffer);
-        renameCalls.push_back(std::string("city:") + buffer);
     }
     std::uint32_t CreateCitySerialNumber() override { return serialSeed; }
     int ReadBinaryRecordToFile(const cGZPersistResourceKey& key, const cIGZString& path) override {
@@ -581,7 +576,7 @@ int main() {
 
         host.serialSeed = 0xabc;
         host.writtenCities.clear();
-        const std::string expectedPath = downloadsDir + "Mover-00000abc.sc4";
+        const std::string expectedPath = regionsDir + "MoveDst/Mover-00000abc.sc4";   // in the folder of the region it moves into
 
         CHECK(region->MoveCity(nullptr, mover, 2, 2));
         CHECK(occupant->shutdowns == 1);
@@ -622,7 +617,7 @@ int main() {
         std::ofstream(mover->savePath.ToChar()) << "mover2";
         host.byContent["mover2"] = mover;
         host.serialSeed = 0x1234;
-        const std::string expectedPath = downloadsDir + "Mover2-00000309.sc4";
+        const std::string expectedPath = regionsDir + "Move2/Mover2-00000309.sc4";
         host.writtenCities.clear();
         CHECK(region->MoveCity(nullptr, mover, 1, 1));
         CHECK(mover->serial == 777 && mover->x == 1 && mover->z == 1);
@@ -631,7 +626,7 @@ int main() {
 
         // port: imports onto an occupied tile while two files have names the city could take. A stop at any step (simulated by
         // the next one failing) leaves each city a complete save; only the last step deletes the tile's former city.
-        const std::string freePath = downloadsDir + "Mover2 (2).sc4", third = downloadsDir + "Mover2-00000000.sc4";
+        const std::string freePath = regionsDir + "Move2/Mover2 (2).sc4", third = regionsDir + "Move2/Mover2.sc4";
         std::ofstream(third) << "a third";
         auto* imported = new FakeCity(5, 5, 1, 1);
         imported->serial = 777;

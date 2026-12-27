@@ -490,10 +490,13 @@ bool cSC4Region::MoveCity(cISC4Region* source, cISC4RegionalCity* city, int x, i
     if (other) other->Shutdown();
     Shutdown();
 
+    // Port: in this region's folder. The original asks for the active region's, which is this one in all its callers; here the
+    // nation resets the tutorials of a first start before the app knows it, so none was active and they went into Regions/.
+    const cRZString directory(RegionDirectoryPath());
     cRZString newPath;
-    RegionHost()->CreateSavePathForCity(cityName, serial, newPath);
+    RegionHost()->CreateSavePathForCity(directory, cityName, serial, newPath);
     if (std::strcmp(newPath.ToChar(), savePath.ToChar()) != 0 && cRZFile::FileExists(newPath))
-        RegionHost()->CreateSavePathForCity(cityName, 0, newPath);   // 0: a free name
+        RegionHost()->CreateSavePathForCity(directory, cityName, 0, newPath);   // 0: a free name
     cRZString temp;   // created exclusively: two imports never share it
     for (int n = 1; n < 100 && temp.Strlen() == 0; ++n) {
         char tail[32];

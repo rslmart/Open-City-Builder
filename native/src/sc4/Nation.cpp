@@ -542,7 +542,8 @@ void cSC4Nation::ResetTutorialCities() {
 
         bool created = false;
         if (!region) {
-            region = GetRegion(AddNewRegion(directory));
+            index = static_cast<int>(AddNewRegion(directory));
+            region = GetRegion(static_cast<std::uint32_t>(index));
             if (!region) {
                 failed = true;
                 break;
@@ -580,7 +581,9 @@ void cSC4Nation::ResetTutorialCities() {
             }
         }
 
-        region->Shutdown();
+        // the region of the tutorials becomes the active one (Windows 0x00499965), read with the files just copied: MoveCity
+        // finds the city already on each tutorial's tile. The default region, the last of the list, stays active.
+        SetActiveRegion(static_cast<std::uint32_t>(index));
 
         std::list<NationTutorialItem> items;
         h->TutorialItems(items, region);
