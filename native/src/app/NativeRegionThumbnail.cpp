@@ -6,7 +6,6 @@
 
 #include <cstdio>
 #include <cstdlib>
-#include <vector>
 
 #include "app/NativeCity.h"
 #include "app/NativeCitySystems.h"
@@ -81,13 +80,6 @@ struct Host final : sc4::IRegionViewThumbnailHost {
         auto* buffer = static_cast<sc4::IWinAnimationColorBuffer*>(SnapshotColorBufferExtension(true));
         if (buffer) buffer->AddRef();
         return buffer;
-    }
-    void FrameSize(int& width, int& height) override {
-        std::vector<std::uint8_t> frame;
-        std::uint32_t w = 0, h = 0;
-        const bool read = NativeReadFrame(frame, w, h);
-        width = read ? static_cast<int>(w) : 0;
-        height = read ? static_cast<int>(h) : 0;
     }
 };
 
