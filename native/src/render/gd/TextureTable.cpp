@@ -204,9 +204,9 @@ bool cTextureTable::GetTextureParams(std::uint32_t id, TextureParams& out) const
 
 namespace {
 // The thread check: on the main thread a call that changes the table owns the city lock (the simulation thread's calls, made
-// while it holds the lock, are queued). A paint without the city may: the windows' own textures.
+// while it holds the lock, are queued). A paint without the city may, and an answer that is shown: the windows' own textures, an advisor's head.
 void CheckOwner(const char* what) {
-    if (platform::OnMainThread() && (platform::tPreparingPicture || !platform::Painting())) platform::AssertCityOwner(what);
+    if (platform::OnMainThread() && (platform::tPreparingPicture || !(platform::Painting() || platform::tShowing))) platform::AssertCityOwner(what);
 }
 }  // namespace
 
