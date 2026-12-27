@@ -919,7 +919,17 @@ int main() {
         CHECK(info.pylon == nullptr);
         CHECK(manager.GetAvailablePylonCount(kDispatchTypeFire) == 1);
         CHECK(manager.RevokeDispatchByID(id));
-        CHECK(manager.EndDispatchTool(kDispatchTypeFire));
+
+        // a click on the ground takes the waiting call box with that number: its one reference is the dispatch's from then on
+        // (one too few, and the box is gone before its queued "occupant removed" is heard)
+        fixture.source.nearestCallNumber = 0;
+        const std::uint32_t taken = manager.Dispatch(kDispatchTypeFire, 3.0f, 4.0f);
+        CHECK(manager.GetDispatchInfo(taken, info) && info.pylon == waiting);
+        CHECK(waiting->refs == 1);
+        CHECK(manager.EndDispatchTool(kDispatchTypeFire));   // the tool is put away, the engine is still out
+        CHECK(waiting->refs == 1 && !waiting->shutDown);
+        CHECK(manager.RevokeDispatchByID(taken));            // it is home
+        CHECK(waiting->refs == 0 && waiting->shutDown);
         CHECK(manager.Shutdown());
     }
 

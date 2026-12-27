@@ -435,8 +435,7 @@ bool cSC4DispatchManager::InitDispatch(DispatchInfo& info) {
             for (auto it = availablePylons_.begin(); it != availablePylons_.end(); ++it) {
                 IPylonOccupant* candidate = *it;
                 if (candidate && static_cast<std::uint32_t>(candidate->GetCallNumber()) == info.callNumber) {
-                    candidate->Release();   // transfer the list's reference to the dispatch
-                    availablePylons_.erase(it);
+                    availablePylons_.erase(it);   // the list's reference goes on as the dispatch's (0x10021763a, Windows 0x469ff8)
                     found = candidate;
                     break;
                 }
