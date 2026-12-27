@@ -27,9 +27,8 @@
 //  * The destructor destroys the cell map without deleting the cRZAutoRefCount holders (0x1002a251a),
 //    and InsertCity overwrites an existing cell without releasing the holder it replaces
 //    (0x1002a4812): the holders leak.
-//  * RemoveCity / ReloadCity / DeleteCity leave the caller's holder pointer dangling after they
-//    delete it (0x1002a4948).
-//  * ReloadCity leaves the caller's holder dangling when the save file cannot be read (0x1002a4a5c).
+//  * RemoveCity / DeleteCity leave the caller's holder pointer dangling after they delete it
+//    (0x1002a4948). ReloadCity does so in the original (0x1002a4a5c); the port keeps the holder.
 //  * ResetTutorialCity returns true when the tutorial-city record could NOT be read and false after
 //    it actually reset the city (0x1002a53d3).
 //  * GetWaterPrefs truncates the 32-bit water preferences to bytes (0x1002a58ca).
@@ -231,6 +230,7 @@ public:
 
 private:
     cRZString RegionDirectoryPath() const;     // regions directory + directory name + '/'
+    void InsertHolder(cRZAutoRefCount<cISC4RegionalCity>* holder);   // InsertCity's cells
 
     cRZString name_;                // +0x10
     cRZString directoryName_;       // +0x38
