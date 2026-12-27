@@ -61,6 +61,8 @@ public:
     virtual void CoverViewWithModels() {}
     // Port (see cSC4ModelMaker::HoldViewUpdates): the view's next filter is not walked for.
     virtual void HoldModelViewUpdates(bool) {}
+    // Port (SC4_PERFLOG): the graphics driver's draw calls so far.
+    virtual std::uint32_t DrawCalls() { return 0; }
     virtual cISC4LightingManager* LightingManager() = 0;          // SL::spRenderer vslot 0x24 GetLightingManager
     virtual cSC4RenderProperties* RenderProperties() = 0;         // SL::spRenderProperties
     virtual cSTETerrainView3D* TerrainView() = 0;                 // SL::TerrainView()

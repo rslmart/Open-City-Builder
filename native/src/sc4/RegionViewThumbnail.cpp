@@ -1,4 +1,5 @@
 // The city's region view thumbnail (see RegionViewThumbnail.h).
+#include "platform/PerfLog.h"
 #include "platform/SimProfile.h"
 #include "sc4/RegionViewThumbnail.h"
 #include "sc4/CellKey.h"
@@ -78,6 +79,19 @@ void PushView(IRegionViewThumbnailHost& host, std::uint32_t view) {
 void PopView(IRegionViewThumbnailHost& host, std::uint32_t view) {
     if (cISC4ViewManager* manager = host.ViewManager()) manager->PopView(view);
 }
+
+// Port (SC4_PERFLOG): where the pictures' time goes. Without the log no clock is read.
+double Now() { return platform::PerfLogOn() ? platform::PerfNowMs() : 0.0; }
+std::uint32_t Draws(IRegionViewThumbnailHost& host) { return platform::PerfLogOn() ? host.DrawCalls() : 0; }
+struct PictureMarks {
+    double at = Now();
+    void Part(const char* name) {
+        if (!platform::PerfLogOn()) return;
+        const double now = Now();
+        platform::PerfNote("region pictures: %s %.1f ms", name, now - at);
+        at = now;
+    }
+};
 
 void ReleaseAll(cIGZBuffer* (&buffers)[4]) {
     for (int i = 3; i >= 0; --i)
@@ -184,18 +198,26 @@ bool SC4WriteCityRegionViewThumbnails(cIGZPersistDBSegment* segment, cIGZBuffer*
         return SC4WriteStringRecord(segment, kThumbnailGroup, instance, name);
     };
     cGZGimexFactory factory;
+    double encoding = 0.0;
+    auto save = [&](cIGZBuffer* buffer) {
+        const double from = Now();
+        const bool saved = factory.SaveToFile(temp, buffer, 100);
+        encoding += Now() - from;
+        return saved;
+    };
     bool ok = false;
-    if (factory.SaveToFile(temp, image, 100) && SC4WriteCityRegionViewThumbnailBitmapFile(segment, temp, 0)) ok = nameRecord(1);
+    if (save(image) && SC4WriteCityRegionViewThumbnailBitmapFile(segment, temp, 0)) ok = nameRecord(1);
     cIGZBuffer* const more[3] = {mask, image2, mask2};
     for (std::uint32_t i = 0; i < 3; ++i) {
         if (!more[i] || !ok) continue;
-        if (factory.SaveToFile(temp, more[i], 100) && !SC4WriteCityRegionViewThumbnailBitmapFile(segment, temp, 2 + 2 * i)) {
+        if (save(more[i]) && !SC4WriteCityRegionViewThumbnailBitmapFile(segment, temp, 2 + 2 * i)) {
             ok = false;
             continue;
         }
         ok = nameRecord(3 + 2 * i);
     }
     cRZFile::Remove(temp);
+    if (platform::PerfLogOn()) platform::PerfNote("region pictures: PNG encoding %.1f ms", encoding);
     return ok;
 }
 
@@ -301,12 +323,17 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
         // Port: with the built-in mod "moderncamera" on, the thumbnail is still drawn at the table's pitch (the camera is
         // worked out again by the magnification below at the latest).
         moderncamera::SetClassicHold(true);
+        PictureMarks marks;
         view->SetZoomAndRotation(0, 0);
+        marks.Part("models of the farthest zoom");
         Pump(host);
+        marks.Part("messages after the zoom");
         view->SetCurrentViewLevelInfo(level);
         Pump(host);
+        marks.Part("view level");
         view->SetCurrentViewFilterInfo(filterInfo);
         Pump(host);
+        marks.Part("filter of the plain view");
         SendThumbnailMessage(host, end, kMsgRegionViewThumbnailEnd);
         end->Release();
         begin->Release();
@@ -319,6 +346,7 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
         camera->SetCustomMagnification(giant ? 0.125f : 0.25f);
         camera->SetViewTargetPosition(center);
         Pump(host);
+        marks.Part("view moved to the city's middle");
         lap.emplace("save thumbnail: the pictures");
         const float pixelScale = cSC4CameraControl::DevicePixelScale();   // port: the jitter is of the camera's pixels too
         const RegionViewThumbnailArea area =
@@ -331,24 +359,44 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
             return SC4TakeSnapshot(host, area.left, 0, static_cast<unsigned long>(area.width), static_cast<unsigned long>(area.height));
         };
         // four jittered frames, each snapped as it is drawn and again with the border masks over it
-        auto snapPasses = [&](cIGZBuffer* (&colors)[4], cIGZBuffer* (&borders)[4]) {
+        // Port (SC4_PERFLOG): a line per version. A picture's read back is where the card is waited for; the mask's, right after next to
+        // no drawing, is about the read alone. Index 0: the first drawing, 1: the other three.
+        auto snapPasses = [&](int version, cIGZBuffer* (&colors)[4], cIGZBuffer* (&borders)[4]) {
+            double drawing[2] = {}, read[2] = {}, masking = 0.0, maskRead = 0.0;
+            std::uint32_t draws[2] = {};
             for (int i = 0; i < 4; ++i) {
                 renderer->SetSubpixelImageBias(kJitterOffsets[i][0] / pixelScale, kJitterOffsets[i][1] / pixelScale);
+                const std::uint32_t before = Draws(host);
+                const double start = Now();
                 host.ForceFullRedraw();
                 host.Draw();
+                const double drawn = Now();
+                draws[i != 0] += Draws(host) - before;
                 colors[i] = snap();
                 if (!colors[i]) return false;
+                const double taken = Now();
                 SC4RenderRegionBorderMasks(host);
+                const double masked = Now();
                 borders[i] = snap();
                 if (!borders[i]) return false;
+                drawing[i != 0] += drawn - start;
+                read[i != 0] += taken - drawn;
+                masking += masked - taken;
+                maskRead += Now() - masked;
             }
+            if (platform::PerfLogOn())
+                platform::PerfNote("region pictures: version %d: first drawing %.1f ms, %u draws; the other three %.1f ms, %u draws; read back "
+                                   "%.1f ms and %.1f ms; masks drawn %.1f ms, read back %.1f ms",
+                                   version, drawing[0], draws[0], drawing[1], draws[1], read[0], read[1], masking, maskRead);
             return true;
         };
-        bool snapped = snapPasses(images, masks);
+        bool snapped = snapPasses(1, images, masks);
         if (snapped) {
+            marks.at = Now();
             PushView(host, kViewManagerThumbnailLayer);
             Pump(host);
-            snapped = snapPasses(layerImages, layerMasks);
+            marks.Part("filter of the second version");
+            snapped = snapPasses(2, layerImages, layerMasks);
             // Port: the normal view's filter comes back here and the player's own right after the pictures, with nothing
             // drawn between; the original walks every occupant for both, the port only for the player's.
             host.HoldModelViewUpdates(true);
@@ -356,6 +404,7 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
             host.HoldModelViewUpdates(false);
         }
         renderer->SetSubpixelImageBias(0.0f, 0.0f);
+        marks.at = Now();
         if (snapped) {
             cIGZBuffer* image = SC4Make4PtAntialiasedImage(host, images);
             cIGZBuffer* mask = SC4Make4PtAntialiasedImage(host, masks);
@@ -384,7 +433,9 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
                             (*buffer)->Release();
                             *buffer = big;
                         }
+                marks.Part("averages and crop");
                 written = SC4WriteCityRegionViewThumbnails(segment, image, mask, layerImage, layerMask);
+                marks.Part("PNG files and records");
                 if (std::getenv("SC4_DEBUG"))
                     std::printf("thumbnail: %ux%u written %d\n", static_cast<unsigned>(image->Width()), static_cast<unsigned>(image->Height()), written ? 1 : 0);
             }
@@ -399,6 +450,7 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
         ReleaseAll(images);
     }
     platform::SimProfileScope restoreLap("save thumbnail: the player's view put back");
+    PictureMarks putBack;
     if (!written) SC4WriteDefaultCityRegionViewThumbnail(segment, city->GetCitySizeType());
 
     properties->SetBoolValue(kRenderPropertyThumbnail, false);
@@ -421,6 +473,7 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
     host.Draw();
     SC4GamePause(false, true, true, true, true);
     if (savedBackground) savedBackground->Release();
+    putBack.Part("the player's view put back");
     return written;
 }
 

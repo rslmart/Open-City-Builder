@@ -13,6 +13,8 @@
 #include "app/NativeModelMaker.h"
 #include "app/NativeSnapshot.h"
 #include "gz/Buffer.h"
+#include "render/gd/HostGDriver.h"
+#include "sc4/DrawContext.h"
 #include "sc4/LightingManager.h"
 #include "sc4/ModelMaker.h"
 #include "sc4/Render3D.h"
@@ -54,6 +56,12 @@ struct Host final : sc4::IRegionViewThumbnailHost {
     cISC43DRender* Renderer() override { return CityRenderer(); }
     void ForceFullRedraw() override { if (sc4::IRenderer3D* renderer = ViewRenderer()) renderer->ForceFullRedraw(); }
     void Draw() override { if (sc4::IRenderer3D* renderer = ViewRenderer()) renderer->Draw(); }
+    std::uint32_t DrawCalls() override {
+        sc4::cSC43DRender* render = CityRenderer();
+        SC4DrawContext* context = render ? render->GetDrawContext() : nullptr;
+        auto* driver = context ? dynamic_cast<gd::cHostGDriver*>(context->Driver()) : nullptr;
+        return driver ? driver->DrawCalls() : 0;
+    }
     void EndWholeCityModelLoads() override { if (sc4::cSC4ModelMaker* maker = CityModelMaker()) maker->EndWholeCityLoads(); }
     void CoverViewWithModels() override { NativeModelLoaderCoverView(); }
     void HoldModelViewUpdates(bool hold) override { if (sc4::cSC4ModelMaker* maker = CityModelMaker()) maker->HoldViewUpdates(hold); }
