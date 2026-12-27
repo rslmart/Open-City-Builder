@@ -1418,12 +1418,16 @@ cRZRect cSC43DRender::LightSweep::Next(int width) {
     else todo.pop_back();
     return part;
 }
-// As AttemptTranslatedViewUpdate its rectangles. part: the store may have moved by a part of a pixel less (TranslateView), so they reach back to there.
+// What is still to be drawn, after the view has moved. part: the store may have moved by a part of a pixel less (TranslateView), so it reaches back to there.
+static cRZRect Moved(const cRZRect& rect, int dx, int dy, bool part) {
+    return {rect.left - dx - (part && dx < 0), rect.top + dy - (part && dy > 0), rect.right - dx + (part && dx > 0), rect.bottom + dy + (part && dy < 0)};
+}
 void cSC43DRender::LightSweep::Move(int dx, int dy, int width, int height, bool part) {
     for (std::vector<cRZRect>* rects : {&todo, &again}) {
-        for (cRZRect& rect : *rects)
-            rect = {std::max(0, rect.left - dx - (part && dx < 0)), std::max(0, rect.top + dy - (part && dy > 0)),
-                    std::min(width, rect.right - dx + (part && dx > 0)), std::min(height, rect.bottom + dy + (part && dy < 0))};
+        for (cRZRect& rect : *rects) {
+            rect = Moved(rect, dx, dy, part);
+            rect = {std::max(0, rect.left), std::max(0, rect.top), std::min(width, rect.right), std::min(height, rect.bottom)};
+        }
         std::erase_if(*rects, [](const cRZRect& rect) { return rect.left >= rect.right || rect.top >= rect.bottom; });
     }
 }
@@ -1645,10 +1649,7 @@ bool cSC43DRender::AttemptTranslatedViewUpdate(int dx, int dy) {
         backingStoreValid_ && mpBackingStoreExtension) {
         for (DirtyRectangleQueueItem& item : dirtyRectangles_) {
             // The original blends the shifted and the unshifted rectangle (pblendw 0x33): x moves by -dx, y by +dy.
-            item.rect.left -= dx;
-            item.rect.right -= dx;
-            item.rect.top += dy;
-            item.rect.bottom += dy;
+            item.rect = Moved(item.rect, dx, dy, translationByPixels_);
         }
         DoTranslatedViewUpdate(dx, dy);
         return true;

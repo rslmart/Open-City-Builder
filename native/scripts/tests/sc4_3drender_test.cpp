@@ -1413,6 +1413,36 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             }
             CHECK(ones > 10);
             until(old, light);
+            // A place that waits goes along with the view, and nothing of it is left as it was: drawn when it is due, or into the second store.
+            for (const bool sweeps : {false, true}) {
+                for (const float way : {0.8f, 3.9f}) {
+                    old = light;
+                    const auto place = [&](int marks) {
+                        changes = marks;
+                        step([&] { render->RedrawPlace({{2010.0f, 0.0f, 2020.0f}, {2080.0f, 9.0f, 2080.0f}}); publish(); });
+                        CHECK(takes());
+                        return shows();
+                    };
+                    changed = {};
+                    CHECK(place(1) == old && changed[2] > changed[0]);
+                    if (sweeps) {
+                        light = dusk();
+                        for (int i = 0; i < 28; ++i) CHECK(shows() == old);
+                    }
+                    host.settings.dirtyMaxAge = 1000;
+                    changed = {};   // it was
+                    CHECK(place(0) == 0);
+                    const int wasX = movedX, wasY = movedY;
+                    for (int i = 0; i < 9 && (movedX == wasX || movedY == wasY); ++i) render->ScrollView(way, 0.004f), shows();
+                    CHECK(std::abs(movedX - wasX) == 1 && std::abs(movedY - wasY) == 1);
+                    if (!sweeps) host.settings.dirtyMaxAge = 0;
+                    step([&] { publish(); });
+                    CHECK(takes());
+                    for (int i = 0; i < 5 && shows() != light; ++i) {}
+                    CHECK(shows() == light && drawn == 0);
+                    host.settings.dirtyMaxAge = 0;
+                }
+            }
             store.scale = 1;
             cSC4CameraControl::SetDevicePixelScale(1.0f);
             paint = nullptr;
