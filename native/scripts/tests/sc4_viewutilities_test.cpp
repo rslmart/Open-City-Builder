@@ -692,6 +692,15 @@ int main() {
             CHECK(bounds.clippedMin[2] < 1.0f && bounds.clippedMax[2] > side - 1.0f);
         }
     sc4::cSC4CameraControl::SetDevicePixelScale(1.0f);
+    // its pixels are the frame's own, each once: also where the window's units do not divide the frame; stretched only at the 800x600 floor
+    for (const int frameW : {2560, 3456, 3700}) {
+        const int frameH = frameW == 2560 ? 1440 : frameW == 3456 ? 2234 : 2322;
+        const int gameW = static_cast<int>(std::lround(frameW / 1.94)), gameH = static_cast<int>(std::lround(frameH / 1.94));
+        const sc4::FrameAxis axis = sc4::SC4FrameAxis(gameW, static_cast<float>(frameH) / static_cast<float>(gameH), frameW);
+        CHECK(axis.scale == 1.0 && std::abs(axis.shift) <= 3);
+    }
+    CHECK(sc4::SC4FrameAxis(1024, 1.0f, 1024).scale == 1.0 && sc4::SC4FrameAxis(1024, 1.0f, 1024).shift == 0);
+    CHECK(sc4::SC4FrameAxis(800, 1.2f, 1280).scale > 1.3 && sc4::SC4FrameAxis(1907, 1.0f, 3700).scale > 1.9);
 
     // An ordinary view, a large city at the farthest zoom in a tall window: the rows that are drawn hold all the ground in the picture
     {
