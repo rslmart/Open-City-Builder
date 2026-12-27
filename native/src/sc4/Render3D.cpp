@@ -342,6 +342,7 @@ bool cSC43DRender::CreateBackingStore() {
     mpGDriver->GetViewport(viewport);
     const bool ok = mpBackingStoreExtension->Create(viewport[2] - viewport[0], viewport[3] - viewport[1]);
     if (spInstance) {
+        spInstance->DropLightSweep("another store");
         spInstance->backingStoreValid_ = ok;
         spInstance->kept_ = false;
     }
@@ -1351,7 +1352,7 @@ void cSC43DRender::DropRedraws() {
     for (const Redraw& redraw : redraws_)
         if (redraw.model) redraw.model->Release();
     redraws_.clear();
-    redrawAll_ = false;
+    redrawAll_ = redrawLight_ = false;
 }
 
 // After the view was moved (AttemptTranslatedViewUpdate shifts the rectangles of the pictures before) and with the camera that moved
@@ -1368,7 +1369,7 @@ void cSC43DRender::TakeStepRedraws() {
         QueueDirtyRectangleForBox(redraw.thing == 0 && redraw.kind == 0 ? kViewUpdateDirtyRectPartial : redraw.kind, redraw.box.min, redraw.box.max, nullptr, redraw.extra, redraw.thing);
     for (const cS3DBoundingBox& box : std::exchange(statics_->late, {})) QueueDirtyRectangleForBox(kViewUpdateDirtyRectPartial, box.min, box.max, nullptr, 0);
     drawing.redraws.clear();
-    drawing.redrawAll = false;
+    drawing.redrawAll = drawing.redrawLight = false;
 }
 
 void cSC43DRender::RedrawWholeView(ViewUpdateReason reason) {
@@ -1391,6 +1392,111 @@ void cSC43DRender::RedrawWholeView(ViewUpdateReason reason) {
 
 void cSC43DRender::ForceFullRedraw() {   // 0x1007658ae
     DoFullViewUpdate(kViewUpdateForceFullRedraw);
+}
+
+// ---- port (built-in mod "simthread"): the daylight changed (Render3D.h, LightSweep) ----
+void cSC43DRender::RedrawForLight() {
+    if (!HoldsRedraws() || !StepsStatics()) return ForceFullRedraw();
+    redrawLight_ = true;
+}
+
+bool cSC43DRender::RedrawSwept() {
+    if (!sweep_ && !swept_) return false;
+    return storeStale_ = true;
+}
+
+// The next part: about as much of the view as half of its width and 32 rows. A narrow strip goes in few parts.
+cRZRect cSC43DRender::LightSweep::Next(int width) {
+    cRZRect part = todo.back();
+    const int across = std::min(part.right - part.left, (width + 1) / 2), rows = std::max(32, width * 16 / across);
+    if (part.bottom - part.top > rows) {   // the rows below wait behind these
+        todo.back().top = part.bottom = part.top + rows;
+        todo.push_back(part);
+    }
+    if (part.right - part.left > across) todo.back().left = part.right = part.left + across;
+    else todo.pop_back();
+    return part;
+}
+void cSC43DRender::LightSweep::Move(int dx, int dy, int width, int height) {   // as AttemptTranslatedViewUpdate its rectangles
+    for (std::vector<cRZRect>* rects : {&todo, &again}) {
+        for (cRZRect& rect : *rects)
+            rect = {std::max(0, rect.left - dx), std::max(0, rect.top + dy), std::min(width, rect.right - dx), std::min(height, rect.bottom + dy)};
+        std::erase_if(*rects, [](const cRZRect& rect) { return rect.left >= rect.right || rect.top >= rect.bottom; });
+    }
+}
+
+// False: all is drawn at once, as ever. Before anything is drawn into the shown store.
+bool cSC43DRender::BeginLightSweep() {
+    if (sweep_) return true;   // the light that is newer than its own is taken up when it ends
+    const double expected = ExpectedMs(drawnControl_->Look());
+    if (!storeLit_ || !backingStoreValid_ || preview_ || !partialWritesAllowed_ || !DrawsLevel() || expected < sweepFromMs || !mpBackingStoreExtension->MakeSecond()) return false;
+    second_ = true;
+    sweep_.emplace();
+    sweep_->to = ground_->GlobalLight();
+    sweep_->begun = platform::PerfNowMs();
+    sweep_->todo.push_back({0, 0, viewportWidth_, viewportHeight_});
+    if (platform::PerfLogOn())
+        platform::PerfNote("light sweep: begun, light %.4f %.4f %.4f to %.4f %.4f %.4f, all at once would take %.0f ms", static_cast<double>(storeLight_.x), static_cast<double>(storeLight_.y),
+                           static_cast<double>(storeLight_.z), static_cast<double>(sweep_->to.x), static_cast<double>(sweep_->to.y), static_cast<double>(sweep_->to.z), expected);
+    ground_->HoldDaylight(&storeLight_);
+    drawContext_->KeepDrawnLight();
+    return true;
+}
+
+// Behind a kept picture's static view. True: the frame no longer shows that.
+bool cSC43DRender::SweepLight() {
+    const double begin = platform::PerfNowMs();
+    if (!ground_) return false;
+    ground_->HoldDaylight(nullptr);
+    if (!sweep_) {
+        if ((storeLit_ = ground_->LightRevision() != 0)) storeLight_ = ground_->GlobalLight();
+        return false;
+    }
+    if (!stepsStatics_ || storeStale_ || !backingStoreValid_) return false;
+    LightSweep& sweep = *sweep_;
+    ground_->HoldDaylight(&sweep.to);
+    if (!drawContext_->KeepDrawnLight()) return ground_->HoldDaylight(nullptr), false;
+    drawsFree_ = sweeping_ = true;
+    mpBackingStoreExtension->ExchangeSecond();
+    RestoreUnmovedBackingStore();   // what a part leaves as it is stays the second store's own
+    drawContext_->SetDefaultRenderStateUnilaterally();
+    drawContext_->SetLighting(false);
+    Set3DCameraView();
+    if (fogEnabled_) drawContext_->SetFog(true, lightLevels_, fogStart_, fogEnd_);
+    TurnOnLighting(true);
+    double now = begin;
+    const auto draw = [&](const cRZRect& part) {
+        DoPartialViewUpdate(part, kViewUpdateViewCleanup);
+        ++sweep.parts;
+        const double before = std::exchange(now, platform::PerfNowMs());
+        sweep.longest = std::max(sweep.longest, now - before);
+    };
+    for (const cRZRect& part : std::exchange(sweep.again, {})) draw(part);   // as much as the shown one had drawn
+    const double most = now - sweep.begun < 700.0 ? sweepPictureMs : 2.0 * sweepPictureMs;   // it is to be over before the next light
+    for (bool more = true; more && !sweep.todo.empty(); more = now - begin < most) draw(sweep.Next(viewportWidth_));
+    Set3DCameraView();
+    drawsFree_ = sweeping_ = false;
+    drawContext_->KeepLight(false);
+    ground_->HoldDaylight(nullptr);
+    ++sweep.pictures;
+    sweep.ms += now - begin;
+    if (!sweep.todo.empty()) return mpBackingStoreExtension->ExchangeSecond(), true;
+    if (platform::PerfLogOn())
+        platform::PerfNote("light sweep: shown after %.0f ms, %d pictures, %d parts of %.1f ms together, longest part %.1f ms", now - sweep.begun, sweep.pictures, sweep.parts, sweep.ms, sweep.longest);
+    storeLight_ = sweep.to;
+    swept_ = true;
+    sweptAt_ = now;
+    sweep_.reset();
+    statics_->drawing.redrawLight |= !scene::SameVector(storeLight_, ground_->GlobalLight());   // a newer one came meanwhile
+    return true;
+}
+
+bool cSC43DRender::DropLightSweep(const char* by) {
+    if (!sweep_) return false;
+    sweptAt_ = platform::PerfNowMs();
+    if (platform::PerfLogOn()) platform::PerfNote("light sweep: dropped after %.0f ms, %d parts, by %s", sweptAt_ - sweep_->begun, sweep_->parts, by);
+    sweep_.reset();
+    return true;
 }
 
 // i386 0x00504c0c: the camera control's screen offset moved since its last update; Draw blits the backing store by that many
@@ -3679,7 +3785,9 @@ void cSC43DRender::EndMoverEpoch() {
     glide_.reset();
     along_ = false;
     preview_.reset();
-    hurries_ = storeStale_ = false;
+    hurries_ = storeStale_ = storeLit_ = false;
+    DropLightSweep("the city's end");
+    if (second_ && platform::OnMainThread()) mpBackingStoreExtension->DropSecond(), second_ = false;
     std::ranges::fill(wholeMs, 0.0);   // another city, other costs
     mail_.Do([](CameraMail& mail, bool) {
         mail.askedAt = mail.takenAt = 0.0;
@@ -3859,13 +3967,14 @@ void cSC43DRender::TakeStep(double now) {
 // The kept picture's static view where the drawing's view is by now: into the store what a step changed (takes) and what the view has moved,
 // as a picture with the city does it, or without a store all of it. True: the frame shows it, without a shake; else the store has it.
 bool cSC43DRender::DrawKeptStatics(bool takes) {
-    if (keptStored_ && !(stepsStatics_ && (takes || storeStale_ || ViewMoved()) && drawContext_->KeepDrawnLight())) return false;   // what is to be drawn waits
+    if (sweep_ && keptStored_ && ground_) ground_->HoldDaylight(&storeLight_);   // until SweepLight
+    if (keptStored_ && !(stepsStatics_ && (takes || storeStale_ || statics_->drawing.redrawLight || ViewMoved()) && drawContext_->KeepDrawnLight())) return false;   // what is to be drawn waits
     drawsFree_ = true;
     cameraView_ = 0;   // whatever was drawn before
     bool drawn = !keptStored_;
     if (drawn) {
         statics_->drawing.redraws.clear();
-        statics_->drawing.redrawAll = false;
+        statics_->drawing.redrawAll = statics_->drawing.redrawLight = false;
         statics_->late.clear();
         storeAt_ = ViewAt();
         storeStale_ = false;
@@ -3874,7 +3983,8 @@ bool cSC43DRender::DrawKeptStatics(bool takes) {
     } else {
         const bool stale = std::exchange(storeStale_, false);
         if (stale) storeAt_ = ViewAt();
-        if (stale || statics_->drawing.redrawAll) RedrawWholeView(kViewUpdateForceFullRedraw);
+        const bool light = std::exchange(statics_->drawing.redrawLight, false);
+        if (stale || statics_->drawing.redrawAll || (light && !BeginLightSweep())) RedrawWholeView(kViewUpdateForceFullRedraw);
         drawn = TranslateView();
         if (drawn) ++statics_->moved;
         if (takes) TakeStepRedraws();
@@ -3928,6 +4038,7 @@ bool cSC43DRender::DrawKept() {
         platform::PictureTaken(true);
         PictureWaits(false);   // the city may make the next one
     }
+    const bool swept = SweepLight();
     scene::MoverPicture& picture = movers_->drawing.link.Current().body;
     movingStats.extractMs = 0;
     movingStats.models = movingStats.recorded = movingStats.kept = 0;
@@ -3946,7 +4057,7 @@ bool cSC43DRender::DrawKept() {
     }
     ShiftToStore(picture);
     picture.tape.Play(*drawContext_, picture.again);
-    if (keptStored_ && (!level || keptShakeX_ != 0 || keptShakeY_ != 0)) RestoreShaken(keptShakeX_, keptShakeY_);
+    if (keptStored_ && (!level || swept || keptShakeX_ != 0 || keptShakeY_ != 0)) RestoreShaken(keptShakeX_, keptShakeY_);
     if (SC4RectFloat visible; quadGrid_) {   // the view may have moved since the packet was made
         GetVisibleContainerRect(visible, kFrustumView);
         const cRZRect looked{picture.madeX0, picture.madeZ0, picture.madeX1, picture.madeZ1};
@@ -4017,7 +4128,7 @@ SC4DrawContext* cSC43DRender::StepContext() {
 // After the ground's packet, whose light the calls go by, and before the moving view's: what comes into the static view leaves that one.
 // All that has changed goes in one packet, so no picture has a thing gone and its successor missing. False: that packet is not there.
 bool cSC43DRender::PublishStatics() {
-    if (!StepsStatics()) return modelChanges_.empty() && redraws_.empty() && !redrawAll_;   // else the next picture is a whole one (AsksWhole)
+    if (!StepsStatics()) return modelChanges_.empty() && redraws_.empty() && !redrawAll_ && !redrawLight_;   // else the next picture is a whole one (AsksWhole)
     if (!stepContext_->LightSent() || statics_->Waits()) return false;
     platform::PerfParts<PublishPart>::Skip();
     if (!modelChanges_.empty()) ProcessModelChangeQueue();
@@ -4035,9 +4146,10 @@ bool cSC43DRender::PublishStatics() {
         platform::PerfParts<PublishPart>::Lap(PublishPart::Anew);
     }
     std::unique_ptr<scene::StaticRedraws> news;
-    if (redrawAll_ || !redraws_.empty()) {
+    if (redrawAll_ || redrawLight_ || !redraws_.empty()) {
         news = std::make_unique<scene::StaticRedraws>();
         news->all = redrawAll_;
+        news->light = redrawLight_;
         for (const Redraw& redraw : redraws_) news->places.push_back({redraw.kind, redraw.extra, redraw.model && redraw.kind == 0 ? StaticNumber(redraw.model) : 0, redraw.box});
         DropRedraws();
     }
@@ -4582,6 +4694,7 @@ void cSC43DRender::DoSingleModelStaticDrawAddition(s3d::cIS3DModelInstance* mode
         // It left the static view since: the place is redrawn without it. (In lockstep as without the mod: it draws itself.)
         if (thing == 0 && platform::CitySimThreadMode() == platform::SimThreadMode::Normal) return DoPartialViewUpdate(rect, kViewUpdateDirtyRectPartial);
     }
+    if (sweep_) sweep_->again.push_back(rect);   // port
     int result = 2;
     do {
         if (drawContext_->RenderPass() > 11) break;
@@ -4600,6 +4713,7 @@ void cSC43DRender::DoSingleModelStaticDrawAddition(s3d::cIS3DModelInstance* mode
 void cSC43DRender::DoPartialViewUpdate(const cRZRect& rect, ViewUpdateReason reason) {
     // 0x100764a6c: redraw one viewport rectangle and fold it back into the backing store.
     if (!mbBackingStoreEnabled || rect.left >= rect.right || rect.top >= rect.bottom) return;
+    if (sweep_ && !sweeping_) sweep_->again.push_back(rect);   // port
     drawContext_->SetViewUpdateReason(reason);
     UpdateViewportRect(rect);
     UnsetClipRect();
@@ -4745,13 +4859,16 @@ void cSC43DRender::DoTranslatedViewUpdate(int dx, int dy) {
                 places.push_back({std::max(0, strip.left - 1), std::max(0, strip.top - 1), std::min(viewportWidth_, strip.right + 1), std::min(viewportHeight_, strip.bottom + 1)});
         TakeCopies(free, places, false);
     }
-    // A picture tiled over the screen is not drawn into the strips (ClearViewport, Windows 0x007c3f80, draws nothing for it in a
-    // reduced frustum): outside the city they keep what the frame had.
-    if (backgroundPictureEnabled_ && backgroundTexture_ != 0 && !backgroundPictureVisible_) RestoreUnmovedBackingStore();
-    if (translationByPixels_) {
+    const auto restoreMoved = [&] {
+        // A picture tiled over the screen is not drawn into the strips (ClearViewport, Windows 0x007c3f80, draws nothing for it in a
+        // reduced frustum): outside the city they keep what the frame had.
+        if (backgroundPictureEnabled_ && backgroundTexture_ != 0 && !backgroundPictureVisible_) RestoreUnmovedBackingStore();
+        if (!translationByPixels_) return void(width > 0 && height > 0 && RestoreBackingStore(destinationX, destinationY, width, height, sourceX, sourceY));
         // Port: the store moves by the exact frame pixels; the strips it uncovers are the logical ones above (the pixel movement
         // rounded away from zero), widened by one logical pixel inward so the rounding at their inner edge is redrawn too.
         if (mpBackingStoreExtension) mpBackingStoreExtension->RestoreMovedByFramePixels(-translationPixelX_, translationPixelY_);
+    };
+    if (translationByPixels_) {
         const auto widen = [this](cRZRect& strip) {
             if (strip.right <= strip.left || strip.bottom <= strip.top) return;
             strip.left = std::max(0, strip.left - 1);
@@ -4761,9 +4878,16 @@ void cSC43DRender::DoTranslatedViewUpdate(int dx, int dy) {
         };
         widen(first);
         widen(second);
-    } else if (width > 0 && height > 0) {
-        RestoreBackingStore(destinationX, destinationY, width, height, sourceX, sourceY);
     }
+    if (sweep_) {   // port: the second store goes along, and what the move uncovers is drawn into it by this picture's part
+        mpBackingStoreExtension->ExchangeSecond();
+        restoreMoved();
+        SaveBackingStore();
+        mpBackingStoreExtension->ExchangeSecond();
+        sweep_->Move(dx, dy, viewportWidth_, viewportHeight_);
+        for (const cRZRect& strip : {first, second}) sweep_->again.push_back(strip);
+    }
+    restoreMoved();
     UpdateViewportRect(first);
     UpdateViewportRect(second);
     UnsetClipRect();
@@ -4889,6 +5013,7 @@ void cSC43DRender::Draw() {
     // into) the backing store, the dynamic view and the two view-object lists follow, then the UI camera is restored.
     // Port (built-in mod "simthread"): without the city the last picture is drawn again; where there is none nothing is, until a step's comes. Only
     // a debugging switch takes the city.
+    if (second_ && !sweep_ && platform::PerfNowMs() - sweptAt_ > sweepRoomMs) mpBackingStoreExtension->DropSecond(), second_ = false;   // the light stands still by now
     std::optional<platform::CityExclusive> city;
     if (movers_ && !platform::OwnsCityLock()) {
         if (AsksWhole() || DrawKept()) return;
@@ -4901,13 +5026,14 @@ void cSC43DRender::Draw() {
     } const copy{movers_ && platform::CityRunsAlone()};
     movingStats.open = false;
     if (movers_) TakeCameraMail(), TakeCityView(), EndPreview("given up");
+    if (DropLightSweep("a picture with the city")) storeStale_ = true;
     const bool stale = std::exchange(storeStale_, false);   // (its store is not this view's)
     kept_ = stepsStatics_ = takesStep_ = awaitsStep_ = held_ = false;   // until this picture is one
     if (statics_) AcquireStatics();   // what a step sent and no picture took
     if (movers_) taken_ = made_.load();   // this one is newer than that
     if (DrawsLevel()) ShakeCamera(0, 0);   // before anything asks where a place is on the screen
     IRender3DSettings& settings = RendererSettings();
-    if (stale || redrawAll_ || (statics_ && statics_->drawing.redrawAll)) RedrawWholeView(kViewUpdateForceFullRedraw);   // port: before the view is moved; TakeRedraws ends it
+    if (stale || redrawAll_ || redrawLight_ || (statics_ && (statics_->drawing.redrawAll || statics_->drawing.redrawLight))) RedrawWholeView(kViewUpdateForceFullRedraw);   // port: before the view is moved; TakeRedraws ends it
     // Port (built-in mod "moderncamera"): once the mod has tilted the view (never while it is off), a camera pitch other than
     // the grid's is taken up here, before the frame's translated update and its queries of the grid. So is the mod turned off
     // over a grid still in a tilted one's order, whatever its pitch: the rebuild restores the classic order (ReplaceQuadGrid).
@@ -4961,6 +5087,8 @@ void cSC43DRender::DrawStaticPart(bool cleanup, bool dirty) {
     bool savedByRestore = false;
     if (!mbBackingStoreEnabled || !backingStoreValid_) {
         drewWhole_ = true;
+        swept_ = storeLit_ = false;   // the kept pictures tell of the light
+        if (DropLightSweep("all of the view drawn") && ground_) ground_->HoldDaylight(nullptr), drawContext_->KeepDrawnLight();   // with the light there is
         DrawnView()->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
         viewContainerRectValid_ = false;
         drawContainerRectValid_ = false;

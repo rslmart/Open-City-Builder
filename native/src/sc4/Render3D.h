@@ -757,6 +757,11 @@ public:
     std::pair<cS3DVector2, std::uint32_t> ViewPlace() const { return {ViewAt(), !Drawing() ? cityView_.load() : preview_ || storeStale_ ? ~0u : shownView_.load()}; }
     static inline double zoomAheadMs = 150.0;           // how long a zoom that was asked for may take before it is shown so (ShowAskedZoom)
     static inline double zoomAheadCostMs = 50.0;        // ... and what its picture may cost at most: the main thread draws all of the view for it
+    void RedrawForLight();                              // the city's side: ForceFullRedraw for the daylight alone, which the drawing may take in parts
+    bool RedrawSwept();                                 // the drawing's: the next picture draws all of the view, if parts of it were drawn for a new light
+    static inline double sweepPictureMs = 6.0;          // what a picture draws of that at least (SweepLight)
+    static inline double sweepFromMs = 20.0;            // ... where the whole view takes so long; else it is drawn at once
+    static inline double sweepRoomMs = 10000.0;         // the second store goes so long after the last one
     double wholeMs[5] = {};                             // per zoom, at magnification 1: what the last picture took that drew all of the view; 0: none yet
     std::vector<scene::MovingPlace> DrawnNear(int x, int y);   // the main thread's, for platform::ToolEvent::drawn
     // For the next three. Also where no picture is kept or no step brings the static view (a load, a save's region pictures): what is asked waits
@@ -948,7 +953,7 @@ private:
         s3d::cIS3DModelInstance* model = nullptr;
     };
     std::vector<Redraw> redraws_;
-    bool redrawAll_ = false;
+    bool redrawAll_ = false, redrawLight_ = false;   // the second: all of it for the daylight alone
     // Without the city the main thread draws: what it finds is its own.
     bool HoldsRedraws() const { return statics_ && platform::OwnsCityLock() && !inDraw_ && platform::CitySimThreadMode() == platform::SimThreadMode::Normal; }
     void TakeRedraws();
@@ -1028,6 +1033,28 @@ private:
     std::optional<CameraLook> leftOut_;             // the zoom that waits and is not shown ahead for its cost
     bool drewWhole_ = false;                        // DrawStaticPart drew all of the view
     double ExpectedMs(const CameraLook& look) const;
+    // The daylight changes every 2 to 3 seconds at dusk and dawn. Where all of the static view takes long the kept pictures go on with the store
+    // and its light, and each draws a part of the view with the new one into a second store; then the two change places.
+    struct LightSweep {
+        cS3DVector3 to;                             // the new light; the shown store has storeLight_
+        double begun = 0.0;
+        std::vector<cRZRect> todo;                  // of the view, for the second store
+        std::vector<cRZRect> again;                 // what was drawn into the shown one since the last picture, or came into view
+        int pictures = 0, parts = 0;                // for the log, as these
+        double ms = 0.0, longest = 0.0;
+        cRZRect Next(int width);
+        void Move(int dx, int dy, int width, int height);
+    };
+    std::optional<LightSweep> sweep_;
+    cS3DVector3 storeLight_{};                      // of the shown store, as the last kept picture left it
+    bool storeLit_ = false;                         // there was one
+    bool sweeping_ = false;                         // the second store is being drawn
+    bool swept_ = false;                            // the shown store was
+    bool second_ = false;                           // it is there, and was last needed then:
+    double sweptAt_ = 0.0;
+    bool BeginLightSweep();
+    bool SweepLight();
+    bool DropLightSweep(const char* by);
     void ShowAskedZoom(double now);
     static void NotePreview(const Preview& p, const char* by);   // the log's line (SC4_PERFLOG)
     void EndPreview(const char* by);

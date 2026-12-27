@@ -218,13 +218,20 @@ public:
     // The light of the last packet, as the manager with this revision gives it; 0: there is none, and nothing below may be asked.
     std::uint64_t LightRevision() const { return lightRevision_; }
     void TakeLight(std::uint64_t revision) { lightRevision_ = light_ ? revision : 0; }   // read on to this one
-    cS3DVector3 GlobalLight() const { return light_->light.global; }
+    cS3DVector3 GlobalLight() const { return Shown().global; }
+    // GlobalLight and ModelLight go by this daylight until null: the clock changes nothing else of the light. Taken back before the next Take.
+    void HoldDaylight(const cS3DVector3* global) {
+        holds_ = global && light_;
+        if (!holds_) return;
+        held_ = light_->light;
+        held_.global = *global;
+    }
     cS3DVector3 LightColor(const cS3DVector3& direction) const { return scene::LightColor(light_->light, light_->tuning, direction); }
     cS3DVector3 LightColorAt(const cS3DVector3& normal, const cS3DVector3& position) const {
         return scene::LightColorAt(light_->light, light_->tuning, LightSource{*this}, normal, position);
     }
     cS3DVector3 ModelLight(const cS3DBoundingBox& box, ModelShadow shadow) const {
-        return scene::ModelLight(light_->light, light_->tuning, LightSource{*this}, box, shadow);
+        return scene::ModelLight(Shown(), light_->tuning, LightSource{*this}, box, shadow);
     }
 
     // The ground of the picture being drawn, for the walks of sc4/TerrainWalks.h. Only while HasSurface(serial).
@@ -262,6 +269,7 @@ public:
         terrain_ = nullptr;
         news = {};
         light_ = nullptr;
+        holds_ = false;
         lightRevision_ = 0;
         link.Drop();
     }
@@ -397,7 +405,10 @@ private:
     GridOf<SurfaceColours> colours_;
     GridOf<std::uint8_t> pipes_;
     const TerrainResource* terrain_ = nullptr;
+    const Light& Shown() const { return holds_ ? held_ : light_->light; }
     const LightResource* light_ = nullptr;
+    Light held_;
+    bool holds_ = false;
     std::uint64_t lightRevision_ = 0;
     int vertsX_ = 0, vertsZ_ = 0;
 };

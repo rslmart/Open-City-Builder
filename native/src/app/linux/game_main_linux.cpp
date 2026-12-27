@@ -3873,6 +3873,7 @@ int RunScenario(const std::string& path) {
             std::fflush(stdout);
         } else if (command == "shot") {
             std::string target; words >> target;
+            if (sc4::cSC43DRender* render = native::CityRenderer(); render && render->RedrawSwept()) Frame();   // the view drawn at once, as ever
             WritePng(target);
             if (std::getenv("SC4_BUFDUMP")) {   // debugging: every detailed window buffer's pixels next to the shot
                 for (native::Buffer* b : native::Buffer::All()) {

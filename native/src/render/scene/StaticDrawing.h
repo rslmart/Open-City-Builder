@@ -108,6 +108,7 @@ struct StaticRedraw {
 struct StaticRedraws : StaticResource {
     StaticRedraws() : StaticResource(Kind::Redraws, 0) {}
     bool all = false;
+    bool light = false;                // all of it for the daylight alone: in parts, if the drawing likes
     std::vector<StaticRedraw> places;
     std::vector<std::uint32_t> gone;   // the numbers that lost their thing: they may be another's from the next packet on
 };
@@ -209,13 +210,13 @@ public:
         quadrants_.clear();
         redraws.clear();
         gone.clear();
-        redrawAll = false;
+        redrawAll = redrawLight = false;
     }
 
     StaticLink link;
     // Taken with the packets and not drawn yet.
     std::vector<StaticRedraw> redraws;
-    bool redrawAll = false;
+    bool redrawAll = false, redrawLight = false;
     std::vector<std::uint32_t> gone;   // since the renderer last looked
 
 private:
@@ -251,6 +252,7 @@ private:
     void Take(const StaticRedraws& news) {
         constexpr std::size_t kMost = 4096;   // that wait from the packets before: nothing is drawn. One packet's own are any number
         redrawAll |= news.all || redraws.size() > kMost;
+        redrawLight |= news.light;
         if (redrawAll) redraws.clear();
         for (const std::uint32_t thing : news.gone) {
             if (thing < cells_.size()) Count(std::exchange(cells_[thing], {}), -1);   // it names no texture any more

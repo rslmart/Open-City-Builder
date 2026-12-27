@@ -97,7 +97,21 @@ struct FakeStore final : gd::IBackingStore {
     bool Exists() const override { return exists; }
     std::function<void(int w, int h)> shifted;   // a restore that is not at its own place
     std::function<void(bool save, bool whole)> copied;
-    std::vector<int> frame, stored;   // the pixels, where a test looks at them
+    std::vector<int> frame, stored, second;   // the pixels, where a test looks at them
+    bool room = true, seconds = false;        // for a second picture; there is one
+    std::function<void(bool exchange)> beside;
+    bool MakeSecond() override {
+        if (!room) return false;
+        second = stored;
+        if (beside) beside(false);
+        return seconds = true;
+    }
+    void ExchangeSecond() override {
+        CHECK(seconds);
+        std::swap(stored, second);
+        if (beside) beside(true);
+    }
+    void DropSecond() override { seconds = false; }
     void Copy(const std::vector<int>& from, std::vector<int>& to, int srcX, int srcY, int w, int h, int dstX, int dstY) {
         for (int y = 0; y < h && !frame.empty(); ++y)
             for (int x = 0; x < w; ++x) to[(dstY + y) * int(width) + dstX + x] = from[(srcY + y) * int(width) + srcX + x];
@@ -781,7 +795,13 @@ bool SortsLikeOriginal(const std::vector<std::uint32_t>& keys, bool ascending) {
 
 // What a picture shows: every draw with the state it was made in, also of those that come out of the backing store.
 struct PictureDriver final : sc4test::FakeGDriver {
-    std::vector<std::string> frame, stored;
+    std::vector<std::string> frame, stored, second;
+    int clip[4] = {0, 0, 640, 480};   // left, top, right, bottom
+    void SetViewport() override { FakeGDriver::SetViewport(); std::ranges::copy(std::array{0, 0, 640, 480}, clip); }
+    void SetViewport(std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h) override {
+        FakeGDriver::SetViewport(x, y, w, h);
+        std::ranges::copy(std::array{int(x), 480 - int(y + h), int(x + w), 480 - int(y)}, clip);
+    }
     int parts = 0;   // copies to or from the store of less than the whole view
     int mode = 0;
     float matrix[2][16] = {};   // modelview, projection
@@ -866,6 +886,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         driver.parts += !whole;
         (save ? driver.stored : driver.frame) = save ? driver.frame : driver.stored;
     };
+    store.beside = [&driver](bool exchange) { exchange ? std::swap(driver.stored, driver.second) : void(driver.second = driver.stored); };
     cSC43DRender::StaticSetGDriver(&driver);
     FakeHost host;
     host.citySize = 4096.0f;
@@ -917,7 +938,9 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
     render->AddViewObject(&flat[1], 5, 1);
     FakeViewObject terrain;   // app/NativeTerrainView.cpp's, before the static view
     int terrainDraws = 0;     // without the city
-    terrain.draw = [&](SC4DrawContext&) {
+    std::function<void(SC4DrawContext&)> paint;
+    terrain.draw = [&](SC4DrawContext& context) {
+        if (paint) paint(context);
         if (platform::OwnsCityLock()) return void(host.follows = host.terrainReady);
         ++terrainDraws;
         CHECK(host.follows);
@@ -1188,6 +1211,136 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             step([&] { CHECK(render->RemoveModel(&green)); publish(); });
             shows({});
             CHECK(frame(false) == pictures[1]);
+            host.settings.dirtyMaxAge = age;
+        }
+        if (withStore) {
+            // A new daylight comes in parts, over several pictures: each is all of the old light until one is all of the new, and each has what
+            // the steps changed and what the view uncovered. The pixels tell their light, their place and whether that was changed.
+            constexpr int kWide = 640, kHigh = 480, kLight = 10000000, kChanged = 1000000;
+            const int age = std::exchange(host.settings.dirtyMaxAge, 0), sceneNow = scenes;
+            const double from = std::exchange(cSC43DRender::sweepFromMs, 0.0), most = std::exchange(cSC43DRender::sweepPictureMs, 0.0);   // one part a picture
+            const cS3DVector3 target = control->ViewTarget();
+            int movedX = 0, movedY = 0;   // the view's pixels, in all pictures before this one
+            std::size_t restored = 0;     // of the log, before this one
+            std::array<int, 4> changed{};
+            bool changes = false;         // the next part drawn is the changed place
+            const auto moved = [&] {
+                std::array<int, 2> by{movedX, movedY};
+                for (std::size_t i = store.restoreLog.size(); i-- > restored;)
+                    if (const auto& r = store.restoreLog[i]; r[0] != r[4] || r[1] != r[5]) return by[0] += r[4] - r[0], by[1] += r[5] - r[1], by;
+                return by;
+            };
+            const auto pixel = [&](int x, int y, const std::array<int, 2>& by, int light) {
+                x -= by[0], y -= by[1];
+                const bool in = x >= changed[0] && y >= changed[1] && x < changed[2] && y < changed[3];
+                return light * kLight + in * kChanged + (x & 511) * 512 + (y & 511);
+            };
+            paint = [&](SC4DrawContext& context) {
+                context.SetSelfLitShade({0.0f, 0.0f, 0.0f});
+                context.ResetShade();
+                const int light = static_cast<int>(std::lround(1.0f / driver.colour[1]));
+                CHECK(driver.colour[1] == ground.GlobalLight().y);
+                const std::array<int, 2> by = moved();
+                const int* const clip = driver.clip;
+                if (std::exchange(changes, false)) changed = {clip[0] - by[0], clip[1] - by[1], clip[2] - by[0], clip[3] - by[1]};
+                for (int y = clip[1]; y < clip[3]; ++y)
+                    for (int x = clip[0]; x < clip[2]; ++x) store.frame[y * kWide + x] = pixel(x, y, by, light);
+            };
+            const std::uint32_t wide = std::exchange(store.width, 640);   // of the store of the test before
+            store.frame.assign(kWide * kHigh, 0);
+            store.stored = store.frame;
+            int drawn = 0;   // parts of the view, by the last picture
+            const auto shows = [&] {   // the light of all of it; 0: a pixel is wrong
+                restored = store.restoreLog.size();
+                const int before = terrainDraws;
+                frame(false);
+                drawn = terrainDraws - before;
+                const std::array<int, 2> by = moved();
+                movedX = by[0], movedY = by[1];
+                const int light = store.frame[0] / kLight;
+                for (int y = 0; y < kHigh; ++y)
+                    for (int x = 0; x < kWide; ++x)
+                        if (store.frame[y * kWide + x] != pixel(x, y, by, light)) return 0;
+                CHECK(render->PictureKept());
+                return light;
+            };
+            const auto dusk = [&](const std::function<void()>& also = {}) {   // a step's
+                step([&] {
+                    render->TakeCameraMail();
+                    render->TakeViewMail();
+                    ++scenes;
+                    render->RedrawForLight();
+                    if (also) also();
+                    publish();
+                });
+                CHECK(takes());
+                return scenes;
+            };
+            const auto until = [&](int old, int light) {   // the pictures up to the one with this light
+                int pictures = 1, now = 0;
+                while ((now = shows()) == old && pictures < 100) ++pictures;
+                CHECK(now == light);
+                return pictures;
+            };
+            step(redraws);
+            CHECK(takes() && shows() == sceneNow && !store.seconds && !render->RedrawSwept());
+            const auto model = [&] { return ground.ModelLight({{2030.0f, 0.0f, 2040.0f}, {2060.0f, 8.0f, 2060.0f}}, {}).y; };
+            const cS3DVector3 day = ground.GlobalLight();
+            const float lit = model();
+            int light = dusk();
+            CHECK(model() != lit);   // a model's light goes by the held one, too
+            ground.HoldDaylight(&day);
+            CHECK(model() == lit);
+            ground.HoldDaylight(nullptr);
+            CHECK(until(sceneNow, light) == 30 && store.seconds && shows() == light && drawn == 0);   // 2 by 15 parts
+            // One comes while a place changes, the view scrolls both ways and another light comes: that one is next.
+            int old = light;
+            light = dusk();
+            for (int i = 0; i < 9; ++i) CHECK(shows() == old && drawn == 1);
+            step([&] { changes = true; render->RedrawPlace({{2030.0f, 0.0f, 2040.0f}, {2060.0f, 8.0f, 2060.0f}}); publish(); });
+            CHECK(takes() && shows() == old && drawn == 3 && !changes && changed[2] > changed[0]);   // into both
+            for (const float way : {0.0f, 1.5f, 3.0f, 4.5f}) {
+                const int wasX = movedX, wasY = movedY;
+                render->ScrollView(way, 0.2f);
+                CHECK(shows() == old && (movedX != wasX || movedY != wasY));
+            }
+            const int next = dusk();
+            CHECK(shows() == old && until(old, light) > 5 && until(light, next) == 30 && shows() == next);
+            // A script's picture, all of the view drawn anew, another store, one light with no room for a second store or where all of it takes no
+            // time: the newest light at once, as ever.
+            old = next;
+            light = dusk();
+            CHECK(shows() == old && render->RedrawSwept() && shows() == light && drawn == 1 && !render->RedrawSwept());
+            CHECK(until(light, old = dusk()) == 30 && render->RedrawSwept() && shows() == old && drawn == 1);
+            light = dusk();
+            CHECK(shows() == old);
+            step(redraws);
+            CHECK(takes() && shows() == light && drawn == 1 && shows() == light && drawn == 0);
+            store.room = false;
+            CHECK(shows() == light && dusk() == light + 1 && shows() == light + 1 && drawn == 1);
+            store.room = true;
+            cSC43DRender::sweepFromMs = 1.0e9;
+            light = dusk();
+            CHECK(shows() == light && drawn == 1);
+            cSC43DRender::sweepFromMs = 0.0;
+            old = light;
+            light = dusk();
+            CHECK(shows() == old);
+            frame(true);   // the main thread has the city by a name: all of it, too
+            CHECK(shows() == light && drawn == 0 && store.seconds);
+            const double room = std::exchange(cSC43DRender::sweepRoomMs, 0.0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            CHECK(shows() == light && !store.seconds);
+            cSC43DRender::sweepRoomMs = room;
+            paint = nullptr;
+            store.frame.clear();
+            store.width = wide;
+            render->LookFreely(target);
+            scenes = sceneNow;
+            step([&] { render->TakeCameraMail(); redraws(); });
+            CHECK(takes() && frame(false) == pictures[1]);
+            cSC43DRender::sweepFromMs = from;
+            cSC43DRender::sweepPictureMs = most;
             host.settings.dirtyMaxAge = age;
         }
         // the screen shakes: each step's picture has its own shake, and the last stands still again
@@ -2454,6 +2607,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
     control->Shutdown();
     control->Release();
     store.copied = nullptr;
+    store.beside = nullptr;
     cSC43DRender::StaticSetGDriver(nullptr);   // it and the host end here
     SetRender3DHost(nullptr);
     sc4::SetCellTextureModelHost(nullptr);

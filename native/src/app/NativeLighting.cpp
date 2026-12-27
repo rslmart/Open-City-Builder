@@ -324,7 +324,7 @@ static void LightByClock() {
     const bool changed = g_manager->SetTimeOfDay(hour);
     static const bool debug = std::getenv("SC4_DEBUG") != nullptr;
     if (debug) std::printf("ambient light: time of day %.2f%s\n", hour, changed ? ", relit" : "");
-    if (changed) g_render->ForceFullRedraw();
+    if (changed) g_render->RedrawForLight();
 }
 
 // The view hears the visual minute in the main thread's turn, but the light is the city's: with the simulation thread it follows the

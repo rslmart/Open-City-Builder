@@ -408,7 +408,7 @@ struct cGLGDriver::Impl {
     // ---- backing store: persistent colour + depth copies of the frame (IBackingStore: top-left origin) ----
     struct Store final : IBackingStore {
         Impl* m;
-        GLuint fbo = 0, color = 0, depth = 0;
+        GLuint fbo = 0, color = 0, depth = 0, secondFbo = 0, secondColor = 0, secondDepth = 0;   // the two are of one size
         std::uint32_t w = 0, h = 0;
         explicit Store(Impl* impl) : m(impl) {}
         bool Create(std::uint32_t width, std::uint32_t height) override {
@@ -419,7 +419,37 @@ struct cGLGDriver::Impl {
             m->MakeTarget(w, h, fbo, color, depth);
             return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
         }
+        bool MakeSecond() override {
+            if (!Exists() || m->contextGone) return false;
+            if (!secondFbo) {
+                m->MakeTarget(w, h, secondFbo, secondColor, secondDepth);
+                if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return DropSecond(), false;
+            }
+            m->Dirty();
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, secondFbo);
+            glDisable(GL_SCISSOR_TEST);
+            glBlitFramebuffer(0, 0, GLint(w), GLint(h), 0, 0, GLint(w), GLint(h), GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+            glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
+            return true;
+        }
+        void ExchangeSecond() override {
+            std::swap(fbo, secondFbo);
+            std::swap(color, secondColor);
+            std::swap(depth, secondDepth);
+        }
+        void DropSecond() override {
+            if (secondFbo && !m->contextGone) {
+                m->Dirty();
+                glDeleteFramebuffers(1, &secondFbo);
+                glDeleteTextures(1, &secondColor);
+                glDeleteTextures(1, &secondDepth);
+                glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
+            }
+            secondFbo = secondColor = secondDepth = 0;
+        }
         void Destroy() override {
+            DropSecond();
             m->Dirty();
             if (m->contextGone) {
                 fbo = color = depth = 0;
