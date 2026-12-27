@@ -2,11 +2,13 @@
 // paths, the view / draw frustum culling queries, the draw frustum build for a viewport sub-rectangle, the ground
 // plane helpers and rays, the block helpers, the city corners (including the latent non-square-city bug) and the
 // model/triangle picking. The expectations are derived from the disassembly, not from the port's own output.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 
 #include "sc4/CameraControl.h"
+#include "sc4/RegionViewImages.h"
 #include "sc4/ViewUtilities.h"
 #include "s3d/Camera.h"
 #include "s3d/S3DMath.h"
@@ -652,6 +654,71 @@ int main() {
         empty.view.GetFrustumAABBCityClipped(true, min, max);
         CHECK(min.x <= max.x && min.z <= max.z);
         CHECK(0.0f <= min.x && max.x <= 4096.0f && 0.0f <= min.z && max.z <= 4096.0f);
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // The region view's picture of a saved city (RegionViewThumbnail.cpp's camera): whatever the UI scale, the city fills the
+    // photographed rectangle as at scale 1, also where 800x600 stretches the frame, and all of its ground is drawn, also in a tall window
+    // -----------------------------------------------------------------------------------------------------------
+    struct { int frameW, frameH; float uiScale; } const windows[] = {
+        {1024, 768, 1.0f}, {1024, 768, 0.75f}, {1920, 1200, 1.25f}, {3700, 2322, 1.0f}, {3700, 2322, 1.935f}, {1280, 720, 2.0f}};
+    for (const auto& window : windows)
+        for (int size = 0; size < 4; ++size) {
+            const float side = 1024.0f * static_cast<float>(1 << size);
+            // as game_main_linux.cpp has them
+            const int gameW = std::max(800, static_cast<int>(std::lround(static_cast<float>(window.frameW) / window.uiScale)));
+            const int gameH = std::max(600, static_cast<int>(std::lround(static_cast<float>(window.frameH) / window.uiScale)));
+            const float scale = static_cast<float>(window.frameH) / static_cast<float>(gameH);
+            sc4::cSC4CameraControl::SetDevicePixelScale(scale);
+            ViewFixture picture(side, side, 0, 0);
+            picture.control.SetViewportSize(gameW, gameH);
+            picture.control.SetCustomMagnification(0.25f);
+            picture.control.SetViewTargetPosition({side * 0.5f, 0.0f, side * 0.5f});
+            picture.view.UpdateCameraPosition(&picture.control);
+            const sc4::RegionViewThumbnailArea area = sc4::SC4RegionViewThumbnailArea(gameW, gameH, scale, size);
+            float low[2] = {1e9f, 1e9f}, high[2] = {-1e9f, -1e9f};   // the city's corners in the rectangle's pixels
+            for (int corner = 0; corner < 4; ++corner) {
+                cS3DVector3 at{0, 0, 0};
+                picture.camera->Project({corner & 1 ? side : 0.0f, 0.0f, corner & 2 ? side : 0.0f}, at);
+                low[0] = std::min(low[0], at.x * scale - static_cast<float>(area.left));
+                high[0] = std::max(high[0], at.x * scale - static_cast<float>(area.left));
+                low[1] = std::min(low[1], at.y * scale);
+                high[1] = std::max(high[1], at.y * scale);
+            }
+            const float width = static_cast<float>(area.width), height = static_cast<float>(area.height);
+            CHECK(std::fabs(low[0] - 1.0f) < 2.5f && std::fabs(high[0] - (width - 1.0f)) < 2.5f);
+            CHECK(low[1] > 0.0f && std::fabs(high[1] - height) < 4.0f + 0.02f * (width - 2.0f));
+            const FrustumBounds& bounds = picture.view.ViewFrustumBounds();
+            CHECK(bounds.clippedMin[2] < 1.0f && bounds.clippedMax[2] > side - 1.0f);
+        }
+    sc4::cSC4CameraControl::SetDevicePixelScale(1.0f);
+    // its pixels are the frame's own, each once: also where the window's units do not divide the frame; stretched only at the 800x600 floor
+    for (const int frameW : {2560, 3456, 3700}) {
+        const int frameH = frameW == 2560 ? 1440 : frameW == 3456 ? 2234 : 2322;
+        const int gameW = static_cast<int>(std::lround(frameW / 1.94)), gameH = static_cast<int>(std::lround(frameH / 1.94));
+        const sc4::FrameAxis axis = sc4::SC4FrameAxis(gameW, static_cast<float>(frameH) / static_cast<float>(gameH), frameW);
+        CHECK(axis.scale == 1.0 && std::abs(axis.shift) <= 3);
+    }
+    CHECK(sc4::SC4FrameAxis(1024, 1.0f, 1024).scale == 1.0 && sc4::SC4FrameAxis(1024, 1.0f, 1024).shift == 0);
+    CHECK(sc4::SC4FrameAxis(800, 1.2f, 1280).scale > 1.3 && sc4::SC4FrameAxis(1907, 1.0f, 3700).scale > 1.9);
+
+    // An ordinary view, a large city at the farthest zoom in a tall window: the rows that are drawn hold all the ground in the picture
+    {
+        ViewFixture tall(4096.0f, 4096.0f, 0, 1);
+        tall.control.SetViewportSize(1440, 2560);
+        tall.control.UpdateCameraPosition(sc4::kCameraUpdateCitySize);   // the new size's view volume
+        tall.control.SetViewTargetPosition({4096.0f, 0.0f, 0.0f});
+        tall.view.UpdateCameraPosition(&tall.control);
+        const FrustumBounds& bounds = tall.view.ViewFrustumBounds();
+        int outside = 0;
+        for (float z = 0.0f; z <= 4096.0f; z += 64.0f)
+            for (float x = 0.0f; x <= 4096.0f; x += 64.0f) {
+                cS3DVector3 at{0, 0, 0};
+                tall.camera->Project({x, 0.0f, z}, at);
+                const bool seen = at.x >= 0.0f && at.x <= 1440.0f && at.y >= 0.0f && at.y <= 2560.0f;
+                outside += seen && (z < bounds.clippedMin[2] - 1.0f || z > bounds.clippedMax[2] + 1.0f);
+            }
+        CHECK(outside == 0);
     }
 
     // -----------------------------------------------------------------------------------------------------------

@@ -4433,8 +4433,8 @@ void cSTETerrain::ComputeEdgeVerticesToReconcile(TerrainEdgeHeights& heights, bo
             } else {
                 ComputeMaxHeightsForEdgeVertices(edge, cityVertRect, neighbour, heights);
             }
-            x += kDirectionX[edge * 2];
-            z += kDirectionZ[edge * 2];
+            // along the edge (Windows 0x00ab3ee0 / 0x00ab3ed0): down the west and east edges, right on the north and south ones
+            ((edge & 1) == 0 ? z : x) += 1;
         }
     }
     // Drop the vertices that already match (or are within the threshold) when at least one vertex really
@@ -4467,8 +4467,8 @@ void cSTETerrain::ComputeCellsAndVertsAffectedByReconcilliation(const TerrainEdg
         const std::int32_t row = index / static_cast<std::int32_t>(vertsX_);
         const std::int32_t column = index % static_cast<std::int32_t>(vertsX_);
         const float difference = std::fabs(entry.second - vertices_[static_cast<std::size_t>(index)].altitude);
-        const std::int32_t radius =
-            static_cast<std::int32_t>(EvaluateCurve(Statics().edgeReconciliationSmoothingRadiusCurve, difference));
+        // rounded, as Windows does (fistp, 0x0074b134); the Mac cuts it off
+        const std::int32_t radius = RoundToNearestInt(EvaluateCurve(Statics().edgeReconciliationSmoothingRadiusCurve, difference));
         // vertices (vertsX stride): rows row-radius..row+radius, clamped to cellsZ
         std::int32_t rowStart = row - radius;
         if (rowStart < 0) rowStart = 0;
@@ -4574,11 +4574,12 @@ void cSTETerrain::ComputeMaxHeightsForEdgeVertices(int edge, const TerrainRect& 
 void cSTETerrain::UpdateMaxHeightsForEdgeVerticesAssumingDefaultNeighborHt(int edge, int startX, int startZ,
                                                                            int x, int z, float defaultHeight,
                                                                            TerrainEdgeHeights& heights) {
-    // 0x100740ada: walk up to 0x41 vertices along the edge and record the default height where the map
-    // does not already hold a higher value.
+    // 0x100740ada, Windows 0x0074b000: walk up to 0x41 vertices along the edge (a row apart on the west and east
+    // edges, side by side on the north and south ones) and record the default height where the map does not already
+    // hold a higher value.
     std::int32_t index = 0;
-    std::int32_t step = 1;
     const std::int32_t width = static_cast<std::int32_t>(vertsX_);
+    const std::int32_t step = (edge & 1) == 0 ? width : 1;
     if ((edge & 1) == 0) {
         index = (z - startZ) * width * 0x40;
         if (edge == 2) index += static_cast<std::int32_t>(cellsX_);
@@ -4640,7 +4641,8 @@ void cSTETerrain::ComputeMaxHeightsForEdgeVertices(const TerrainRect& a, const T
     }
     if (count < 0) return;
     for (std::int32_t i = 0; i <= count; ++i) {
-        if (static_cast<std::size_t>(offset) >= heights.size()) break;
+        // PORT-ONLY guard, as above: a save whose terrain is smaller than its place in the region
+        if (static_cast<std::size_t>(offset) >= heights.size() || static_cast<std::uint32_t>(index) >= totalVerts_) break;
         const float height = heights[static_cast<std::size_t>(offset)];
         float& value = out[index];
         if (value <= height && value != height) value = height;

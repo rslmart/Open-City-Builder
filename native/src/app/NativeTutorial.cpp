@@ -107,11 +107,7 @@ struct SystemHost final : ITutorialSystemHost {
         if (Trace()) std::fprintf(stderr, "tutorial: item %08x %s\n", static_cast<unsigned>(guid), item ? (item->active ? "active" : "finished") : "unknown");
         return item && item->active;
     }
-    int TutorialGUIDFromStoredValue(int value) override {   // sc4::cSC4TutorialRegistry::WhichToGUID
-        if (value == 0) return kTutorialGUIDDefault;
-        if (value == 1) return kTutorialGUIDSecond;
-        return value;
-    }
+    int TutorialGUIDFromStoredValue(int value) override { return sc4::TutorialWhichToGUID(value); }
     cISCLua* ScriptingContext() override { return CityLua(); }
     void CloseTertiaryMenu() override { if (cSC4View3DWin* view = CityView3DWin()) view->CloseTertiaryMenu(); }
     void CloseSecondaryMenu() override { if (cSC4View3DWin* view = CityView3DWin()) view->CloseSecondaryMenu(); }

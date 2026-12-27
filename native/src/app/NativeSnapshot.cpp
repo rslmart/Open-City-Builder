@@ -29,7 +29,9 @@
 #include "rz/cRZVersion.h"
 #include "sc4/AutoHelpers.h"
 #include "sc4/App.h"
+#include "sc4/CameraControl.h"
 #include "sc4/Region.h"
+#include "sc4/RegionViewImages.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/WinLocationSaver.h"
 #include "sc4/BudgetSimulator.h"
@@ -55,16 +57,16 @@ bool Trace() {
 }
 
 // The frame's pixels inside the main-window rect (left, top, w, h) into `out` (made ARGB8888 w x h when null), scaled to the
-// frame's pixel size; outside the frame reads black. Null when no frame can be read.
-cIGZBuffer* CopyFrameRect(int left, int top, int w, int h, cIGZBuffer* out) {
+// frame's pixel size; outside the frame reads black. Null when no frame can be read. `perUnit`: the rect's pixels to one of the window's.
+cIGZBuffer* CopyFrameRect(int left, int top, int w, int h, cIGZBuffer* out, float perUnit = 1.0f) {
     if (!g_readFrame || w <= 0 || h <= 0) return nullptr;
     std::vector<std::uint8_t> frame;
     std::uint32_t frameW = 0, frameH = 0;
     if (!g_readFrame(frame, frameW, frameH) || frameW == 0 || frameH == 0) return nullptr;
     WinMgr* manager = ActiveWinMgr();
     cIGZWin* main = manager ? manager->GetMainWindow() : nullptr;
-    const double scaleX = main && main->GetW() > 0 ? double(frameW) / main->GetW() : 1.0;
-    const double scaleY = main && main->GetH() > 0 ? double(frameH) / main->GetH() : 1.0;
+    const FrameAxis across = SC4FrameAxis(main ? main->GetW() : 0, perUnit, int(frameW));
+    const FrameAxis down = SC4FrameAxis(main ? main->GetH() : 0, perUnit, int(frameH));
     cIGZBuffer* picture = out;
     if (!picture) {
         auto* made = new cGZBuffer();
@@ -81,9 +83,9 @@ cIGZBuffer* CopyFrameRect(int left, int top, int w, int h, cIGZBuffer* out) {
     const cRZRect* area = picture->GetBufferArea();
     const int width = std::min(w, area->right - area->left), height = std::min(h, area->bottom - area->top);
     for (int row = 0; bits && row < height; ++row) {
-        const int fy = static_cast<int>((top + row) * scaleY);
+        const int fy = static_cast<int>((top + row) * down.scale) + down.shift;
         for (int col = 0; col < width; ++col) {
-            const int fx = static_cast<int>((left + col) * scaleX);
+            const int fx = static_cast<int>((left + col) * across.scale) + across.shift;
             std::uint8_t* pixel = bits + row * stride + col * 4;
             if (fx < 0 || fy < 0 || fx >= int(frameW) || fy >= int(frameH)) {
                 std::memset(pixel, 0, 4);
@@ -100,6 +102,7 @@ cIGZBuffer* CopyFrameRect(int left, int top, int w, int h, cIGZBuffer* out) {
 // cSC43DRender keeps it in mpDriverSnapshotExtension for TakeSnapshot.
 class DriverColorBuffer final : public IWinAnimationColorBuffer {
 public:
+    explicit DriverColorBuffer(bool cameraPixels) : cameraPixels_(cameraPixels) {}
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (!out || (iid != 0xe69bfe2a && iid != 1)) return false;
         *out = this;
@@ -108,10 +111,12 @@ public:
     std::uint32_t AddRef() override { return 1; }    // one static object
     std::uint32_t Release() override { return 1; }
     cIGZBuffer* CopyColorBuffer(int x, int y, int width, int height, cIGZBuffer* destination) override {
-        cIGZBuffer* picture = CopyFrameRect(x, y, width, height, destination);
+        cIGZBuffer* picture = CopyFrameRect(x, y, width, height, destination, cameraPixels_ ? cSC4CameraControl::DevicePixelScale() : 1.0f);
         if (Trace()) std::fprintf(stderr, "snapshot: driver color buffer %dx%d at %d,%d -> %s\n", width, height, x, y, picture ? "copied" : "none");
         return picture;
     }
+private:
+    const bool cameraPixels_;
 };
 
 template <class T> T* Component(CityComponent c) {
@@ -320,9 +325,9 @@ bool NativeReadFrame(std::vector<std::uint8_t>& bgra, std::uint32_t& width, std:
     return g_readFrame && g_readFrame(bgra, width, height);
 }
 
-void* SnapshotColorBufferExtension() {
-    static DriverColorBuffer extension;
-    return static_cast<IWinAnimationColorBuffer*>(&extension);
+void* SnapshotColorBufferExtension(bool cameraPixels) {
+    static DriverColorBuffer window(false), camera(true);
+    return static_cast<IWinAnimationColorBuffer*>(cameraPixels ? &camera : &window);
 }
 
 void InstallSnapshotHost() {

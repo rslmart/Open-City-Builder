@@ -1,10 +1,29 @@
 // The region view thumbnail's picture steps (see RegionViewImages.h).
 #include "sc4/RegionViewImages.h"
 
+#include <cmath>
+
 namespace sc4 {
 namespace {
 cIGZBuffer::eLockFlags Flags(std::uint32_t flags) { return static_cast<cIGZBuffer::eLockFlags>(flags); }
+// The snapshot below the frame's center and its width, per city size (i386 0x00845980 / 0x0084598c).
+// Port (phase 14): a fourth entry for size code 3, the 512-cell city, twice the large one.
+constexpr int kSnapshotPixelBottomHeights[4] = {32, 64, 128, 256};
+constexpr int kSnapshotPixelWidths[4] = {128, 256, 512, 1024};
 }  // namespace
+
+RegionViewThumbnailArea SC4RegionViewThumbnailArea(int viewportWidth, int viewportHeight, float pixelScale, int citySizeType) {
+    const auto half = [&](int viewport) { return static_cast<int>(std::lround(static_cast<float>(viewport) * pixelScale)) / 2; };
+    const int width = kSnapshotPixelWidths[citySizeType] + 2;
+    return {half(viewportWidth) - width / 2, width, half(viewportHeight) + kSnapshotPixelBottomHeights[citySizeType]};
+}
+
+FrameAxis SC4FrameAxis(int units, float perUnit, int framePixels) {
+    if (units <= 0) return {1.0, 0};
+    const int pixels = static_cast<int>(std::lround(static_cast<float>(units) * perUnit));
+    if (std::fabs(static_cast<float>(framePixels - pixels)) <= 3.0f * perUnit) return {1.0, framePixels / 2 - pixels / 2};
+    return {double(framePixels) / pixels, 0};
+}
 
 // i386 0x001573f0
 cIGZBuffer* SC4CropImage(IThumbnailBufferSource& graphics, cIGZBuffer* image, const cRZRect& rect) {

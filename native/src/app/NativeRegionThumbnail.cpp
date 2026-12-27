@@ -78,7 +78,7 @@ struct Host final : sc4::IRegionViewThumbnailHost {
     }
     cIGZMessageServer2* MessageServer2() override { return SL::spMS2; }
     sc4::IWinAnimationColorBuffer* DriverColorBuffer() override {
-        auto* buffer = static_cast<sc4::IWinAnimationColorBuffer*>(SnapshotColorBufferExtension());
+        auto* buffer = static_cast<sc4::IWinAnimationColorBuffer*>(SnapshotColorBufferExtension(true));
         if (buffer) buffer->AddRef();
         return buffer;
     }

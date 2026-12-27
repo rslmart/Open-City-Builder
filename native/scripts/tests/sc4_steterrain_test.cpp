@@ -3421,6 +3421,21 @@ int main() {
         edges.ComputeMaxHeightsForEdgeVertices({0, 0, 4, 4}, {0, 0, 4, 4}, {0, 0}, {3, 0}, heights, merged);
         CHECK(merged.size() == 4);                          // vertices (0,0)..(3,0)
         CHECK(merged[0] == 5.0f && merged[1] == 50.0f && merged[2] == 7.0f && merged[3] == 9.0f);
+        // a city of 2 x 2 region cells without a neighbour: all four edges are looked up cell by cell along the edge
+        // (Windows 0x0074d010), and the default height goes to the edges' vertices and to no other (0x0074b000)
+        cSTETerrain medium;
+        medium.Init(128, 128, edgeTuning);
+        for (cSTETerrain::Vertex& vertex : medium.Vertices()) vertex.altitude = 10.0f;
+        host.region.bounds = {0, 0, 3, 3};
+        host.regionalCityX = host.regionalCityZ = 1;
+        host.regionalCityWidth = host.regionalCityHeight = 2;
+        host.region.lookups.clear();
+        std::map<int, float> defaults, expected;
+        for (int i = 0; i <= 128; ++i)
+            for (int vertex : {i * 129, i, i * 129 + 128, 128 * 129 + i}) expected[vertex] = 30.0f;
+        medium.ComputeEdgeVerticesToReconcile(defaults, true);
+        CHECK(defaults == expected);
+        CHECK((host.region.lookups == std::vector<std::pair<int, int>>{{0, 1}, {0, 2}, {1, 0}, {2, 0}, {3, 1}, {3, 2}, {1, 3}, {2, 3}}));
         host.hasRegion = false;
         host.regionalCity = nullptr;
     }
