@@ -444,6 +444,12 @@ void cSC4Region::MoveOverflowCitiesToDownloadDirectory() {
     }
 }
 
+void cSC4Region::MoveCityToDownloads(cRZAutoRefCount<cISC4RegionalCity>*& city) {
+    cities_.push_back(*city);
+    RemoveCity(city);
+    MoveOverflowCitiesToDownloadDirectory();
+}
+
 //---------------------------------------------------------------------------------------------------------------------
 // moving, reloading and tutorial cities
 //---------------------------------------------------------------------------------------------------------------------

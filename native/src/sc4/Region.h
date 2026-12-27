@@ -163,6 +163,8 @@ public:
     virtual bool ResetTutorialCity(int guid) = 0;                                        // [22] 0xb0
     virtual void GetCityLocations(std::vector<cLocation>& out) = 0;                      // [23] 0xb8
     virtual void GetBoundingRect(sc4::SC4RectT<int>& out) = 0;                           // [24] 0xc0
+    // Port: takes the city off its tile and its save to Downloads. The caller's holder is gone, as after RemoveCity.
+    virtual void MoveCityToDownloads(cRZAutoRefCount<cISC4RegionalCity>*& city) { (void)city; }
     // Port: the path of a save in the region's folder that could not be read when it opened (its tile is unknown), or empty.
     virtual const cRZString& UnreadableSave() const { static const cRZString none; return none; }
 };
@@ -207,6 +209,7 @@ public:
     bool ResetTutorialCity(int guid) override;
     void GetCityLocations(std::vector<cLocation>& out) override;
     void GetBoundingRect(sc4::SC4RectT<int>& out) override;
+    void MoveCityToDownloads(cRZAutoRefCount<cISC4RegionalCity>*& city) override;
 
     // --- helpers the original keeps out of the vtable (private there; exposed for the test) ------
     void LoadCityLocations();                                                        // 0x1002a26ce

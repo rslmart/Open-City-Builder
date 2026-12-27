@@ -520,20 +520,15 @@ void cSC4Nation::ResetTutorialCities() {
         }
 
         if (region) {
-            // A region directory that holds no city files, or cities but no region.ini, is rebuilt from scratch.
+            // A region directory that holds no city files is rebuilt from scratch. Port: one with cities but no region.ini is kept
+            // (the region writes the file when it shuts down); the original deletes it, cities and all (Windows 0x00499342).
             cRZString path(msRegionDirectory);
             path.AppendString(RegionDirectoryName(region));
             path.AppendChars("/", 1);
             if (cRZDirectory::DoesDirectoryExist(path)) {
-                bool remove = true;
                 cRZString citiesPattern(path);
                 citiesPattern.AppendChars("*.sc4", 5);
-                if (cRZDirectory::DoesAnyEntryExistThatMatchesPattern(citiesPattern)) {
-                    cRZString iniPattern(path);
-                    iniPattern.AppendChars("region.ini", 10);
-                    remove = !cRZDirectory::DoesAnyEntryExistThatMatchesPattern(iniPattern);
-                }
-                if (remove) {
+                if (!cRZDirectory::DoesAnyEntryExistThatMatchesPattern(citiesPattern)) {
                     DeleteRegion(static_cast<std::uint32_t>(index));
                     region = nullptr;
                 }
@@ -610,6 +605,12 @@ void cSC4Nation::ResetTutorialCities() {
             h->SetCitySaveFilePath(city, file);
             int x = 0, z = 0;
             h->CityPosition(city, x, z);
+            // Port: only this tutorial's own city is replaced, played on or not: it has a tutorial number and this one's serial. The
+            // number alone does not tell: a city founded where a tutorial was obliterated keeps it, with a serial of its own. Any
+            // other city is the player's and goes to Downloads; the original deletes it (Windows 0x004a724f).
+            cRZAutoRefCount<cISC4RegionalCity>* old = region->GetCity(x, z);
+            if (old && (h->CityTutorialGUID(old->get()) == -1 || old->get()->GetCitySerialNumber() != city->GetCitySerialNumber()))
+                region->MoveCityToDownloads(old);
             region->MoveCity(region, city, x, z);
             city->Shutdown();
             city->Release();
