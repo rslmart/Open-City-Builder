@@ -70,6 +70,7 @@ struct FakeRegionHost final : IRegionHost {
     std::map<std::string, FakeCity> byContent;
     std::vector<std::string> renamed, written;
     std::uint32_t serialSeed = 0x1000;
+    bool writes = true;
 
     void GetRegionDirectory(cRZString& out) override { out = regionDirectory; }
     void GetRegionDownloadDirectory(cRZString& out) override { out = downloadDirectory; }
@@ -88,6 +89,7 @@ struct FakeRegionHost final : IRegionHost {
     }
     bool WriteRegionalCity(const cIGZString& path, cISC4RegionalCity*) override {
         written.push_back(path.ToChar());
+        if (!writes) return false;
         if (byContent.empty()) std::ofstream(path.ToChar()).put('x');
         return true;
     }
@@ -868,6 +870,10 @@ int main() {
             nation.ResetTutorialCities();   // the folder stays, and has a region.ini again
             CHECK(files("timbuktu") == "beside;x;" && files("Downloads") == "");
             CHECK(FileExists(directory / "timbuktu" / "region.ini"));
+            CHECK(host.tutorialActive.back() == "9029:1");
+            regionHost.writes = false;   // the city cannot be written: its tutorial is not offered
+            nation.ResetTutorialCities();
+            CHECK(host.tutorialActive.back() == "9029:0");
             nation.Shutdown();
         }
         SetSLBufferHost(nullptr);
