@@ -2,11 +2,14 @@
 // paths, the view / draw frustum culling queries, the draw frustum build for a viewport sub-rectangle, the ground
 // plane helpers and rays, the block helpers, the city corners (including the latent non-square-city bug) and the
 // model/triangle picking. The expectations are derived from the disassembly, not from the port's own output.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 #include "sc4/CameraControl.h"
+#include "sc4/RegionViewImages.h"
 #include "sc4/ViewUtilities.h"
 #include "s3d/Camera.h"
 #include "s3d/S3DMath.h"
@@ -653,6 +656,39 @@ int main() {
         CHECK(min.x <= max.x && min.z <= max.z);
         CHECK(0.0f <= min.x && max.x <= 4096.0f && 0.0f <= min.z && max.z <= 4096.0f);
     }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // The region view's picture of a saved city (RegionViewThumbnail.cpp's camera): whatever the UI scale, the city fills the
+    // photographed rectangle of the frame as at scale 1, and all of its ground is drawn, also in a tall window
+    // -----------------------------------------------------------------------------------------------------------
+    for (const auto& [frameW, frameH] : {std::pair{1024, 768}, {1920, 1200}, {3700, 2322}})
+        for (int size = 0; size < 4; ++size)
+            for (const float scale : {1.0f, 0.75f, 1.25f, 1.5f, 1.935f, 2.0f}) {
+                const float side = 1024.0f * static_cast<float>(1 << size);
+                sc4::cSC4CameraControl::SetDevicePixelScale(scale);
+                ViewFixture picture(side, side, 0, 0);
+                picture.control.SetViewportSize(static_cast<int>(std::lround(static_cast<float>(frameW) / scale)),
+                                                static_cast<int>(std::lround(static_cast<float>(frameH) / scale)));
+                picture.control.SetCustomMagnification(0.25f);
+                picture.control.SetViewTargetPosition({side * 0.5f, 0.0f, side * 0.5f});
+                picture.view.UpdateCameraPosition(&picture.control);
+                const sc4::RegionViewThumbnailArea area = sc4::SC4RegionViewThumbnailArea(frameW, frameH, size);
+                float low[2] = {1e9f, 1e9f}, high[2] = {-1e9f, -1e9f};   // the city's corners in the rectangle's pixels
+                for (int corner = 0; corner < 4; ++corner) {
+                    cS3DVector3 at{0, 0, 0};
+                    picture.camera->Project({corner & 1 ? side : 0.0f, 0.0f, corner & 2 ? side : 0.0f}, at);
+                    low[0] = std::min(low[0], at.x * scale - static_cast<float>(area.left));
+                    high[0] = std::max(high[0], at.x * scale - static_cast<float>(area.left));
+                    low[1] = std::min(low[1], at.y * scale);
+                    high[1] = std::max(high[1], at.y * scale);
+                }
+                const float width = static_cast<float>(area.width), height = static_cast<float>(area.height);
+                CHECK(std::fabs(low[0] - 1.0f) < 2.5f && std::fabs(high[0] - (width - 1.0f)) < 2.5f);
+                CHECK(low[1] > 0.0f && std::fabs(high[1] - height) < 4.0f + 0.02f * (width - 2.0f));
+                const FrustumBounds& bounds = picture.view.ViewFrustumBounds();
+                CHECK(bounds.clippedMin[2] < 1.0f && bounds.clippedMax[2] > side - 1.0f);
+            }
+    sc4::cSC4CameraControl::SetDevicePixelScale(1.0f);
 
     // -----------------------------------------------------------------------------------------------------------
     // Small helpers

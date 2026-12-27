@@ -527,13 +527,21 @@ void SC4ViewUtilities::GetFrustumAABBCityClipped(bool useView, cS3DVector3& outM
         RayIntersectsGroundPlane(origin, direction, hit1);
     }
 
+    const float clip[4][2] = {{0.0f, 0.0f}, {0.0f, citySizeZ_}, {citySizeX_, citySizeZ_}, {citySizeX_, 0.0f}};
+    // Port: the original's area begins under the top corners of the near plane. A view much larger than the
+    // city (the region view's picture in a tall window) has part of the city behind them, and its ground was not drawn; the
+    // area then begins under the bottom corners, which are behind everything the view shows.
+    const float* const top = frustum.corner[0];
+    bool behind = false;
+    for (const float (&city)[2] : clip) behind |= (city[0] - top[0]) * (hit0[0] - top[0]) + (city[1] - top[2]) * (hit0[2] - top[2]) < 0.0f;
+    const float* const left = frustum.corner[behind ? 2 : 3];
+    const float* const right = frustum.corner[behind ? 1 : 0];
     const float subject[4][2] = {
-        {frustum.corner[3][0], frustum.corner[3][2]},
-        {frustum.corner[0][0], frustum.corner[0][2]},
+        {left[0], left[2]},
+        {right[0], right[2]},
         {hit0[0], hit0[2]},
         {hit1[0], hit1[2]},
     };
-    const float clip[4][2] = {{0.0f, 0.0f}, {0.0f, citySizeZ_}, {citySizeX_, citySizeZ_}, {citySizeX_, 0.0f}};
     float clipped[10][2] = {};
     int count = 0;
     sc4::SC4GeometryUtilities::ClipPolygonToPolygon2D(subject, 4, clip, 4, clipped, 10, count);

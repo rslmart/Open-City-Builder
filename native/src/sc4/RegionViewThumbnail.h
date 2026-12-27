@@ -64,7 +64,10 @@ public:
     virtual cSTETerrain* Terrain() = 0;                           // SL::spTerrain
     virtual cISC4ViewManager* ViewManager() = 0;                  // SL::ViewManager() (one reference)
     virtual cIGZMessageServer2* MessageServer2() = 0;             // SL::spMS2
-    virtual IWinAnimationColorBuffer* DriverColorBuffer() = 0;    // SL::spGDriver QueryInterface(0xe69bfe2a) (one reference)
+    // SL::spGDriver QueryInterface(0xe69bfe2a) (one reference). Port: its rectangle is in the frame's own pixels, of which there
+    // are more than the viewport's with a UI scale; FrameSize is how many (0 x 0 without a frame).
+    virtual IWinAnimationColorBuffer* DriverColorBuffer() = 0;
+    virtual void FrameSize(int& width, int& height) = 0;
 };
 
 // SC4TakeSnapshot(x, y, w, h) (i386 0x0002425c): the driver's color buffer inside the rectangle (one reference), or null.
