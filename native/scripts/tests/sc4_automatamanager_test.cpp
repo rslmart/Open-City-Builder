@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <list>
 #include <memory>
 #include <set>
@@ -12,6 +13,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "platform/ToolEvents.h"
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AutomataManager.h"
@@ -76,6 +78,7 @@ struct FakeBuilding final : IAutomataBuildingOccupant {
 // ---- automaton -------------------------------------------------------------------------------------------------------------
 struct FakeAutomaton final : IAutomataAutomaton {
     int refs = 1;
+    bool owned = false;   // by its references: the last one deletes it
     FakeOccupant occupant;
     float position[3] = {0, 0, 0};
     float orientation[3] = {0, 0, 0};
@@ -110,7 +113,11 @@ struct FakeAutomaton final : IAutomataAutomaton {
         return false;
     }
     std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
-    std::uint32_t Release() override { return static_cast<std::uint32_t>(--refs); }
+    std::uint32_t Release() override {
+        const int left = --refs;
+        if (left == 0 && owned) delete this;
+        return static_cast<std::uint32_t>(left);
+    }
     bool Init() override { ++inits; return true; }
     bool Shutdown() override { ++shutdowns; return true; }
     IAutomataOccupant* Occupant() override { return &occupant; }
@@ -474,7 +481,11 @@ struct FakeHost final : IAutomataManagerHost {
         playerDrive.AddRef();
         return &playerDrive;
     }
-    void AddViewInputControl(IAutomataPlayerDriveControl*, int) override { ++viewInputAdds; }
+    std::function<void()> onViewInputAdd;
+    void AddViewInputControl(IAutomataPlayerDriveControl*, int) override {
+        ++viewInputAdds;
+        if (onViewInputAdd) onViewInputAdd();
+    }
     void SetVehicleManagerSpeed(float speed) override {
         vehicleSpeed = speed;
         ++vehicleSpeedSets;
@@ -1404,6 +1415,33 @@ int main() {
         int before = host.posts;
         manager->PostNotificationMessage(0x1234, &automaton, 5, 6);
         CHECK(host.posts == before + 1);
+    }
+
+    // ---------------------------------------------------------------- port: a question to the player waits when a car is to be driven
+    {   // the automata move under its dialog, and the car, not driven yet, leaves the city: it is not driven, and no tool comes
+        struct Idle final : platform::CityWorkerHooks {
+            bool CanTick() override { return false; }
+            double MsUntilTick() override { return 0; }
+            std::uint32_t Tick(std::uint32_t) override { return 0; }
+            void HandleToolEvents() override { platform::ToolEventQueue().Drain([](const platform::ToolEvent&) {}); }
+        } idle;
+        platform::MarkMainThread();
+        platform::CityStartWorker(platform::SimThreadMode::Normal, &idle);
+        const int tools = host.viewInputAdds, made = host.playerDriveCreates;
+        host.onViewInputAdd = [] { platform::FinishToolEvents(); };   // as cSC4View3DWin::SetCurrentViewInputControl
+        auto* car = new FakeAutomaton;   // CreateAutomaton's: the manager has the only reference
+        car->owned = true;
+        manager->AddAutomaton(car);
+        car->Release();
+        platform::ToolEventQueue().Ask([&] {
+            manager->RemoveAutomaton(car, true);
+            return platform::ToolEvents::Answer();
+        });
+        manager->EnterPlayerDriveView(car, nullptr);
+        CHECK(host.viewInputAdds == tools && host.playerDriveCreates == made && !platform::ToolEventQueue().Asks());
+        manager->ExitPlayerDriveView();
+        host.onViewInputAdd = {};
+        platform::CityShutdownRelease();
     }
 
     // ---------------------------------------------------------------- shutdown and teardown

@@ -6,6 +6,7 @@
 //   vehicle view answer neutrally; the AEMS calls reach SL::AEMS() only when an audio event system is registered.
 #include <cmath>
 #include "platform/CityLock.h"
+#include "platform/ToolEvents.h"
 #include "platform/Unwired.h"
 #include <cstdio>
 #include <cstdlib>
@@ -535,6 +536,7 @@ void NativePlayerDriveCommand(const std::string& line) {
     std::istringstream words(line);
     std::string verb;
     words >> verb;
+    if (verb == "start" || verb == "take") platform::FinishToolEvents();   // first: the car is made or picked and driven in one piece (EnterPlayerDriveView)
     if (verb.empty() || verb == "status") {
         Status("status");
     } else if (verb == "groups") {   // the script groups with player-drive parameters (what can be driven)

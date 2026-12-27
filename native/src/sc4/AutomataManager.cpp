@@ -4,6 +4,7 @@
 #include "platform/CityLock.h"
 #include "platform/DetTrace.h"
 #include "platform/HeliTrace.h"
+#include "platform/ToolEvents.h"
 #include "sc4/AutomataManager.h"
 #include "sc4/AutomataTrace.h"
 
@@ -1399,6 +1400,12 @@ bool cSC4AutomataManager::IsDrivingMode() { return g_host && g_host->CurrentInpu
 void cSC4AutomataManager::EnterPlayerDriveView(IAutomataAutomaton* automaton, cIGZMessageTarget2* callback) {
     if (spPlayerDriveView) return;
     if (!g_host) return;
+    // Port (mod "simthread"): what waits for the tools comes before the drive, not inside the view's change of them. A dialog among it moves the
+    // automata, and a car made for the drive leaves when it has nothing to do. Windows 0x00506850 has it uncounted here: nothing runs in between.
+    const cRZAutoRefCount<IAutomataAutomaton> held(automaton);
+    const bool stays = automaton && !automaton->GetMarkedForRemove();
+    platform::FinishToolEvents();
+    if (spPlayerDriveView || (stays && automaton->GetMarkedForRemove())) return;
     IAutomataPlayerDriveControl* control = g_host->CreatePlayerDriveControl();
     if (!control) return;
     control->AddRef();
