@@ -343,6 +343,7 @@ bool cSC43DRender::CreateBackingStore() {
     const bool ok = mpBackingStoreExtension->Create(viewport[2] - viewport[0], viewport[3] - viewport[1]);
     if (spInstance) {
         spInstance->DropLightSweep("another store");
+        spInstance->second_ = false;
         spInstance->backingStoreValid_ = ok;
         spInstance->kept_ = false;
     }
@@ -1417,10 +1418,12 @@ cRZRect cSC43DRender::LightSweep::Next(int width) {
     else todo.pop_back();
     return part;
 }
-void cSC43DRender::LightSweep::Move(int dx, int dy, int width, int height) {   // as AttemptTranslatedViewUpdate its rectangles
+// As AttemptTranslatedViewUpdate its rectangles. part: the store may have moved by a part of a pixel less (TranslateView), so they reach back to there.
+void cSC43DRender::LightSweep::Move(int dx, int dy, int width, int height, bool part) {
     for (std::vector<cRZRect>* rects : {&todo, &again}) {
         for (cRZRect& rect : *rects)
-            rect = {std::max(0, rect.left - dx), std::max(0, rect.top + dy), std::min(width, rect.right - dx), std::min(height, rect.bottom + dy)};
+            rect = {std::max(0, rect.left - dx - (part && dx < 0)), std::max(0, rect.top + dy - (part && dy > 0)),
+                    std::min(width, rect.right - dx + (part && dx > 0)), std::min(height, rect.bottom + dy + (part && dy < 0))};
         std::erase_if(*rects, [](const cRZRect& rect) { return rect.left >= rect.right || rect.top >= rect.bottom; });
     }
 }
@@ -1432,28 +1435,30 @@ bool cSC43DRender::BeginLightSweep() {
     if (!storeLit_ || !backingStoreValid_ || preview_ || !partialWritesAllowed_ || !DrawsLevel() || expected < sweepFromMs || !mpBackingStoreExtension->MakeSecond()) return false;
     second_ = true;
     sweep_.emplace();
-    sweep_->to = ground_->GlobalLight();
+    sweep_->to = ground_->Day();
     sweep_->begun = platform::PerfNowMs();
     sweep_->todo.push_back({0, 0, viewportWidth_, viewportHeight_});
     if (platform::PerfLogOn())
-        platform::PerfNote("light sweep: begun, light %.4f %.4f %.4f to %.4f %.4f %.4f, all at once would take %.0f ms", static_cast<double>(storeLight_.x), static_cast<double>(storeLight_.y),
-                           static_cast<double>(storeLight_.z), static_cast<double>(sweep_->to.x), static_cast<double>(sweep_->to.y), static_cast<double>(sweep_->to.z), expected);
+        platform::PerfNote("light sweep: begun, light %.4f %.4f %.4f to %.4f %.4f %.4f, all at once would take %.0f ms", static_cast<double>(storeLight_.global.x), static_cast<double>(storeLight_.global.y),
+                           static_cast<double>(storeLight_.global.z), static_cast<double>(sweep_->to.global.x), static_cast<double>(sweep_->to.global.y), static_cast<double>(sweep_->to.global.z), expected);
     ground_->HoldDaylight(&storeLight_);
     drawContext_->KeepDrawnLight();
     return true;
 }
 
 // Behind a kept picture's static view. True: the frame no longer shows that.
-bool cSC43DRender::SweepLight() {
+bool cSC43DRender::SweepLight(double since) {
     const double begin = platform::PerfNowMs();
     if (!ground_) return false;
     ground_->HoldDaylight(nullptr);
     if (!sweep_) {
-        if ((storeLit_ = ground_->LightRevision() != 0)) storeLight_ = ground_->GlobalLight();
+        if ((storeLit_ = ground_->LightRevision() != 0)) storeLight_ = ground_->Day();
         return false;
     }
     if (!stepsStatics_ || storeStale_ || !backingStoreValid_) return false;
     LightSweep& sweep = *sweep_;
+    const bool soon = begin - sweep.begun > sweepSoonMs;   // it is to be over before the next light
+    if (!soon && begin - since > sweepBusyMs) return false;
     ground_->HoldDaylight(&sweep.to);
     if (!drawContext_->KeepDrawnLight()) return ground_->HoldDaylight(nullptr), false;
     drawsFree_ = sweeping_ = true;
@@ -1471,8 +1476,14 @@ bool cSC43DRender::SweepLight() {
         const double before = std::exchange(now, platform::PerfNowMs());
         sweep.longest = std::max(sweep.longest, now - before);
     };
-    for (const cRZRect& part : std::exchange(sweep.again, {})) draw(part);   // as much as the shown one had drawn
-    const double most = now - sweep.begun < 700.0 ? sweepPictureMs : 2.0 * sweepPictureMs;   // it is to be over before the next light
+    int room = viewportWidth_ * viewportHeight_ / 8;
+    for (const cRZRect& rect : std::exchange(sweep.again, {})) {   // the strips of a view that scrolls at once; what is large waits, to go in parts
+        const int area = (rect.right - rect.left) * (rect.bottom - rect.top);
+        if (area <= 0 || std::ranges::any_of(sweep.todo, [&](const cRZRect& t) { return t.left <= rect.left && t.top <= rect.top && t.right >= rect.right && t.bottom >= rect.bottom; })) continue;
+        if (area <= room) room -= area, draw(rect);
+        else sweep.todo.push_back(rect);
+    }
+    const double most = soon ? 2.0 * sweepPictureMs : sweepPictureMs;
     for (bool more = true; more && !sweep.todo.empty(); more = now - begin < most) draw(sweep.Next(viewportWidth_));
     Set3DCameraView();
     drawsFree_ = sweeping_ = false;
@@ -1487,7 +1498,7 @@ bool cSC43DRender::SweepLight() {
     swept_ = true;
     sweptAt_ = now;
     sweep_.reset();
-    statics_->drawing.redrawLight |= !scene::SameVector(storeLight_, ground_->GlobalLight());   // a newer one came meanwhile
+    statics_->drawing.redrawLight |= !scene::SameVector(storeLight_.global, ground_->GlobalLight());   // a newer one came meanwhile
     return true;
 }
 
@@ -3984,7 +3995,8 @@ bool cSC43DRender::DrawKeptStatics(bool takes) {
         const bool stale = std::exchange(storeStale_, false);
         if (stale) storeAt_ = ViewAt();
         const bool light = std::exchange(statics_->drawing.redrawLight, false);
-        if (stale || statics_->drawing.redrawAll || (light && !BeginLightSweep())) RedrawWholeView(kViewUpdateForceFullRedraw);
+        const bool late = sweep_ && platform::PerfNowMs() - sweep_->begun > sweepLateMs;   // more was drawn anew all the time than its parts are
+        if (stale || late || statics_->drawing.redrawAll || (light && !BeginLightSweep())) RedrawWholeView(kViewUpdateForceFullRedraw);
         drawn = TranslateView();
         if (drawn) ++statics_->moved;
         if (takes) TakeStepRedraws();
@@ -4038,7 +4050,7 @@ bool cSC43DRender::DrawKept() {
         platform::PictureTaken(true);
         PictureWaits(false);   // the city may make the next one
     }
-    const bool swept = SweepLight();
+    const bool swept = SweepLight(begin);
     scene::MoverPicture& picture = movers_->drawing.link.Current().body;
     movingStats.extractMs = 0;
     movingStats.models = movingStats.recorded = movingStats.kept = 0;
@@ -4884,7 +4896,7 @@ void cSC43DRender::DoTranslatedViewUpdate(int dx, int dy) {
         restoreMoved();
         SaveBackingStore();
         mpBackingStoreExtension->ExchangeSecond();
-        sweep_->Move(dx, dy, viewportWidth_, viewportHeight_);
+        sweep_->Move(dx, dy, viewportWidth_, viewportHeight_, translationByPixels_);
         for (const cRZRect& strip : {first, second}) sweep_->again.push_back(strip);
     }
     restoreMoved();

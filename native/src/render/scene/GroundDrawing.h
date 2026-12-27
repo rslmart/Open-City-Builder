@@ -89,6 +89,8 @@ enum TerrainPart : std::uint8_t { kPartHeights = 1, kPartWater = 2, kPartFlags =
 struct LightResource : GroundResource {
     LightResource() : GroundResource(Kind::Light) {}
     Light light;   // its maps point into the pixels below
+    Daylight day;  // the clock's part of it; the night is the terrain's
+    cS3DVector3 scatterFrom{0, 0, 0}, scatterAlong{0, 0, 0};   // the scatter colour's share grows with the way between them, squared; no way: there is none
     LightTuning tuning;
     struct Pixels { std::vector<std::uint32_t> of[2]; };
     std::shared_ptr<const Pixels> pixels;   // the same through the day
@@ -219,12 +221,29 @@ public:
     std::uint64_t LightRevision() const { return lightRevision_; }
     void TakeLight(std::uint64_t revision) { lightRevision_ = light_ ? revision : 0; }   // read on to this one
     cS3DVector3 GlobalLight() const { return Shown().global; }
-    // GlobalLight and ModelLight go by this daylight until null: the clock changes nothing else of the light. Taken back before the next Take.
-    void HoldDaylight(const cS3DVector3* global) {
-        holds_ = global && light_;
+    Daylight Day() const {
+        if (holds_) return heldDay_;
+        Daylight day = light_ ? light_->day : Daylight{};
+        if (terrain_) day.night = terrain_->state.night;
+        return day;
+    }
+    // All that is asked here goes by this daylight until null. Taken back before the next Take.
+    void HoldDaylight(const Daylight* day) {
+        holds_ = day && light_;
         if (!holds_) return;
+        heldDay_ = *day;
         held_ = light_->light;
-        held_.global = *global;
+        held_.global = day->global;
+    }
+    // The second light colour of a vertex. The city's is of the newest light; for another one it is made from the first (cSC4LightingManager::GetTerrainVertexColors).
+    std::array<std::uint8_t, 3> FloorColour(int x, int z) const {
+        const SurfaceColours& own = Colours(x, z);
+        if (!holds_ || (SameVector(heldDay_.floor, light_->day.floor) && SameVector(heldDay_.scatter, light_->day.scatter))) return {own[3], own[4], own[5]};
+        const cS3DVector3 &from = light_->scatterFrom, &along = light_->scatterAlong, &floor = heldDay_.floor, &scatter = heldDay_.scatter;
+        const float way = (static_cast<float>(z) * 16.0f - from.z) * along.z - from.y * along.y + (static_cast<float>(x) * 16.0f - from.x) * along.x;
+        const float share = way * way, whole = share < 0.99f ? 1.0f / (255.0f * (1.0f - share)) : 0.0f;
+        return {LightByte(static_cast<float>(own[0]) * whole * floor.x + scatter.x * share), LightByte(static_cast<float>(own[1]) * whole * floor.y + scatter.y * share),
+                LightByte(static_cast<float>(own[2]) * whole * floor.z + scatter.z * share)};
     }
     cS3DVector3 LightColor(const cS3DVector3& direction) const { return scene::LightColor(light_->light, light_->tuning, direction); }
     cS3DVector3 LightColorAt(const cS3DVector3& normal, const cS3DVector3& position) const {
@@ -408,6 +427,7 @@ private:
     const Light& Shown() const { return holds_ ? held_ : light_->light; }
     const LightResource* light_ = nullptr;
     Light held_;
+    Daylight heldDay_;
     bool holds_ = false;
     std::uint64_t lightRevision_ = 0;
     int vertsX_ = 0, vertsZ_ = 0;

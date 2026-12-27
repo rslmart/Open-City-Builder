@@ -333,6 +333,8 @@ private:
         auto* copy = new scene::LightResource;
         copy->light = lighting.SceneLight();
         copy->tuning = LightingManagerTunables();
+        copy->day = {copy->light.global, lighting.FloorLight(), lighting.ScatterColour(), 0.0f};
+        if (lighting.HillShadowsEnabled()) copy->scatterFrom = lighting.HillCentre(), copy->scatterAlong = lighting.HillAxis();
         const auto same = [&](int i) {
             const scene::LightMap& live = copy->light.maps[i];
             const std::vector<std::uint32_t>& kept = pixels_->of[i];

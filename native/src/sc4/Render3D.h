@@ -759,8 +759,11 @@ public:
     static inline double zoomAheadCostMs = 50.0;        // ... and what its picture may cost at most: the main thread draws all of the view for it
     void RedrawForLight();                              // the city's side: ForceFullRedraw for the daylight alone, which the drawing may take in parts
     bool RedrawSwept();                                 // the drawing's: the next picture draws all of the view, if parts of it were drawn for a new light
-    static inline double sweepPictureMs = 6.0;          // what a picture draws of that at least (SweepLight)
+    static inline double sweepPictureMs = 4.0;          // what a picture draws of that at least (SweepLight)
     static inline double sweepFromMs = 20.0;            // ... where the whole view takes so long; else it is drawn at once
+    static inline double sweepBusyMs = 20.0;            // ... but nothing where the picture has drawn for so long already
+    static inline double sweepSoonMs = 1000.0;          // after so long twice that, in every picture
+    static inline double sweepLateMs = 3000.0;          // all that is left at once after so long
     static inline double sweepRoomMs = 10000.0;         // the second store goes so long after the last one
     double wholeMs[5] = {};                             // per zoom, at magnification 1: what the last picture took that drew all of the view; 0: none yet
     std::vector<scene::MovingPlace> DrawnNear(int x, int y);   // the main thread's, for platform::ToolEvent::drawn
@@ -1036,24 +1039,24 @@ private:
     // The daylight changes every 2 to 3 seconds at dusk and dawn. Where all of the static view takes long the kept pictures go on with the store
     // and its light, and each draws a part of the view with the new one into a second store; then the two change places.
     struct LightSweep {
-        cS3DVector3 to;                             // the new light; the shown store has storeLight_
+        scene::Daylight to;                         // the new light; the shown store has storeLight_
         double begun = 0.0;
         std::vector<cRZRect> todo;                  // of the view, for the second store
         std::vector<cRZRect> again;                 // what was drawn into the shown one since the last picture, or came into view
         int pictures = 0, parts = 0;                // for the log, as these
         double ms = 0.0, longest = 0.0;
         cRZRect Next(int width);
-        void Move(int dx, int dy, int width, int height);
+        void Move(int dx, int dy, int width, int height, bool part);
     };
     std::optional<LightSweep> sweep_;
-    cS3DVector3 storeLight_{};                      // of the shown store, as the last kept picture left it
+    scene::Daylight storeLight_;                    // of the shown store, as the last kept picture left it
     bool storeLit_ = false;                         // there was one
     bool sweeping_ = false;                         // the second store is being drawn
     bool swept_ = false;                            // the shown store was
     bool second_ = false;                           // it is there, and was last needed then:
     double sweptAt_ = 0.0;
     bool BeginLightSweep();
-    bool SweepLight();
+    bool SweepLight(double since);
     bool DropLightSweep(const char* by);
     void ShowAskedZoom(double now);
     static void NotePreview(const Preview& p, const char* by);   // the log's line (SC4_PERFLOG)

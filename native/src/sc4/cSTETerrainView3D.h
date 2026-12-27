@@ -286,6 +286,7 @@ public:
         float waterDepthToColorGradientFactor = 0.72f, cityEdgeBrightnessKludgeFactor = 0.7f;
         bool displayWaterSurface = true, displayTerrainSurface = true;
         float waterNightColorAdjustment[3] = {1, 1, 1};
+        float waterNight = 0;                     // port: the night factor that waterPoints are coloured with
         std::vector<float> meanCityEdgeLayerHeights = {0, 0};
         float cityEdgeTexTilingFactors[2] = {1, 1};
         float cityEdgeLayerHeights[2][0x401] = {};   // 0x101 in the original; port (phase 14): up to a 1024-cell city's 1025

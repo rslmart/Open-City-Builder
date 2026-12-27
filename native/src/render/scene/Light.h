@@ -96,6 +96,12 @@ struct Light {
     }
 };
 inline bool SameVector(const cS3DVector3& a, const cS3DVector3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+// What the clock changes of the light: beside the colour that all is multiplied with, the terrain's floor (its second light colour, which the
+// city works out with the first) and scatter colours, and how far the water has its night colours.
+struct Daylight {
+    cS3DVector3 global{1, 1, 1}, floor{0, 0, 0}, scatter{0, 0, 0};
+    float night = 0.0f;
+};
 inline bool SameLight(const Light& a, const Light& b) {
     return std::equal(a.rotation, a.rotation + 4, b.rotation) && SameVector(a.diffuse, b.diffuse) && SameVector(a.side, b.side) &&
            SameVector(a.global, b.global) && a.width == b.width && a.depth == b.depth && a.inverseCellSize == b.inverseCellSize &&

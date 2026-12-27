@@ -342,6 +342,31 @@ int main() {
             CHECK(view.DifferencesFromTerrain(what, x, z) == 0 && copied != 0);
             if (*what) std::printf("over the limit: %s at %d, %d\n", what, x, z);
         }
+        {   // Another night's water: with the daylight of the picture before, all is drawn as in that one.
+            const auto packet = [&](float night) {
+                hooks.next = platform::PerfNowMs() + 60000;   // the city stands still
+                TerrainViewMessage message;
+                message.type = 0xc9da96ea;
+                std::memcpy(&message.data2, &night, 4);
+                view.DoMessage(message);
+                ground->drawing.link.Insert(new scene::LightResource, sizeof(scene::LightResource));   // (no lighting manager here)
+                ground->Extract({}, {}, nullptr, view.CityState(zoom, rotation));
+                const platform::CityFreePart part;
+                ground->drawing.Prepare();
+                view.TakeGround();
+                return Draw(zoom, rotation, false);
+            };
+            cSTETerrainView3D::S().waterNightColorAdjustment[0] = 0.5f;
+            view.Follow(&ground->drawing);
+            const std::uint64_t dusk = packet(0.25f);
+            const scene::Daylight day = ground->drawing.Day();
+            const std::uint64_t night = packet(0.75f);
+            ground->drawing.HoldDaylight(&day);
+            const std::uint64_t held = Draw(zoom, rotation, false);
+            ground->drawing.HoldDaylight(nullptr);
+            CHECK(day.night == 0.25f && dusk != night && held == dusk && Draw(zoom, rotation, false) == night);
+            hooks.next = 0;
+        }
         // The pipes: drawn without the city, while it changes, as they are with it, from the cells that went with the packet.
         host.pipes = true;
         int changed = 0;

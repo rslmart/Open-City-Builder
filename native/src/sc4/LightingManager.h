@@ -389,6 +389,8 @@ public:
     const cS3DVector3& FloorLight() const { return floorLight_; }          // +0xac
     float ScatterStrength() const { return scatterStrength_; }             // +0x1b0
     const cS3DVector3& ScatterColour() const { return scatterColor_; }     // +0x1b4
+    const cS3DVector3& HillCentre() const { return hillCentre_; }          // +0x198
+    const cS3DVector3& HillAxis() const { return hillAxis_; }              // +0x1a4
     float NightFade() const { return nightFade_; }                         // +0xf8
     // Port: moves whenever GetShadowStrengthFromLocation may answer differently: the heights and crests and the way they are
     // indexed, the exemplar's values. The night fade is not in it (NightShadowFade).

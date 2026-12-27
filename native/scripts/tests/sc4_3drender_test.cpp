@@ -98,6 +98,14 @@ struct FakeStore final : gd::IBackingStore {
     std::function<void(int w, int h)> shifted;   // a restore that is not at its own place
     std::function<void(bool save, bool whole)> copied;
     std::vector<int> frame, stored, second;   // the pixels, where a test looks at them
+    int scale = 1;                            // of them to the view's own; 1: the store moves by those
+    bool MovesByFramePixels() const override { return scale != 1; }
+    void RestoreMovedByFramePixels(int x, int y) override {
+        const int wide = int(width) * scale, high = 480 * scale, w = wide - std::abs(x), h = high - std::abs(y);
+        const int from[2] = {std::max(0, -x), std::max(0, -y)}, to[2] = {std::max(0, x), std::max(0, y)};
+        for (int row = 0; row < h; ++row) std::copy_n(&stored[(from[1] + row) * wide + from[0]], w, &frame[(to[1] + row) * wide + to[0]]);
+        restoreLog.push_back({from[0], from[1], w, h, to[0], to[1]});
+    }
     bool room = true, seconds = false;        // for a second picture; there is one
     std::function<void(bool exchange)> beside;
     bool MakeSecond() override {
@@ -113,8 +121,8 @@ struct FakeStore final : gd::IBackingStore {
     }
     void DropSecond() override { seconds = false; }
     void Copy(const std::vector<int>& from, std::vector<int>& to, int srcX, int srcY, int w, int h, int dstX, int dstY) {
-        for (int y = 0; y < h && !frame.empty(); ++y)
-            for (int x = 0; x < w; ++x) to[(dstY + y) * int(width) + dstX + x] = from[(srcY + y) * int(width) + srcX + x];
+        for (int y = 0; y < h * scale && !frame.empty(); ++y)
+            for (int x = 0; x < w * scale; ++x) to[(dstY * scale + y) * int(width) * scale + dstX * scale + x] = from[(srcY * scale + y) * int(width) * scale + srcX * scale + x];
     }
     void SaveFromFrame(int srcX, int srcY, int w, int h, int dstX, int dstY) override {
         Copy(frame, stored, srcX, srcY, w, h, dstX, dstY);
@@ -846,6 +854,7 @@ void FreeGround(scene::GroundDrawing& ground) {
     ground.Drop();
     ground.link.FreeReturned([](scene::GroundResource* r) {
         if (std::find(std::begin(kSurface), std::end(kSurface), r->kind) != std::end(kSurface)) delete static_cast<scene::TileResource*>(r);
+        else if (r->kind == scene::GroundResource::Kind::Terrain) delete static_cast<scene::TerrainResource*>(r);
         else delete static_cast<scene::LightResource*>(r);
     });
 }
@@ -854,7 +863,7 @@ constexpr sc4::CameraZoomRotation kAskedViews[] = {{2, 0}, {2, 1}, {5, 1}, {4, 1
 std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withStore, const std::function<void(std::function<void()>)>& step) {
     scene::GroundDrawing ground(1u << 20);
     ground.link.BeginEpoch(1);
-    scene::Handle lightHandle, heights;
+    scene::Handle lightHandle, terrainHandle, heights;
     std::uint64_t lit = 0;
     int scenes = 1;   // each has another light
     cS3DVector3 lightGlobal;
@@ -867,9 +876,11 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             for (const int i : {1, 2}) InsertTile(ground, kSurface[i]);
         }
         auto* light = new scene::LightResource;
-        light->light.global = lightGlobal = {1.0f, 1.0f / static_cast<float>(scenes), 0.5f};
-        if (lightHandle) ground.link.Change(lightHandle, light, sizeof *light);
-        else lightHandle = ground.link.Insert(light, sizeof *light);
+        light->light.global = light->day.global = lightGlobal = {1.0f, 1.0f / static_cast<float>(scenes), 0.5f};
+        auto* night = new scene::TerrainResource;   // the clock's other half
+        night->state.night = static_cast<float>(scenes);
+        if (lightHandle) ground.link.Change(lightHandle, light, sizeof *light), ground.link.Change(terrainHandle, night, sizeof *night);
+        else lightHandle = ground.link.Insert(light, sizeof *light), terrainHandle = ground.link.Insert(night, sizeof *night);
         if (anew) ground.link.EndBaseline();
         ground.link.PacketBody().light = ground.link.PacketBody().serial = lit;
         ground.link.PacketBody().vertsX = ground.link.PacketBody().vertsZ = 2;
@@ -1216,9 +1227,12 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         if (withStore) {
             // A new daylight comes in parts, over several pictures: each is all of the old light until one is all of the new, and each has what
             // the steps changed and what the view uncovered. The pixels tell their light, their place and whether that was changed.
-            constexpr int kWide = 640, kHigh = 480, kLight = 10000000, kChanged = 1000000;
+            constexpr int kLight = 10000000, kChanged = 1000000, kMixed = 2000000;
+            int wide = 640, high = 480;
             const int age = std::exchange(host.settings.dirtyMaxAge, 0), sceneNow = scenes;
-            const double from = std::exchange(cSC43DRender::sweepFromMs, 0.0), most = std::exchange(cSC43DRender::sweepPictureMs, 0.0);   // one part a picture
+            const double from = std::exchange(cSC43DRender::sweepFromMs, 0.0), most = std::exchange(cSC43DRender::sweepPictureMs, 0.0);   // one part a picture,
+            const double busy = std::exchange(cSC43DRender::sweepBusyMs, 1.0e9), late = std::exchange(cSC43DRender::sweepLateMs, 1.0e9),
+                         soon = std::exchange(cSC43DRender::sweepSoonMs, 1.0e9);   // however slow this is
             const cS3DVector3 target = control->ViewTarget();
             int movedX = 0, movedY = 0;   // the view's pixels, in all pictures before this one
             std::size_t restored = 0;     // of the log, before this one
@@ -1241,13 +1255,15 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 const int light = static_cast<int>(std::lround(1.0f / driver.colour[1]));
                 CHECK(driver.colour[1] == ground.GlobalLight().y);
                 const std::array<int, 2> by = moved();
-                const int* const clip = driver.clip;
+                const bool mixed = ground.Day().night != static_cast<float>(light);   // two lights
+                std::array<int, 4> clip;
+                std::ranges::transform(driver.clip, clip.begin(), [&](int at) { return at * store.scale; });
                 if (std::exchange(changes, false)) changed = {clip[0] - by[0], clip[1] - by[1], clip[2] - by[0], clip[3] - by[1]};
                 for (int y = clip[1]; y < clip[3]; ++y)
-                    for (int x = clip[0]; x < clip[2]; ++x) store.frame[y * kWide + x] = pixel(x, y, by, light);
+                    for (int x = clip[0]; x < clip[2]; ++x) store.frame[y * wide + x] = pixel(x, y, by, light) + mixed * kMixed;
             };
-            const std::uint32_t wide = std::exchange(store.width, 640);   // of the store of the test before
-            store.frame.assign(kWide * kHigh, 0);
+            const std::uint32_t widthBefore = std::exchange(store.width, 640);   // of the store of the test before
+            store.frame.assign(wide * high, 0);
             store.stored = store.frame;
             int drawn = 0;   // parts of the view, by the last picture
             const auto shows = [&] {   // the light of all of it; 0: a pixel is wrong
@@ -1258,9 +1274,9 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 const std::array<int, 2> by = moved();
                 movedX = by[0], movedY = by[1];
                 const int light = store.frame[0] / kLight;
-                for (int y = 0; y < kHigh; ++y)
-                    for (int x = 0; x < kWide; ++x)
-                        if (store.frame[y * kWide + x] != pixel(x, y, by, light)) return 0;
+                for (int y = 0; y < high; ++y)
+                    for (int x = 0; x < wide; ++x)
+                        if (store.frame[y * wide + x] != pixel(x, y, by, light)) return 0;
                 CHECK(render->PictureKept());
                 return light;
             };
@@ -1285,7 +1301,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             step(redraws);
             CHECK(takes() && shows() == sceneNow && !store.seconds && !render->RedrawSwept());
             const auto model = [&] { return ground.ModelLight({{2030.0f, 0.0f, 2040.0f}, {2060.0f, 8.0f, 2060.0f}}, {}).y; };
-            const cS3DVector3 day = ground.GlobalLight();
+            const scene::Daylight day = ground.Day();
             const float lit = model();
             int light = dusk();
             CHECK(model() != lit);   // a model's light goes by the held one, too
@@ -1297,8 +1313,13 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             int old = light;
             light = dusk();
             for (int i = 0; i < 9; ++i) CHECK(shows() == old && drawn == 1);
-            step([&] { changes = true; render->RedrawPlace({{2030.0f, 0.0f, 2040.0f}, {2060.0f, 8.0f, 2060.0f}}); publish(); });
-            CHECK(takes() && shows() == old && drawn == 3 && !changes && changed[2] > changed[0]);   // into both
+            const auto change = [&](const cS3DBoundingBox& box) {
+                changed = {};
+                step([&] { changes = true; render->RedrawPlace(box); publish(); });
+                CHECK(takes() && shows() == old && !changes && changed[2] > changed[0]);
+            };
+            change({{2030.0f, 0.0f, 2040.0f}, {2060.0f, 8.0f, 2060.0f}});
+            CHECK(drawn == 2);   // the second store's part of there is still to come
             for (const float way : {0.0f, 1.5f, 3.0f, 4.5f}) {
                 const int wasX = movedX, wasY = movedY;
                 render->ScrollView(way, 0.2f);
@@ -1306,9 +1327,31 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             }
             const int next = dusk();
             CHECK(shows() == old && until(old, light) > 5 && until(light, next) == 30 && shows() == next);
+            // Where the second store has its part already it is drawn into both; a large place goes into that one in parts, too. A picture that has
+            // drawn for long leaves it alone, and what takes too long is drawn at once.
+            old = next;
+            light = dusk();
+            for (int i = 0; i < 25; ++i) CHECK(shows() == old && drawn == 1);
+            change({{2020.0f, 0.0f, 2030.0f}, {2070.0f, 9.0f, 2070.0f}});
+            CHECK(drawn == 3);
+            change({{1500.0f, 0.0f, 1500.0f}, {2600.0f, 60.0f, 2600.0f}});
+            CHECK((changed[2] - changed[0]) * (changed[3] - changed[1]) > 640 * 480 / 3 && drawn == 2);
+            for (int i = 0; i < 9; ++i) CHECK(shows() == old && drawn == 1);
+            cSC43DRender::sweepBusyMs = -1.0;
+            for (int i = 0; i < 3; ++i) CHECK(shows() == old && drawn == 0);
+            cSC43DRender::sweepBusyMs = 1.0e9;
+            until(old, light);
+            old = light;
+            light = dusk();
+            CHECK(shows() == old);
+            cSC43DRender::sweepLateMs = -1.0;
+            step([&] { publish(); });
+            CHECK(takes() && shows() == light && drawn == 1);
+            cSC43DRender::sweepLateMs = 1.0e9;
+            const int last = light;
             // A script's picture, all of the view drawn anew, another store, one light with no room for a second store or where all of it takes no
             // time: the newest light at once, as ever.
-            old = next;
+            old = last;
             light = dusk();
             CHECK(shows() == old && render->RedrawSwept() && shows() == light && drawn == 1 && !render->RedrawSwept());
             CHECK(until(light, old = dusk()) == 30 && render->RedrawSwept() && shows() == old && drawn == 1);
@@ -1332,15 +1375,40 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
             CHECK(shows() == light && !store.seconds);
             cSC43DRender::sweepRoomMs = room;
+            // Two frame pixels to one of the view's: it goes one of them at a time, all ways, and no edge of what is still to be drawn is left behind.
+            store.scale = 2;
+            wide = 1280, high = 960, movedX = movedY = 0, changed = {};
+            store.frame.assign(static_cast<std::size_t>(wide) * high, 0);
+            store.stored = store.frame;
+            cSC4CameraControl::SetDevicePixelScale(2.0f);
+            step(redraws);
+            CHECK(takes() && shows() == light);
+            old = light;
+            light = dusk();
+            CHECK(shows() == old);
+            int ones = 0;
+            for (int i = 0; i < 24; ++i) {
+                const int wasX = movedX, wasY = movedY;
+                render->ScrollView(static_cast<float>(i % 4) * 1.5f, 0.01f);
+                CHECK(shows() == old);
+                ones += std::abs(movedX - wasX) == 1 || std::abs(movedY - wasY) == 1;
+            }
+            CHECK(ones > 10);
+            until(old, light);
+            store.scale = 1;
+            cSC4CameraControl::SetDevicePixelScale(1.0f);
             paint = nullptr;
             store.frame.clear();
-            store.width = wide;
+            store.width = widthBefore;
             render->LookFreely(target);
             scenes = sceneNow;
             step([&] { render->TakeCameraMail(); redraws(); });
             CHECK(takes() && frame(false) == pictures[1]);
             cSC43DRender::sweepFromMs = from;
             cSC43DRender::sweepPictureMs = most;
+            cSC43DRender::sweepBusyMs = busy;
+            cSC43DRender::sweepLateMs = late;
+            cSC43DRender::sweepSoonMs = soon;
             host.settings.dirtyMaxAge = age;
         }
         // the screen shakes: each step's picture has its own shake, and the last stands still again

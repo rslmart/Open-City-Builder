@@ -925,6 +925,39 @@ void TestDrawingLight() {
             if (bad) std::fprintf(stderr, "maps %d hills %d: %d of %d differ\n", maps, manager.HillShadowsEnabled(), bad, count);
             return bad == 0;
         };
+        // The terrain's second light colour (floor and scatter) by the daylight of a packet before, of which the drawing has no vertex any more.
+        const auto floors = [&] {
+            const auto bake = [&] {   // as the terrain is lit; the first is what the city works out
+                std::vector<cSTETerrain::Vertex>& vertices = terrain.Vertices();
+                std::vector<std::array<std::uint8_t, 6>> colours;
+                for (int z = 0; z <= kCells; ++z) {
+                    auto* row = &vertices[static_cast<std::size_t>(terrain.GetVertIndex(0, z))];
+                    manager.GetTerrainVertexColors(z, 0, kCells + 1, reinterpret_cast<const cS3DVector3*>(row->normal), sizeof *row, row->surface, sizeof *row);
+                    for (int x = 0; x <= kCells; ++x) std::memcpy(colours.emplace_back().data(), row[x].surface, 6);
+                }
+                terrain.Note(scene::kPartColours, all);
+                next();
+                return colours;
+            };
+            const auto off = [&](const std::vector<std::array<std::uint8_t, 6>>& wanted) {   // the most that one differs
+                int most = 0;
+                for (int z = 0; z <= kCells; ++z)
+                    for (int x = 0; x <= kCells; ++x)
+                        for (int i = 0; i < 3; ++i) most = std::max(most, std::abs(int(drawing.FloorColour(x, z)[i]) - int(wanted[static_cast<std::size_t>(z * (kCells + 1) + x)][3 + i])));
+                return most;
+            };
+            manager.SetTimeOfDay(12.0f);
+            manager.DoZoomAndRotationChange(0, 1);   // the scatter colour is strongest at the farthest zoom
+            const auto noon = bake();
+            const scene::Daylight day = drawing.Day();
+            manager.SetTimeOfDay(20.5f);
+            const auto dusk = bake();
+            CHECK(off(dusk) == 0 && off(noon) > 3);
+            scene.drawing.HoldDaylight(&day);
+            CHECK(off(noon) <= 1);
+            scene.drawing.HoldDaylight(nullptr);
+        };
+        floors();
         for (const int quality : {2, 1}) {   // hill shadows on, off
             host.properties.SetIntValue(12, quality);
             Send(manager, kLightingMessageRenderPropertiesChanged);
@@ -967,6 +1000,7 @@ void TestDrawingLight() {
                 if (quality == 2) manager.DoZoomAndRotationChange(4, 1);   // the heights are read again, as for a terrain message
             });
         }
+        floors();   // without hill shadows
         const cS3DVector3 up{0.0f, 1.0f, 0.0f}, before = drawing.LightColor(up);
         CHECK(manager.Shutdown());
         CHECK(drawing.LightRevision() != manager.ModelLightRevision());

@@ -130,6 +130,7 @@ void cSTETerrainView3D::DrawWaterLayers(ITerrainDrawContext& dc, ITerrainVertBuf
         if (host_ && !host_->WaterSurfaceDisplayState()) return;
     }
     if (!S().displayWaterSurface) return;
+    if (S().ground && S().ground->Day().night != S().waterNight) SetWaterColorUpdateRect(nullptr);
     if (!waterColorDone_) SetColorOfWaterSurface();
     DrawWaterBox(dc);
     DrawWaterSurface(dc, vb);
@@ -154,11 +155,12 @@ bool cSTETerrainView3D::DrawTerrainSurface(ITerrainDrawContext& dc, ITerrainVert
     }
     const TerrainFrustumCull& c = s.draw;
     auto copyColour = [&](int surfaceOffset) {
+        const bool floor = s.ground && surfaceOffset == 3;   // port: of the light that is shown (scene::GroundDrawing::HoldDaylight)
         for (std::int32_t row = c.terrainRowBegin; row < c.terrainRowEnd; ++row) {
             if (c.colMin >= c.colMax) continue;
             for (std::int32_t col = c.colMin; col < c.colMax; ++col) {
                 const std::int32_t idx = static_cast<std::int32_t>(s.vertexCountX) * row + col;
-                std::memcpy(s.points[static_cast<std::size_t>(idx)].diffuse, Colours(col, row) + surfaceOffset, 3);
+                std::memcpy(s.points[static_cast<std::size_t>(idx)].diffuse, floor ? s.ground->FloorColour(col, row).data() : Colours(col, row) + surfaceOffset, 3);
             }
         }
     };
@@ -824,7 +826,7 @@ void cSTETerrainView3D::DrawPlumbingInfo(ITerrainDrawContext& dc) {             
 void cSTETerrainView3D::SetColorOfWaterSurface() {                                                   // 0x10074f9c6
     Shared& s = S();
     const bool flag738 = host_ ? host_->RenderFlag738() : false;
-    const float night = s.ground ? s.ground->Terrain().night : nightFactor_;
+    const float night = s.waterNight = s.ground ? s.ground->Day().night : nightFactor_;
     float adjust[3] = {1, 1, 1};
     if (night > 0.0f)
         for (int i = 0; i < 3; ++i) adjust[i] = 1.0f - (1.0f - s.waterNightColorAdjustment[i]) * night;
