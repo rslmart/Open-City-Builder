@@ -261,7 +261,10 @@ sc4::cSC4View3DWin* CityView3DWin() {   // its address only: the two calls below
     alignas(sc4::cSC4View3DWin) static char view[sizeof(sc4::cSC4View3DWin)];
     return reinterpret_cast<sc4::cSC4View3DWin*>(view);
 }
-ShownCity g_shownCity([](CityFigures& out) { out.city = out.simulator = true; });
+ShownCity g_shownCity([](CityFigures& out) {
+    out.city = out.simulator = true;
+    out.saveDisabled = g_app && g_app->GetCity() && g_app->GetCity()->IsSaveDisabled();
+});
 }  // namespace native
 std::vector<sc4::cSC4ViewInputControl*> sc4::cSC4View3DWin::PutToolsAside() { return g_tool->PutAside(); }
 void sc4::cSC4View3DWin::TakeToolsBack(const std::vector<cSC4ViewInputControl*>& aside) { ToolInHand::TakeBack(aside); }
@@ -1180,6 +1183,27 @@ int main() {
             --platform::CityLockData().parkDepth;
             leave();
         }
+        {   // one that could not be made, for no save was allowed any more, is not the next city's: that one's own is written at once
+            next();
+            ++platform::CityLockData().parkDepth;
+            native::SavePlayersCity(false, false);
+            target.city->DisableSave();   // a disaster begins
+            --platform::CityLockData().parkDepth;
+            CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }));
+            native::g_shownCity.Publish();
+            frame();
+            CHECK(!native::PlayersSaveWaits());
+            leave();
+            next();
+            told.clear();
+            const int saves = target.saves;
+            native::SavePlayersCity(true, false);
+            CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }));
+            packed();
+            frame();
+            CHECK(told.size() == 1 && target.saves == saves + 1 && !native::PlayersSaveWaits());
+            leave();
+        }
         for (const bool alternate : {false, true}) {   // the first save of a new city, which has no file: the simulation thread's too, with the stock picture. It is drawn when the city goes
             next();
             told.clear();
@@ -1332,9 +1356,9 @@ int main() {
             next();
             CHECK(app->SaveCity(cRZString(own.c_str()), false));
             told.clear();
-            const int drawn = host.drawn, saves = target.saves;
+            const int drawn = host.drawn, saves = target.saves, byMe = notes("city save: by");
             native::SavePlayersCity(true, false);
-            CHECK(told.size() == 1 && host.drawn == drawn + 1 && target.saves == saves + 1 && !native::PlayersSaveWaits() && notes("city save: by") == 0);
+            CHECK(told.size() == 1 && host.drawn == drawn + 1 && target.saves == saves + 1 && !native::PlayersSaveWaits() && notes("city save: by") == byMe);
             CHECK(app->CloseCity() && host.drawn == drawn + 1);
         }
         {   // the pictures by the real function, a data view open: an ordinary save puts the player's view back, a city that closes does not; what is

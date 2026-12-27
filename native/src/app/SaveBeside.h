@@ -47,7 +47,8 @@ public:
     // Wanted, but not asked for yet: Finish writes it. Not while it is on its way.
     void Keep(Work work) {
         const platform::CityLockState& lock = platform::CityLockData();
-        if (!way_) way_ = std::make_shared<Way>(BootApplication()->GetCity(), lock.switches, lock.mainWaitAllMs);
+        if (!way_ || way_->switches != lock.switches)   // none, or what a city that went has left
+            way_ = std::make_shared<Way>(BootApplication()->GetCity(), lock.switches, lock.mainWaitAllMs);
         way_->work = std::move(work);
         way_->state = Due;
     }
