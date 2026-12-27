@@ -119,12 +119,13 @@ struct FourSamples {
 };
 
 // Port: a picture that is no average has an average's alpha too, 0 (RegionViewImages.h).
-void ClearAlpha(cIGZBuffer* picture) {
-    if (!picture->Lock(Flags(0x8040))) return;
+bool ClearAlpha(cIGZBuffer* picture) {
+    if (!picture->Lock(Flags(0x8040))) return false;
     auto* row = static_cast<std::uint8_t*>(picture->GetColorSurfaceBits());
     for (std::uint32_t y = 0; y < picture->Height(); ++y, row += picture->GetColorSurfaceStride())
         for (std::uint32_t x = 0; x < picture->Width(); ++x) reinterpret_cast<std::uint32_t*>(row)[x] &= 0xffffff;
     picture->Unlock(Flags(0x8040));
+    return true;
 }
 
 void ReleaseAll(cIGZBuffer* (&buffers)[4]) {
@@ -423,8 +424,7 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
             const double maskResolved = Now();
             if (!madeMask || !(border = snap())) return false;
             const double end = Now();
-            ClearAlpha(color);
-            ClearAlpha(border);
+            if (!ClearAlpha(color) || !ClearAlpha(border)) return false;
             if (platform::PerfLogOn())
                 platform::PerfNote("region pictures: version %d: one drawing of four samples %.1f ms, %u draws; resolved %.1f ms, read back %.1f ms; "
                                    "masks drawn %.1f ms, resolved %.1f ms, read back %.1f ms",
@@ -437,6 +437,7 @@ bool SC4WriteCityRegionViewThumbnail(cIGZPersistDBSegment* segment, IRegionViewT
         auto snapPasses = [&](int version, cIGZBuffer* (&colors)[4], cIGZBuffer* (&borders)[4]) {
             if (snapOnce(version, colors[0], borders[0])) return true;
             if (colors[0]) std::exchange(colors[0], nullptr)->Release();
+            if (borders[0]) std::exchange(borders[0], nullptr)->Release();
             double drawing[2] = {}, read[2] = {}, masking = 0.0, maskRead = 0.0;
             std::uint32_t draws[2] = {};
             for (int i = 0; i < 4; ++i) {

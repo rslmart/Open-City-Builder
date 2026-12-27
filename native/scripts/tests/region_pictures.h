@@ -154,7 +154,7 @@ struct PictureScene final : sc4::IRegionViewThumbnailHost {
     bool Even() const {
         dataView->AddRef();
         const std::uint32_t refs = dataView->Release();
-        return refs == 2 /* ours and the view's */ && paused == 0 && views.depth == 0 && !view.held && loading == 0 &&
+        return refs == 2 /* ours and the view's */ && heldPumps == 0 && paused == 0 && views.depth == 0 && !view.held && loading == 0 &&
                !properties->BoolValue(0x1c) && light.time == 21.0f && !sampling && render.store && terrainView.IsWaterGlareEnabled() && !sc4::moderncamera::g_state.classicHold && !render.background;
     }
 
@@ -163,7 +163,7 @@ struct PictureScene final : sc4::IRegionViewThumbnailHost {
         (*out)->AddRef();
         return true;
     }
-    cISC4App* App() override { return ++pumps, nullptr; }
+    cISC4App* App() override { return heldPumps += view.held, ++pumps, nullptr; }   // no message is pumped under the model hold
     sc4::cSC4City* City() override { return city_; }
     sc4::cISC4View3DWin* View() override { return &view; }
     SC4ViewUtilities* ViewUtilities() override { return &utilities; }
@@ -193,7 +193,7 @@ struct PictureScene final : sc4::IRegionViewThumbnailHost {
     sc4::cSTETerrainView3D terrainView{nullptr};
     sc4::cSC4RenderProperties* properties = [] { auto* p = new sc4::cSC4RenderProperties(); p->AddRef(); return p; }();
     cIGZUnknown* dataView = static_cast<sc4::cISC4OccupantFilter*>(new sc4::cSC4RealisticOccupantFilter());   // any that is not the pictures'
-    int paused = 0, pumps = 0, draws = 0, covers = 0, loading = 1;   // the whole-city loading that the pictures' begin asks for, still on
+    int paused = 0, pumps = 0, heldPumps = 0, draws = 0, covers = 0, loading = 1;   // the whole-city loading that the pictures' begin asks for, still on
 
     bool card = false, reads = true, sampling = false;   // whether the card has four samples to a pixel and they can be read; they are drawn into
     int begins = 0, sampled = 0;                         // asked for; pictures drawn into them, with the renderer's store off

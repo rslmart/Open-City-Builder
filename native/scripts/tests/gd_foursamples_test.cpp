@@ -3,7 +3,6 @@
 #include <epoxy/gl.h>
 
 #include <cstdio>
-#include <map>
 #include <set>
 #include <vector>
 
@@ -41,6 +40,7 @@ struct Card {
     bool shading = false, memory = true;
     float least = 0.0f;
     GLenum error = GL_NO_ERROR;
+    std::vector<GLuint> blit;   // the last one: read from, drawn to, the two rectangles, what is copied
 } card;
 
 void TakeOver() {
@@ -60,6 +60,9 @@ void TakeOver() {
     glEnable = [](GLenum what) { if (what == GL_SAMPLE_SHADING) card.shading = true; };
     glDisable = [](GLenum what) { if (what == GL_SAMPLE_SHADING) card.shading = false; };
     glMinSampleShading = [](GLfloat least) { card.least = least; };
+    glBlitFramebuffer = [](GLint a, GLint b, GLint c, GLint d, GLint e, GLint f, GLint g, GLint h, GLbitfield mask, GLenum) {
+        card.blit = {card.read, card.draw, GLuint(a), GLuint(b), GLuint(c), GLuint(d), GLuint(e), GLuint(f), GLuint(g), GLuint(h), mask};
+    };
     glReadPixels = [](GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*) { card.readFrom = card.read; };
 }
 }  // namespace
@@ -91,6 +94,7 @@ int main() {
     const GLuint samples = card.draw;
     CHECK(samples != frame && driver->ResolveFourSamples() && driver->ReadBack(pixels, width, height));
     CHECK(card.readFrom == frame && card.draw == samples);   // read where the four are one, and drawn on where they are not
+    CHECK((card.blit == std::vector<GLuint>{samples, frame, 0, 0, 64, 48, 0, 0, 64, 48, GL_COLOR_BUFFER_BIT}));   // the four made one: all of the picture, only its colour
     driver->EndFourSamples();
     CHECK(asBefore());
     if (failures == 0) std::puts("gd_foursamples: all passed");
