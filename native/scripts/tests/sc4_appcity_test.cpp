@@ -1362,6 +1362,10 @@ int main() {
             scene.reads = false;
             CHECK(drawn(11, 2, 2));
             scene.reads = true;
+            scene.badMask = true;   // the first mask's alpha cannot be cleared: that version in four, and both its pictures let go once
+            CHECK(drawn(7, 2, 2) && scene.held.size() == 2);
+            for (cIGZBuffer* picture : scene.held) CHECK(picture->Release() == 0);
+            scene.badMask = false;
             gd::SetViewEffectSettings({.sharpen = true});
             CHECK(drawn(9, 0, 0));
             gd::SetViewEffectSettings({});
@@ -1408,7 +1412,7 @@ int main() {
             CHECK(camera.Zoom() == 0 && camera.GetCustomMagnification() == 0.25f && scene.view.level == 1);
             CHECK(scene.view.filter == scene.dataView && scene.view.walks == 1 /* the pictures' own */ && scene.draws == 8 && scene.covers == 0);
             CHECK(scene.Even());
-            CHECK(notes("region pictures: version 2: ") == 7 && notes("region pictures: what outlives the city put back") == 1);
+            CHECK(notes("region pictures: version 2: ") == 8 && notes("region pictures: what outlives the city put back") == 1);
             host.scene = nullptr;
             messages->RemoveNotification(&heard, kPosted);
             messages->RemoveNotification(&heard, kCityShutsDown);

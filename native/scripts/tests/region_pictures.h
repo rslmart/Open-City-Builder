@@ -96,6 +96,12 @@ struct PictureCamera final : sc4::ICameraControlHost {
     bool PickTerrain(const cS3DVector3&, const cS3DVector3&, cS3DVector3&) override { return false; }
 };
 
+// A picture whose bits can be out of reach.
+struct PictureBuffer final : cGZBuffer {
+    bool Lock(eLockFlags flags) override { return !unlockable && cGZBuffer::Lock(flags); }
+    bool unlockable = false;
+};
+
 struct PictureScene final : sc4::IRegionViewThumbnailHost {
     // The player's data view comes back when the pictures' base view is popped.
     struct Views final : sc4::cISC4ViewManager {
@@ -118,9 +124,14 @@ struct PictureScene final : sc4::IRegionViewThumbnailHost {
         std::uint32_t Release() override { return 1; }
         cIGZBuffer* CopyColorBuffer(int, int, int, int, cIGZBuffer*) override {
             if (scene->sampling && !scene->reads) return nullptr;
-            auto* buffer = new cGZBuffer();
+            auto* buffer = new PictureBuffer();
             buffer->AddRef();
             buffer->Init(8, 8, cGZBufferColorType{kBufferColorARGB8888, 0x20});
+            if (scene->sampling && scene->badMask && scene->held.size() < 2) {   // the first picture and its mask, held for the count
+                buffer->AddRef();
+                scene->held.push_back(buffer);
+                buffer->unlockable = scene->held.size() == 2;
+            }
             return buffer;
         }
         PictureScene* scene = nullptr;
@@ -197,6 +208,8 @@ struct PictureScene final : sc4::IRegionViewThumbnailHost {
 
     bool card = false, reads = true, sampling = false;   // whether the card has four samples to a pixel and they can be read; they are drawn into
     int begins = 0, sampled = 0;                         // asked for; pictures drawn into them, with the renderer's store off
+    bool badMask = false;                                // the first mask of four samples cannot be locked ...
+    std::vector<cIGZBuffer*> held;                       // ... and it and its picture, with a count of ours
 
 private:
     sc4::ICameraControlHost* before_ = sc4::CameraControlHost();
