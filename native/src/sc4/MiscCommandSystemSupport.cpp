@@ -615,14 +615,13 @@ bool cGZMiscCommandSystemSupport::DoMessage(cIGZMessage2* message) {
         Output(out, 0, cRZVariant(static_cast<const cIGZString&>(path)));
         return true;
     }
-    case kGameDelay:
-        if (in->CompareParameterString(0, "frames", false)) {
-            if (g_host) g_host->GameDelay(int(Parameter(in, 1).GetValUint32()), false);
-        } else {
-            const std::uint32_t index = in->CompareParameterString(0, "time", false) ? 1 : 0;
-            if (g_host) g_host->GameDelay(int(Parameter(in, index).GetValUint32()), true);
-        }
+    case kGameDelay: {
+        const bool timed = !in->CompareParameterString(0, "frames", false);
+        const std::uint32_t index = !timed || in->CompareParameterString(0, "time", false) ? 1 : 0;
+        const int delay = int(Parameter(in, index).GetValUint32());
+        platform::AskPlayer([delay, timed] { if (g_host) g_host->GameDelay(delay, timed); return true; });   // port (simthread): the main thread's
         return true;
+    }
     case kGamePause: {
         const bool pause = Parameter(in, 0).GetValBool();
         const bool all = in->CompareParameterString(kGZAnyParameterID, "All", false);

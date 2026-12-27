@@ -399,7 +399,7 @@ int main() {
         others->AddRef();
         auto* builder = new cGZToolCommandSystemSupport();
         builder->AddRef();
-        Command pointer(0x0ba11ef8), page(0x0bb17c64), picture(0x2bb17574), road(0xcbade58e);
+        Command pointer(0x0ba11ef8), page(0x0bb17c64), picture(0x2bb17574), road(0xcbade58e), delay(0xcbb17c11);
         pointer.Number(0, 30).Number(1, 40).Number(2, 200);
         page.Text(0, "page");
         picture.Text(0, "picture").Number(3, 640).Number(4, 480);
@@ -411,10 +411,11 @@ int main() {
             native::SendScriptCheat(cheats, cRZString("second"), 7);
             others->DoMessage(&page.message);
             others->DoMessage(&picture.message);
+            others->DoMessage(&delay.message);
         });
-        CHECK(order.empty());
+        CHECK(order.empty() && shows.delays == 0);
         NextFrame();
-        CHECK(order == "first;pointer;drag;second;page;picture;");
+        CHECK(order == "first;pointer;drag;second;page;picture;" && shows.delays == 1);
         EndSteps();
         cheats->Release(), others->Release(), builder->Release();
         SetCommandSystemSupportHost(nullptr);
