@@ -189,7 +189,9 @@ public:
             if (asked_.empty()) break;
             const std::function<Answer()> show = std::move(asked_.front());
             asked_.pop_front();
+            const bool ahead = std::exchange(tAheadOfSave, false);   // a save's call may have opened the dialog whose pump this is: asked for now
             Answer answer = show();
+            tAheadOfSave = ahead;
             if (view == drops_) answers_.push_back(std::move(answer));   // else the city view went under the dialog
         }
         showing_ = false;

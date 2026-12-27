@@ -26,6 +26,7 @@
 // the pipe view's overlay. Without the mod, or without a whole copy, both halves are one and read the live terrain, as in the original.
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <list>
 #include <map>
@@ -522,7 +523,7 @@ private:
     float heightHi_ = 3.4028235e38f, heightLo_ = -3.4028235e38f;   // +0x94/+0x98 (refreshed by Update)
     std::shared_ptr<ITerrainSelection> selection_;                  // +0xa0
     std::shared_ptr<TerrainTextureBinding> gridTexture_;            // +0xd8
-    bool viewDirty_ = true;                     // +0x10c
+    std::atomic<bool> viewDirty_{true};         // +0x10c; port: set by the simulation thread, taken by the main thread
 };
 
 }  // namespace sc4

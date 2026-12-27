@@ -258,6 +258,16 @@ int main() {
         CHECK(order == std::vector<int>{0} && queue.AwaitsMain() && queue.Asks() && queue.Unfinished());
         FinishToolEvents();   // a change of the tools
         CHECK((order == std::vector<int>{0, 1, 2, 3, 4}) && queue.Empty() && !queue.Asks() && !queue.Unfinished() && CityCallsAtOnce());
+
+        // a save's call opens a dialog, whose pump shows what waits: a window command is made there, not asked for again
+        queue.Push({.kind = ToolEventKind::Call, .call = [&] {
+            AskPlayer([&] { CHECK(!ToolReplies::Wait()); return 0; });
+            queue.ShowAsked();
+            CHECK(ToolReplies::Wait());
+        }});
+        FinishCityCalls();
+        CHECK(!queue.Asks());
+        FinishToolEvents();
     }
 
     {   // What was drawn near a mouse event is known while that one is handled, and to none that is handled within it or behind it.

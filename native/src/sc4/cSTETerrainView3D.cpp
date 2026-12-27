@@ -812,8 +812,7 @@ void cSTETerrainView3D::ComputeDrawFrustumOptimizationInfo(const ITerrainDrawCon
 }
 
 void cSTETerrainView3D::ComputeViewFrustumOptimizationInfo(const ITerrainDrawContext& dc) {         // 0x1007470fe
-    if (!viewDirty_) return;
-    viewDirty_ = false;
+    if (!viewDirty_.exchange(false)) return;
     ComputeDrawRectsForViewFrustum(dc);
     ComputeHeightBasedCullingInfoForViewFrustum(dc);
 }
@@ -1279,7 +1278,7 @@ void cSTETerrainView3D::TakeGround() {
     const bool moved = heights.left <= heights.right, wet = water.left <= water.right;
     if (moved) ObtainHeightFieldInfo(heights);
     if (wet) ObtainWaterSurfaceInfo(water);
-    viewDirty_ |= moved || wet;
+    if (moved || wet) viewDirty_ = true;
     for (const auto& [cell, level] : news.levels) {
         if (level) PutLevelQuad(cell);
         else TakeLevelQuad(cell.x, cell.z);
