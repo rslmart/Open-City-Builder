@@ -607,11 +607,7 @@ void cSC4View3DWin::PushCommand(std::uint32_t id, std::uint32_t item, std::funct
     platform::ToolEventQueue().Push(std::move(event));
 }
 
-void cSC4View3DWin::ChangeTools(std::function<void()>&& change) {
-    if (!platform::CityCallsAtOnce()) return PushCommand(0, kButtonToolItem, std::move(change));
-    platform::FinishToolEvents();   // a question that waits is asked before the change looks at the city
-    change();
-}
+void cSC4View3DWin::ChangeTools(std::function<void()>&& change) { platform::CityCallsAtOnce() ? change() : PushCommand(0, kButtonToolItem, std::move(change)); }
 
 // ProcessCommand's body (0x10078e2e0). The original's binary-search tree of compares is a flat switch here; every command returns 0.
 bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool param1, std::uint32_t item) {

@@ -1852,10 +1852,16 @@ int main() {
                 return platform::ToolEvents::Answer();
             });
             CHECK(!manager->InitiateSituationByAutomataGroup(1, true, true) && !asked() && host.drives.empty());
+            automaton.shutDown = false, automaton.flags = 2;
+            vehicles.instances = {&automaton};
+            platform::ToolEventQueue().Ask([&] {   // what waited was the city's end
+                manager->Shutdown();
+                manager->Release();
+                return platform::ToolEvents::Answer();
+            });
+            CHECK(!manager->InitiateSituationByAutomataGroup(1, true, true) && host.drives.empty());
             platform::ToolEventQueue().Drop();
         }
-        CHECK(manager->Shutdown());
-        manager->Release();
         platform::CityLockData().worker = false;
         platform::CityLockData().mode = platform::SimThreadMode::Off;
         platform::CityLockData().hooks = nullptr;

@@ -252,7 +252,11 @@ bool cSC4CitySituationManager::DoMessage(cIGZMessage2* message) {
 // the first drivable automaton of the group (else a new one made for driving) goes on a joyride.
 bool cSC4CitySituationManager::InitiateSituationByAutomataGroup(std::uint32_t group, bool forOccupant, bool joyride) {
     // Port: a question that waits is asked before a car is chosen, not between that and its drive. In a step the drive waits instead.
-    if (platform::ToolsMayChange()) platform::FinishToolEvents();
+    if (platform::ToolsMayChange()) {
+        const cRZAutoRefCount<cSC4CitySituationManager> held(this);   // what waits may be the city's end
+        platform::FinishToolEvents();
+        if (!initialized_) return false;
+    }
     const std::vector<std::uint32_t> groups{group};
     for (auto it = situationTracks_.rbegin(); it != situationTracks_.rend(); ++it) {
         cISC4CitySituationAdvice* situation = it->advice.get();
@@ -285,7 +289,11 @@ bool cSC4CitySituationManager::InitiateSituationByAutomataGroup(std::uint32_t gr
 }
 
 bool cSC4CitySituationManager::InitiateSituationByGuid(std::uint32_t guid, bool forOccupant, std::uint32_t automataGroup) {
-    if (platform::ToolsMayChange()) platform::FinishToolEvents();   // port: as above
+    if (platform::ToolsMayChange()) {   // port: as above
+        const cRZAutoRefCount<cSC4CitySituationManager> held(this);
+        platform::FinishToolEvents();
+        if (!initialized_) return false;
+    }
     ICitySituationManagerHost* host = CitySituationManagerHost();
     cRZAutoRefCount<cISC4CitySituationAdvice> situation;
     if (cISC4CitySituationAdvice* found = host ? host->AdvisorSituationByGuid(guid) : nullptr) {
