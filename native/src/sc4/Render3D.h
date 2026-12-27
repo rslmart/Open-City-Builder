@@ -762,7 +762,7 @@ public:
     static inline double sweepPictureMs = 4.0;          // what a picture draws of that at least (SweepLight)
     static inline double sweepFromMs = 20.0;            // ... where the whole view takes so long; else it is drawn at once
     static inline double sweepBusyMs = 20.0;            // ... but nothing where the picture has drawn for so long already
-    static inline double sweepSoonMs = 1000.0;          // after so long twice that, in every picture
+    static inline double sweepSoonMs = 1000.0;          // after so long twice that, and also in busier pictures
     static inline double sweepLateMs = 3000.0;          // all that is left at once after so long
     static inline double sweepRoomMs = 10000.0;         // the second store goes so long after the last one
     double wholeMs[5] = {};                             // per zoom, at magnification 1: what the last picture took that drew all of the view; 0: none yet

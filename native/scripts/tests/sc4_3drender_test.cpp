@@ -1339,7 +1339,9 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             for (int i = 0; i < 9; ++i) CHECK(shows() == old && drawn == 1);
             cSC43DRender::sweepBusyMs = -1.0;
             for (int i = 0; i < 3; ++i) CHECK(shows() == old && drawn == 0);
-            cSC43DRender::sweepBusyMs = 1.0e9;
+            cSC43DRender::sweepSoonMs = -1.0;   // nor when it is to be over soon
+            CHECK(shows() == old && drawn == 0);
+            cSC43DRender::sweepSoonMs = cSC43DRender::sweepBusyMs = 1.0e9;
             until(old, light);
             old = light;
             light = dusk();

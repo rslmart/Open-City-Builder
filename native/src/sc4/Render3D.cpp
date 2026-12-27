@@ -1458,7 +1458,7 @@ bool cSC43DRender::SweepLight(double since) {
     if (!sweep_ || !stepsStatics_ || storeStale_ || !backingStoreValid_) return false;
     LightSweep& sweep = *sweep_;
     const bool soon = begin - sweep.begun > sweepSoonMs;   // it is to be over before the next light
-    if (!soon && begin - since > sweepBusyMs) return false;
+    if (begin - since > (soon ? 2.5 : 1.0) * sweepBusyMs) return false;   // a long picture gets no longer: a view that fills in after a zoom is drawn anew again and again
     ground_->HoldDaylight(&sweep.to);
     if (!drawContext_->KeepDrawnLight()) return ground_->HoldDaylight(nullptr), false;
     drawsFree_ = sweeping_ = true;
