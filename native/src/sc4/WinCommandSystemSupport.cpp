@@ -119,11 +119,13 @@ void cGZWinCommandSystemSupport::SetCursor(int x, int y) {
 
 // One step of a cursor glide towards (x, y) at `speed` pixels a second (at least 4): the timer measures the time since
 // the last step, a step of under 2 pixels waits for more. `wait` loops (50 ms apart) until the cursor is there;
-// otherwise the command answers status 1 and the script calls again.
+// otherwise the command answers status 1 and the script calls again. Port: a pointer that a step has not moved (the target
+// is outside the window, or a script drives the input) ends the wait; the original loops for ever.
 void cGZWinCommandSystemSupport::MoveCursor(int x, int y, float speed, bool wait, cIGZCommandParameterSet* out) {
     if (!(speed > 4.0f)) speed = 4.0f;
     if (!cursorTimer_.IsTimerRunning()) cursorTimer_.Start();
-    for (;;) {
+    bool stepped = false;
+    for (int lastX = 0, lastY = 0;;) {
         int cursorX = 0, cursorY = 0;
         if (g_winHost) g_winHost->GetCursorPosition(cursorX, cursorY);
         const float step = float(cursorTimer_.GetElapsedTimeU32()) * speed * 0.001f;
@@ -133,6 +135,8 @@ void cGZWinCommandSystemSupport::MoveCursor(int x, int y, float speed, bool wait
             const int dx = x - cursorX, dz = y - cursorY;
             distance = std::sqrt(float(dx * dx + dz * dz));
             if (!(step < distance)) break;   // the last step lands on the target
+            if (stepped && cursorX == lastX && cursorY == lastY) break;
+            stepped = true, lastX = cursorX, lastY = cursorY;
             const float part = step / distance;
             SetCursor(int(part * float(dx) + float(cursorX)), int(part * float(dz) + float(cursorY)));
         }

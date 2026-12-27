@@ -7,6 +7,8 @@
 #include <string>
 #include <thread>
 
+#include <SDL.h>
+
 #include "city_owner.h"
 #include "fake_occupant.h"
 #include "gz/CommandParameterSet.h"
@@ -344,6 +346,13 @@ int main() {
         platform::ToolReplyQueue().Run();
         CHECK(host.looks == 2);
         EndSteps();
+        // a glide that waits, with a pointer that stays where it is: it ends (the clock goes on 10 ms with each look at it)
+        g_clockNS = [] { static std::uint64_t ns = 1'000'000'000; return ns += 10'000'000; };
+        Command blocked(0x0ba11ef8);
+        blocked.Number(0, 30000).Number(1, 40).Number(2, 200).Flag(3, true);
+        windows->DoMessage(&blocked.message);
+        CHECK(host.looks == 4 && blocked.Status() == 0);
+        g_clockNS = nullptr;
         SetWinCommandSupportHost(nullptr);
         windows->Release();
     }
