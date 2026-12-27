@@ -79,7 +79,12 @@ struct FakeMS final : cIGZMessageServer {
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return 1; }
     std::uint32_t Release() override { return 1; }
-    bool MessageSend(const cGZMessage& m) override { sent.push_back(m); return true; }
+    int modalWithoutCity = 0;   // a dialog's begin or end sent while the simulation may run
+    bool MessageSend(const cGZMessage& m) override {
+        if ((m.type == kWinMgrModalBegin || m.type == kWinMgrModalEnd) && platform::CityLockData().parkDepth == 0) ++modalWithoutCity;
+        sent.push_back(m);
+        return true;
+    }
     bool MessagePost(const cGZMessage&, bool) override { return true; }
     bool AddNotification(cIGZMessageTarget*, std::uint32_t) override { return true; }
     bool RemoveNotification(cIGZMessageTarget*, std::uint32_t) override { return true; }
@@ -549,7 +554,7 @@ int main() {
         const int idles0 = host.fw.idles;
         std::uint64_t r = mgr->DoModalWin(dlg);
         CHECK(r == 42);
-        CHECK(sawModal && sawFlag);
+        CHECK(sawModal && sawFlag && host.ms.modalWithoutCity == 0);
         CHECK(mgr->modalFw == &host.fw);               // the framework pointer is handed to the loop
         CHECK(!mgr->IsModal() && mgr->ModalWindow() == nullptr);
         CHECK(!dlg->GetFlag(kWinFlagModal));

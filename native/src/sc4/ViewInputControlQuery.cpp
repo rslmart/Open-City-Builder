@@ -483,7 +483,7 @@ bool cSC4ViewInputControlQuery::DoMessage(cIGZMessage2* message) {
             if (!sim || sim->FrameCount() % 10 != 0) return false;
             cIGZWin* dialog = sQueryDialog_;
             if (!dialog || !sEnumSetFunction_) return false;
-            platform::AssertMainSide("the query dialog's rows");   // the simulation stands while it is open (WinMgr::RunModalLoop)
+            platform::AssertMainSide("the query dialog's rows");   // the simulation stands while it is open (cGZWinMgrBase::DoModalWin)
             if (sEnumContext1_) dialog->EnumChildren(kGZIID_cIGZWin, sEnumSetFunction_, sEnumContext1_);
             if (!sEnumContext2_) return false;
             dialog->EnumChildren(kGZIID_cIGZWin, sEnumSetFunction_, sEnumContext2_);

@@ -105,8 +105,6 @@ void WinMgr::DispatchPosted() {
 std::uint64_t WinMgr::RunModalLoop(cIGZWin* window, cIGZFrameWork*, std::uint32_t noResult, std::uint32_t abortCode) {
     platform::AssertMainSide("WinMgr::RunModalLoop");
     if (!modalPump) return abortCode;   // nothing can end the dialog
-    // No tick under a dialog (the original holds a game pause around every one), and its pump keeps the city.
-    const platform::CityExclusive whole("dialog");
     const platform::PaintScope live(false);   // the dialog's frames are not part of a paint or a handler that opened it
     const platform::ShowScope noPicture(false);
     ++modalCount;

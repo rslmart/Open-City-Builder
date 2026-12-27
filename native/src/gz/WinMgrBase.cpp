@@ -7,6 +7,7 @@
 
 #include "gz/Cursor.h"
 #include "gz/WinMsgBox.h"
+#include "platform/CityLock.h"
 
 namespace gz {
 
@@ -458,6 +459,9 @@ std::uint64_t cGZWinMgrBase::DoModalWin(cIGZWin* window) {
     if (oldModal) oldModal->AddRef();
     const bool parentNotValid = parent ? !IsWindowValid(parent) : true;
 
+    // Port (simthread): no tick under a dialog (the original holds a game pause around every one), and its pump keeps the city. Both messages are
+    // sent with it too: the sound handler, which is the city's, keeps a list of the modal windows (sc4audio/AudioEventHandler.h).
+    const platform::CityExclusive whole("dialog");
     window->AddRef();
     cGZMessage begin;
     begin.type = kWinMgrModalBegin;
