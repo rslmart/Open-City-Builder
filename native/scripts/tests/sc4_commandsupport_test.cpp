@@ -9,6 +9,7 @@
 
 #include <SDL.h>
 
+#include "app/NativeLuaExtensions.h"
 #include "city_owner.h"
 #include "fake_occupant.h"
 #include "gz/CommandParameterSet.h"
@@ -92,7 +93,12 @@ struct ToolHostFake final : IToolCommandSupportHost {
     bool PlaceZone(SC4CellRegion<int>& cells, int type, bool, std::int64_t& cost) override { region = cells; zoneType = type; cost = 5; return true; }
     bool PlaceNetworkOccupants(std::uint32_t, int, int, int, int) override { return true; }
     int drags = 0;
-    void WithNetworkUITool(std::uint32_t, void (*)(void*), void*) override { CHECK(platform::OnMainThread() && platform::OwnsCityLock()); ++drags; }
+    std::string* order = nullptr;
+    void WithNetworkUITool(std::uint32_t, void (*)(void*), void*) override {
+        CHECK(platform::OnMainThread() && platform::OwnsCityLock());
+        ++drags;
+        if (order) *order += "drag;";
+    }
     bool GetViewTarget(float out[3]) override { std::memcpy(out, target, sizeof target); return true; }
     bool SetViewTarget(const float p[3]) override { std::memcpy(moved, p, sizeof moved); return true; }
     bool HasTerrain() override { return true; }
@@ -103,7 +109,12 @@ struct ToolHostFake final : IToolCommandSupportHost {
 
 struct WinHostFake final : IWinCommandSupportHost {
     int looks = 0;
-    void GetCursorPosition(int& x, int& y) override { CHECK(platform::OnMainThread()); x = y = 0, ++looks; }
+    std::string* order = nullptr;
+    void GetCursorPosition(int& x, int& y) override {
+        CHECK(platform::OnMainThread());
+        x = y = 0, ++looks;
+        if (order) *order += "pointer;";
+    }
     void SetCursorPosition(int, int) override {}
     void SetScriptedInput(std::uint32_t, bool) override {}
     cIGZWin* CreateWindowFromScript(std::uint32_t, cIGZWin*, std::uint32_t) override { return nullptr; }
@@ -112,11 +123,29 @@ struct WinHostFake final : IWinCommandSupportHost {
     void GameDelay(int, bool) override {}
 };
 
-// The command made in a step of the simulation thread (built-in mod "simthread"); what it leaves for the main thread waits.
-void InStep(cGZCommandSystemSupport* support, Command& command) {
+struct CheatHeard final : cIGZMessageTarget {
+    std::string& order;
+    explicit CheatHeard(std::string& o) : order(o) {}
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 2; }
+    std::uint32_t Release() override { return 1; }
+    bool DoMessage(cGZMessage& m) override {
+        order += std::string(platform::OnMainThread() ? "" : "!") + reinterpret_cast<cIGZString*>(m.param2)->ToChar() + ";";
+        return true;
+    }
+};
+
+// Made in a step of the simulation thread (built-in mod "simthread"); what it leaves for the main thread waits for NextFrame.
+template <class Call> void InStep(Call call) {
     platform::CityLockState& city = platform::CityLockData();
     city.mode = platform::SimThreadMode::Normal, city.worker = true, city.owner = std::this_thread::get_id();
-    std::thread([&] { const AsTheOwner step; support->DoMessage(&command.message); }).join();
+    std::thread([&] { const AsTheOwner step; call(); }).join();
+}
+void InStep(cGZCommandSystemSupport* support, Command& command) { InStep([&] { support->DoMessage(&command.message); }); }
+void NextFrame() {   // the replies first, then what was asked (app/ToolDialog.h)
+    platform::ToolReplyQueue().Run();
+    if (platform::ToolEventQueue().Asks()) platform::ToolEventQueue().ShowAsked();
+    platform::ToolEventQueue().Drain([](const auto&) {});
 }
 void EndSteps() { platform::CityLockData().worker = false, platform::CityLockData().mode = platform::SimThreadMode::Off; }
 std::string SourceOf(const char* path) {
@@ -242,8 +271,8 @@ int main() {
         CHECK(now.Status() == 0 && fails.Status() == 2 && misc.shown == "a;b;");
         InStep(support, later);
         InStep(support, empty);
-        CHECK(later.Status() == 0 && empty.Status() == 2 && misc.shown == "a;b;" && !platform::CityLockData().asking);
-        platform::ToolReplyQueue().Run();
+        CHECK(later.Status() == 0 && empty.Status() == 2 && misc.shown == "a;b;");
+        NextFrame();
         CHECK(misc.shown == "a;b;c;");
         EndSteps();
     }
@@ -255,7 +284,7 @@ int main() {
         support->DoMessage(&now.message);
         InStep(support, later);
         CHECK(now.Status() == 2 && later.Status() == 0 && misc.shown == "a;b;c;u;");
-        platform::ToolReplyQueue().Run();
+        NextFrame();
         CHECK(misc.shown == "a;b;c;u;v;");
         EndSteps();
     }
@@ -319,10 +348,9 @@ int main() {
         tools->DoMessage(&drag.message);
         CHECK(tool.drags == 1 && drag.Status() == 2);
         InStep(tools, later);
-        CHECK(tool.drags == 1 && later.Status() == 2 && platform::ToolEventQueue().Asks());
-        platform::ToolEventQueue().ShowAsked();
-        CHECK(tool.drags == 2 && !platform::ToolEventQueue().Asks());
-        platform::ToolEventQueue().Drain([](const auto&) {});
+        CHECK(tool.drags == 1 && later.Status() == 2);
+        NextFrame();
+        CHECK(tool.drags == 2);
         EndSteps();
     }
     tools->Release();
@@ -343,7 +371,7 @@ int main() {
         CHECK(host.looks == 1 && now.Status() == 1);   // not there yet
         InStep(windows, later);
         CHECK(host.looks == 1 && later.Status() == 0);
-        platform::ToolReplyQueue().Run();
+        NextFrame();
         CHECK(host.looks == 2);
         EndSteps();
         // a glide that waits, with a pointer that stays where it is: it ends (the clock goes on 10 ms with each look at it)
@@ -353,15 +381,47 @@ int main() {
         windows->DoMessage(&blocked.message);
         CHECK(host.looks == 4 && blocked.Status() == 0);
         g_clockNS = nullptr;
+        // one script's cheats, window, browser and snapshot commands and its drag: in its order
+        auto* cheats = new cGZCheatCodeManager();
+        cheats->AddRef();
+        MiscHostFake shows;
+        SetCommandSystemSupportHost(&shows);
+        std::string& order = shows.shown;
+        CheatHeard heard(order);
+        cheats->AddNotification(&heard, 0);
+        host.order = tool.order = &order;
+        auto* others = new cGZMiscCommandSystemSupport();
+        others->AddRef();
+        auto* builder = new cGZToolCommandSystemSupport();
+        builder->AddRef();
+        Command pointer(0x0ba11ef8), page(0x0bb17c64), picture(0x2bb17574), road(0xcbade58e);
+        pointer.Number(0, 30).Number(1, 40).Number(2, 200);
+        page.Text(0, "page");
+        picture.Text(0, "picture").Number(3, 640).Number(4, 480);
+        road.Text(0, "Road").Flag(5, true);
+        InStep([&] {
+            native::SendScriptCheat(cheats, cRZString("first"), 7);
+            windows->DoMessage(&pointer.message);
+            builder->DoMessage(&road.message);
+            native::SendScriptCheat(cheats, cRZString("second"), 7);
+            others->DoMessage(&page.message);
+            others->DoMessage(&picture.message);
+        });
+        CHECK(order.empty());
+        NextFrame();
+        CHECK(order == "first;pointer;drag;second;page;picture;");
+        EndSteps();
+        cheats->Release(), others->Release(), builder->Release();
+        SetCommandSystemSupportHost(nullptr);
+        SetToolCommandSupportHost(nullptr);
         SetWinCommandSupportHost(nullptr);
         windows->Release();
     }
-    // what app/ hands over, by its text: SC4SIM.dll's notice after the walk over the occupants, and a script's cheat
+    // what app/ hands over, by its text: SC4SIM.dll's notice after the walk over the occupants
     {
-        const std::string mods = SourceOf("src/app/NativeDllMods.cpp"), lua = SourceOf("src/app/NativeLuaExtensions.cpp");
+        const std::string mods = SourceOf("src/app/NativeDllMods.cpp");
         const std::size_t walk = mods.find("occupants->IterateOccupants(&CheckPump"), ask = mods.find("AskPlayer([source = scan.dry]");
         CHECK(walk != std::string::npos && ask != std::string::npos && walk < ask);
-        CHECK(lua.find("AskPlayer([cheats, text, id] { return cheats->SendCheatNotifications(") != std::string::npos);
     }
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;

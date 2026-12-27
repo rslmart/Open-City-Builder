@@ -349,7 +349,7 @@ bool cGZMiscCommandSystemSupport::DoMessage(cIGZMessage2* message) {
         const cRZString url = StringParameter(in, 0);
         const bool minimize = !Parameter(in, 1).GetValBool();
         const auto open = [url, minimize] { return g_host && g_host->ViewExternalWebBrowser(url, minimize); };
-        if (platform::ToolReplies::Wait()) platform::ToolReplyQueue().Make([open] { open(); });   // port (simthread): the main thread's
+        if (platform::ToolReplies::Wait()) platform::AskPlayer(open);   // port (simthread): the main thread's
         else if (!open()) out->SetStatusParameterValue(2);
         return true;
     }
@@ -401,10 +401,9 @@ bool cGZMiscCommandSystemSupport::DoMessage(cIGZMessage2* message) {
             const std::uint32_t width = Parameter(in, 3).GetValUint32(), height = Parameter(in, 4).GetValUint32();
             if (width == 0 || height == 0) return true;
             const auto take = [path, x, y, width, height] { return g_host && g_host->TakeSnapshot(path, x, y, width, height); };
-            // Port (simthread): the picture is the main thread's, which takes it before it draws the next one. The script goes on at once: its answer
-            // says that it was asked for.
+            // Port (simthread): the picture is the main thread's, which takes it before it draws the next one, in one line with the script's cheats.
             const bool later = platform::ToolReplies::Wait();
-            if (later) platform::ToolReplyQueue().Make([take] { take(); });
+            if (later) platform::AskPlayer(take);
             if (later || take()) out->SetStatusParameterValue(0);
         }
         return true;

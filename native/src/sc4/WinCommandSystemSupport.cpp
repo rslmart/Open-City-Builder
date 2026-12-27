@@ -178,18 +178,17 @@ bool cGZWinCommandSystemSupport::DoMessage(cIGZMessage2* message) {
     auto* in = static_cast<cIGZCommandParameterSet*>(standard->GetVoid1());
     auto* out = static_cast<cIGZCommandParameterSet*>(standard->GetVoid2());
     if (platform::ToolReplies::Wait()) {
-        // Port (simthread): the windows are the main thread's. It makes the command in its next frame, from a copy, and what that answers is lost: the
-        // script sees that it was asked for. Whether a window is there cannot be told without looking: no.
+        // Port (simthread): the windows are the main thread's. It makes the command in its next frame, from a copy, in one line with the script's cheats.
         if (type == kIsWindowPresent) return out->SetStatusParameterValue(2), true;
         const auto copy = std::make_shared<cGZCommandParameterSet>();
         for (std::uint32_t id = in->GetFirstParameterID(); id != kGZNoParameterID; id = in->GetNextParameterID(id)) copy->SetParameter(id, *in->GetParameter(id));
-        platform::ToolReplyQueue().Make([this, type, copy] {
+        platform::AskPlayer([this, type, copy] {
             cGZCommandParameterSet answer;
             cRZMessage2Standard command;
             command.SetType(type);
             command.SetVoid1(copy.get());
             command.SetVoid2(&answer);
-            DoMessage(&command);
+            return DoMessage(&command);
         });
         return true;
     }
