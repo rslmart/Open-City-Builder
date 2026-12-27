@@ -33,8 +33,10 @@
 #include "sc4/LotConfigurationManager.h"
 #include "sc4/NetworkTool.h"
 #include "sc4/NetworkToolUI.h"
+#include "sc4/PipeOccupant.h"
 #include "sc4/Render3D.h"
 #include "sc4/ServiceLocator.h"
+#include "sc4/SubwayOccupant.h"
 #include "sc4/ViewInputControlPlaceLot.h"
 #include "sc4/ViewUtilities.h"
 #include "sc4/WinSC4App.h"
@@ -238,6 +240,7 @@ public:
     bool PlaceNetworkOccupants(std::uint32_t networkType, int x0, int z0, int x1, int z1) override {
         cSC4NetworkTool* tool = native::NativeManagerNetworkTool(networkType);
         if (!tool) return false;
+        if (networkType == sc4::kPipeNetworkType || networkType == sc4::kSubwayNetworkType) tool->Init();   // port: the player's is another tool
         const bool placed = tool->PlaceNetworkOccupants(x0, z0, x1, z1, 0, nullptr, true, -1);
         tool->Shutdown();   // the original shuts the tool down after the placement (slot 0x10)
         return placed;
