@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <forward_list>
 #include <vector>
 
 #include "sc4/OverlayManager.h"
@@ -20,11 +21,6 @@ static bool RectEq(const cRZRect& r, int l, int t, int rr, int b) {
 }
 static bool RectEq(const cRZRect& a, const cRZRect& b) {
     return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
-}
-static std::size_t BucketSize(const std::forward_list<std::uint32_t>& list) {
-    std::size_t n = 0;
-    for (auto it = list.begin(); it != list.end(); ++it) ++n;
-    return n;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -876,7 +872,7 @@ static void TestSpatialIndexAndStaticRects(FakeHost& host) {
     manager.SDSAdd(b, manager.Overlays()[b].rect);
     const auto& buckets = manager.SpatialIndex();
     CHECK(!buckets[0].empty() && !buckets[6 * 8 + 6].empty());
-    CHECK(BucketSize(buckets[6 * 8 + 6]) == 2);                          // duplicate kept, de-duplicated at draw time
+    CHECK(buckets[6 * 8 + 6].size() == 2);                          // duplicate kept, de-duplicated at draw time
 
     // The culling info covers rows 0..8 and all columns: both overlays are found once each.
     std::vector<std::uint32_t> found;
@@ -895,7 +891,7 @@ static void TestSpatialIndexAndStaticRects(FakeHost& host) {
 
     // SDSRemove unlinks one copy; the duplicate stays.
     manager.SDSRemove(b, manager.Overlays()[b].rect);               // both copies go
-    CHECK(BucketSize(buckets[6 * 8 + 6]) == 0);
+    CHECK(buckets[6 * 8 + 6].size() == 0);
 
     // UpdateStaticOverlayRect clips to the visible rect and only rebuilds the index on a change.
     const int redisplayBefore = host.redisplayCalls;
@@ -919,6 +915,46 @@ static void TestSpatialIndexAndStaticRects(FakeHost& host) {
     manager.SetOverlayAlpha(a, 1.0f);   // forces a redisplay of a non-empty rect? a is empty, so pick b
     manager.UpdateStaticOverlayRect(b, cRZRect{1, 1, 3, 3});
     CHECK(host.lastRedisplayWater == 0);
+    manager.Shutdown();
+}
+
+// One cell's walk, after adds and removals in the middle, against the original's list (push_front, remove).
+static void TestSpatialIndexWalkOrder(FakeHost& host) {
+    host.quality = 2;
+    cSTEOverlayManager manager(&host);
+    manager.Init(nullptr, false, false);
+    const IOverlayTexture* texture = host.factory.GetTexture(0x11u);
+    const cRZRect cell{0, 0, 1, 1};
+    std::forward_list<std::uint32_t> model;
+    const auto add = [&] {
+        const std::uint32_t slot = manager.AddOverlay(texture, cell, cS3DMatrix4{}, 0);
+        model.push_front(slot);
+        return slot;
+    };
+    const auto same = [&] {
+        std::vector<std::uint32_t> walk;   // the list, each slot at its first place
+        for (std::uint32_t slot : model)
+            if (std::find(walk.begin(), walk.end(), slot) == walk.end()) walk.push_back(slot);
+        std::vector<std::uint32_t> found;
+        manager.SDSFindOverlaysToDraw(found);
+        const auto& bucket = manager.SpatialIndex()[0];
+        return found == walk && std::equal(bucket.rbegin(), bucket.rend(), model.begin(), model.end());
+    };
+    std::uint32_t slots[5];
+    for (std::uint32_t& slot : slots) slot = add();
+    CHECK(same());
+    manager.SDSAdd(slots[1], cell);   // a second copy, newer than the others
+    model.push_front(slots[1]);
+    CHECK(same());
+    manager.RemoveOverlay(slots[2]);
+    model.remove(slots[2]);
+    CHECK(same());
+    manager.SDSRemove(slots[1], cell);   // both copies, with others between them
+    model.remove(slots[1]);
+    CHECK(same());
+    add();
+    add();
+    CHECK(same());
     manager.Shutdown();
 }
 
@@ -1136,6 +1172,7 @@ int main() {
     TestChangesReported(host);
     TestAddShadow(host);
     TestSpatialIndexAndStaticRects(host);
+    TestSpatialIndexWalkOrder(host);
     TestDrawPass(host);
     TestCofactors();
     // every fake texture was created by the test or its fake factory; the game only held references

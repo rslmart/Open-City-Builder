@@ -698,7 +698,7 @@ void cSTEOverlayManager::SDSAdd(std::uint32_t slot, const cRZRect& rect) {   // 
     for (int z = top; z < bottom; ++z)
         for (int x = left; x < right; ++x) {
             const std::size_t index = static_cast<std::size_t>(sdsWidth_ * z + x);
-            if (index < spatialIndex_.size()) spatialIndex_[index].push_front(slot);
+            if (index < spatialIndex_.size()) spatialIndex_[index].push_back(slot);
         }
 }
 
@@ -712,7 +712,7 @@ void cSTEOverlayManager::SDSRemove(std::uint32_t slot, const cRZRect& rect) {   
     for (int z = top; z < bottom; ++z)
         for (int x = left; x < right; ++x) {
             const std::size_t index = static_cast<std::size_t>(sdsWidth_ * z + x);
-            if (index < spatialIndex_.size()) spatialIndex_[index].remove(slot);
+            if (index < spatialIndex_.size()) std::erase(spatialIndex_[index], slot);   // every copy
         }
 }
 
@@ -736,7 +736,9 @@ void cSTEOverlayManager::SDSFindOverlaysToDraw(std::vector<std::uint32_t>& out) 
         for (int x = firstCol; x < lastCol; ++x) {
             const std::size_t index = static_cast<std::size_t>(sdsWidth_ * z + x);
             if (index >= spatialIndex_.size()) continue;
-            for (std::uint32_t slot : spatialIndex_[index]) {
+            const std::vector<std::uint32_t>& bucket = spatialIndex_[index];
+            for (auto it = bucket.rbegin(); it != bucket.rend(); ++it) {   // newest first
+                const std::uint32_t slot = *it;
                 cOverlay& overlay = overlays_[slot];
                 if (overlay.frameStamp != frameStamp_) {
                     overlay.frameStamp = frameStamp_;

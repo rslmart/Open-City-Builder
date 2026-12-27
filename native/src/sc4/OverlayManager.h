@@ -29,6 +29,7 @@
 //   +0x130 int decals drawn last pass       +0x134 int shadows drawn last pass
 //   +0x138 u16 spatial-index frame stamp    +0x13c int sds cell shift (0)  +0x140 int sds width (cells x)
 //   +0x144 int sds height (cells z)         +0x148 std::vector<std::forward_list<u32>> spatial index buckets
+//                                            (lists in the original; here arrays, newest last, walked from the back)
 //   +0x160 end
 //
 // cOverlay (200 bytes): +0 free link / overlay slot, +4 unused, +8 u64 flags, +0x10 u8 draw mode, +0x12 u16 frame
@@ -55,7 +56,6 @@
 #pragma once
 #include <array>
 #include <cstdint>
-#include <forward_list>
 #include <vector>
 
 #include "gz/StreamOps.h"
@@ -386,7 +386,7 @@ public:
     cSC4SlotArray<cOverlay>& Overlays() { platform::AssertNotPreparing("cSTEOverlayManager::Overlays"); return overlays_; }
     cSC4SlotArray<cDecal>& Decals() { platform::AssertNotPreparing("cSTEOverlayManager::Decals"); return decals_; }
     cSC4SlotArray<cRingDecal>& RingDecals() { platform::AssertNotPreparing("cSTEOverlayManager::RingDecals"); return ringDecals_; }
-    std::vector<std::forward_list<std::uint32_t>>& SpatialIndex() { platform::AssertNotPreparing("cSTEOverlayManager::SpatialIndex"); return spatialIndex_; }
+    std::vector<std::vector<std::uint32_t>>& SpatialIndex() { platform::AssertNotPreparing("cSTEOverlayManager::SpatialIndex"); return spatialIndex_; }
     IOverlayHost* Host() const { return host_; }
     // Port: moves whenever what a shadow draws may have changed (its rectangle, matrices, texture, enabled bit or its slot).
     // Decals without the shadow flag, which move in every picture, leave it alone.
@@ -440,7 +440,7 @@ private:
     int sdsShift_ = 0;                 // +0x13c
     int sdsWidth_ = 0;                 // +0x140
     int sdsHeight_ = 0;                // +0x144
-    std::vector<std::forward_list<std::uint32_t>> spatialIndex_;   // +0x148
+    std::vector<std::vector<std::uint32_t>> spatialIndex_;         // +0x148, newest last
 };
 
 // Free helper of the original's translation unit @0x10072c5fc: the cofactor/adjugate matrix of a 4x4 transform. The
