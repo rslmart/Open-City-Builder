@@ -976,7 +976,8 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         button->Release();
     }
     void SetDrawContextFrameMarker(void* drawContext, std::uint32_t frame) override {}
-    void OnView3DCreate(cISC4View3DWin* view) override {}
+    // port: the host outlives the city, the original's mark is a byte of the view, cleared by its constructor
+    void OnView3DCreate(cISC4View3DWin* view) override { rewardsUnlocked_ = false; }
     void OnView3DShutdown() override {
         platform::ToolEventQueue().Drop();
         platform::ToolReplyQueue().Drop();
