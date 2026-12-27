@@ -26,6 +26,7 @@
 #include "gz/GZCOMDirector.h"
 #include "lua/SCLuaInstance.h"
 #include "lua/SCLuaScripts.h"
+#include "rz/cRZAutoRefCount.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZString.h"
 #include "rz/RZStringUtils.h"
@@ -406,7 +407,9 @@ int L_mysim_dispatch_tool(lua_State*) {
     cISC4Advisor* advisor = system && ctx ? system->GetAdvisor(ctx->GetAdvisorID()) : nullptr;
     cISC4MySim* sim = nullptr;
     if (advisor && advisor->QueryInterface(kGZIID_cISC4MySimLink, reinterpret_cast<void**>(&sim)) && sim) {
-        sim->CreateDispatchTool();
+        // Port: from a step the view's tool is changed behind it, as for a script's command (cSC4View3DWin::ScriptCommand).
+        const auto start = [held = cRZAutoRefCount<cISC4MySim>(sim)] { held->CreateDispatchTool(); };
+        if (platform::ToolsMayChange()) start(); else platform::BehindStep(start);
         sim->Release();
     }
     return 0;
