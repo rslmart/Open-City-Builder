@@ -4529,7 +4529,8 @@ void cSTETerrain::ComputeMaxHeightsForEdgeVertices(const TerrainRect& a, const T
     }
     if (count < 0) return;
     for (std::int32_t i = 0; i <= count; ++i) {
-        if (static_cast<std::size_t>(offset) >= heights.size()) break;
+        // PORT-ONLY guard, as above: a save whose terrain is smaller than its place in the region
+        if (static_cast<std::size_t>(offset) >= heights.size() || static_cast<std::uint32_t>(index) >= totalVerts_) break;
         const float height = heights[static_cast<std::size_t>(offset)];
         float& value = out[index];
         if (value <= height && value != height) value = height;
