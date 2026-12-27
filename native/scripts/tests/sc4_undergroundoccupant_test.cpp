@@ -16,7 +16,7 @@
 #include "sc4/DBSegment.h"
 #include "sc4/DrawContext.h"
 #include "sc4/RenderProperties.h"
-#include "sc4/UndergroundOccupant.h"
+#include "sc4/UndergroundPieceModel.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -799,7 +799,23 @@ int main() {
         host.createdModel = nullptr;   // released by the occupant; the fake's Release only counts
     }
 
-    occupant->Release();
+    // ---- the piece's model --------------------------------------------------------------------------------------
+    // The renderer keeps a model that was removed while its change waits in the queue: the piece has to last as long.
+    {
+        auto* model = new cSC4UndergroundPieceModel(*occupant);
+        model->AddRef();            // the renderer's
+        model->SetOwner(nullptr);   // as the placeable object's RemoveAll
+        occupant->AddRef();
+        CHECK(occupant->Release() == 2);
+        std::uint32_t sort = 0, before = 0;
+        occupant->GetSortValue(before);
+        occupant->Release();        // the tool's, or the last message's
+        model->GetSortValue(sort);  // a view that scrolls is drawn
+        CHECK(sort == before);
+        occupant->AddRef();
+        model->Release();
+        CHECK(occupant->Release() == 0);   // nothing else held it
+    }
 
     SetUndergroundOccupantHost(nullptr);
     SetNetworkOccupantHost(nullptr);

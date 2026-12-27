@@ -57,6 +57,7 @@ INetworkModelHost* NetworkModelHost() { return g_host; }
 void SetNetworkModelHost(INetworkModelHost* host) { g_host = host; }
 
 cSC4NetworkOccupantModel::cSC4NetworkOccupantModel(cSC4NetworkOccupant& occupant) : occupant_(occupant) {
+    occupant_.AddRef();
     SetOwner(static_cast<cISC4Occupant*>(&occupant));
 }
 

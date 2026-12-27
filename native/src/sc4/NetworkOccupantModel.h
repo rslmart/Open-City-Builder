@@ -31,6 +31,7 @@ void SetNetworkModelHost(INetworkModelHost* host);
 class cSC4NetworkOccupantModel final : public s3d::cS3DModelInstanceBasic {
 public:
     explicit cSC4NetworkOccupantModel(cSC4NetworkOccupant& occupant);
+    ~cSC4NetworkOccupantModel() override { occupant_.Release(); }
 
     void GetWorldBounds(cS3DBoundingBox& out) override;          // 0x10019ef44
     void GetTransform(cS3DTransform& out) override;
@@ -54,7 +55,7 @@ private:
     // DrawOneWayArrow (i386 0x0013270a): the arrow decal over a one-way piece.
     void DrawOneWayArrow(SC4DrawContext* context, bool highlight, const cSC4PackedRenderState& state, std::uint8_t directions, int zoom);
 
-    cSC4NetworkOccupant& occupant_;   // not referenced: the occupant's placeable object owns this model
+    cSC4NetworkOccupant& occupant_;   // referenced for as long as the model is (sc4/UndergroundPieceModel.h)
 };
 
 }  // namespace sc4
