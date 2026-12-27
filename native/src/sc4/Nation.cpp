@@ -612,11 +612,11 @@ void cSC4Nation::ResetTutorialCities() {
             const bool own = old && (h->CityTutorialGUID(old->get()) != h->CityTutorialGUID(city) ||
                                      old->get()->GetCitySerialNumber() != city->GetCitySerialNumber());
             const bool free = !own || region->MoveCityToDownloads(old);
-            if (free) region->MoveCity(region, city, x, z);
-            else cRZFile::Remove(file);
+            const bool placed = free && region->MoveCity(region, city, x, z);   // port: the original does not look
+            if (!free) cRZFile::Remove(file);
             city->Shutdown();
             city->Release();
-            h->SetTutorialActive(guid, free);
+            h->SetTutorialActive(guid, placed);
         }
     }
 
