@@ -1049,7 +1049,7 @@ private:
         void Move(int dx, int dy, int width, int height, bool part);
     };
     std::optional<LightSweep> sweep_;
-    scene::Daylight storeLight_;                    // of the shown store, as the last kept picture left it
+    scene::Daylight storeLight_;                    // that all of the shown store was last drawn with
     bool storeLit_ = false;                         // there was one
     bool sweeping_ = false;                         // the second store is being drawn
     bool swept_ = false;                            // the shown store was

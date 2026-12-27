@@ -1451,11 +1451,7 @@ bool cSC43DRender::SweepLight(double since) {
     const double begin = platform::PerfNowMs();
     if (!ground_) return false;
     ground_->HoldDaylight(nullptr);
-    if (!sweep_) {
-        if ((storeLit_ = ground_->LightRevision() != 0)) storeLight_ = ground_->Day();
-        return false;
-    }
-    if (!stepsStatics_ || storeStale_ || !backingStoreValid_) return false;
+    if (!sweep_ || !stepsStatics_ || storeStale_ || !backingStoreValid_) return false;
     LightSweep& sweep = *sweep_;
     const bool soon = begin - sweep.begun > sweepSoonMs;   // it is to be over before the next light
     if (!soon && begin - since > sweepBusyMs) return false;
@@ -1485,6 +1481,10 @@ bool cSC43DRender::SweepLight(double since) {
     }
     const double most = soon ? 2.0 * sweepPictureMs : sweepPictureMs;
     for (bool more = true; more && !sweep.todo.empty(); more = now - begin < most) draw(sweep.Next(viewportWidth_));
+    if (sweep.todo.empty()) {   // what still waits (DirtyIsDue) may have changed after its part was drawn; all of its place, it may be there already
+        for (DirtyRectangleQueueItem& item : dirtyRectangles_) item.kind = kViewUpdateDirtyRectPartial;
+        ProcessDirtyRectangleQueue();
+    }
     Set3DCameraView();
     drawsFree_ = sweeping_ = false;
     drawContext_->KeepLight(false);
@@ -3979,6 +3979,7 @@ void cSC43DRender::TakeStep(double now) {
 // as a picture with the city does it, or without a store all of it. True: the frame shows it, without a shake; else the store has it.
 bool cSC43DRender::DrawKeptStatics(bool takes) {
     if (sweep_ && keptStored_ && ground_) ground_->HoldDaylight(&storeLight_);   // until SweepLight
+    if (sweep_ && platform::PerfNowMs() - sweep_->begun > sweepLateMs) storeStale_ = true;   // more was drawn anew all the time than its parts are
     if (keptStored_ && !(stepsStatics_ && (takes || storeStale_ || statics_->drawing.redrawLight || ViewMoved()) && drawContext_->KeepDrawnLight())) return false;   // what is to be drawn waits
     drawsFree_ = true;
     cameraView_ = 0;   // whatever was drawn before
@@ -3995,8 +3996,7 @@ bool cSC43DRender::DrawKeptStatics(bool takes) {
         const bool stale = std::exchange(storeStale_, false);
         if (stale) storeAt_ = ViewAt();
         const bool light = std::exchange(statics_->drawing.redrawLight, false);
-        const bool late = sweep_ && platform::PerfNowMs() - sweep_->begun > sweepLateMs;   // more was drawn anew all the time than its parts are
-        if (stale || late || statics_->drawing.redrawAll || (light && !BeginLightSweep())) RedrawWholeView(kViewUpdateForceFullRedraw);
+        if (stale || statics_->drawing.redrawAll || (light && !BeginLightSweep())) RedrawWholeView(kViewUpdateForceFullRedraw);
         drawn = TranslateView();
         if (drawn) ++statics_->moved;
         if (takes) TakeStepRedraws();
@@ -5099,7 +5099,7 @@ void cSC43DRender::DrawStaticPart(bool cleanup, bool dirty) {
     bool savedByRestore = false;
     if (!mbBackingStoreEnabled || !backingStoreValid_) {
         drewWhole_ = true;
-        swept_ = storeLit_ = false;   // the kept pictures tell of the light
+        swept_ = false;
         if (DropLightSweep("all of the view drawn") && ground_) ground_->HoldDaylight(nullptr), drawContext_->KeepDrawnLight();   // with the light there is
         DrawnView()->BuildDrawFrustumDataFromViewportRect(drawFrustumRect_, drawFrustumRect_ + 2);
         viewContainerRectValid_ = false;
@@ -5174,6 +5174,7 @@ void cSC43DRender::DrawStaticPart(bool cleanup, bool dirty) {
             }
         }
         backingStoreValid_ = SaveBackingStore();
+        if ((storeLit_ = drawContext_->SceneLight() != nullptr)) storeLight_ = ground_->Day();   // port: the sweep's
     }
     if (!staticViewDrawn) {
         if (cleanup) CleanViewBand();

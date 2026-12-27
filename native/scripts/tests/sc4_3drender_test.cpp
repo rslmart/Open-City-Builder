@@ -1237,7 +1237,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             int movedX = 0, movedY = 0;   // the view's pixels, in all pictures before this one
             std::size_t restored = 0;     // of the log, before this one
             std::array<int, 4> changed{};
-            bool changes = false;         // the next part drawn is the changed place
+            int changes = 0;              // the changed place is drawn after so many parts, itself counted
             const auto moved = [&] {
                 std::array<int, 2> by{movedX, movedY};
                 for (std::size_t i = store.restoreLog.size(); i-- > restored;)
@@ -1258,7 +1258,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 const bool mixed = ground.Day().night != static_cast<float>(light);   // two lights
                 std::array<int, 4> clip;
                 std::ranges::transform(driver.clip, clip.begin(), [&](int at) { return at * store.scale; });
-                if (std::exchange(changes, false)) changed = {clip[0] - by[0], clip[1] - by[1], clip[2] - by[0], clip[3] - by[1]};
+                if (changes > 0 && --changes == 0) changed = {clip[0] - by[0], clip[1] - by[1], clip[2] - by[0], clip[3] - by[1]};
                 for (int y = clip[1]; y < clip[3]; ++y)
                     for (int x = clip[0]; x < clip[2]; ++x) store.frame[y * wide + x] = pixel(x, y, by, light) + mixed * kMixed;
             };
@@ -1315,7 +1315,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             for (int i = 0; i < 9; ++i) CHECK(shows() == old && drawn == 1);
             const auto change = [&](const cS3DBoundingBox& box) {
                 changed = {};
-                step([&] { changes = true; render->RedrawPlace(box); publish(); });
+                step([&] { changes = 1; render->RedrawPlace(box); publish(); });
                 CHECK(takes() && shows() == old && !changes && changed[2] > changed[0]);
             };
             change({{2030.0f, 0.0f, 2040.0f}, {2060.0f, 8.0f, 2060.0f}});
@@ -1345,9 +1345,27 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             light = dusk();
             CHECK(shows() == old);
             cSC43DRender::sweepLateMs = -1.0;
-            step([&] { publish(); });
-            CHECK(takes() && shows() == light && drawn == 1);
+            changed = {};
+            CHECK(shows() == light && drawn == 1);   // also without a step
             cSC43DRender::sweepLateMs = 1.0e9;
+            // The clock's light goes on a little and nothing is drawn for it: the shown store keeps its own, for all that the next sweep draws into it.
+            old = light;
+            step([&] { ++scenes; publish(); });
+            CHECK(takes() && shows() == old && drawn == 0);
+            light = dusk();
+            CHECK(shows() == old);
+            render->ScrollView(1.5f, 0.2f);
+            CHECK(shows() == old && drawn > 1);
+            // A place changes where the second store has its part, and waits: that one has it when it is shown, and it is not drawn again.
+            until(old, light);
+            old = light;
+            light = dusk();
+            for (int i = 0; i < 29; ++i) CHECK(shows() == old && drawn == 1);
+            host.settings.dirtyMaxAge = 1000;
+            step([&] { changes = 2; render->RedrawPlace({{2010.0f, 0.0f, 2020.0f}, {2080.0f, 9.0f, 2080.0f}}); publish(); });
+            CHECK(takes() && shows() == light && drawn == 2 && !changes && changed[2] > changed[0]);
+            host.settings.dirtyMaxAge = 0;
+            CHECK(shows() == light && drawn == 0);
             const int last = light;
             // A script's picture, all of the view drawn anew, another store, one light with no room for a second store or where all of it takes no
             // time: the newest light at once, as ever.
