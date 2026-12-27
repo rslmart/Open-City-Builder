@@ -130,6 +130,7 @@ struct SimHooks final : platform::CityWorkerHooks {
             if (e.call) e.call(), ++calls;
             else ++clicks;
         });
+        platform::ToolEventQueue().Publish({});   // as the game's: finished
     }
 };
 cSC4App* g_app = nullptr;
@@ -139,6 +140,7 @@ std::string g_settings;
 struct Simulation final : platform::CityWorkerHooks {
     void HandleToolEvents() override {
         platform::ToolEventQueue().Drain([](const platform::ToolEvent& event) { event.call(); });
+        platform::ToolEventQueue().Publish({});
     }
     bool CanTick() override { return true; }
     double MsUntilTick() override { return 0.0; }
@@ -374,6 +376,10 @@ int main() {
         ++platform::CityLockData().parkDepth;
         call([&] { city->funding = 8; });
         native::AutoSaveNow(true);
+        platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::KeyDown, .call = [] {}});   // a key that waits comes before the save, not inside it
+        save(3009);
+        CHECK(city->saves == 2 && native::AutoSaveNowWaits() && platform::ToolEventQueue().Unfinished());
+        simulation.HandleToolEvents();
         save(3009);
         CHECK(city->saves == 3 && city->saved == 8);
         --platform::CityLockData().parkDepth;

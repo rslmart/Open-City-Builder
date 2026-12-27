@@ -61,7 +61,13 @@ struct Fake final : CityWorkerHooks {
     std::uint32_t Tick(std::uint32_t) override {
         ++ticks;
         for (const double end = PerfNowMs() + 400; PerfNowMs() < end; Sleep(0.2))
-            if (CityLockWanted()) { ++cut; break; }
+            if (CityLockWanted()) {
+                const bool none = ToolEventQueue().Empty();
+                FinishToolEvents();   // a step's: it makes nothing
+                CHECK(ToolEventQueue().Empty() == none);
+                ++cut;
+                break;
+            }
         return 0;
     }
 };

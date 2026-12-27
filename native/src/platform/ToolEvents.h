@@ -336,10 +336,10 @@ inline ToolEvents& ToolEventQueue() {
     return events;
 }
 
-// What waits is made now by this thread, which has the city: before a change of the tools.
+// What waits is made now by this thread, which has the city: before a change of the tools. The main thread's alone: a step shows no dialog.
 inline void FinishToolEvents() {
     const CityLockState& city = CityLockData();
-    if (city.mode != SimThreadMode::Normal || !CityWorkerExists() || !OwnsCityLock() || ToolEventQueue().Handling()) return;
+    if (!OnMainThread() || city.mode != SimThreadMode::Normal || !CityWorkerExists() || !OwnsCityLock() || ToolEventQueue().Handling()) return;
     if (ToolEventQueue().Asks()) ToolEventQueue().ShowAsked();   // a dialog one of them opened comes first
     city.hooks->HandleToolEvents();
 }

@@ -320,6 +320,7 @@ void TickAutoSave(double nowMs, bool mouseHeld, void (*over)()) {
     static bool saving = false;   // the failure message runs a modal loop: no second autosave from inside it
     if (saving) return;
     if (beside) return gBeside.Ask();
+    if (platform::ToolEventQueue().Unfinished()) return;   // a click or a key: PutToolsAside would make it inside the save, and it may leave the city
     const double asked = platform::PerfNowMs();
     const platform::CityExclusive whole("save");   // port (simthread): this is the frame's input boundary; the city is taken for the save
     TakeCameraMail();   // where the drawing's camera went
