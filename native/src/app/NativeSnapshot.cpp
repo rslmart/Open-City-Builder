@@ -4,7 +4,6 @@
 #include "app/NativeSnapshot.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -31,6 +30,7 @@
 #include "sc4/App.h"
 #include "sc4/CameraControl.h"
 #include "sc4/Region.h"
+#include "sc4/RegionViewImages.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/WinLocationSaver.h"
 #include "sc4/BudgetSimulator.h"
@@ -64,9 +64,8 @@ cIGZBuffer* CopyFrameRect(int left, int top, int w, int h, cIGZBuffer* out, floa
     if (!g_readFrame(frame, frameW, frameH) || frameW == 0 || frameH == 0) return nullptr;
     WinMgr* manager = ActiveWinMgr();
     cIGZWin* main = manager ? manager->GetMainWindow() : nullptr;
-    const auto pixels = [&](int units) { return double(std::lround(static_cast<float>(units) * perUnit)); };   // whole: the frame's own then need no scaling
-    const double scaleX = main && main->GetW() > 0 ? double(frameW) / pixels(main->GetW()) : 1.0;
-    const double scaleY = main && main->GetH() > 0 ? double(frameH) / pixels(main->GetH()) : 1.0;
+    const FrameAxis across = SC4FrameAxis(main ? main->GetW() : 0, perUnit, int(frameW));
+    const FrameAxis down = SC4FrameAxis(main ? main->GetH() : 0, perUnit, int(frameH));
     cIGZBuffer* picture = out;
     if (!picture) {
         auto* made = new cGZBuffer();
@@ -83,9 +82,9 @@ cIGZBuffer* CopyFrameRect(int left, int top, int w, int h, cIGZBuffer* out, floa
     const cRZRect* area = picture->GetBufferArea();
     const int width = std::min(w, area->right - area->left), height = std::min(h, area->bottom - area->top);
     for (int row = 0; bits && row < height; ++row) {
-        const int fy = static_cast<int>((top + row) * scaleY);
+        const int fy = static_cast<int>((top + row) * down.scale) + down.shift;
         for (int col = 0; col < width; ++col) {
-            const int fx = static_cast<int>((left + col) * scaleX);
+            const int fx = static_cast<int>((left + col) * across.scale) + across.shift;
             std::uint8_t* pixel = bits + row * stride + col * 4;
             if (fx < 0 || fy < 0 || fx >= int(frameW) || fy >= int(frameH)) {
                 std::memset(pixel, 0, 4);

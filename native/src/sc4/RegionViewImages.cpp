@@ -18,6 +18,13 @@ RegionViewThumbnailArea SC4RegionViewThumbnailArea(int viewportWidth, int viewpo
     return {half(viewportWidth) - width / 2, width, half(viewportHeight) + kSnapshotPixelBottomHeights[citySizeType]};
 }
 
+FrameAxis SC4FrameAxis(int units, float perUnit, int framePixels) {
+    if (units <= 0) return {1.0, 0};
+    const int pixels = static_cast<int>(std::lround(static_cast<float>(units) * perUnit));
+    if (std::fabs(static_cast<float>(framePixels - pixels)) <= 3.0f * perUnit) return {1.0, framePixels / 2 - pixels / 2};
+    return {double(framePixels) / pixels, 0};
+}
+
 // i386 0x001573f0
 cIGZBuffer* SC4CropImage(IThumbnailBufferSource& graphics, cIGZBuffer* image, const cRZRect& rect) {
     const cRZRect* area = image->GetBufferArea();
