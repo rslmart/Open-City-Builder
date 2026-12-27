@@ -348,7 +348,9 @@ bool cGZMiscCommandSystemSupport::DoMessage(cIGZMessage2* message) {
     case kViewWebBrowser: {
         const cRZString url = StringParameter(in, 0);
         const bool minimize = !Parameter(in, 1).GetValBool();
-        if (!g_host || !g_host->ViewExternalWebBrowser(url, minimize)) out->SetStatusParameterValue(2);
+        const auto open = [url, minimize] { return g_host && g_host->ViewExternalWebBrowser(url, minimize); };
+        if (platform::ToolReplies::Wait()) platform::ToolReplyQueue().Make([open] { open(); });   // port (simthread): the main thread's
+        else if (!open()) out->SetStatusParameterValue(2);
         return true;
     }
     case kRZCheckHeap:

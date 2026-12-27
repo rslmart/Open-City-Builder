@@ -8,6 +8,7 @@
 #include "gz/CommandServer.h"
 #include "gz/GZCOMDirector.h"
 #include "gz/cIGZFrameWork.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZVariant.h"
 #include "sc4/ServiceLocator.h"
 
@@ -231,10 +232,14 @@ bool cGZToolCommandSystemSupport::DoMessage(cIGZMessage2* message) {
                         int x0, z0, x1, z1;
                     } context{this, x0, z0, x1, z1};
                     // the drag answers nothing: the command reports failure after it
-                    host->WithNetworkUITool(std::uint32_t(networkType), [](void* raw) {
-                        auto* d = static_cast<Drag*>(raw);
-                        d->self->ImplementGUIDragOperation(d->x0, d->z0, d->x1, d->z1);
-                    }, &context);
+                    // (port, simthread: it moves the mouse's pointer, so it is the main thread's, with the city)
+                    platform::AskPlayer([host, networkType, context]() mutable {
+                        host->WithNetworkUITool(std::uint32_t(networkType), [](void* raw) {
+                            auto* d = static_cast<Drag*>(raw);
+                            d->self->ImplementGUIDragOperation(d->x0, d->z0, d->x1, d->z1);
+                        }, &context);
+                        return true;
+                    });
                 } else {
                     placed = host->PlaceNetworkOccupants(std::uint32_t(networkType), x0, z0, x1, z1);
                 }

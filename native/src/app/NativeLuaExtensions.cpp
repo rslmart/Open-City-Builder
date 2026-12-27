@@ -39,6 +39,7 @@
 #include "lua/RealLuaApi.h"
 #include "lua/SCLuaInstance.h"
 #include "lua/SCLuaScripts.h"
+#include "platform/ToolEvents.h"
 #include "rz/LanguageManager.h"
 #include "rz/cRZString.h"
 #include "rz/cRZVariant.h"
@@ -275,7 +276,8 @@ int execute_cheat(lua_State* L) {
         if (Contains(kBlockedCheats, id)) {
             lua->PushNil();
         } else {
-            cheats->SendCheatNotifications(text, id);
+            // Port (simthread): as from the cheat box, on the main thread with the city, for a cheat may open a window or change a tool.
+            platform::AskPlayer([cheats, text, id] { return cheats->SendCheatNotifications(text, id); });
             lua->PushBoolean(true);
         }
         return 1;

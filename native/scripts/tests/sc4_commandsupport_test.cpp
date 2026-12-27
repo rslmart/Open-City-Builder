@@ -64,7 +64,7 @@ struct MiscHostFake final : ICommandSystemSupportHost {
     bool WriteRegistry(const cIGZString&, const cIGZString&) override { return false; }
     std::string shown;   // what was made with the main thread's window
     bool works = true;
-    bool ViewExternalWebBrowser(const cIGZString&, bool) override { return false; }
+    bool ViewExternalWebBrowser(const cIGZString& url, bool) override { return Note(url); }
     bool TakeSnapshot(const cIGZString& path, std::uint32_t, std::uint32_t, std::uint32_t w, std::uint32_t) override { return w == 640 && Note(path); }
     bool Note(const cIGZString& what) { shown += std::string(platform::OnMainThread() ? "" : "!") + what.ToChar() + ";"; return works; }
     bool AppWindowFrames(float& rate, std::uint32_t& count) override { rate = 30.0f; count = 1234; return true; }
@@ -89,13 +89,25 @@ struct ToolHostFake final : IToolCommandSupportHost {
     bool HasZoneManager() override { return true; }
     bool PlaceZone(SC4CellRegion<int>& cells, int type, bool, std::int64_t& cost) override { region = cells; zoneType = type; cost = 5; return true; }
     bool PlaceNetworkOccupants(std::uint32_t, int, int, int, int) override { return true; }
-    void WithNetworkUITool(std::uint32_t, void (*)(void*), void*) override {}
+    int drags = 0;
+    void WithNetworkUITool(std::uint32_t, void (*)(void*), void*) override { CHECK(platform::OnMainThread() && platform::OwnsCityLock()); ++drags; }
     bool GetViewTarget(float out[3]) override { std::memcpy(out, target, sizeof target); return true; }
     bool SetViewTarget(const float p[3]) override { std::memcpy(moved, p, sizeof moved); return true; }
     bool HasTerrain() override { return true; }
     float TerrainAltitude(float, float) override { return 270.0f; }
     bool HasViewUtilities() override { return true; }
     void ProjectPointToViewport(float*) override {}
+};
+
+struct WinHostFake final : IWinCommandSupportHost {
+    int looks = 0;
+    void GetCursorPosition(int& x, int& y) override { CHECK(platform::OnMainThread()); x = y = 0, ++looks; }
+    void SetCursorPosition(int, int) override {}
+    void SetScriptedInput(std::uint32_t, bool) override {}
+    cIGZWin* CreateWindowFromScript(std::uint32_t, cIGZWin*, std::uint32_t) override { return nullptr; }
+    void SendMessageToWindow(cIGZWin*, std::uint32_t, std::int64_t, std::int64_t) override {}
+    std::int64_t DoModalWin(cIGZWin*) override { return 0; }
+    void GameDelay(int, bool) override {}
 };
 
 // The command made in a step of the simulation thread (built-in mod "simthread"); what it leaves for the main thread waits.
@@ -233,6 +245,18 @@ int main() {
         CHECK(misc.shown == "a;b;c;");
         EndSteps();
     }
+    // ViewWebBrowser: the same way
+    {
+        Command now(0x0bb17c64), later(0x0bb17c64);
+        now.Text(0, "u").Flag(1, true);
+        later.Text(0, "v").Flag(1, true);
+        support->DoMessage(&now.message);
+        InStep(support, later);
+        CHECK(now.Status() == 2 && later.Status() == 0 && misc.shown == "a;b;c;u;");
+        platform::ToolReplyQueue().Run();
+        CHECK(misc.shown == "a;b;c;u;v;");
+        EndSteps();
+    }
     // WaitForMessage2: waiting (1), the message arrives, the next call answers 0 and the entry goes
     {
         auto wait = [&](std::uint32_t command) {
@@ -287,6 +311,17 @@ int main() {
         set.Text(0, "cell").Number(1, 4).Number(2, 2);
         tools->DoMessage(&set.message);
         CHECK(set.Status() == 0 && tool.moved[0] == 72.0f && tool.moved[1] == 270.0f && tool.moved[2] == 40.0f);
+        // PlaceNetwork by a drag of the mouse: from the simulation thread it is the main thread's, with the city; its answer is the same
+        Command drag(0xcbade58e), later(0xcbade58e);
+        for (Command* c : {&drag, &later}) c->Text(0, "Road").Number(1, 1).Number(2, 1).Number(3, 4).Number(4, 1).Flag(5, true);
+        tools->DoMessage(&drag.message);
+        CHECK(tool.drags == 1 && drag.Status() == 2);
+        InStep(tools, later);
+        CHECK(tool.drags == 1 && later.Status() == 2 && platform::ToolEventQueue().Asks());
+        platform::ToolEventQueue().ShowAsked();
+        CHECK(tool.drags == 2 && !platform::ToolEventQueue().Asks());
+        platform::ToolEventQueue().Drain([](const auto&) {});
+        EndSteps();
     }
     tools->Release();
     // the window commands without a window manager: nothing found
@@ -297,13 +332,27 @@ int main() {
         present.Number(0, 0x1234);
         windows->DoMessage(&present.message);
         CHECK(present.Status() == 2);
+        // the pointer: at once, or by the main thread's next frame
+        WinHostFake host;
+        SetWinCommandSupportHost(&host);
+        Command now(0x0ba11ef8), later(0x0ba11ef8);
+        for (Command* c : {&now, &later}) c->Number(0, 30).Number(1, 40).Number(2, 200);
+        windows->DoMessage(&now.message);
+        CHECK(host.looks == 1 && now.Status() == 1);   // not there yet
+        InStep(windows, later);
+        CHECK(host.looks == 1 && later.Status() == 0);
+        platform::ToolReplyQueue().Run();
+        CHECK(host.looks == 2);
+        EndSteps();
+        SetWinCommandSupportHost(nullptr);
         windows->Release();
     }
-    // what app/ hands over, by its text: SC4SIM.dll's notice after the walk over the occupants
+    // what app/ hands over, by its text: SC4SIM.dll's notice after the walk over the occupants, and a script's cheat
     {
-        const std::string mods = SourceOf("src/app/NativeDllMods.cpp");
+        const std::string mods = SourceOf("src/app/NativeDllMods.cpp"), lua = SourceOf("src/app/NativeLuaExtensions.cpp");
         const std::size_t walk = mods.find("occupants->IterateOccupants(&CheckPump"), ask = mods.find("AskPlayer([source = scan.dry]");
         CHECK(walk != std::string::npos && ask != std::string::npos && walk < ask);
+        CHECK(lua.find("AskPlayer([cheats, text, id] { return cheats->SendCheatNotifications(") != std::string::npos);
     }
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;

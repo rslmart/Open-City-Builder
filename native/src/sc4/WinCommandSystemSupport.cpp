@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <memory>
 
 #include "gz/CommandParameterSet.h"
 #include "gz/CommandServer.h"
@@ -15,6 +16,8 @@
 #include "gz/WinInterfaces.h"
 #include "gz/WinListBox.h"
 #include "gz/cIGZFrameWork.h"
+#include "platform/ToolEvents.h"
+#include "rz/cRZMessage2Standard.h"
 #include "rz/cRZVariant.h"
 
 namespace sc4 {
@@ -170,6 +173,22 @@ bool cGZWinCommandSystemSupport::DoMessage(cIGZMessage2* message) {
     auto* standard = static_cast<cIGZMessage2Standard*>(message);
     auto* in = static_cast<cIGZCommandParameterSet*>(standard->GetVoid1());
     auto* out = static_cast<cIGZCommandParameterSet*>(standard->GetVoid2());
+    if (platform::ToolReplies::Wait()) {
+        // Port (simthread): the windows are the main thread's. It makes the command in its next frame, from a copy, and what that answers is lost: the
+        // script sees that it was asked for. Whether a window is there cannot be told without looking: no.
+        if (type == kIsWindowPresent) return out->SetStatusParameterValue(2), true;
+        const auto copy = std::make_shared<cGZCommandParameterSet>();
+        for (std::uint32_t id = in->GetFirstParameterID(); id != kGZNoParameterID; id = in->GetNextParameterID(id)) copy->SetParameter(id, *in->GetParameter(id));
+        platform::ToolReplyQueue().Make([this, type, copy] {
+            cGZCommandParameterSet answer;
+            cRZMessage2Standard command;
+            command.SetType(type);
+            command.SetVoid1(copy.get());
+            command.SetVoid2(&answer);
+            DoMessage(&command);
+        });
+        return true;
+    }
     switch (type) {
     case kSelectListboxItem: {
         cIGZWin* window = FindWindow(in);
