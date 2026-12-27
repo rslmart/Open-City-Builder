@@ -682,11 +682,20 @@ int main() {
         }
         CHECK(funding == 3 && advice.held == 0);
         newCity();
+        ++platform::CityLockData().parkDepth;   // the thread takes nothing more
+        g_app = app;
+        native::SavePlayersCity(false, false);
         change(5);   // the window is closed: the thread is joined first, then the app closes the city (game_main_linux.cpp)
+        CHECK(native::PlayersSaveWaits());
         platform::CityShutdownRelease();
-        CHECK(app->RequestSaveCity(false, false) && written.back() == 5);   // as CloseCity writes the player's save, or an auto save, that was still due
-        platform::BehindStep([&funding] { funding = 6; });
-        CHECK(app->CloseCity() && platform::ToolEventQueue().Empty() && funding == 5);
+        --platform::CityLockData().parkDepth;
+        hooks.writeLoadSaveVersion = [&](cIGZPersistDBSegment*) {   // ... and what comes behind that save is dropped
+            written.push_back(funding);
+            platform::BehindStep([&funding] { funding = 6; });
+            return true;
+        };
+        CHECK(app->CloseCity() && written.back() == 5 && funding == 5 && platform::ToolEventQueue().Empty() && !native::PlayersSaveWaits());
+        g_app = nullptr;
         std::remove(file);
     }
 
