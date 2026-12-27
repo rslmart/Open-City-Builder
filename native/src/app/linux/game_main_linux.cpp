@@ -101,6 +101,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #include "rz/cRZKeyboard.h"
 #include "gz/CommandServer.h"
 #include "gz/LogService.h"
+#include "sc4/SmallWinProcs.h"
 #include "sc4/WinSmallViews.h"
 #include "gz/WinUtils.h"
 #include "app/NativeNetworkManager.h"
@@ -1760,9 +1761,28 @@ std::uint32_t KeyModifierWord(SDL_Keymod mod, bool keyWasDown) {
 
 double gWheel = 0;
 
+bool gCloseWaits = false;   // the window's close button, Cmd+Q, the system's quit
+
+// With a city open a close presses the options bar's quit button, which asks whether to save; until that can ask, the close waits.
+void AskToClose() {
+    if (!gCloseWaits) return;
+    if (gScripted || !gAppWindow || !gAppWindow->View3D()) { gQuit = true; return; }
+    if (gMgr->IsModal()) return;
+    const int dialogs = gMgr->modalCount;
+    sc4::cSC4PanelUIWinProc options;
+    cGZMessage press{kGZMsgCommand, 0x287259f6u, 0x26c10a3eu, 0};
+    options.DoWinProcMessage(nullptr, press);
+    gCloseWaits = gMgr->modalCount == dialogs;   // asked: also what was pressed under the question is done with
+}
+
 void HandleEvent(const SDL_Event& e) {
     switch (e.type) {
-    case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: gQuit = true; break;
+    case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        gCloseWaits = true;
+        if (gScripted || !gAppWindow || !gAppWindow->View3D()) break;
+        if (SDL_GetWindowFlags(gWindow) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(gWindow);   // quit from the Dock, a log-off: the question is seen
+        SDL_RaiseWindow(gWindow);
+        break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED: case SDL_EVENT_WINDOW_FOCUS_LOST:
         if (gScripted && e.window.data1 != kScriptedFocus) {
             std::printf("focus: the window's real focus %s ignored (a scenario run: the focus verb sets it)\n", e.type == SDL_EVENT_WINDOW_FOCUS_GAINED ? "gain" : "loss");
@@ -1829,6 +1849,7 @@ void HandleEvent(const SDL_Event& e) {
 void PumpEvents() {
     SDL_Event e;
     while (SDL_PollEvent(&e)) HandleEvent(e);
+    AskToClose();
 }
 
 // "token:frames,..." city view input (the SC4_INPUT variable and the scenario `input` command).
