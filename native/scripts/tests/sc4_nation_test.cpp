@@ -843,14 +843,25 @@ int main() {
             check(nation);
 
             for (const char* own : {"founded", "rebuilt"}) {   // the city goes to Downloads with its save
+                fs::create_directories(directory / "Downloads");
                 for (const auto& entry : fs::directory_iterator(directory / "timbuktu"))
                     if (entry.path().extension() == ".sc4") WriteFile(entry.path(), own);
                 nation.SetActiveRegion(static_cast<std::uint32_t>(IndexOfRegion(nation, "Mine")));
                 nation.ResetTutorialCities();
                 CHECK(files("timbuktu") == "x;" && files("Downloads") == std::string(own) + ";");
                 fs::remove_all(directory / "Downloads");
-                fs::create_directories(directory / "Downloads");
             }
+
+            for (const auto& entry : fs::directory_iterator(directory / "timbuktu"))   // no folder to copy it to: it keeps its tile
+                if (entry.path().extension() == ".sc4") WriteFile(entry.path(), "founded");
+            nation.SetActiveRegion(static_cast<std::uint32_t>(IndexOfRegion(nation, "Mine")));
+            nation.ResetTutorialCities();
+            CHECK(files("timbuktu") == "founded;");
+            fs::create_directories(directory / "Downloads");
+            nation.ResetTutorialCities();
+            CHECK(files("timbuktu") == "x;" && files("Downloads") == "founded;");
+            fs::remove_all(directory / "Downloads");
+            fs::create_directories(directory / "Downloads");
 
             WriteFile(directory / "timbuktu" / "Beside.sc4", "beside");
             fs::remove(directory / "timbuktu" / "region.ini");

@@ -605,16 +605,18 @@ void cSC4Nation::ResetTutorialCities() {
             h->SetCitySaveFilePath(city, file);
             int x = 0, z = 0;
             h->CityPosition(city, x, z);
-            // Port: only this tutorial's own city is replaced, played on or not: it has a tutorial number and this one's serial. The
-            // number alone does not tell: a city founded where a tutorial was obliterated keeps it, with a serial of its own. Any
-            // other city is the player's and goes to Downloads; the original deletes it (Windows 0x004a724f).
+            // Port: only this tutorial's own city is replaced, played on or not: it has this one's number and serial. The number
+            // alone does not tell: a city founded where a tutorial was obliterated keeps it, with a serial of its own. Any other city
+            // is the player's and goes to Downloads, or stays when that fails; the original deletes it (Windows 0x004a724f).
             cRZAutoRefCount<cISC4RegionalCity>* old = region->GetCity(x, z);
-            if (old && (h->CityTutorialGUID(old->get()) == -1 || old->get()->GetCitySerialNumber() != city->GetCitySerialNumber()))
-                region->MoveCityToDownloads(old);
-            region->MoveCity(region, city, x, z);
+            const bool own = old && (h->CityTutorialGUID(old->get()) != h->CityTutorialGUID(city) ||
+                                     old->get()->GetCitySerialNumber() != city->GetCitySerialNumber());
+            const bool free = !own || region->MoveCityToDownloads(old);
+            if (free) region->MoveCity(region, city, x, z);
+            else cRZFile::Remove(file);
             city->Shutdown();
             city->Release();
-            h->SetTutorialActive(guid, true);
+            h->SetTutorialActive(guid, free);
         }
     }
 

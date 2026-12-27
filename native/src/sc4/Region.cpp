@@ -424,30 +424,37 @@ void cSC4Region::LoadCities() {
     cities_.splice(cities_.end(), loaded);
 }
 
-// @ 0x1002a2c1c: moves the overflow cities' save files to the region download directory. Port: always under a name no file has
-// (serial 0 asks for one). The original passes the city's serial, which answers the name of an older copy of the same city, or
-// of any save without a serial, and copies over it. The save goes only when the copy is on the disk.
+// The save of `city` goes to the region download directory. Port: always under a name no file has (serial 0 asks for one). The
+// original passes the city's serial, which answers the name of an older copy of the same city, or of any save without a serial,
+// and copies over it. The save goes only when the copy is on the disk.
+static bool MoveSaveToDownloads(cISC4RegionalCity* city) {
+    cRZString savePath, cityName, downloadDirectory, newPath;
+    RegionHost()->GetCitySaveFilePath(city, savePath);
+    RegionHost()->GetCityName(city, cityName);
+    RegionHost()->GetRegionDownloadDirectory(downloadDirectory);
+    RegionHost()->CreateSavePathForCity(downloadDirectory, cityName, 0, newPath);
+    if (!cRZFile::Copy(savePath, newPath, false)) return false;
+    const bool safe = cRZFile::FlushToDisk(newPath.ToChar()) && cRZFile::FlushToDisk(downloadDirectory.ToChar());
+    cRZFile::Remove(safe ? savePath : newPath);
+    return safe;
+}
+
+// @ 0x1002a2c1c: moves the overflow cities' save files to the region download directory.
 void cSC4Region::MoveOverflowCitiesToDownloadDirectory() {
     while (!cities_.empty()) {
         cISC4RegionalCity* city = cities_.front().get();
         if (city) city->AddRef();
         cities_.pop_front();
         city->Shutdown();
-        cRZString savePath, cityName, downloadDirectory, newPath;
-        RegionHost()->GetCitySaveFilePath(city, savePath);
-        RegionHost()->GetCityName(city, cityName);
-        RegionHost()->GetRegionDownloadDirectory(downloadDirectory);
-        RegionHost()->CreateSavePathForCity(downloadDirectory, cityName, 0, newPath);
-        if (cRZFile::Copy(savePath, newPath, false))
-            cRZFile::Remove(cRZFile::FlushToDisk(newPath.ToChar()) && cRZFile::FlushToDisk(downloadDirectory.ToChar()) ? savePath : newPath);
+        MoveSaveToDownloads(city);
         city->Release();
     }
 }
 
-void cSC4Region::MoveCityToDownloads(cRZAutoRefCount<cISC4RegionalCity>*& city) {
-    cities_.push_back(*city);
+bool cSC4Region::MoveCityToDownloads(cRZAutoRefCount<cISC4RegionalCity>*& city) {
+    if (!MoveSaveToDownloads(city->get())) return false;
     RemoveCity(city);
-    MoveOverflowCitiesToDownloadDirectory();
+    return true;
 }
 
 //---------------------------------------------------------------------------------------------------------------------
