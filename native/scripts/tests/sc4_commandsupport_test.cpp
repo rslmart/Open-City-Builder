@@ -373,6 +373,11 @@ int main() {
         CHECK(host.looks == 1 && later.Status() == 0);
         NextFrame();
         CHECK(host.looks == 2);
+        Command waits(0x4ba6c540);   // the wait for a window is not made there: it would hold the city, and its opener with it
+        waits.Number(0, 0x1234).Flag(2, true);
+        InStep(windows, waits);
+        CHECK(waits.Status() == 1);
+        NextFrame();
         EndSteps();
         // a glide that waits, with a pointer that stays where it is: it ends (the clock goes on 10 ms with each look at it)
         g_clockNS = [] { static std::uint64_t ns = 1'000'000'000; return ns += 10'000'000; };

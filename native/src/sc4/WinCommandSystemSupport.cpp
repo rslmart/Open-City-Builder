@@ -180,8 +180,8 @@ bool cGZWinCommandSystemSupport::DoMessage(cIGZMessage2* message) {
     if (platform::ToolReplies::Wait()) {
         // Port (simthread): the windows are the main thread's. It makes the command in its next frame, from a copy, in one line with the script's cheats.
         // So with the mod a script gets "asked for" from these, a snapshot and a browser call, not how it went; whether a window is present cannot be
-        // told without looking, and the answer is no.
-        if (type == kIsWindowPresent) return out->SetStatusParameterValue(2), true;
+        // told without looking, and the answer is no. The wait for one is not made there, where it would hold the city that may open it: "not yet".
+        if (type == kIsWindowPresent || type == kWaitForWindow) return out->SetStatusParameterValue(type == kWaitForWindow ? 1 : 2), true;
         const auto copy = std::make_shared<cGZCommandParameterSet>();
         for (std::uint32_t id = in->GetFirstParameterID(); id != kGZNoParameterID; id = in->GetNextParameterID(id)) copy->SetParameter(id, *in->GetParameter(id));
         platform::AskPlayer([this, type, copy] {
