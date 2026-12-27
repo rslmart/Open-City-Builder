@@ -262,6 +262,7 @@ bool gScriptPresent = false;
 // A scenario or shot run (no player): only the scenario verb `focus` changes the window focus. A real focus change of the
 // hidden window under Xvfb comes or not with the machine's load, and the game pauses on focus loss (a gate kit sat paused).
 bool gScripted = false;
+bool gCloseWaits = false;   // the window's close button, Cmd+Q, the system's quit
 constexpr Sint32 kScriptedFocus = 0x0cb5;   // SDL_Event window.data1 of the focus verb's events
 void Present();
 float GameToWindowX(float x);   // a game point in window points (where FramePlacement puts the frame)
@@ -1914,7 +1915,9 @@ bool Boot() {
         // The city load installs the rest of these hooks; these two are needed from the region screen on.
         app->CityHooks().scriptedModal = [](std::uint32_t instance, std::uint32_t window) {
             if (std::getenv("SC4_DEBUG")) std::fprintf(stderr, "app: scripted dialog %08x window %08x\n", instance, window);
-            return static_cast<int>(nSC4UI::DoScriptedModalDialog(instance, window));
+            const int answer = static_cast<int>(nSC4UI::DoScriptedModalDialog(instance, window));
+            if (instance == 0x0a55161du || instance == 0x4a89b3f2u) gCloseWaits = false;   // asked whether to quit: also a close under the question is done with
+            return answer;
         };
         app->CityHooks().quitFramework = &Quit;
         native::RegionScreenServices screen;
@@ -2157,24 +2160,25 @@ std::uint32_t ControlCharacter(const SDL_KeyboardEvent& key) {
     }
 }
 
-bool gCloseWaits = false;   // the window's close button, Cmd+Q, the system's quit
-
 // With a city open a close presses the options bar's quit button, which asks whether to save; until that can ask, the close waits.
 void AskToClose() {
     if (!gCloseWaits) return;
     if (gScripted || !gAppWindow || !gAppWindow->View3D()) { Quit(); return; }
     if (gMgr->IsModal()) return;
-    const int dialogs = gMgr->modalCount;
     sc4::cSC4PanelUIWinProc options;
     cGZMessage press{kGZMsgCommand, 0x287259f6u, 0x26c10a3eu, 0};
     options.DoWinProcMessage(nullptr, press);
-    gCloseWaits = gMgr->modalCount == dialogs;   // asked: also what was pressed under the question is done with
 }
 
 void HandleEvent(const SDL_Event& e) {
     native::AutoSaveSawInput(e);
     switch (e.type) {
-    case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: gCloseWaits = true; break;
+    case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        gCloseWaits = true;
+        if (gScripted || !gAppWindow || !gAppWindow->View3D()) break;
+        if (SDL_GetWindowFlags(gWindow) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(gWindow);   // quit from the Dock, a log-off: the question is seen
+        SDL_RaiseWindow(gWindow);
+        break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED: case SDL_EVENT_WINDOW_FOCUS_LOST:
         if (gScripted && e.window.data1 != kScriptedFocus) {
             std::printf("focus: the window's real focus %s ignored (a scenario run: the focus verb sets it)\n", e.type == SDL_EVENT_WINDOW_FOCUS_GAINED ? "gain" : "loss");
