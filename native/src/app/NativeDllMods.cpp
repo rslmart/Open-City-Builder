@@ -24,6 +24,7 @@
 #include "lua/ISCLua.h"
 #include "lua/RealLuaApi.h"
 #include "lua/SCLuaInstance.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AdvisorSystem.h"
 #include "sc4/Occupant.h"
@@ -288,8 +289,13 @@ bool PowerPolesOn() { return DllModsOn().sim && DllModsOn().simSettings.powerPol
 bool AdvancedWaterOn() { return DllModsOn().sim && DllModsOn().simSettings.advancedWater; }
 
 // WaterBuildingIterator: the first water building that should make water (0x88ed3303 above 0) from fresh (0) or salt (1)
-// water (0x48f23a7e) and makes none gets its notice (CAM_Locale_en.dat's texts); one notice a month.
-bool CheckPump(sc4::cISC4Occupant* occupant, void* plumbing) {
+// water (0x48f23a7e) and makes none ends the walk and gets its notice (CAM_Locale_en.dat's texts); one notice a month.
+struct PumpScan {
+    sc4::cSC4PlumbingSimulator* plumbing;
+    int dry = -1;   // the source of the pump that was found, -1: none
+};
+bool CheckPump(sc4::cISC4Occupant* occupant, void* context) {
+    auto& scan = *static_cast<PumpScan*>(context);
     if (!occupant->IsOccupantGroup(kOccupantGroupWater)) return true;
     sc4::cISCPropertyHolder* holder = occupant->AsPropertyHolder();
     std::uint32_t produced = 0;
@@ -297,12 +303,16 @@ bool CheckPump(sc4::cISC4Occupant* occupant, void* plumbing) {
     if (!holder || !sc4::cSCPropertyHelp::GetPropertyValue(holder, 0x88ed3303, produced) || produced == 0 ||
         !sc4::cSCPropertyHelp::GetPropertyValue(holder, 0x48f23a7e, source) || source > 1)
         return true;
-    if (static_cast<sc4::cSC4PlumbingSimulator*>(plumbing)->GetWaterProduction(occupant) != 0) return true;
+    if (scan.plumbing->GetWaterProduction(occupant) != 0) return true;
+    scan.dry = source;
+    return false;
+}
+
+bool ShowDryPumpNotice(int source) {
     constexpr std::uint32_t kTextGroup = 0x6a231ea4;
     const std::uint32_t message = source == 0 ? 0xc38e721e : 0x00c64a89, caption = source == 0 ? 0x6242e7df : 0x503e14e3;
-    std::fprintf(stderr, "SC4SIM: a %s water pump produces no water: notice\n", source == 0 ? "fresh" : "salt");
     nSC4UI::GenericNotificationDialog(sc4::cSLString(kTextGroup, caption, true), sc4::cSLString(kTextGroup, message, true));
-    return false;
+    return true;
 }
 
 void ScanPumps() {
@@ -312,8 +322,12 @@ void ScanPumps() {
     void* raw = nullptr;
     if (!plumbing || !object || !object->QueryInterface(sc4::kGZIID_cISC4OccupantManager, &raw) || !raw) return;
     auto* occupants = static_cast<sc4::cISC4OccupantManager*>(raw);
-    occupants->IterateOccupants(&CheckPump, plumbing, nullptr, nullptr, kOccupantTypeBuilding);
+    PumpScan scan{plumbing};
+    occupants->IterateOccupants(&CheckPump, &scan, nullptr, nullptr, kOccupantTypeBuilding);
     occupants->Release();
+    if (scan.dry < 0) return;
+    std::fprintf(stderr, "SC4SIM: a %s water pump produces no water: notice\n", scan.dry == 0 ? "fresh" : "salt");
+    platform::AskPlayer([source = scan.dry] { return ShowDryPumpNotice(source); });   // port (simthread): the box is the main thread's
 }
 
 class DllModsTarget final : public cIGZMessageTarget2 {

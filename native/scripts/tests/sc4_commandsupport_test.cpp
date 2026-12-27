@@ -2,6 +2,8 @@
 // specification occupant filter, and the misc / tool / window commands answered through fake hosts.
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 #include "fake_occupant.h"
@@ -89,6 +91,11 @@ struct ToolHostFake final : IToolCommandSupportHost {
     bool HasViewUtilities() override { return true; }
     void ProjectPointToViewport(float*) override {}
 };
+
+std::string SourceOf(const char* path) {
+    std::ifstream file(path);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
 
 }  // namespace
 
@@ -261,6 +268,12 @@ int main() {
         windows->DoMessage(&present.message);
         CHECK(present.Status() == 2);
         windows->Release();
+    }
+    // what app/ hands over, by its text: SC4SIM.dll's notice after the walk over the occupants
+    {
+        const std::string mods = SourceOf("src/app/NativeDllMods.cpp");
+        const std::size_t walk = mods.find("occupants->IterateOccupants(&CheckPump"), ask = mods.find("AskPlayer([source = scan.dry]");
+        CHECK(walk != std::string::npos && ask != std::string::npos && walk < ask);
     }
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
