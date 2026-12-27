@@ -204,11 +204,12 @@ cRZAutoRefCount<cISC4RegionalCity>* cSC4Region::GetCity(int x, int z) {
 }
 
 // @ 0x1002a4812. Quirk: a cell that already holds a holder is overwritten without releasing it.
-void cSC4Region::InsertCity(cISC4RegionalCity* city) {
+void cSC4Region::InsertCity(cISC4RegionalCity* city) { InsertHolder(new cRZAutoRefCount<cISC4RegionalCity>(city)); }
+
+void cSC4Region::InsertHolder(cRZAutoRefCount<cISC4RegionalCity>* holder) {
     int x = 0, z = 0, width = 0, height = 0;
-    RegionHost()->GetCityPosition(city, x, z);
-    RegionHost()->GetCitySize(city, width, height);
-    auto* holder = new cRZAutoRefCount<cISC4RegionalCity>(city);
+    RegionHost()->GetCityPosition(holder->get(), x, z);
+    RegionHost()->GetCitySize(holder->get(), width, height);
     for (int i = 0; i < width; ++i)
         for (int j = 0; j < height; ++j) citiesByCell_[sc4::SC4PointT<int>{x + i, z + j}] = holder;
 }
@@ -248,18 +249,19 @@ void cSC4Region::DeleteCity(cRZAutoRefCount<cISC4RegionalCity>*& city) {
     object->Release();
 }
 
-// @ 0x1002a4a5c. Quirk: when the save file cannot be read the caller's holder stays dangling.
+// @ 0x1002a4a5c (Windows 0x004a5030). Port: the holder stays and gets the city read again, or keeps the one it has when the
+// save file cannot be read. The original frees it first and makes another, but the application keeps its address while the city
+// is open (cSC4App +0x98), so a tutorial reset of the open city left it a freed one.
 void cSC4Region::ReloadCity(cRZAutoRefCount<cISC4RegionalCity>*& city) {
     cRZString path;
     RegionHost()->GetCitySaveFilePath(city->get(), path);
-    RemoveCity(city);
     cISC4RegionalCity* object = nullptr;
     if (RegionHost()->ReadRegionalCity(path, &object)) {
+        auto* old = new cRZAutoRefCount<cISC4RegionalCity>(std::move(*city));   // the one that RemoveCity frees
+        RemoveCity(old);
         RegionHost()->SetCitySaveFilePath(object, path);
-        InsertCity(object);
-        int x = 0, z = 0;
-        RegionHost()->GetCityPosition(object, x, z);
-        city = GetCity(x, z);
+        *city = object;
+        InsertHolder(city);
     }
     if (object) object->Release();
 }
@@ -515,7 +517,6 @@ bool cSC4Region::ResetTutorialCity(int guid) {
             cRZAutoRefCount<cISC4RegionalCity>* reloaded = GetCity(x, z);
             if (reloaded) {
                 ReloadCity(reloaded);
-                // Quirk: if ReloadCity could not read the file `reloaded` is dangling here.
                 RegionHost()->SetTutorialGUID(reloaded->get(), static_cast<std::uint32_t>(guid));
             }
             RegionHost()->SetTutorialActive(guid, true);

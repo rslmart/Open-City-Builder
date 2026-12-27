@@ -488,6 +488,10 @@ int main() {
         Touch(city->savePath.ToChar());
         host.byPath[city->savePath.ToChar()] = city;
         region->InsertCity(city);
+        cRZAutoRefCount<cISC4RegionalCity>* const open = region->GetCity(2, 2);   // as the application keeps it while the city is open
+
+        auto* again = new FakeCity(2, 2, 1, 1);   // what the file holds
+        host.byPath[city->savePath.ToChar()] = again;
 
         host.recordResult = 0;
         host.tutorialCalls.clear();
@@ -495,8 +499,8 @@ int main() {
         CHECK(host.tutorialCalls.size() == 1 && host.tutorialCalls[0] == "7:1");
         CHECK(host.lastRecordKey.type == kRegionTutorialCityRecordType);
         CHECK(host.lastRecordKey.group == kRegionTutorialCityRecordGroup && host.lastRecordKey.instance == 7);
-        CHECK(city->tutorialGUID == 7 && city->shutdowns == 1);   // reloaded
-        CHECK(region->GetCity(2, 2) != nullptr && region->GetCity(2, 2)->get() == city);
+        CHECK(city->shutdowns == 1 && city->refs == 1 && again->tutorialGUID == 7);   // reloaded
+        CHECK(open->get() == again && region->GetCity(2, 2) == open);   // port: the same holder (SAN=address: not a freed one)
 
         host.recordResult = -1;
         host.tutorialCalls.clear();
@@ -505,8 +509,14 @@ int main() {
         CHECK(!region->ResetTutorialCity(-1));
         CHECK(!region->ResetTutorialCity(1234));
 
+        // port: a save that cannot be read again leaves the city as it is
+        host.recordResult = 0;
+        host.byPath.clear();
+        CHECK(!region->ResetTutorialCity(7));
+        CHECK(region->GetCity(2, 2) == open && open->get() == again && again->shutdowns == 0);
         if (auto* h = region->GetCity(2, 2)) region->RemoveCity(h);   // frees the holder the region allocated
         region->Release();
+        again->Release();
         city->Release();
     }
 
