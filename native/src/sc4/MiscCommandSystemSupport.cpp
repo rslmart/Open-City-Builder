@@ -7,6 +7,7 @@
 #include <cstring>
 #include <ctime>
 
+#include "gz/CheatCodeManager.h"
 #include "gz/CommandParameterSet.h"
 #include "gz/CommandServer.h"
 #include "gz/GZCOMDirector.h"
@@ -570,7 +571,12 @@ bool cGZMiscCommandSystemSupport::DoMessage(cIGZMessage2* message) {
         text.Erase(0, name.Strlen());
         text.LTrim();
         std::uint32_t id = 0;
-        if (g_host->DoDefaultCheatCodeProcessing(text, id) && id != 0) out->SetStatusParameterValue(0);
+        if (platform::ToolReplies::Wait()) {   // port (simthread): every listener hears it on the main thread, as native::SendScriptCheat's.
+            // The status is of the cheats as they are now: one that waits before it and turns cheats on or off is not counted.
+            const auto* cheats = dynamic_cast<cGZCheatCodeManager*>(SL::spCCM);
+            if (cheats && cheats->DoesCheatCodeMatch(text, id) && id != 0) out->SetStatusParameterValue(0);
+            platform::AskPlayer([text] { std::uint32_t heard = 0; return g_host && g_host->DoDefaultCheatCodeProcessing(text, heard); });
+        } else if (g_host->DoDefaultCheatCodeProcessing(text, id) && id != 0) out->SetStatusParameterValue(0);
         return true;
     }
     case kSendMessage: {

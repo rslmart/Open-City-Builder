@@ -13,9 +13,14 @@
 #include "city_owner.h"
 #include "fake_occupant.h"
 #include "gz/CommandParameterSet.h"
+#include "gz/CommandServer.h"
+#include "gz/GZCOMDirector.h"
+#include "gz/cIGZFrameWork.h"
+#include "sc4/ServiceLocator.h"
 #include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZVariant.h"
+#include "rz/cRZSysServPtr.h"
 #include "sc4/CommandSystemSupport.h"
 #include "sc4/StringSpecificationOccupantFilter.h"
 
@@ -73,7 +78,8 @@ struct MiscHostFake final : ICommandSystemSupportHost {
     bool AppWindowFrames(float& rate, std::uint32_t& count) override { rate = 30.0f; count = 1234; return true; }
     bool WindowManagerIsModal() override { return modal; }
     bool CityUILockCount(std::uint32_t& count) override { count = locks; return hasCity; }
-    bool DoDefaultCheatCodeProcessing(const cIGZString&, std::uint32_t&) override { return false; }
+    cGZCheatCodeManager* cheats = nullptr;
+    bool DoDefaultCheatCodeProcessing(const cIGZString& text, std::uint32_t& id) override { return cheats && cheats->DoDefaultCheatCodeProcessing(text, id); }
     void GameDelay(int delay, bool timed) override { ++delays; lastDelay = delay; lastTimed = timed; }
 };
 
@@ -121,6 +127,55 @@ struct WinHostFake final : IWinCommandSupportHost {
     void SendMessageToWindow(cIGZWin*, std::uint32_t, std::int64_t, std::int64_t) override {}
     std::int64_t DoModalWin(cIGZWin*) override { return 0; }
     void GameDelay(int, bool) override {}
+};
+
+struct CommandFramework final : cIGZFrameWork {
+    cGZCommandServer* server = nullptr;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+    bool AddSystemService(cIGZSystemService*) override { return false; }
+    bool RemoveSystemService(cIGZSystemService*) override { return false; }
+    bool GetSystemService(std::uint32_t id, std::uint32_t, void** out) override {
+        if (id != kGZSID_cGZCommandServer) return false;
+        server->AddRef();
+        *out = static_cast<cIGZCommandServer*>(server);
+        return true;
+    }
+    bool EnumSystemServices(cIGZUnknownEnumerator&, cIGZUnknown*, std::uint32_t) override { return false; }
+    bool AddHook(cIGZFrameWorkHooks*) override { return false; }
+    bool RemoveHook(cIGZFrameWorkHooks*) override { return false; }
+    bool AddToTick(cIGZSystemService*) override { return false; }
+    bool RemoveFromTick(cIGZSystemService*) override { return false; }
+    bool AddToOnIdle(cIGZSystemService*) override { return false; }
+    bool RemoveFromOnIdle(cIGZSystemService*) override { return false; }
+    int GetOnIdleInterval() const override { return 1; }
+    void SetOnIdleInterval(int) override {}
+    void OnTick(std::uint32_t) override {}
+    void OnIdle() override {}
+    bool IsTickEnabled() const override { return true; }
+    void ToggleTick(bool) override {}
+    void Quit(int) override {}
+    void AbortiveQuit(int) override {}
+    cIGZCmdLine* CommandLine() override { return nullptr; }
+    bool IsInstall() const override { return false; }
+    cIGZCOM* GetCOMObject() override { return nullptr; }
+    int GetState() const override { return 0; }
+    cIGZDebugStream* GetDebugStream() override { return nullptr; }
+    cIGZDebugStream* DefaultDebugStream() override { return nullptr; }
+    cIGZDebugStream* DebugStream() override { return nullptr; }
+    void SetDebugStream(cIGZDebugStream*) override {}
+    void SetDebugLevel(int) override {}
+    int GetDebugLevel() const override { return 0; }
+    cIGZOStream* StdOut() override { return nullptr; }
+    cIGZOStream* StdErr() override { return nullptr; }
+    cIGZIStream* StdIn() override { return nullptr; }
+    bool GetStream(int, std::uint32_t, void**) override { return false; }
+    bool SetStream(int, cIGZUnknown*) override { return false; }
+    void SetApplication(cIGZApp*) override {}
+    cIGZApp* Application() const override { return nullptr; }
+    void ReportException(const char*) override {}
+    cIGZUnknown* ExceptionNotificationObj() const override { return nullptr; }
 };
 
 struct CheatHeard final : cIGZMessageTarget {
@@ -399,6 +454,25 @@ int main() {
         others->AddRef();
         auto* builder = new cGZToolCommandSystemSupport();
         builder->AddRef();
+        // the command "ExecuteCheat": it needs the command server, which Init asks the framework for
+        static auto* server = new cGZCommandServer();
+        server->AddRef();
+        SetRZServiceResolver([](std::uint32_t id, std::uint32_t, void** out) {
+            if (id != kGZSID_cGZCommandServer) return false;   // no message server here
+            server->AddRef();
+            *out = static_cast<cIGZCommandServer*>(server);
+            return true;
+        });
+        server->Init();   // its command generator, which writes "ExecuteCheat <the cheat>"
+        CommandFramework framework;
+        framework.server = server;
+        SetRZFramework(&framework);
+        others->Init();
+        SetRZFramework(nullptr), SetRZServiceResolver(nullptr);
+        SL::spCCM = static_cast<cIGZSystemService*>(cheats), shows.cheats = cheats;
+        cheats->RegisterCheatCode(9, cRZString("third"));
+        Command cheat(0xabac26b5), unknownCheat(0xabac26b5);
+        cheat.Text(0, "third"), unknownCheat.Text(0, "none");
         Command pointer(0x0ba11ef8), page(0x0bb17c64), picture(0x2bb17574), road(0xcbade58e), delay(0xcbb17c11);
         pointer.Number(0, 30).Number(1, 40).Number(2, 200);
         page.Text(0, "page");
@@ -412,12 +486,16 @@ int main() {
             others->DoMessage(&page.message);
             others->DoMessage(&picture.message);
             others->DoMessage(&delay.message);
+            others->DoMessage(&cheat.message);
+            others->DoMessage(&unknownCheat.message);
         });
-        CHECK(order.empty() && shows.delays == 0);
+        CHECK(order.empty() && shows.delays == 0 && cheat.Status() == 0 && unknownCheat.Status() == 2);
         NextFrame();
-        CHECK(order == "first;pointer;drag;second;page;picture;" && shows.delays == 1);
+        CHECK(order == "first;pointer;drag;second;page;picture;third;" && shows.delays == 1);
         EndSteps();
+        SL::spCCM = nullptr;
         cheats->Release(), others->Release(), builder->Release();
+        server->Shutdown(), server->Release();
         SetCommandSystemSupportHost(nullptr);
         SetToolCommandSupportHost(nullptr);
         SetWinCommandSupportHost(nullptr);
