@@ -24,6 +24,7 @@
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/RegionalCity.h"
+#include "sc4/TutorialSystem.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -249,9 +250,6 @@ struct FakeHost final : IRegionalCityHost {
         out.AppendChars(buffer, static_cast<std::uint32_t>(std::strlen(buffer)));
         out.AppendChars(".sc4", 4);
     }
-    int TutorialGUIDFromStoredValue(int value) override {
-        return tutorialMapping == 0 ? value : value * 2 + 1;
-    }
     int UILanguage() override { return uiLanguage; }
     bool LoadString(std::uint32_t group, std::uint32_t instance, cIGZString& out) override {
         loadStringCalls.emplace_back(group, instance);
@@ -369,7 +367,6 @@ struct FakeHost final : IRegionalCityHost {
     NeighborConnectionList regionalConnections;
     std::list<cRZAutoRefCount<cISC4RegionalCity>> adjacentCities;
     cISC4RegionalCity* convertedCity = nullptr;
-    int tutorialMapping = 0;
     int uiLanguage = 0x13;
     cRZString loadedString;
     bool loadStringResult = true;
@@ -1178,7 +1175,6 @@ void BuildFullCity(cSC4RegionalCity& city, FakeHost& host, FakeCity& fakeCity) {
 
 void testSerializationRoundTrip() {
     FakeHost host;
-    host.tutorialMapping = 0;   // identity so the tutorial guid survives the read
     cSC4RegionalCity city(&host);
     city.Init();
     FakeCity fakeCity;
@@ -1305,7 +1301,6 @@ std::vector<unsigned char> RebuildAsVersion(const std::vector<unsigned char>& by
 
 void testReadVersions() {
     FakeHost host;
-    host.tutorialMapping = 0;
     host.loadedString = "Default City Name";
     cSC4RegionalCity source(&host);
     FakeCity fakeCity;
@@ -1366,7 +1361,6 @@ void testReadQuirks() {
     // tutorial value goes through the registry's WhichToGUID.
     {
         FakeHost host;
-        host.tutorialMapping = 1;              // value * 2 + 1
         host.loadedString = "Default City Name";
         host.cityEstablished = false;
         host.cityDifficulty = 3;                // deliberately different from the host's default (1)
@@ -1376,7 +1370,7 @@ void testReadQuirks() {
         host.stringRecordCityName = "Loaded City";
         host.stringRecordMayorName = "Loaded Mayor";
         source.SetEstablished(false);
-        source.SetTutorialGUID(5);
+        source.SetTutorialGUID(1);              // the Terraforming tutorial's stored number
         const std::vector<unsigned char> bytes = Serialize(source);
         cSC4RegionalCity city(&host);
         CHECK(city.GetDifficultyLevel() == 1);  // the host's default
@@ -1384,7 +1378,7 @@ void testReadQuirks() {
         CHECK(city.Read(is));
         CHECK(!city.GetEstablished());
         CHECK(city.GetDifficultyLevel() == 1);  // unchanged: only an established city takes the difficulty
-        CHECK(city.GetTutorialGUID() == 11);    // 5 * 2 + 1 through the tutorial registry
+        CHECK(city.GetTutorialGUID() == sc4::kTutorialGUIDSecond);   // through the tutorial registry's WhichToGUID
         // The default name is loaded (not established) and then overridden by the string records.
         cRZString text;
         city.GetCityName(text);
