@@ -5,6 +5,7 @@
 #include <climits>
 #include <cstdio>
 #include <cstring>
+#include <set>
 
 #include "platform/CityLock.h"
 #include "sc4/GroundScene.h"
@@ -34,10 +35,12 @@ struct Host : ITerrainViewHost {
     std::vector<std::uint32_t> textures = {1, 2, 3};
     std::uint32_t light = 1;
     mutable int late = 0;   // so many questions for a texture find none
+    std::set<std::uint32_t> told;   // the drawing's table
     static int Id(std::uint32_t instance, int sub) { return static_cast<int>(instance * 4 + 1000) + sub; }
     const std::vector<std::uint32_t>& TexturesUsedInTerrainType(int) const override { return textures; }
     std::shared_ptr<TerrainTextureBinding> LoadTerrainTexture(std::uint32_t instance) override {
         auto binding = std::make_shared<TerrainTextureBinding>();
+        if (platform::SimThreadActive()) told.insert(instance);   // as app/NativeTerrainView.cpp
         if (!DrawnIds(instance, binding->ids)) return nullptr;
         return binding;
     }
@@ -47,7 +50,7 @@ struct Host : ITerrainViewHost {
         return true;
     }
     bool DrawnTexture(std::uint32_t instance, std::vector<int>& ids) const override {
-        if (late > 0 && late--) return false;
+        if ((late > 0 && late--) || !told.count(instance)) return false;
         DrawnIds(instance, ids);
         return true;
     }
@@ -262,7 +265,14 @@ int main() {
             const char* what = "";
             int x = 0, z = 0;
             CHECK(ground->drawing.HasTerrain() && view.DifferencesFromTerrain(what, x, z) == 0);
-            const std::uint64_t first = Draw(zoom, rotation, false);
+            std::uint64_t first = 0;
+            hooks.next = platform::PerfNowMs() + 60000;   // the city stands still
+            {   // Its textures were loaded by the city before, without a simulation thread (a tutorial city), and nobody has the city to load them now.
+                const WithoutCity away;
+                const platform::CityFreePart part;
+                first = Draw(zoom, rotation, false);
+            }
+            hooks.next = 0;
             view.Follow(nullptr);
             CHECK(Draw(zoom, rotation, false) == first);
         }

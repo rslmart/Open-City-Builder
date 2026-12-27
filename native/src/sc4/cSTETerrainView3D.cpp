@@ -1185,6 +1185,8 @@ void cSTETerrainView3D::SetFeed(TerrainFeed* feed) {
     if (s.refill && s.feed) TakeLevelCells(s.feed->levelled);   // the rest is filled at the next draw
     s.feed = feed;
     if (!feed) return;
+    // Asked for once more, so that the drawing is told of them: what a tutorial city loaded was told to nobody, as its thread is hidden.
+    s.terrainTexturesLoaded.fill(false);
     for (std::size_t z = 0; z < s.levelCellInfos.size(); ++z)
         for (std::size_t n = 0; n < s.levelCellInfos[z].size(); ++n) {
             const TerrainLevelCellInfo& info = s.levelCellInfos[z][n];
