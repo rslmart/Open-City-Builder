@@ -9,6 +9,7 @@
 #include <fstream>
 #include <list>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -768,6 +769,7 @@ int main() {
     // ---------------------------------------------------------------------------------------------------------
     // 7b. the tutorials beside a region of the player's own: a first start, then Reset Tutorials with that region open. The
     // tutorial city takes its tile in the tutorials' folder, which becomes the active region; the player's folder stays as it is.
+    // Then with cities of the player's own in the tutorials' folder: on the tutorial's tile, and in a folder without a region.ini.
     // ---------------------------------------------------------------------------------------------------------
     {
         ResetStatics();
@@ -781,13 +783,14 @@ int main() {
         WriteFile(directory / "Mine" / "Town.sc4", "town");
         WriteFile(data / "Regions" / "timbuktu" / "Shipped.sc4", "shipped");
 
-        cGZBuffer bitmap;   // both regions: one small city tile at (0,0)
+        cGZBuffer bitmap;   // both regions: small city tiles at (0,0) and (1,0)
         cGZBufferColorType colors;
         colors.type = kBufferColorXRGB8888;
         colors.bitsPerPixel = 32;
         bitmap.AddRef();
-        bitmap.Init(1, 1, colors);
+        bitmap.Init(2, 1, colors);
         bitmap.SetPixel(0, 0, 0x00ff0000);
+        bitmap.SetPixel(1, 0, 0x00ff0000);
         BitmapHost bitmaps;
         bitmaps.buffer = &bitmap;
         SetSLBufferHost(&bitmaps);
@@ -803,18 +806,26 @@ int main() {
         host.tutorialItems["timbuktu"] = {item};
         FakeCity tutorial("Tutorial", 0, 0);   // its record's file holds "x"
         tutorial.serial = 7;
+        tutorial.tutorialGUID = 0x2345;
         host.readCity = &tutorial;
         SetNationHost(&host);
         FakeRegionHost regionHost;
         regionHost.regionDirectory = host.regionDirectory;
         regionHost.downloadDirectory = cRZString((directory.string() + "/Downloads/").c_str());
-        regionHost.byContent = {{"town", FakeCity("Town", 0, 0)}, {"shipped", FakeCity("Shipped", 0, 0)}, {"x", tutorial}};
+        FakeCity founded("Founded", 0, 0), rebuilt("Rebuilt", 0, 0), beside("Beside", 1, 0);
+        founded.serial = 7;   // on the empty tile the game ships under the tutorial, with the tutorial's serial
+        rebuilt.serial = 8;   // where the tutorial was obliterated: its number is kept
+        rebuilt.tutorialGUID = 0x2345;
+        regionHost.byContent = {{"town", FakeCity("Town", 0, 0)}, {"shipped", tutorial}, {"x", tutorial},
+                                {"founded", founded}, {"rebuilt", rebuilt}, {"beside", beside}};
         SetRegionHost(&regionHost);
 
         const auto files = [&](const char* folder) {   // what the saves of a folder hold
-            std::string list;
+            std::set<std::string> saves;
             for (const auto& entry : fs::directory_iterator(directory / folder))
-                if (entry.path().extension() == ".sc4") list += FirstLine(entry.path().string()) + ";";
+                if (entry.path().extension() == ".sc4") saves.insert(FirstLine(entry.path().string()));
+            std::string list;
+            for (const std::string& save : saves) list += save + ";";
             return list;
         };
         const auto check = [&](cSC4Nation& nation) {
@@ -830,6 +841,22 @@ int main() {
             nation.SetActiveRegion(static_cast<std::uint32_t>(IndexOfRegion(nation, "Mine")));
             nation.ResetTutorialCities();
             check(nation);
+
+            for (const char* own : {"founded", "rebuilt"}) {   // the city goes to Downloads with its save
+                for (const auto& entry : fs::directory_iterator(directory / "timbuktu"))
+                    if (entry.path().extension() == ".sc4") WriteFile(entry.path(), own);
+                nation.SetActiveRegion(static_cast<std::uint32_t>(IndexOfRegion(nation, "Mine")));
+                nation.ResetTutorialCities();
+                CHECK(files("timbuktu") == "x;" && files("Downloads") == std::string(own) + ";");
+                fs::remove_all(directory / "Downloads");
+                fs::create_directories(directory / "Downloads");
+            }
+
+            WriteFile(directory / "timbuktu" / "Beside.sc4", "beside");
+            fs::remove(directory / "timbuktu" / "region.ini");
+            nation.ResetTutorialCities();   // the folder stays, and has a region.ini again
+            CHECK(files("timbuktu") == "beside;x;" && files("Downloads") == "");
+            CHECK(FileExists(directory / "timbuktu" / "region.ini"));
             nation.Shutdown();
         }
         SetSLBufferHost(nullptr);

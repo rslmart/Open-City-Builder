@@ -313,7 +313,7 @@ int main() {
         CHECK(region->GetCity(1, 0) != nullptr);   // cell of the placed city
         CHECK(overflow->shutdowns == 1);
         CHECK(!fs::exists(regions / "MyRegion" / "B.sc4"));
-        CHECK(fs::exists(downloads / "B City-00000066.sc4"));
+        CHECK(fs::exists(downloads / "B City-00000000.sc4"));
         CHECK(std::strcmp(placed->savePath.ToChar(), (regions / "MyRegion" / "A.sc4").c_str()) == 0);
 
         // Shutdown removes the placed city (its file stays), clears the list and rewrites region.ini.

@@ -417,7 +417,9 @@ void cSC4Region::LoadCities() {
     cities_.splice(cities_.end(), loaded);
 }
 
-// @ 0x1002a2c1c: moves the overflow cities' save files to the region download directory.
+// @ 0x1002a2c1c: moves the overflow cities' save files to the region download directory. Port: always under a name no file has
+// (serial 0 asks for one). The original passes the city's serial, which answers the name of an older copy of the same city, or
+// of any save without a serial, and copies over it.
 void cSC4Region::MoveOverflowCitiesToDownloadDirectory() {
     while (!cities_.empty()) {
         cISC4RegionalCity* city = cities_.front().get();
@@ -427,12 +429,17 @@ void cSC4Region::MoveOverflowCitiesToDownloadDirectory() {
         cRZString savePath, cityName, downloadDirectory, newPath;
         RegionHost()->GetCitySaveFilePath(city, savePath);
         RegionHost()->GetCityName(city, cityName);
-        const std::uint32_t serial = RegionHost()->GetCitySerialNumber(city);
         RegionHost()->GetRegionDownloadDirectory(downloadDirectory);
-        RegionHost()->CreateSavePathForCity(downloadDirectory, cityName, serial, newPath);
-        if (cRZFile::Copy(savePath, newPath, true)) cRZFile::Remove(savePath);
+        RegionHost()->CreateSavePathForCity(downloadDirectory, cityName, 0, newPath);
+        if (cRZFile::Copy(savePath, newPath, false)) cRZFile::Remove(savePath);
         city->Release();
     }
+}
+
+void cSC4Region::MoveCityToDownloads(cRZAutoRefCount<cISC4RegionalCity>*& city) {
+    cities_.push_back(*city);
+    RemoveCity(city);
+    MoveOverflowCitiesToDownloadDirectory();
 }
 
 //---------------------------------------------------------------------------------------------------------------------
@@ -440,13 +447,16 @@ void cSC4Region::MoveOverflowCitiesToDownloadDirectory() {
 //---------------------------------------------------------------------------------------------------------------------
 
 // @ 0x1002a4c28: moves `city` to this region's (x, z). Both regions are shut down, the save file is
-// renamed, its region record is updated and this region is initialised again.
+// renamed, its region record is updated and this region is initialised again. Port: the save of the city already on the tile goes
+// last, once the moved one is in place; the original deletes it first, and ignores a record that could not be written.
 bool cSC4Region::MoveCity(cISC4Region* source, cISC4RegionalCity* city, int x, int z) {
     cISC4Region* other = this != source ? source : nullptr;
     cRZAutoRefCount<cISC4RegionalCity>* occupant = GetCity(x, z);
+    cRZString occupantPath;
     if (occupant) {
         if (occupant->get() == city) return true;
-        DeleteCity(occupant);
+        RegionHost()->GetCitySaveFilePath(occupant->get(), occupantPath);
+        RemoveCity(occupant);
     }
 
     cRZString savePath, cityName;
@@ -480,6 +490,8 @@ bool cSC4Region::MoveCity(cISC4Region* source, cISC4RegionalCity* city, int x, i
     const cRZString directory(RegionDirectoryPath());
     cRZString newPath;
     RegionHost()->CreateSavePathForCity(directory, cityName, serial, newPath);
+    if (std::strcmp(newPath.ToChar(), savePath.ToChar()) != 0 && cRZFile::FileExists(newPath))
+        RegionHost()->CreateSavePathForCity(directory, cityName, 0, newPath);   // 0: a free name
     ok = cRZFile::Rename(savePath, newPath);
     if (ok) {
         cRZFile::SetAttribute(newPath, cRZFile::kAttrWritable, true);
@@ -488,11 +500,12 @@ bool cSC4Region::MoveCity(cISC4Region* source, cISC4RegionalCity* city, int x, i
         if (ok) {
             RegionHost()->SetCitySerialNumber(moved, serial);
             RegionHost()->SetCityPosition(moved, x, z, true);
-            RegionHost()->WriteRegionalCity(newPath, moved);
+            ok = RegionHost()->WriteRegionalCity(newPath, moved);
             moved->Shutdown();
             moved->Release();
         }
     }
+    if (ok && occupantPath.Strlen() != 0) cRZFile::Remove(occupantPath);
     Init();
     return ok;
 }
