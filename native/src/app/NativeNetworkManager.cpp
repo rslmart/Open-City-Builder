@@ -114,9 +114,9 @@ public:
     }
     bool Init() override {
         if (!tool_ && type_ == sc4::kPipeNetworkType) {
-            tool_ = NativePipeTool();
+            tool_ = NativePipeTool(false);
         } else if (!tool_ && type_ == sc4::kSubwayNetworkType) {
-            tool_ = NativeSubwayTool();
+            tool_ = NativeSubwayTool(false);
         } else if (!tool_ && type_ == sc4::kNetworkPowerLine) {
             tool_ = new sc4::cSC4PowerLineTool();   // GetNetworkTool case 5: operator new(0x400) + cSC4PowerLineTool()
             tool_->AddRef();
@@ -382,25 +382,23 @@ public:
 
 }  // namespace
 
-// The subway tool (cSC4SubwayTool, network type 7): one for the program, as the pipe tool (its destructor traps too).
-sc4::cSC4NetworkTool* NativeSubwayTool() {
-    static sc4::cSC4SubwayTool* tool = [] {
-        auto* made = new sc4::cSC4SubwayTool();
-        made->AddRef();
-        return made;
-    }();
-    return tool;
+// The pipe tool (cSC4PipeTool, network type 4) and the subway tool (7): their destructor traps, so they are kept for the
+// program, two of each. The network manager Inits and Shuts down its own around demolitions and height updates, which
+// must not reach the one the player holds (the original's input control asks for a new tool, Windows 0x00662160).
+template <class Tool> static Tool* KeptTool() {
+    Tool* made = new Tool();
+    made->AddRef();
+    return made;
 }
 
-// The pipe tool (cSC4PipeTool, network type 4). Its destructor traps as the original's does (the game never destroys a
-// network tool), so one tool serves every city and keeps a reference for the life of the program.
-sc4::cSC4NetworkTool* NativePipeTool() {
-    static sc4::cSC4PipeTool* tool = [] {
-        auto* made = new sc4::cSC4PipeTool();
-        made->AddRef();
-        return made;
-    }();
-    return tool;
+sc4::cSC4NetworkTool* NativeSubwayTool(bool held) {
+    static sc4::cSC4SubwayTool* tools[2] = {KeptTool<sc4::cSC4SubwayTool>(), KeptTool<sc4::cSC4SubwayTool>()};
+    return tools[held];
+}
+
+sc4::cSC4NetworkTool* NativePipeTool(bool held) {
+    static sc4::cSC4PipeTool* tools[2] = {KeptTool<sc4::cSC4PipeTool>(), KeptTool<sc4::cSC4PipeTool>()};
+    return tools[held];
 }
 
 void InstallNetworkManagerHost() {
