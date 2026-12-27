@@ -113,6 +113,7 @@ constexpr const char* kTutorialCheatQuit = "quit";
 constexpr int kTutorialGUIDDefault = static_cast<int>(0x8a5b7a6c);         // stored 0
 constexpr int kTutorialGUIDSecond = static_cast<int>(0xea5d6dc8);          // stored 1
 constexpr int kTutorialGUIDNone = -1;                                      // +0x34 default
+constexpr int TutorialWhichToGUID(int value) { return value == 0 ? kTutorialGUIDDefault : value == 1 ? kTutorialGUIDSecond : value; }
 
 // cSC4TutorialUIWinProc (unrecovered: 55 symbols at 0x1000b697c..0x1000bbb4c, object 0xc0 bytes, vtable 0x100a6ee30).
 // The tutorial system only owns it, forwards the messages / calls above and asks it for the current task. Every slot

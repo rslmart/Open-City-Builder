@@ -191,7 +191,6 @@ public:
     void CreateSavePathForCity(const cIGZString& cityName, std::uint32_t serial, cRZString& out) override {
         ActiveRegionSavePathForCity(cityName, serial, out);
     }
-    int TutorialGUIDFromStoredValue(int value) override { return value; }
     // RZ::LM() vslot 0x38 GetCurrentLanguage: the instance of the saved name records (1 = English; the saves hold 1..0x23)
     int UILanguage() override { cIGZLanguageManager* lm = RZ::LM(); return lm ? static_cast<int>(lm->GetCurrentLanguage()) : 1; }
     bool ReadStringRecord(cIGZPersistDBSegment* segment, std::uint32_t group, std::uint32_t instance, cIGZString& out) override {
