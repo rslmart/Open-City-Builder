@@ -174,6 +174,7 @@ struct FakeAutomaton final : ISituationAutomaton {
     void StartSFX(std::uint32_t) override {}
     std::uint32_t SituationIndicatorImageId() override { return 0; }
     void RegisterInGameDataRegistry() override {}
+    bool HasLeft() override { return false; }
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return 1; }
     std::uint32_t Release() override { return 1; }

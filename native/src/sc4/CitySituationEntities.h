@@ -71,6 +71,7 @@ public:
     // 0x218 GetAutomataGroup: the player-drive parameters of the group (its own block, else the template chain's): the
     // maximum speed (+0x8). False when the group has none.
     virtual bool PlayerDriveMaxSpeed(float& speed) { (void)speed; return false; }
+    virtual bool HasLeft() = 0;   // port: on its way out of the city, or out of it: its shutdown clears flag 1
 };
 
 // cISC4AutomataManager (vehicle, aircraft, pedestrian and watercraft managers, in that order)

@@ -133,6 +133,7 @@ public:
         speed = params->F(0x8);
         return true;
     }
+    bool HasLeft() override { return a_.GetMarkedForRemove() || !a_.IsInitialized(); }
 
 private:
     // The automaton's own occupant view: its reference count is the automaton's.

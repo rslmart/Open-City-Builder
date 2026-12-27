@@ -53,7 +53,8 @@ struct FakeOccupant final : IAutomataOccupant {
     std::uint32_t Release() override { ++releases; return static_cast<std::uint32_t>(--refs); }
     bool Init() override { return true; }
     bool Shutdown() override { return true; }
-    bool IsInitialized() override { return true; }
+    bool initialized = true;
+    bool IsInitialized() override { return initialized; }
     cISCPropertyHolder* AsPropertyHolder() override { return holder; }
     std::uint32_t GetType() override { return type; }
     void GetPosition(float* xyz) override { std::memcpy(xyz, position, sizeof position); }
@@ -119,7 +120,12 @@ struct FakeAutomaton final : IAutomataAutomaton {
         return static_cast<std::uint32_t>(left);
     }
     bool Init() override { ++inits; return true; }
-    bool Shutdown() override { ++shutdowns; return true; }
+    bool Shutdown() override {   // it clears the automaton's flags, the mark for removal too
+        ++shutdowns;
+        flags = 0;
+        marked = occupant.initialized = false;
+        return true;
+    }
     IAutomataOccupant* Occupant() override { return &occupant; }
     void GetPosition(float* xyz) override { std::memcpy(xyz, position, sizeof position); }
     void SetPosition(const float* xyz) override { std::memcpy(position, xyz, sizeof position); }

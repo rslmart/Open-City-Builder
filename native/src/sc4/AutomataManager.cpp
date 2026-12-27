@@ -1403,9 +1403,10 @@ void cSC4AutomataManager::EnterPlayerDriveView(IAutomataAutomaton* automaton, cI
     // Port (mod "simthread"): what waits for the tools comes before the drive, not inside the view's change of them. A dialog among it moves the
     // automata, and a car made for the drive leaves when it has nothing to do. Windows 0x00506850 has it uncounted here: nothing runs in between.
     const cRZAutoRefCount<IAutomataAutomaton> held(automaton);
-    const bool stays = automaton && !automaton->GetMarkedForRemove();
+    const auto gone = [automaton] { return automaton && (automaton->GetMarkedForRemove() || !automaton->Occupant()->IsInitialized()); };   // Shutdown clears the mark
+    const bool was = gone();
     platform::FinishToolEvents();
-    if (spPlayerDriveView || (stays && automaton->GetMarkedForRemove())) return;
+    if (spPlayerDriveView || (!was && gone())) return;
     IAutomataPlayerDriveControl* control = g_host->CreatePlayerDriveControl();
     if (!control) return;
     control->AddRef();

@@ -214,7 +214,10 @@ public:
     void StartSFX(std::uint32_t sfx) override { commands.push_back(sfx); }
     std::uint32_t SituationIndicatorImageId() override { return firstIndicator; }
     void RegisterInGameDataRegistry() override { ++attached; }
+    bool HasLeft() override { return shutDown || CheckFlag(1); }
+    void Shutdown() { shutDown = true, flags = 0; }
 
+    bool shutDown = false;
     float position[3] = {1, 2, 3};
     std::uint32_t flags = 2;   // driveable
     std::uint32_t behavior = 0x20;
@@ -1678,6 +1681,7 @@ int main() {
         if (leaves) {
             automaton.SetFlag(1, true);
             status(2);
+            automaton.Shutdown();   // under a dialog that was asked for before
         }
         step(16.0f);
         CHECK(host.dialogs.empty() && asked());
@@ -1789,12 +1793,13 @@ int main() {
         const auto choose = [&] { CHECK(manager->InitiateSituationByAutomataGroup(1, true, true)); };
         if (how == kSaved) {
             const AsTheOwner saves;
-            platform::tAheadOfSave = true;
-            choose();
-            cRZMessage2Standard* popup = MakeMessage(kSituationMsgPopupWithoutSituation);
-            CHECK(manager->DoMessage(popup) && host.dialogs.empty());   // so is a mission's dialog
-            popup->Release();
-            platform::tAheadOfSave = false;
+            platform::ToolEventQueue().Push({.kind = platform::ToolEventKind::Call, .call = [&] {
+                choose();
+                cRZMessage2Standard* popup = MakeMessage(kSituationMsgPopupWithoutSituation);
+                CHECK(manager->DoMessage(popup) && host.dialogs.empty());   // so is a mission's dialog
+                popup->Release();
+            }});
+            platform::FinishCityCalls();
         } else {
             onCityThread(choose);
         }
@@ -1815,6 +1820,45 @@ int main() {
         manager->Release();
         platform::CityLockData().worker = false;
         platform::CityLockData().mode = platform::SimThreadMode::Off;
+    }
+
+    // --- port, the simulation thread: a question waits when a script has a vehicle driven at once: it is asked before one is chosen, and under it
+    // the only one leaves
+    {
+        struct Idle final : platform::CityWorkerHooks {
+            bool CanTick() override { return false; }
+            double MsUntilTick() override { return 0; }
+            std::uint32_t Tick(std::uint32_t) override { return 0; }
+            void HandleToolEvents() override { platform::ToolEventQueue().Drain([](const auto&) {}); }
+        } idle;
+        platform::CityLockData().hooks = &idle;
+        platform::CityLockData().mode = platform::SimThreadMode::Normal;
+        platform::CityLockData().worker = true;
+        FakeHost host;
+        FakeAutomataManager vehicles;
+        FakeAutomaton automaton;
+        automaton.firstIndicator = 3;
+        vehicles.instances = {&automaton};
+        host.managers = {&vehicles};
+        SetCitySituationManagerHost(&host);
+        auto* manager = new cSC4CitySituationManager();
+        manager->AddRef();
+        CHECK(manager->Init());
+        {
+            const AsTheOwner script;
+            platform::ToolEventQueue().Ask([&] {
+                vehicles.instances.clear();
+                automaton.Shutdown();
+                return platform::ToolEvents::Answer();
+            });
+            CHECK(!manager->InitiateSituationByAutomataGroup(1, true, true) && !asked() && host.drives.empty());
+            platform::ToolEventQueue().Drop();
+        }
+        CHECK(manager->Shutdown());
+        manager->Release();
+        platform::CityLockData().worker = false;
+        platform::CityLockData().mode = platform::SimThreadMode::Off;
+        platform::CityLockData().hooks = nullptr;
     }
 
     // --- escape (condition 2) and evade (flag 2) ------------------------------------------------------------------------------

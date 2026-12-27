@@ -226,7 +226,7 @@ bool cSC4CitySituationManager::DoMessage(cIGZMessage2* message) {
             auto* automaton = standard.GetHasData1() ? static_cast<ISituationAutomaton*>(standard.GetVoid1()) : nullptr;
             if (ISituationView3D* view = host ? host->View3D() : nullptr) view->HideMissionStatusPanel();
             if (popupDialog_) EndDialog(popupDialog_.get());
-            if (automaton && platform::CitySimThreadMode() == platform::SimThreadMode::Normal && automaton->CheckFlag(1)) {
+            if (automaton && platform::CitySimThreadMode() == platform::SimThreadMode::Normal && automaton->HasLeft()) {
                 automaton = nullptr;   // port: it left the city before the message was heard
                 status_ = kSituationUnavailable;
             }
@@ -251,6 +251,8 @@ bool cSC4CitySituationManager::DoMessage(cIGZMessage2* message) {
 // i386 0x004a43b6: the newest tracked situation that takes the group starts by its guid for that group; with none and `joyride`,
 // the first drivable automaton of the group (else a new one made for driving) goes on a joyride.
 bool cSC4CitySituationManager::InitiateSituationByAutomataGroup(std::uint32_t group, bool forOccupant, bool joyride) {
+    // Port: a question that waits is asked before a car is chosen, not between that and its drive. In a step the drive waits instead.
+    if (platform::ToolsMayChange()) platform::FinishToolEvents();
     const std::vector<std::uint32_t> groups{group};
     for (auto it = situationTracks_.rbegin(); it != situationTracks_.rend(); ++it) {
         cISC4CitySituationAdvice* situation = it->advice.get();
@@ -274,7 +276,7 @@ bool cSC4CitySituationManager::InitiateSituationByAutomataGroup(std::uint32_t gr
     if (!automaton) return false;
     // Port: as in DoMessage. An automaton that left the city meanwhile is not driven.
     auto start = [self = cRZAutoRefCount<cSC4CitySituationManager>(this), automaton] {
-        if (!self->initialized_ || (platform::CitySimThreadMode() == platform::SimThreadMode::Normal && automaton->CheckFlag(1))) return;
+        if (!self->initialized_ || (platform::CitySimThreadMode() == platform::SimThreadMode::Normal && automaton->HasLeft())) return;
         self->StartJoyride(automaton.get(), true, nullptr);
     };
     if (platform::ToolsMayChange()) start();
@@ -283,6 +285,7 @@ bool cSC4CitySituationManager::InitiateSituationByAutomataGroup(std::uint32_t gr
 }
 
 bool cSC4CitySituationManager::InitiateSituationByGuid(std::uint32_t guid, bool forOccupant, std::uint32_t automataGroup) {
+    if (platform::ToolsMayChange()) platform::FinishToolEvents();   // port: as above
     ICitySituationManagerHost* host = CitySituationManagerHost();
     cRZAutoRefCount<cISC4CitySituationAdvice> situation;
     if (cISC4CitySituationAdvice* found = host ? host->AdvisorSituationByGuid(guid) : nullptr) {
