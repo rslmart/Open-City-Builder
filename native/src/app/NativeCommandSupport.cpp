@@ -23,6 +23,7 @@
 #include "app/NativeWinMgr.h"
 #include "gz/CheatCodeManager.h"
 #include "gz/WinMgrBase.h"
+#include "platform/ToolEvents.h"
 #include "rz/cRZString.h"
 #include "gz/StreamOps.h"
 #include "app/NativeBoot.h"
@@ -133,6 +134,7 @@ public:
     bool ReadRegistry(const cIGZString&, cIGZString&) override { return false; }
     bool WriteRegistry(const cIGZString&, const cIGZString&) override { return false; }
     bool ViewExternalWebBrowser(const cIGZString& url, bool minimizeApp) override {
+        platform::AssertMainSide("ViewExternalWebBrowser");
         if (url.Strlen() == 0) return false;
         const bool opened = SDL_OpenURL(url.ToChar());   // xdg-open / ShellExecute / NSWorkspace, as the platform does it
         if (opened && minimizeApp)
@@ -287,9 +289,11 @@ public:
     }
     // Within the game window only: the system cursor never leaves it for a script.
     void SetCursorPosition(int x, int y) override {
+        platform::AssertMainSide("SetCursorPosition");
         if (SDL_Window* window = GameWindow()) SDL_WarpMouseInWindow(window, float(x), float(y));
     }
     void SetScriptedInput(std::uint32_t mask, bool driven) override {
+        platform::AssertMainSide("SetScriptedInput");
         scriptedMask_ = driven ? mask : 0;
         if (mask & 2) {   // the mouse: the system cursor hides while a script moves the game's own
             if (driven) SDL_HideCursor();

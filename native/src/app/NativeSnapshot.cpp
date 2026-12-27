@@ -24,6 +24,7 @@
 #include "gz/WinCtrlMgr.h"
 #include "gz/WinFont.h"
 #include "gz/cGZDate.h"
+#include "platform/CityLock.h"
 #include "rz/LanguageManager.h"
 #include "rz/cRZVersion.h"
 #include "sc4/AutoHelpers.h"
@@ -315,6 +316,7 @@ struct BMPViewHost final : IWinBMPViewHost {
 
 void SetSnapshotFrameReader(FrameReader reader) { g_readFrame = reader; }
 bool NativeReadFrame(std::vector<std::uint8_t>& bgra, std::uint32_t& width, std::uint32_t& height) {
+    platform::AssertMainSide("NativeReadFrame");
     return g_readFrame && g_readFrame(bgra, width, height);
 }
 

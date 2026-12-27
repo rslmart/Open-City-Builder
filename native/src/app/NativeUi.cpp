@@ -28,6 +28,7 @@
 #include "gz/UIScriptService.h"
 #include "gz/SmallObjects.h"
 #include "gz/WinBMP.h"
+#include "platform/CityLock.h"
 #include "gz/cIGZPersistDBSegment.h"
 #include "gz/cIGZPersistResourceManager.h"
 #include "sc4/ServiceLocator.h"
@@ -509,6 +510,7 @@ bool InitUiScripts(WinMgr* mgr) {
 }
 
 cIGZWin* CreateWindowFromScript(const cGZPersistResourceKey& key, cIGZWin* parent, std::uint32_t id) {
+    platform::AssertMainSide("CreateWindowFromScript");
     if (!g_service) return nullptr;
     return g_service->CreateWindowFromScript(key, parent, id);
 }

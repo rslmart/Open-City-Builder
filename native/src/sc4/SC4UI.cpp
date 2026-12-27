@@ -11,6 +11,7 @@
 #include "gz/cGZPersistResourceKeyList.h"
 #include "gz/WinGen.h"
 #include "gz/WinText.h"
+#include "platform/CityLock.h"
 #include "rz/RZStringUtils.h"
 #include "sc4/AutoHelpers.h"
 #include "sc4/CatalogItem.h"
@@ -370,6 +371,7 @@ void PlaceDialog(cIGZWin* dialog, cIGZWin* parent) {
 
 // @ 0x10030b2da.
 void GenericNotificationDialog(const cIGZString& title, const cIGZString& text) {
+    platform::AssertMainSide("GenericNotificationDialog");
     INSC4UIHost* host = Host();
     if (!host->PopupModalDialogsEnabled()) return;   // SC4GetPopupModalDialogsEnabled
     cIGZWinMgr* manager = host->WindowManager();
@@ -406,6 +408,7 @@ void GenericNotificationDialog(const cIGZString& title, const cIGZString& text) 
 // @ 0x10030b655. The answer is whether the control that closed the modal dialog was the OK button.
 bool GenericConfirmationDialog(const cIGZString& title, const cIGZString& text, const cIGZString* okText,
                                const cIGZString* cancelText) {
+    platform::AssertMainSide("GenericConfirmationDialog");
     INSC4UIHost* host = Host();
     if (!host->PopupModalDialogsEnabled()) return false;
     cIGZWinMgr* manager = host->WindowManager();
@@ -456,6 +459,7 @@ bool GenericConfirmationDialog(const cIGZString& title, const cIGZString& text, 
 
 // @ 0x10030ba79. Returns the id RunPopup answered (0 when no dialog was built).
 std::uint32_t DoScriptedModalDialog(std::uint32_t scriptInstance, std::uint32_t windowId) {
+    platform::AssertMainSide("DoScriptedModalDialog");
     INSC4UIHost* host = Host();
     if (!host->PopupModalDialogsEnabled()) return 0;
     cIGZWinMgr* manager = host->WindowManager();
