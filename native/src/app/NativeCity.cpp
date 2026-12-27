@@ -71,6 +71,7 @@ namespace native {
 void SetTerrainHostCity(cISC4City* city);   // NativeTerrainHost.cpp
 void ForgetTerrainHostCity(cISC4City* city);
 void DropTerrainEdgeCheck();
+void NativeClearTrafficNetworkApi();   // NativeTrafficAutomata.cpp
 cIGZSerializable* NativeCreateAircraftSerializable(std::uint32_t classId);   // NativeAircraft.cpp
 cIGZSerializable* NativeCreateWatercraftSerializable(std::uint32_t classId);   // NativeWatercraft.cpp
 static cISC4City* g_hostCity = nullptr;
@@ -294,6 +295,7 @@ struct CityHost final : sc4::ICityHost {
     void OnCityComponentsShutDown() override {   // the host's objects of the closed city go with it
         ForgetLotSerializables();            // the lots' save adapters
         TractDevelopmentCityClosed();        // the growth developers' views
+        NativeClearTrafficNetworkApi();      // the road pieces' traffic spawn figures
     }
     void OnCityDestroyed(cISC4City* city) override {
         SL::OnCityDestroy(city);
