@@ -4467,8 +4467,8 @@ void cSTETerrain::ComputeCellsAndVertsAffectedByReconcilliation(const TerrainEdg
         const std::int32_t row = index / static_cast<std::int32_t>(vertsX_);
         const std::int32_t column = index % static_cast<std::int32_t>(vertsX_);
         const float difference = std::fabs(entry.second - vertices_[static_cast<std::size_t>(index)].altitude);
-        const std::int32_t radius =
-            static_cast<std::int32_t>(EvaluateCurve(Statics().edgeReconciliationSmoothingRadiusCurve, difference));
+        // rounded, as Windows does (fistp, 0x0074b134); the Mac cuts it off
+        const std::int32_t radius = RoundToNearestInt(EvaluateCurve(Statics().edgeReconciliationSmoothingRadiusCurve, difference));
         // vertices (vertsX stride): rows row-radius..row+radius, clamped to cellsZ
         std::int32_t rowStart = row - radius;
         if (rowStart < 0) rowStart = 0;
@@ -4641,7 +4641,8 @@ void cSTETerrain::ComputeMaxHeightsForEdgeVertices(const TerrainRect& a, const T
     }
     if (count < 0) return;
     for (std::int32_t i = 0; i <= count; ++i) {
-        if (static_cast<std::size_t>(offset) >= heights.size()) break;
+        // PORT-ONLY guard, as above: a save whose terrain is smaller than its place in the region
+        if (static_cast<std::size_t>(offset) >= heights.size() || static_cast<std::uint32_t>(index) >= totalVerts_) break;
         const float height = heights[static_cast<std::size_t>(offset)];
         float& value = out[index];
         if (value <= height && value != height) value = height;
