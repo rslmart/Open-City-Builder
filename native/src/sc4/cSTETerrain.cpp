@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include "platform/Backtrace.h"
 #include "platform/CityLock.h"
+#include "platform/ToolEvents.h"
 
 #include "sc4/cSTETerrain.h"
 
@@ -20,6 +21,7 @@
 #include "gz/cIGZIStream.h"
 #include "gz/cIGZOStream.h"
 #include "render/scene/Light.h"
+#include "rz/cRZAutoRefCount.h"
 #include "rz/cRZRandom.h"
 #include "rz/cRZVariant.h"
 #include "sc4/CellKey.h"
@@ -1482,6 +1484,14 @@ bool cSTETerrain::DoMessage(cIGZMessage2* message) {
     if (type == 0x2a612643) {
         ITerrainHost* host = TerrainHost();
         if (!host) return true;
+        // Port (built-in mod "simthread"): its boxes are the main thread's, which takes the city for the whole check. Through the target: it knows
+        // whether the terrain is still there.
+        if (platform::OnSimThread()) {
+            platform::AskPlayer([held = cRZAutoRefCount<cIGZMessage2>(message), target = host->TerrainMessageTarget()] {
+                return target && target->DoMessage(held.get());
+            });
+            return true;
+        }
         if (host->CityLoadInProgress()) {          // RZ::WM() vslot 0x150: busy, retry later
             if (cIGZMessageTarget2* target = host->TerrainMessageTarget())
                 PostMessageToTarget(0x2a612643, target);

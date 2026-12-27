@@ -14,6 +14,7 @@
 // registry, flood fill, texture resources, terrain ini) are fakes here; the scripting payloads use the small
 // parameter-set / property-holder fakes below so the test keeps the registered link set.
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <thread>
 #include <algorithm>
@@ -27,6 +28,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -34,6 +36,7 @@
 #include "gz/CommandServer.h"
 #include "jobs/ParallelRunner.h"
 #include "platform/CityLock.h"
+#include "platform/ToolEvents.h"
 #include "gz/cIGZMessage2.h"
 #include "gz/cIGZPersistDBSegment.h"
 #include "rz/cRZMessage2Standard.h"
@@ -46,6 +49,7 @@
 #include "sc4/Region.h"
 #include "sc4/TerrainFeed.h"
 #include "sc4/cSTETerrain.h"
+#include "city_owner.h"
 
 using namespace sc4;
 
@@ -658,6 +662,7 @@ public:
     bool PopupDialogsEnabled() override { return popupDialogsEnabled; }
     bool ShowEdgeReconcileDialog(std::int32_t kind) override {
         dialogKinds.push_back(kind);
+        if (onDialog) onDialog();
         return dialogsSucceed;
     }
     ITerrainView* AdoptLoadedTerrainView(void* loadedObject) override {
@@ -704,6 +709,7 @@ public:
     std::vector<std::string> openedSaveGames;
     int saveGameCloses = 0;
     std::vector<std::int32_t> dialogKinds;
+    std::function<void()> onDialog;
     cIGZMessageTarget2* messageTarget = nullptr;
     void* adoptedViewObject = nullptr;
 
@@ -796,6 +802,99 @@ void TestReadWhilePreparingAborts(const char* name, const std::function<void()>&
     int status = 0;
     CHECK(waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
     CHECK(n > 0 && std::strstr(buf, (std::string(name) + " reached while a picture is prepared").c_str()) != nullptr);
+}
+
+// Built-in mod "simthread": the edge check of an opened city (0x2a612643) comes in a step of the simulation thread, its boxes on the main thread.
+struct TerrainSteps final : platform::CityWorkerHooks, cIGZMessageTarget2 {
+    explicit TerrainSteps(FakeHost& h) : host(h) {}
+    FakeHost& host;
+    cSTETerrain* terrain = nullptr;
+    std::atomic<int> steps{0};
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+    bool DoMessage(cIGZMessage2* message) override { return !terrain || terrain->DoMessage(message); }
+    bool CanTick() override { return true; }
+    double MsUntilTick() override { return 1000.0; }
+    std::uint32_t Tick(std::uint32_t) override { return 0; }
+    void Send(std::uint32_t type) {
+        auto* message = new cRZMessage2Standard();
+        message->AddRef();
+        message->SetType(type);
+        DoMessage(message);
+        message->Release();
+    }
+    void Step() override {   // the animation tick, then what it posted to the terrain
+        ++steps;
+        Send(0x86ad10ee);
+        const auto posts = std::exchange(host.messages.posts, {});
+        for (const PostedMessage& post : posts) {
+            if (post.type == 0x2a612643) Send(post.type);
+            else host.messages.posts.push_back(post);
+        }
+    }
+};
+
+void TestEdgeCheckInAStep(FakeHost& host) {
+    platform::MarkMainThread();
+    static TerrainSteps hooks(host);   // the lock keeps it
+    TerrainTuning tuning;
+    tuning.seaLevel = 20.0f;
+    FakeView view;
+    host.hasRegion = host.preferencesFlag = host.popupDialogsEnabled = true;
+    host.region.bounds = {0, 0, 1, 1};
+    host.region.baseTerrainHeight = 20;   // * 1.5 = 30: the edges' height
+    host.regionalCity = &host.regionalCityStorage;
+    host.messageTarget = &hooks;
+    host.onDialog = [] { CHECK(platform::OnMainThread() && platform::OwnsCityLock() && platform::CityLockData().asking); };
+    platform::CityStartWorker(platform::SimThreadMode::Normal, &hooks);
+    const auto asked = [] { return platform::CityLockData().asking.load(); };
+    const auto steps = [&](int n) { return LetTheOwner([&, to = hooks.steps + n] { return hooks.steps >= to; }); };
+    for (const bool yes : {true, false}) {
+        cSTETerrain terrain;
+        terrain.Init(64, 64, tuning);
+        for (cSTETerrain::Vertex& vertex : terrain.Vertices()) vertex.altitude = 10.0f;
+        terrain.RecomputeWaterLevel({0, 0, 64, 64});
+        terrain.SetView(&view);
+        host.dialogsSucceed = yes;
+        host.dialogKinds.clear();
+        host.messages.posts.clear();
+        host.cityLoadInProgress = true;   // another box is up: the check comes again after it
+        hooks.terrain = &terrain;
+        CHECK(LetTheOwner(asked));
+        CHECK(host.dialogKinds.empty());
+        platform::ToolEventQueue().ShowAsked();
+        CHECK(host.dialogKinds.empty());
+        host.cityLoadInProgress = false;
+        CHECK(LetTheOwner(asked));
+        const int before = hooks.steps;
+        { const WithoutCity free; std::this_thread::sleep_for(std::chrono::milliseconds(100)); }
+        CHECK(hooks.steps == before && host.dialogKinds.empty());   // the city stands until the player has answered
+        platform::ToolEventQueue().ShowAsked();
+        const std::vector<std::int32_t> boxes = yes ? std::vector<std::int32_t>{1, 2} : std::vector<std::int32_t>{1};
+        CHECK(host.dialogKinds == boxes);
+        CHECK(Near(terrain.GetAltitudeAtVertex(32, 64), yes ? 30.0f : 10.0f));
+        CHECK(host.messages.posts.size() == 1 && host.messages.posts[0].type == 0xca63d517 && host.messages.posts[0].data[2] == (yes ? 1u : 0u));
+        CHECK(steps(3) && host.dialogKinds == boxes && !asked());   // once
+        hooks.terrain = nullptr;
+    }
+    {   // the terrain goes while it is asked for: no box
+        cSTETerrain terrain;
+        terrain.Init(64, 64, tuning);
+        terrain.SetView(&view);
+        host.dialogKinds.clear();
+        hooks.terrain = &terrain;
+        CHECK(LetTheOwner(asked));
+        hooks.terrain = nullptr;
+    }
+    platform::ToolEventQueue().ShowAsked();
+    CHECK(steps(1) && host.dialogKinds.empty());
+    platform::CityShutdownRelease();
+    host.onDialog = nullptr;
+    host.messageTarget = nullptr;
+    host.regionalCity = nullptr;
+    host.hasRegion = host.preferencesFlag = false;
+    host.messages.posts.clear();
 }
 
 int g_environmentLookups = 0;
@@ -3471,6 +3570,8 @@ int main() {
         host.serializedView = nullptr;
         host.view = nullptr;
     }
+
+    TestEdgeCheckInAStep(host);
 
     std::filesystem::remove_all(dir);
     SetTerrainHost(nullptr);
