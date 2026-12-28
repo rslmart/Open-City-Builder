@@ -176,11 +176,18 @@ std::vector<Rule> LowerBridges() {
 
 // The automata tuning record. At x4: four times the cars (250) and people (512). Each road piece wants up to twice as many
 // (0xcba58a5b-e: wanted number over traffic / capacity, a curve per network) and fills them more readily (0xcba5895b-e:
-// the chance of a start per pass, and the share of the wanted number under which one starts).
+// the chance of a start per pass, and the share of the wanted number under which one starts). Trains and boats take the
+// numbers of the Network Addon Mod's automata plugins at x4 and stop there: cars per train (passenger 3-8, freight 9-15
+// shipped) and boats (20).
 std::vector<Rule> BusierStreets() {
     constexpr std::uint32_t kAutomataGroup = 0xa998d30b;
     std::vector<Rule> rules = {Set(kAutomataGroup, 1, 0x4998c89f, kUint32, false, {1000}),
                                Set(kAutomataGroup, 1, 0x4998c904, kUint32, false, {2048})};
+    for (Rule r : {Set(kAutomataGroup, 1, 0x8a441c9c, kUint8, true, {5, 15}), Set(kAutomataGroup, 1, 0xea441c97, kUint8, true, {9, 25}),
+                   Set(kAutomataGroup, 1, 0x4998c90b, kUint32, false, {100})}) {
+        r.upToModded = true;
+        rules.push_back(r);
+    }
     for (std::uint32_t network = 0; network < 4; ++network) {
         for (Rule r : {Scale(kExemplarType, kAutomataGroup, 0, 0xcba58a5b + network, 2.0, 1, 2),
                        Scale(kExemplarType, kAutomataGroup, 0, 0xcba5895b + network, 2.0, 0, 1, 2)}) {
@@ -363,10 +370,11 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "as a share of the shipped one.",
          kTransportation, MakeAmount("Bridge height", "%.0f%%", 0, 100, 10, 0, 100, 0, 0.1), LowerBridges()},
         {"busierstreets", "Busier Streets",
-         "More cars and people in the streets: at x4 up to 1,000 cars and 2,048 people instead of 250 and 512. The city's "
-         "traffic and commutes are figured as before. A plugin with its own automata settings replaces these. After it is "
+         "More cars and people in the streets: at x4 up to 1,000 cars and 2,048 people instead of 250 and 512. Also longer "
+         "trains and room for 100 boats instead of 20 (no more of either past x4). The city's traffic and commutes are "
+         "figured as before. A plugin with its own automata settings replaces these. After it is "
          "turned off, the extra cars go away little by little. Takes effect when the game starts.",
-         kTransportation, MakeAmount("Cars and people", "x%.0f", 1, 8, 1, 4, 1, 4), BusierStreets()},
+         kTransportation, MakeAmount("Traffic shown", "x%.0f", 1, 8, 1, 4, 1, 4), BusierStreets()},
         {"nopower", "No Power Needed",
          "Buildings grow and work without power, as with the FightThePower cheat. Unlike the typed cheat, which stays in "
          "a city for good, turning this off brings the need for power back.",

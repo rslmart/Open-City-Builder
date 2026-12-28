@@ -828,6 +828,41 @@ void TestTrainPlayerDrive() {
     car->Release();
 }
 
+// A train far longer than the track it knows (100 units, no tiles behind it): the cars that do not fit pile up where the
+// track ends, none goes ahead of the engine, and the tick ends.
+void TestLongTrainShortTrack() {
+    World world;
+    auto* engine = new TestEngine(&world.host, &world.automatonHost);
+    engine->AddRef();
+    engine->AddOccupantGroup(kTrainGroupFreightEngine);
+    engine->Init();
+    cSC4PathInfo* info = MakePathInfo();
+    const std::uint32_t key = AddPath(info, 3, 0, 2, {Vec(0, 0, 50), Vec(100, 0, 50)});
+    FakeOccupant* rail = Own(MakeOccupant(info));
+    engine->SetRadiusForTest(8.0f);
+    engine->SetPath(rail, key, &info->GetPath(key, nullptr)->points, true);
+    engine->SetPathIndex(0);
+    engine->SetPathPos(Vec(60, 0, 50));
+    engine->SetBackPoint(Vec(52, 0, 50));
+    engine->SetDesiredNumCars(25);
+    std::vector<TestRailCar*> cars;
+    for (int i = 0; i < 25; ++i) {
+        cars.push_back(new TestRailCar(&world.host, &world.automatonHost));
+        cars.back()->AddRef();
+        cars.back()->SetRadiusForTest(4.0f);
+        cars.back()->Init();
+        engine->AddCarForTest(cars.back());
+    }
+    engine->TickFollowingCars(16.0f);
+    for (TestRailCar* car : cars) CHECK(car->GetPathPos().x >= 0.0f && car->GetPathPos().x < 52.0f && car->BackPoint().x < 52.0f);
+    CHECK(cars[20]->GetPathPos().x == cars[24]->GetPathPos().x);
+    engine->Shutdown();
+    for (TestRailCar* car : cars) car->Release();
+    engine->Release();
+    rail->Release();
+    info->Release();
+}
+
 void TestTrain() {
     World world;
     VehicleTuning& tuning = world.vehicleHost.tuning;
@@ -2602,6 +2637,7 @@ int main() {
     TestPedestrian();
     TestTrailerVehicle();
     TestTrain();
+    TestLongTrainShortTrack();
     TestTrainPlayerDrive();
     TestMayorLimo();
     for (auto& cleanup : FakeCleanups()) cleanup();
