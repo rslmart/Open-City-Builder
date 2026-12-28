@@ -9,7 +9,6 @@
 #include "app/NativeCity.h"
 #include "app/NativeFlora.h"
 #include "app/NativeModelMaker.h"
-#include "app/NativeMods.h"
 #include "app/NativePower.h"
 #include "app/NativeZoneDeveloperHost.h"
 #include "gz/cIGZMessage2.h"
@@ -33,7 +32,7 @@ namespace {
 using namespace sc4;
 using lotfill::Ground;
 
-constexpr std::uint32_t kMsgCityInitDone = 0x26d31ec1, kMsgCityShutdown = 0x26d31ec2;
+constexpr std::uint32_t kMsgCityShutdown = 0x26d31ec2;
 constexpr std::uint32_t kTickPriority = 0xc0;
 constexpr double kTickMs = 1.0;   // behind it a tick begins nothing more; the last thing it began comes on top
 constexpr int kGrown = 2;         // a new tree is a sapling (0)
@@ -97,6 +96,16 @@ private:
 // models it makes in a step's tick are in that step's picture; opening, closing and a save by hand can come on the main thread.
 class LotFillTarget final : public cIGZMessageTarget2 {
 public:
+    void Open() {
+        Close();
+        cSC4City* city = HostCity();
+        if (!city) return;
+        const CityReader reader;
+        if (!reader.terrain || !reader.zones || !reader.occupants) return;
+        follower_.emplace(city->CellCountX(), city->CellCountZ());
+        EachMessage([this](std::uint32_t type) { SL::spMS2->AddNotification(this, type); });
+        AnimationTickServerView()->AddNotification(this, kTickPriority);   // the city's own tick manager: gone with it
+    }
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid != 1 && iid != kGZIID_cIGZMessageTarget2) { *out = nullptr; return false; }
         *out = static_cast<cIGZMessageTarget2*>(this);
@@ -113,7 +122,6 @@ public:
                     Show(start);
                 longestTick_ = std::max(longestTick_, platform::PerfNowMs() - start);
                 break;
-            case kMsgCityInitDone: Open(); break;
             case kMsgCityShutdown: Close(); break;   // sent before the city's managers go
             case kMsgCameraZoomRotationChanged:
             case kMessagePropViewFilterChanged:
@@ -159,17 +167,6 @@ private:
             std::fprintf(file, "\n");
         }
         std::fclose(file);
-    }
-
-    void Open() {
-        Close();
-        cSC4City* city = HostCity();
-        if (!city || !BuiltinModOn("lotfill")) return;
-        const CityReader reader;
-        if (!reader.terrain || !reader.zones || !reader.occupants) return;
-        follower_.emplace(city->CellCountX(), city->CellCountZ());
-        EachMessage([this](std::uint32_t type) { SL::spMS2->AddNotification(this, type); });
-        AnimationTickServerView()->AddNotification(this, kTickPriority);   // the city's own tick manager: gone with it
     }
     void Close() {
         if (!follower_) return;
@@ -232,17 +229,18 @@ private:
     double longestTick_ = 0, longestHide_ = 0;   // ms, since the city opened
     bool off_ = false;
 };
-LotFillTarget& Target() {   // kept to the end: the process ends without the city's managers
-    static auto* target = new LotFillTarget;
-    return *target;
-}
+LotFillTarget* g_target = nullptr;   // from the first city filled, to the end: the process ends without the city's managers
 
 }  // namespace
 
-void InstallLotFill() {
-    if (SL::spMS2) SL::spMS2->AddNotification(&Target(), kMsgCityInitDone);   // the mod's switch counts when a city opens
+void OpenLotFill() {
+    if (!g_target) g_target = new LotFillTarget;
+    g_target->Open();
 }
 
-void LotFillCommand(const std::string& word, const std::string& file) { Target().Command(word, file); }
+void LotFillCommand(const std::string& word, const std::string& file) {
+    if (g_target) g_target->Command(word, file);
+    else std::printf("lotfill: no city is filled\n");
+}
 
 }  // namespace native

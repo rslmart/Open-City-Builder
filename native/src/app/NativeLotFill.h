@@ -118,6 +118,7 @@ public:
             if (place.done == 0 || place.done > place.plan.objects.size()) queue_.pop_back();
             if (timeIsUp()) return;
         }
+        shown_ = Grown(made_, kBehind);
     }
     // City Detail (the preferences' byte 0xf16, app/NativeCityDetail.cpp) on Low takes all of it away; back on High it is made again.
     bool Allowed(const std::uint8_t* preferences, sc4::cSC4ModelMaker* maker) {
@@ -129,7 +130,7 @@ public:
         if (made_.x0 == kNone.x0) return;   // nothing was made
         for (auto& [at, place] : places) TakeAway(place, maker);
         queue_.clear();
-        made_ = kNone;
+        made_ = shown_ = kNone;
     }
     // Taken away at once, not in the tick: a save's region picture turns the view to the farthest zoom and draws with no tick between.
     void Heard(std::uint32_t message, sc4::cSC4ModelMaker* maker) {
@@ -159,13 +160,16 @@ private:
     void Queue() {   // the last is the first to be done
         queue_.clear();
         const Cells kept = Grown(made_, kBehind);
-        for (auto& [at, place] : places) {
-            if (!Within(made_, place)) {
-                if (place.done != 0 && !Within(kept, place)) queue_.emplace_back(INT_MAX, &place);
-            } else if (place.done <= place.plan.objects.size()) {
-                queue_.emplace_back(std::abs(2 * place.plan.x - made_.x0 - made_.x1) + std::abs(2 * place.plan.z - made_.z0 - made_.z1), &place);
+        shown_ = {std::min(shown_.x0, made_.x0), std::min(shown_.z0, made_.z0), std::max(shown_.x1, made_.x1), std::max(shown_.z1, made_.z1)};
+        for (int z = shown_.z0; z <= shown_.z1; ++z)
+            for (auto at = places.lower_bound({z, shown_.x0}); at != places.end() && at->first <= std::pair(z, shown_.x1); ++at) {
+                Place& place = at->second;
+                if (!Within(made_, place)) {
+                    if (place.done != 0 && !Within(kept, place)) queue_.emplace_back(INT_MAX, &place);
+                } else if (place.done <= place.plan.objects.size()) {
+                    queue_.emplace_back(std::abs(2 * place.plan.x - made_.x0 - made_.x1) + std::abs(2 * place.plan.z - made_.z0 - made_.z1), &place);
+                }
             }
-        }
         std::stable_sort(queue_.begin(), queue_.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     }
     template <class Make>
@@ -217,6 +221,7 @@ private:
     }
 
     Cells made_ = kNone;                              // the cells to be filled
+    Cells shown_ = kNone;                             // nothing is shown outside of them
     std::vector<std::pair<int, Place*>> queue_;   // the places with something to do, the farthest from the view's middle first
     bool planned_ = false;                            // since the queue was made
 };
@@ -266,9 +271,9 @@ public:
                 break;
             }
             case kHeightsChanged:
-            case kWaterChanged: {   // corners, as two pairs of 16 bits
+            case kWaterChanged: {   // corners, as two pairs of 16 bits; erosion sets the water one corner farther out than it tells
                 const auto x = std::uint32_t(message.GetData1()), z = std::uint32_t(message.GetData2());
-                Mark(int(x >> 16) - 1, int(z >> 16) - 1, int(x & 0xffff), int(z & 0xffff));
+                Mark(int(x >> 16) - 2, int(z >> 16) - 2, int(x & 0xffff) + 1, int(z & 0xffff) + 1);
                 break;
             }
             case kSeaLevelChanged: Mark(0, 0, Map().width - 1, Map().depth - 1); break;
@@ -337,7 +342,7 @@ private:
     bool laying_ = false;        // the rule is at work: the map stays as it is
 };
 
-void InstallLotFill();   // once the message server exists
+void OpenLotFill();   // with the mod on, when a city is up: fills it until it closes
 // Script word `lotfill [on|off|dump FILE]`: shows the pieces or takes them away (as a zoom does), or writes the plan, a line for each cell with
 // something in it; and prints what there is.
 void LotFillCommand(const std::string& word, const std::string& file);

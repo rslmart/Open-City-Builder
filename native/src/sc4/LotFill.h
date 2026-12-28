@@ -75,7 +75,8 @@ public:
     explicit Filling(Map start, bool edge = true);
     Map map;   // changed only when Next has said that there is no more, and each change is told:
     void Changed(int x0, int z0, int x1, int z1);   // these cells, or the ground's height at their corners
-    // A step. False: there is no more. `out` has no cells if the step ended without a piece; those of kind None are in no piece any more.
+    // A step, at most a whole strip: 4,000 cells that hang together take about a millisecond. False: there is no more. `out` has no cells
+    // if the step ended without a piece; those of kind None are in no piece any more.
     bool Next(Piece& out);
 
 private:

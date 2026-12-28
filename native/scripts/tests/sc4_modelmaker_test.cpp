@@ -3357,71 +3357,73 @@ int main() {
             tick();
             for (int x = 32; x <= 35; ++x) CHECK(pieces.places.count({24, x}) == 0);
             CHECK(standing(40) == before[2]);
-            pieces.Clear(maker);
+
+            message.SetType(native::LotFillFollower::kWaterChanged);   // erosion between the corners 33 and 39: its water reaches a corner farther
+            message.SetData1(33 << 16 | 39);
+            message.SetData2(41 << 16 | 41);
+            city.cells[40 * 48 + 31] = city.cells[40 * 48 + 40] = {sc4::lotfill::Ground::Water};
+            follower.Hear(message);
+            tick();
+
+            show();
+            CHECK(lawns.models > 0);   // the view goes elsewhere: all of it is taken away
+            pieces.Show(*maker, 3, 1, {20, 60, 44, 70}, [](const auto&, int, int) { return nullptr; }, inTime);
             CHECK(lawns.models == 0);
+            pieces.Clear(maker);
         }
 
-        // LOTFILL_TIMES=1: the steps that are not cut into ticks, on a dense made-up city (rows of lots with a cell between two, roads, open fields).
-        for (const int size : {256, 1024}) {
+        // LOTFILL_TIMES=1: the longest tick at 1024 x 1024 cells, as a city opens and after one changed cell: rows of lots with a cell between
+        // two, roads and open fields; a strip three cells wide from end to end; and the longest strip there can be, up and down through the whole city.
+        for (const int kind : {0, 1, 2}) {
             if (!std::getenv("LOTFILL_TIMES")) break;
-            auto last = std::chrono::steady_clock::now();
-            const auto ms = [&last] {
-                const auto now = std::chrono::steady_clock::now();
-                return std::chrono::duration<double, std::milli>(now - std::exchange(last, now)).count();
-            };
-            sc4::lotfill::Map map;
-            map.width = map.depth = size;
-            map.cells.resize(std::size_t(size) * size);
-            map.heights.resize(std::size_t(size + 1) * (size + 1), 300.0f);
-            const double open = ms();
+            constexpr int size = 1024;
+            sc4::lotfill::Map city;
+            city.width = city.depth = size;
+            city.cells.resize(size * size);
+            city.heights.resize((size + 1) * (size + 1), 300.0f);
             for (int i = 0; i < size * size; ++i) {
-                const int x = i % size % 8, z = i / size % 12;
-                if (x == 7 || z == 6) map.cells[i].ground = sc4::lotfill::Ground::Network;
-                else if (x != 3 && z < 6) map.cells[i] = {sc4::lotfill::Ground::Lot, sc4::lotfill::Kind(1 + i / 8 % 10)};
+                const int x = i % size, z = i / size;
+                const bool open = kind == 0 ? x % 8 == 3 || z % 12 > 6 : kind == 1 ? z / 3 == 171 : z % 2 == 0 || x == z / 2 * 7 % size;
+                if (kind == 0 && (x % 8 == 7 || z % 12 == 6)) city.cells[i].ground = sc4::lotfill::Ground::Network;
+                else if (!open && (kind != 1 || z == 512 || z == 516)) city.cells[i] = {sc4::lotfill::Ground::Lot, sc4::lotfill::Kind(1 + i / 8 % 10)};
             }
-            ms();
-            sc4::lotfill::Filling filling(map);
-            const double start = ms();
-            native::LotFillPieces city;
-            int strips = 0, edges = 0;
-            double longest = 0, all = 0;
-            const auto follow = [&] {
-                strips = edges = 0, longest = all = 0;
-                ms();
-                for (sc4::lotfill::Piece piece; filling.Next(piece);) {
-                    if (!piece.cells.empty()) ++(piece.edge ? edges : strips);
-                    for (sc4::lotfill::FillCell& cell : piece.cells) city.Plan(std::move(cell), maker);
-                    const double one = ms();
-                    longest = std::max(longest, one), all += one;
-                }
+            const auto read = [&](sc4::lotfill::Map& map, const native::LotFillCells& at) {
+                for (int z = at.z0; z <= at.z1; ++z) std::copy_n(&city.cells[z * size + at.x0], at.x1 - at.x0 + 1, &map.cells[z * size + at.x0]);
+                for (int z = at.z0; z <= at.z1 + 1; ++z) std::copy_n(&city.heights[z * (size + 1) + at.x0], at.x1 - at.x0 + 2, &map.heights[z * (size + 1) + at.x0]);
             };
-            follow();
-            const int whole[] = {strips, edges};
-            const double wholeLongest = longest, wholeAll = all;
-            double followed[2];   // a house, and houses all over the city
-            for (const int some : {1, size}) {
-                for (int i = 0; i < some; ++i) {
-                    const int x = (i * 131 + 3) % size, z = (i * 77 + 2) % size;
-                    filling.map.cells[std::size_t(z) * size + x] = {sc4::lotfill::Ground::Lot, sc4::lotfill::Kind::House1};
-                    filling.Changed(x, z, x, z);
-                }
-                follow();
-                followed[some > 1] = all;
-            }
             host.terrainX = host.terrainZ = size;
+            for (int i = 0; i < 4; ++i) host.groundRect[i] = 16.0f * (i < 2 ? 432 : 592);   // 160 x 160 cells, a large window at the farthest zoom with pieces
             maker->DoPostCityInit();
-            double scan[8];
-            for (int i = 0; i < 8; ++i) {   // the view moves on by a cell: 160 x 160 cells, a large window at the farthest zoom with pieces
-                host.groundRect[0] = host.groundRect[1] = 16.0f * (40 + i), host.groundRect[2] = host.groundRect[3] = 16.0f * (200 + i);
-                maker->UpdateModelLoadRect();
-                ms();
-                city.Show(*maker, 2, 1, {40 + i, 40 + i, 200 + i, 200 + i}, [](const auto&, int, int) { return nullptr; }, atOnceUp);
-                scan[i] = ms();
+            native::LotFillPieces plan;
+            native::LotFillFollower follower(size, size);
+            const auto run = [&](const char* what) {
+                double longest = 0, laying = 0, all = 0;
+                int ticks = 0;
+                for (bool more = true; more; ++ticks) {
+                    const auto start = std::chrono::steady_clock::now();
+                    const auto ms = [start] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
+                    const auto up = [&] { return ms() >= 1.0; };
+                    const bool laid = follower.Step(plan, maker, read, up);
+                    laying = std::max(laying, ms());
+                    if (laid) plan.Show(*maker, 2, 1, {432, 432, 592, 592}, [](const auto&, int, int) { return nullptr; }, up);
+                    more = !laid || plan.Waiting() != 0;
+                    longest = std::max(longest, ms()), all += ms();
+                }
+                std::printf("lotfill times, city %d, %s: %zu cells with pieces, %d ticks, %.1f ms, longest %.2f ms, longest without the show pass %.2f ms\n",
+                            kind, what, plan.places.size(), ticks, all, longest, laying);
+            };
+            run("opened");
+            for (int i = 0; i < 3; ++i) {
+                const int x = 515 + 8 * i, z = kind == 0 ? 504 : 514;
+                auto cell = sc4::SC4CellRegion<int>::Make({x, z, x, z}, true);
+                city.cells[z * size + x] = {sc4::lotfill::Ground::Taken};
+                cRZMessage2Standard message;
+                message.SetType(native::LotFillFollower::kZonesChanged);
+                message.SetVoid2(&cell);
+                follower.Hear(message);
+                run("a changed cell");
             }
-            std::printf("lotfill times, %d: %d strips, %d edge pieces, %zu cells with pieces; open %.2f ms, start %.2f ms, longest step %.3f ms (all %.1f), "
-                        "a house followed %.3f ms, %d houses %.1f ms (longest step %.3f), queue after a move %.2f..%.2f ms (%zu waiting)\n",
-                        size, whole[0], whole[1], city.places.size(), open, start, wholeLongest, wholeAll, followed[0], size, followed[1], longest,
-                        *std::min_element(scan, scan + 8), *std::max_element(scan, scan + 8), city.Waiting());
+            plan.Clear(maker);
         }
         sc4::SetPlaceableHost(nullptr);
         maker->Shutdown();
