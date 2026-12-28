@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "rz/cRZString.h"
+#include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
 #include "sc4/SaveGame.h"
 
@@ -44,9 +45,9 @@ int main() {
             sc4::SC4CloseSaveGame(segment);
         }
     }
-    // The versions a load accepts: 0x3e..0x45 (0x42 = the Mac 64-bit build's saves and earlier port saves, 0x43 = the port's
-    // 512-cell cities, 0x44 and 0x45 = its 1024-cell cities); 0x3d and 0x46 are refused when a known version is required.
-    for (const std::uint32_t version : {0x3du, 0x3eu, 0x41u, 0x42u, 0x43u, 0x44u, 0x45u, 0x46u}) {
+    // The versions a load accepts: 0x3e..0x47 (0x42 = the Mac 64-bit build's saves and earlier port saves, 0x43 = the port's
+    // 512-cell cities, 0x44 and 0x45 = its 1024-cell cities, 0x46 and 0x47 = both packed); 0x3d and 0x48 are refused when a known version is required.
+    for (const std::uint32_t version : {0x3du, 0x3eu, 0x41u, 0x42u, 0x43u, 0x44u, 0x45u, 0x46u, 0x47u, 0x48u}) {
         cIGZPersistDBSegment* writer = sc4::SC4OpenSaveGame(cRZString(path.c_str()), true, false);
         CHECK(writer != nullptr);
         if (!writer) continue;
@@ -54,13 +55,29 @@ int main() {
         CHECK(writer->WriteRecord(cGZPersistResourceKey{0xea3ff4f5, 0xea3ff506, 0xea3ff4f5}, &value, 4));
         sc4::SC4CloseSaveGame(writer);
         cIGZPersistDBSegment* reader = sc4::SC4OpenSaveGame(cRZString(path.c_str()), false, true);
-        const bool loadable = version >= 0x3e && version <= 0x45;
+        const bool loadable = version >= 0x3e && version <= 0x47;
         CHECK((reader != nullptr) == loadable);
         if (reader) {
             CHECK(sc4::SC4ReadAppLoadSaveVersion(reader) == version);
             sc4::SC4CloseSaveGame(reader);
         }
     }
+    // the version and the packed lists go together: larger cities only, and only with the setting on
+    for (const int cells : {256, 512, 1024})
+        for (const bool on : {true, false}) {
+            sc4::SetCityCellCounts(cells, cells);
+            sc4::g_packLargeCities = on;
+            cIGZPersistDBSegment* writer = sc4::SC4OpenSaveGame(cRZString(path.c_str()), true, false);
+            CHECK(writer && sc4::SC4WriteAppLoadSaveVersion(writer));
+            const std::uint32_t version = sc4::SC4ReadAppLoadSaveVersion(writer);
+            CHECK(version == (cells == 256 ? 0x41u : cells == 512 ? (on ? 0x46u : 0x43u) : (on ? 0x47u : 0x45u)));
+            CHECK(static_cast<sc4::cSC4DBSegment*>(writer)->PacksLists() == (on && cells > 256) && sc4::SaveVersionPacksLists(version) == (on && cells > 256));
+            sc4::SC4CloseSaveGame(writer);
+            sc4::SetCellsForSaveVersion(version);
+            CHECK(sc4::CityTableSide() == cells && sc4::WideCells() == (cells > 256) && sc4::SaveListEntries32() == (cells == 1024));
+        }
+    sc4::g_packLargeCities = true;
+    sc4::SetCityCellCounts(256, 256);
     std::remove(path.c_str());
     CHECK(sc4::SC4OpenSaveGame(cRZString("/tmp/definitely/missing.sc4"), false, true) == nullptr);
 

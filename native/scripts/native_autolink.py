@@ -15,7 +15,7 @@ BAD = ("src/app/game_main.mm", "experimental_host", "src/tools", "src/app/main.m
        "DirectDraw7", "D3D7Stub", "DX7", "MacOpenGL", "FastATI", "/pending/", "src/sc4/AutomataState.cpp", "src/app/GameAudio",
        "src/app/audio_demo", "gzcom_creators/cGZLuaScriptServer.cpp", "GZCOMCreatorsLotConfig.cpp")
 FLAGS = ["-std=c++20", "-w", "-fobjc-arc", "-Isrc", "-Iscripts/tests/stubs", "-I/opt/homebrew/include/freetype2", "-arch", "arm64"] + (["-O0", "-g", "-fno-omit-frame-pointer", "-fsanitize=address"] if DEBUG else ["-O1", "-g"])
-FW = ["-L/opt/homebrew/lib", "-lfreetype", "-framework", "Foundation", "-framework", "Metal", "-framework", "QuartzCore", "-framework", "Cocoa", "-framework", "ImageIO",
+FW = ["-L/opt/homebrew/lib", "-lfreetype", "-lz", "-framework", "Foundation", "-framework", "Metal", "-framework", "QuartzCore", "-framework", "Cocoa", "-framework", "ImageIO",
       "-framework", "UniformTypeIdentifiers", "-framework", "CoreGraphics", "-framework", "AVFoundation"]
 srcs = [p for p in ROOT.joinpath("src").rglob("*") if p.suffix in (".cpp", ".mm") and not any(b in str(p) for b in BAD)]
 text = {str(p.relative_to(ROOT)): p.read_text(errors="ignore") for p in srcs}

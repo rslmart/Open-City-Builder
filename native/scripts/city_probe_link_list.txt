@@ -1,6 +1,7 @@
 src/sc4/AppCity.cpp
 src/sc4/AutoHelpers.cpp
 src/sc4/DBSegment.cpp
+src/gz/PackedObjectList.cpp
 src/sc4/SimStreamOps.cpp
 src/sc4/App.cpp
 src/sc4/ServiceLocator.cpp

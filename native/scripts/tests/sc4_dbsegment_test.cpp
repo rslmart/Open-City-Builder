@@ -2,7 +2,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -17,6 +19,8 @@
 #include "rz/cRZString.h"
 #include "rz/cRZVariant.h"
 #include "rz/nRZHash.h"
+#include "gz/cGZPersistResourceKeyList.h"
+#include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
 
 static int failures = 0;
@@ -29,6 +33,7 @@ constexpr std::uint32_t kNodeClass = 0xaaaa0001;
 constexpr std::uint32_t kLeafClass = 0xaaaa0002;
 constexpr std::uint32_t kEarlyClass = 0xaaaa0000;   // sorts first: its record is written and closed before kNodeClass's
 
+std::uint32_t g_readSum = 0;   // of the values that were read
 // A serializable with a value and an optional child reference written through the class-object layer.
 class Node final : public cIGZSerializable {
 public:
@@ -70,6 +75,7 @@ public:
     bool Read(cIGZIStream& s) override {
         s.GetUint32(value);
         s.GetFloat32(weight);
+        g_readSum += value;
         void* p = nullptr;
         if (!SC4ReadGZSerializable(s, kGZIID_cIGZSerializable, &p, false)) return false;
         child = static_cast<Node*>(static_cast<cIGZSerializable*>(p));
@@ -338,6 +344,134 @@ void TestHeld(const std::string& path) {
     CHECK(files[0] == files[1]);
     jobs::SetParallelRunner(nullptr);
 }
+
+// The records of a file: the class records as plain lists, whichever way they were saved.
+std::map<std::uint32_t, std::vector<std::uint8_t>> Lists(const std::string& path, bool packed) {
+    std::map<std::uint32_t, std::vector<std::uint8_t>> lists;
+    cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+    cRZAutoRefCount<cGZPersistResourceKeyList> keys(new cGZPersistResourceKeyList());
+    CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(true, false) && seg->GetResourceKeyList(*keys));
+    for (std::uint32_t k = 0; k < keys->Size(); ++k) {
+        const cGZPersistResourceKey key = *keys->GetKey(k);
+        std::vector<std::uint8_t> record, list;
+        CHECK(SC4ReadBinaryRecord(seg.get(), key, record, UINT32_MAX));
+        std::string error;
+        if (packed && key.group == kClassObjectGroup && key.type != kClassTableType) {
+            CHECK(UnpackObjectList(record.data(), record.size(), UINT32_MAX, list, error));
+            record.swap(list);
+        }
+        lists[key.type ^ key.group] = record;
+    }
+    return lists;
+}
+
+// A packed save has the lists of a plain one: refused objects, which leave no trace, but for what the last of a plain list leaves behind its
+// end; objects met late, which go to the end of a class that was already written; objects larger than the block, and than a packed one.
+void TestPackedSave(const std::string& path) {
+    for (const bool graph : {true, false})
+        for (const bool byNumber : {false, true}) {
+            std::map<std::uint32_t, std::vector<std::uint8_t>> lists[2];
+            for (const bool packed : {false, true}) {
+                cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+                CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(false, true) && seg->HoldWrites());
+                seg->PackLists(packed);
+                g_saveNumberByNumber = byNumber;
+                Nodes nodes;
+                if (graph) nodes = SaveGraph(*seg, true);
+                else {
+                    cISC4DBSegmentOStream* os = nullptr;
+                    CHECK(seg->OpenOStream(cGZPersistResourceKey{0x10101010, 0x20202020, 7}, &os, true));
+                    for (const std::uint32_t bytes : {100u, 1300000u, 3000000u, 40u, 9000000u, 1048576u, 60u}) {
+                        nodes.push_back(std::make_unique<Node>(kNodeClass));
+                        nodes.back()->AddRef();
+                        nodes.back()->value = bytes;
+                        nodes.back()->words = bytes / 4;
+                        nodes.back()->fails = bytes == 3000000;
+                        nodes.back()->ownField = bytes == 60 ? 77 : 0;   // through the record itself
+                        CHECK(SC4WriteGZSerializable(*os, nodes.back().get()));
+                    }
+                    CHECK(seg->CloseOStream(os));
+                    os->Release();
+                    CHECK(seg->SaveClassObjects());
+                }
+                g_saveNumberByNumber = false;
+                CHECK(seg->WriteHeld() && seg->Close());
+                lists[packed] = Lists(path, packed);
+                unlink(path.c_str());
+            }
+            CHECK(lists[0].size() == lists[1].size() && lists[0].size() > 2);
+            for (auto& [type, plain] : lists[0]) {
+                const std::vector<std::uint8_t>& packed = lists[1][type];
+                std::uint32_t behind = 1;   // a refused object at the end of a plain list: it has no size
+                if (plain.size() >= packed.size() + 4) std::memcpy(&behind, plain.data() + packed.size(), 4);
+                CHECK(!packed.empty() && (packed.size() == plain.size() || behind == 0));
+                CHECK(packed.size() <= plain.size() && std::equal(packed.begin(), packed.end(), plain.begin()));
+            }
+        }
+}
+
+// A packed save loads back; a damaged one is refused, and the reason names the class and the block; a full disk fails the save.
+void TestPackedLoad(const std::string& path) {
+    std::uint32_t sum = 0;
+    const auto save = [&] {
+        Nodes nodes;
+        sum = 0;
+        cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+        CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(false, true));
+        seg->PackLists(true);
+        cISC4DBSegmentOStream* os = nullptr;
+        CHECK(seg->OpenOStream(cGZPersistResourceKey{0x10101010, 0x20202020, 7}, &os, true));
+        for (std::uint32_t i = 0; i < 300; ++i) {   // three blocks and more of whole objects; one object of two pieces between small ones
+            nodes.push_back(std::make_unique<Node>(i < 295 ? kNodeClass : kLeafClass));
+            nodes.back()->AddRef();
+            nodes.back()->value = 1000 + i;
+            nodes.back()->more.push_back(nullptr);   // the child that Read finds
+            nodes.back()->words = i < 295 ? 10000 : i == 297 ? 1500000 : 5;
+            sum += 1000 + i;
+            CHECK(SC4WriteGZSerializable(*os, nodes.back().get()));
+        }
+        CHECK(seg->CloseOStream(os));
+        os->Release();
+        const bool saved = seg->SaveClassObjects();
+        return seg->Close() && saved;
+    };
+    const auto load = [&] {
+        g_created = g_readSum = 0;
+        SetCityLoadRefused(false);
+        cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+        const bool ok = seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(true, false) && seg->LoadClassObjects(kPackedWideVersion);
+        seg->Close();
+        return ok;
+    };
+    const cGZPersistResourceKey list{kNodeClass, kClassObjectGroup, 0}, table{kClassTableType, kClassObjectGroup, 0};
+    const auto change = [&](const cGZPersistResourceKey& key, const std::function<void(std::vector<std::uint8_t>&)>& edit) {
+        cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+        std::vector<std::uint8_t> record;
+        CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(true, true) && SC4ReadBinaryRecord(seg.get(), key, record, UINT32_MAX));
+        edit(record);
+        CHECK(seg->WriteRecord(key, record.data(), static_cast<std::uint32_t>(record.size())) && seg->Close());
+    };
+    const auto refused = [&](const char* why) { return !load() && CityLoadFault().find(why) != std::string::npos; };
+    CHECK(save() && load() && CityLoadFault().empty() && g_created == 300 && g_readSum == sum);
+    change(list, [](auto& record) { record.resize(record.size() - 100); });
+    CHECK(refused("class aaaa0001: the packed list has no end") && g_created <= 5);   // nothing of it was used
+    CHECK(save());
+    change(list, [](auto& record) { record[record.size() / 2] ^= 1; });
+    CHECK(refused("class aaaa0001: block 1: damaged"));
+    CHECK(save());
+    change(list, [](auto& record) { record[19] = 0x7f; });   // the first block's size is 2 GB
+    CHECK(refused("class aaaa0001: block 0: its header is not the one in the index"));
+    CHECK(save());
+    change(table, [](auto& record) { ++record[16]; });   // one more object of the first class
+    CHECK(refused("not as many objects as the class table says"));
+    CHECK(save());
+    CHECK(truncate(path.c_str(), 1000000) == 0 && !load());
+    {
+        const FullDisk disk;
+        CHECK(!save());
+    }
+    unlink(path.c_str());
+}
 }  // namespace
 
 int main() {
@@ -351,6 +485,8 @@ int main() {
     TestFullAtHeader(path + ".same");
     TestUnreadable(path + ".same");
     TestHeld(path + ".held");
+    TestPackedSave(path + ".packed");
+    TestPackedLoad(path + ".packed");
 
     std::uint32_t leafId = 0;
     {

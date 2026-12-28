@@ -1,7 +1,11 @@
 #include <cstdio>
+#include <string>
+#include <unistd.h>
 
 #include "rz/PortMemoryStreams.h"
 #include "sc4/BuildingOccupant.h"
+#include "sc4/CityBuildings.h"
+#include "sc4/DBSegment.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -42,6 +46,22 @@ int main() {
     CHECK(r->GetBuildingType() == 0xdeadbeef && r->GetOrientation() == 2 && r->IsLit());
     r->GetBoundingBox(mn, mx);
     CHECK(mn[0] == 84 && mx[2] == 216 && r->GetCompletionPercent() == 0.5f);
+
+    // the reader of a save's buildings, which has no city: from a plain save and a packed one
+    for (const bool packed : {false, true}) {
+        const std::string path = "/tmp/sc4_buildings_test_" + std::to_string(getpid()) + ".sc4";
+        cRZAutoRefCount<cSC4DBSegment> save(new cSC4DBSegment());
+        CHECK(save->Init() && save->SetPath(cRZString(path.c_str())) && save->Open(false, true));
+        save->PackLists(packed);
+        cISC4DBSegmentOStream* roots = nullptr;
+        CHECK(save->OpenOStream({1, 2, 3}, &roots, true) && SC4WriteGZSerializable(*roots, static_cast<cISC4Occupant*>(b)) && save->CloseOStream(roots));
+        roots->Release();
+        CHECK(save->SaveClassObjects() && save->Close());
+        std::vector<BuildingRecord> buildings;
+        std::string error;
+        CHECK(LoadCityBuildings(path, buildings, error) && buildings.size() == 1 && buildings[0].buildingType == 0xdeadbeef && buildings[0].lit);
+        unlink(path.c_str());
+    }
 
     void* raw = nullptr;
     CHECK(b->QueryInterface(kGZIID_cISC4BuildingOccupant, &raw) && raw == static_cast<cISC4BuildingOccupant*>(b));

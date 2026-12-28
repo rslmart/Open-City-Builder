@@ -25,6 +25,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -35,6 +36,8 @@
 #include "gz/cIGZPersistDBSerialRecord.h"
 #include "gz/cIGZPersistResourceManager.h"
 #include "gz/cIGZSerializable.h"
+#include "gz/PackedObjectList.h"
+#include "gz/cGZPersistDBSerialRecord.h"
 #include "rz/cRZAutoRefCount.h"
 
 namespace sc4 {
@@ -53,6 +56,9 @@ constexpr std::uint32_t kWideIdVersion = 0x42;                          // this 
                                                                         // saves); the Windows build and the port write 32-bit
                                                                         // (0x43, the port's wide-cell save, too)
 constexpr bool SaveVersionHasWideIds(std::uint32_t version) { return version == kWideIdVersion; }
+// The port's: the class records of these are packed (gz/PackedObjectList.h); all else is as in 0x43 and 0x45 (SaveGame.h).
+constexpr std::uint32_t kPackedWideVersion = 0x46, kPackedGiantVersion = 0x47;
+constexpr bool SaveVersionPacksLists(std::uint32_t version) { return version == kPackedWideVersion || version == kPackedGiantVersion; }
 
 class cISC4DBSegment;
 
@@ -124,6 +130,36 @@ public:
     // The port's: the open write records are compressed ahead of their close, in parallel (the save's class records;
     // gz/cGZDBSegmentPackedFile.h). A segment that does nothing here compresses each record as it closes.
     virtual void PrecompressOpenRecords() {}
+    // The port's: SaveClassObjects writes the class records packed. Whoever writes the file's version says so (SC4WriteAppLoadSaveVersion).
+    virtual void PackLists(bool) {}
+    virtual bool PacksLists() const { return false; }
+};
+
+// The port's: a packed class record that is read as the plain one it stands for. One block is unpacked at a time, and none is passed over
+// unchecked, so made-up sizes take no memory.
+class cSC4PackedListRecord final : public cGZPersistDBSerialRecord {
+public:
+    cSC4PackedListRecord(const cGZPersistResourceKey& key, std::vector<std::uint8_t> bytes);
+    bool CheckAll();   // the blocks nobody has read too. False: Fault() says what is wrong
+    const std::string& Fault() const { return fault_; }
+    std::uint32_t ObjectCount() const { return list_.ObjectCount(); }
+
+    bool GetFieldVoid(void* destination, std::uint32_t byteCount) override;
+    std::uint32_t GetSize() override { return list_.PlainSize(); }
+    std::uint32_t GetPosition() override { return at_; }
+    bool SeekAbsolute(std::uint32_t position) override;
+    bool SeekRelative(std::int32_t delta) override { return SeekAbsolute(at_ + static_cast<std::uint32_t>(delta)); }
+    bool SetFieldVoid(const void*, std::uint32_t) override { return false; }   // only read
+    bool SetSize(std::uint32_t) override { return false; }
+    void DoPostClose() override { accessFlags_ = 0; }
+
+private:
+    bool Show(std::uint32_t block);
+    std::vector<std::uint8_t> bytes_, plain_;   // the record; the block that is unpacked
+    PackedObjectList list_;
+    std::uint32_t at_ = 0;                      // in the plain list
+    std::uint32_t shown_ = 0, checked_ = 0;     // the unpacked block (once any is checked); the first that has not been unpacked yet
+    std::string fault_;
 };
 
 class cSC4DBSegmentIStream final : public cISC4DBSegmentIStream {
@@ -138,6 +174,7 @@ public:
     bool Open(cISC4DBSegment* segment, const cGZPersistResourceKey& key) override;
     bool Close() override;
     bool IsOpen() override { return record_ && segment_; }
+    cSC4PackedListRecord* Unpack();   // the port's: the open record is a packed list, and is from here on read as the plain one. The stream's
     cIGZPersistDBSerialRecord* GetRecord() override { return record_.get(); }
     cISC4DBSegment* GetSegment() override { return segment_.get(); }
     bool ReadGZSerializable(cIGZSerializable** out, bool loadNow) override;
@@ -182,6 +219,8 @@ public:
     bool HasObject() const { return start_ >= base_; }        // all of it
     std::uint32_t Finish();                                   // its size
     void Refuse() { at_ = start_ - base_; }                   // the next one goes there; what that does not cover stays, as in a record
+    const unsigned char* Bytes() const { return bytes_.get(); }
+    void Empty() { at_ = end_ = 0; }                          // (packed lists: the object, alone here, has gone elsewhere)
     bool HandOver();                                          // all there is; the record then stands where the block stood
 
     template <class T> bool Put(T value) {
@@ -218,6 +257,7 @@ public:
     std::uint32_t Release() override;
 
     bool Open(cISC4DBSegment* segment, const cGZPersistResourceKey& key, bool fromStart) override;
+    bool OpenLoose(cISC4DBSegment* segment);   // the port's: over a record that is in no file, for one object at a time
     bool Close() override;
     bool IsOpen() override { return record_ && segment_; }
     cIGZPersistDBSerialRecord* GetRecord() override;   // whole: what was collected is in it, and what follows goes to it
@@ -287,8 +327,11 @@ private:
         };
         std::vector<cNamed> named;
         std::size_t written = 0;
+        std::unique_ptr<PackedListWriter> packed;   // a packed save: the class's record, over all rounds
     };
     void Reset();
+    bool PackObject(cClassInfo& info, cSC4SaveBlock& block, cSC4DBSegmentOStream& stream, bool written, std::uint32_t& size);
+    bool WritePackedLists();
     bool GetCRC(cIGZPersistDBSerialRecord* record, std::uint32_t length, std::uint32_t& crc);
     bool OnSetGZSerializable(const cIGZSerializable* object, std::uint32_t id, std::uint32_t classId);
     bool OnGetGZSerializable(cIGZSerializable** out, std::uint64_t id, std::uint32_t classId);
@@ -306,7 +349,7 @@ private:
     bool saved_ = false;                            // +0x59
     struct {   // of the save, for SC4_PERFLOG: its line comes when Close has let the objects go
         int rounds = 0, objects = 0;
-        std::uint64_t bytes = 0;
+        std::uint64_t bytes = 0, packedBytes = 0;
         double collected = 0, packed = 0, closed = 0;
     } parts_;
     // +0x60, not owned: the segment owns its serializer (the GOG build keeps a plain pointer, +0x2c). A counted reference
@@ -344,6 +387,8 @@ public:
     bool CloseOStream(cISC4DBSegmentOStream* stream) override { return stream->Close(); }
     bool SaveClassObjects() override;
     void PrecompressOpenRecords() override { PrecompressOpenWriteRecords(); }
+    void PackLists(bool on) override { packLists_ = on; }
+    bool PacksLists() const override { return packLists_; }
     std::uint32_t GetLastError() const override { return lastError_; }
     float GetPercentageCompletion() const override { return percent_; }
     void SetPercentageCompletion(float percent) override;
@@ -365,6 +410,7 @@ private:
     cRZAutoRefCount<cIGZMessageServer2> messageServer_;  // +0x2d0
     std::uint32_t lastError_ = 0;                      // +0x2d8
     float percent_ = 0.0f;                             // +0x2dc
+    bool packLists_ = false;
 };
 
 // ---- free helpers (0x100043172..0x1000435e3) --------------------------------------------------

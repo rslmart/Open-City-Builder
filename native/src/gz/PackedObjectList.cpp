@@ -8,6 +8,7 @@
 
 #include <zlib.h>
 
+#include "platform/PerfLog.h"
 #include "rz/nRZHash.h"
 
 namespace {
@@ -125,30 +126,37 @@ std::vector<std::uint8_t> PackedListIndex::Finish() {
     return std::move(bytes_);
 }
 
+PackedListWriter::PackedListWriter()
+    : blocks_([this](PlainBlock&& block) {
+          const double start = platform::PerfNowMs();
+          const Bytes one = PackBlock(block);
+          packingMs_ += platform::PerfNowMs() - start;
+          if (one.empty()) return false;
+          packed_.insert(packed_.end(), one.begin(), one.end());
+          index_.Add(one);
+          return true;
+      }) {}
+
+bool PackedListWriter::Finish(std::vector<std::uint8_t>& record) {
+    if (!blocks_.Finish()) return false;
+    const Bytes end = index_.Finish();
+    packed_.insert(packed_.end(), end.begin(), end.end());
+    record = std::move(packed_);
+    return record.size() <= UINT32_MAX;
+}
+
 bool PackObjectList(const std::uint8_t* list, std::size_t length, std::vector<std::uint8_t>& packed) {
     packed.clear();
-    Bytes out;
-    PackedListIndex index;
-    ObjectBlocks blocks([&](PlainBlock&& block) {
-        const Bytes one = PackBlock(block);
-        if (one.empty()) return false;
-        out.insert(out.end(), one.begin(), one.end());
-        index.Add(one);
-        return true;
-    });
+    PackedListWriter writer;
     while (length != 0) {
         if (length < kSmallestObject) return false;
         const std::uint32_t size = Get32(list);
         if (size < kSmallestObject || size > length || Get32(list + 4) != ObjectChecksum(list, size)) return false;
-        if (!blocks.Add(list + kFrame, size - kFrame)) return false;
+        if (!writer.Add(list + kFrame, size - kFrame)) return false;
         list += size;
         length -= size;
     }
-    if (!blocks.Finish()) return false;
-    const Bytes end = index.Finish();
-    out.insert(out.end(), end.begin(), end.end());
-    packed = std::move(out);
-    return true;
+    return writer.Finish(packed);
 }
 
 bool PackedObjectList::Open(const std::uint8_t* record, std::size_t length, std::uint32_t mostPlain, std::string& error) {

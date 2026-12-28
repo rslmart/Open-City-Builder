@@ -6,12 +6,13 @@
 // container keyed by it iterates x-major exactly as the original's 16-bit key does for every city up to 256.
 //
 // Saves: a city up to 256 cells writes the original's bytes (the GOG build opens it); a larger city writes 16-bit cells in
-// the same places (WideCells) and a save version the GOG build refuses (0x43 up to 512 cells, 0x44 for 1024).
+// the same places (WideCells) and a save version the GOG build refuses (SaveGame.h).
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 namespace sc4 {
@@ -54,10 +55,13 @@ inline int gCityTableSide = 256;
 inline int CityTableSide() { return gCityTableSide; }
 // A save's version names the cell width and the table side before any record is read (SaveGame.h): 0x43 is a city of 257 to
 // 512 cells, 0x44 and 0x45 one of 1024; every other version is a city up to 256. The city's own record is checked against it.
-// 0x45 also stores random-walk list entries in 32 bits (SimStreamOps.cpp); 0x44 stored them in 16.
+// 0x45 also stores random-walk list entries in 32 bits (SimStreamOps.cpp); 0x44 stored them in 16. 0x46 and 0x47 are 0x43 and 0x45
+// with packed class records.
 inline bool gSaveListEntries32 = false;
 inline bool SaveListEntries32() { return gSaveListEntries32; }
 inline void SetCellsForSaveVersion(std::uint32_t version) {
+    if (version == 0x46) version = 0x43;
+    if (version == 0x47) version = 0x45;
     gWideCells = version == 0x43 || version == 0x44 || version == 0x45;
     gCityTableSide = version >= 0x44 && version <= 0x45 ? kMaxCityCells : (version == 0x43 ? 512 : 256);
     gSaveListEntries32 = version == 0x45;
@@ -85,7 +89,14 @@ template <class Stream> void PutCellByte(Stream& stream, int value) {
 // themselves cannot fail a load). The first refusal is reported.
 inline bool gCityLoadRefused = false;
 inline bool CityLoadRefused() { return gCityLoadRefused; }
-inline void SetCityLoadRefused(bool refused) { gCityLoadRefused = refused; }
+// Why the last load failed, where that is known (a damaged packed save, DBSegment.cpp): the first reason. For the player.
+inline std::string gCityLoadFault;
+inline const std::string& CityLoadFault() { return gCityLoadFault; }
+inline void SetCityLoadFault(const std::string& fault) { if (gCityLoadFault.empty()) gCityLoadFault = fault; }
+inline void SetCityLoadRefused(bool refused) {
+    gCityLoadRefused = refused;
+    if (!refused) gCityLoadFault.clear();   // a load begins
+}
 inline std::uint16_t LoadedWideCell(std::uint32_t value, const char* record) {
     if (value < std::uint32_t(gCityTableSide)) return std::uint16_t(value);
     if (!gCityLoadRefused) std::fprintf(stderr, "city: %s %u in a save of a city %d cells a side: refused\n", record, value, gCityTableSide);

@@ -2,7 +2,7 @@
 // saves it but without the "saved" message. Set in the Play Options dialog under Expanded Tooltips (a check box and an
 // interval slider, laid out by app/NativeMods.cpp from the dialog's own controls); kept in <documents>/autosave.conf, not
 // in the retail preferences. Off out of the box. The same file keeps Intro Videos (on out of the box; off skips the start-up
-// movies as the -intro:off switch does).
+// movies as the -intro:off switch does) and Smaller saves for large cities (on out of the box).
 #pragma once
 
 #include <cstdint>
@@ -17,7 +17,8 @@ namespace native {
 
 // The Play Options dialog's Auto Save controls (ids of our own, next to the Mods window's).
 constexpr std::uint32_t kAutoSaveLabelId = 0x4f43b0f0, kAutoSaveCheckBoxId = 0x4f43b0f1, kAutoSaveAmountId = 0x4f43b0f2,
-                        kAutoSaveSliderId = 0x4f43b0f3, kIntroVideosLabelId = 0x4f43b0f4, kIntroVideosCheckBoxId = 0x4f43b0f5;
+                        kAutoSaveSliderId = 0x4f43b0f3, kIntroVideosLabelId = 0x4f43b0f4, kIntroVideosCheckBoxId = 0x4f43b0f5,
+                        kSmallerSavesLabelId = 0x4f43b0f6, kSmallerSavesCheckBoxId = 0x4f43b0f7;
 // The interval: the slider steps in kAutoSaveStepMinutes, from one step to kAutoSaveMaxMinutes.
 constexpr int kAutoSaveStepMinutes = 5, kAutoSaveMaxMinutes = 60, kAutoSaveDefaultMinutes = 10;
 
@@ -25,6 +26,7 @@ struct AutoSaveSettings {
     bool on = false;
     int minutes = kAutoSaveDefaultMinutes;   // clamped to the slider's range, in whole steps
     bool introVideos = true;                 // Intro Videos (the same file): off = the -intro:off switch
+    bool smallerSaves = true;                // Smaller saves for large cities: a city of more than 256 cells is saved packed (sc4/SaveGame.h)
 };
 bool IntroVideosEnabled();   // the Play Options setting (the start-up reads it before the intro)
 AutoSaveSettings LoadAutoSaveSettings();

@@ -8,6 +8,7 @@
 #include "gz/cIGZSerializable.h"
 #include "sc4/AutoHelpers.h"
 #include "sc4/CellKey.h"
+#include "sc4/DBSegment.h"
 
 #include "gz/cIGZPersistDBSerialRecord.h"
 #include "rz/PathUtils.h"
@@ -33,8 +34,14 @@ std::uint32_t SC4ReadAppLoadSaveVersion(cIGZPersistDBSegment* segment) {
 }
 
 bool SC4WriteAppLoadSaveVersion(cIGZPersistDBSegment* segment) {
-    std::uint32_t version = CityTableSide() > 512 ? kLoadSaveVersionGiantLists : (WideCells() ? kLoadSaveVersionWideCells : kLoadSaveVersionDefault);
-    return segment->WriteRecord(kVersionKey, &version, 4);
+    const bool pack = WideCells() && g_packLargeCities;
+    std::uint32_t version = CityTableSide() > 512 ? (pack ? kLoadSaveVersionPackedGiant : kLoadSaveVersionGiantLists)
+                            : WideCells()         ? (pack ? kLoadSaveVersionPackedWide : kLoadSaveVersionWideCells)
+                                                  : kLoadSaveVersionDefault;
+    if (!segment->WriteRecord(kVersionKey, &version, 4)) return false;
+    cRZAutoRefCount<cISC4DBSegment> lists;
+    if (segment->QueryInterface(kGZIID_cISC4DBSegment, lists.AsOutParam())) lists->PackLists(pack);
+    return true;
 }
 
 // Opens a city file as a database segment (the caller closes it with SC4CloseSaveGame). Unreadable versions are refused

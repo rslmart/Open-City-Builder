@@ -72,6 +72,23 @@ private:
     std::vector<std::uint8_t> bytes_;
 };
 
+// All of these in one, on one thread: the record of a list whose objects come one by one.
+class PackedListWriter {
+public:
+    PackedListWriter();
+    PackedListWriter(const PackedListWriter&) = delete;
+    PackedListWriter& operator=(const PackedListWriter&) = delete;
+    bool Add(const std::uint8_t* body, std::size_t length) { return blocks_.Add(body, length); }   // as ObjectBlocks::Add
+    bool Finish(std::vector<std::uint8_t>& record);
+    double PackingMs() const { return packingMs_; }   // so far
+
+private:
+    std::vector<std::uint8_t> packed_;
+    PackedListIndex index_;
+    double packingMs_ = 0;
+    ObjectBlocks blocks_;
+};
+
 // A whole plain list. False, and `packed` empty: it is not framed as above (or a checksum is wrong) and must be written plain.
 bool PackObjectList(const std::uint8_t* list, std::size_t length, std::vector<std::uint8_t>& packed);
 

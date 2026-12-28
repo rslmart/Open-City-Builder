@@ -26,7 +26,7 @@ def parse_tests():
     for line in body.splitlines():
         m = re.fullmatch(r'\s*"([A-Za-z0-9_]+):([^"]*)"\s*', line)
         if m:
-            files = m.group(2).replace("$T", "scripts/tests").replace("$S", "src").split()
+            files = m.group(2).replace("/sc4/DBSegment.cpp", "/sc4/DBSegment.cpp $S/gz/PackedObjectList.cpp -lz").replace("$T", "scripts/tests").replace("$S", "src").split()
             tests.append((m.group(1), files))
     return tests
 

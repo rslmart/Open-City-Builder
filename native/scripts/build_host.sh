@@ -19,5 +19,5 @@ for s in $SRCS; do
   fi
   [ $stale = 1 ] && echo "$s $o"
 done | xargs -P 8 -L 1 sh -c 'clang++ '"$CF"' -MMD -c "$0" -o "$1"'
-clang++ $OBJS -L/opt/homebrew/lib -lfreetype -framework Cocoa -framework QuartzCore -framework ImageIO -framework UniformTypeIdentifiers -o build/sc4_host
+clang++ $OBJS -L/opt/homebrew/lib -lfreetype -lz -framework Cocoa -framework QuartzCore -framework ImageIO -framework UniformTypeIdentifiers -o build/sc4_host
 echo "built build/sc4_host"

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 
+#include "gz/cGZDBRecords.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZString.h"
 #include "rz/cRZVariant.h"
@@ -26,6 +27,11 @@ constexpr std::uint32_t kMaxCrcSpan = 250000;
 constexpr std::uint32_t kMaxObjectsPerClass = 10000000;
 constexpr std::uint32_t kMaxCrcBuffer = 0x3d091;   // GetCRC refuses spans at or above this
 std::uint32_t CrcSpan(std::uint32_t objectSize) { return std::min(objectSize - 8, kMaxCrcSpan); }
+std::string ClassFault(std::uint32_t classId, const std::string& what) {
+    char name[24];
+    std::snprintf(name, sizeof name, "class %08x: ", classId);
+    return name + what;
+}
 }  // namespace
 
 ISerializableFactory* SerializableFactory() { return g_factory; }
@@ -34,6 +40,52 @@ cIGZMessageServer2* DBSegmentMessageServer() { return g_messageServer; }
 void SetDBSegmentMessageServer(cIGZMessageServer2* s) { g_messageServer = s; }
 cIGZPersistResourceManager* PersistResourceManagerService() { return g_resourceManager; }
 void SetPersistResourceManagerService(cIGZPersistResourceManager* m) { g_resourceManager = m; }
+
+// =============================================================================================
+// cSC4PackedListRecord
+// =============================================================================================
+cSC4PackedListRecord::cSC4PackedListRecord(const cGZPersistResourceKey& key, std::vector<std::uint8_t> bytes)
+    : cGZPersistDBSerialRecord(key, nullptr, true), bytes_(std::move(bytes)) {
+    accessFlags_ = 1 | kGZRecordNotListed;
+    list_.Open(bytes_.data(), bytes_.size(), UINT32_MAX, fault_);
+}
+
+bool cSC4PackedListRecord::Show(std::uint32_t block) {
+    if (!fault_.empty()) return false;
+    if (checked_ != 0 && shown_ == block) return true;
+    for (std::uint32_t next = std::min(checked_, block); next <= block; ++next) {
+        plain_.resize(list_.BlockSize(next));
+        if (!list_.Unpack(next, plain_.data(), fault_)) return false;
+        shown_ = next;
+        checked_ = std::max(checked_, next + 1);
+    }
+    return true;
+}
+
+bool cSC4PackedListRecord::CheckAll() { return fault_.empty() && (checked_ == list_.BlockCount() || Show(list_.BlockCount() - 1)); }
+
+bool cSC4PackedListRecord::SeekAbsolute(std::uint32_t position) {
+    if (position > GetSize()) return false;
+    at_ = position;
+    return true;
+}
+
+bool cSC4PackedListRecord::GetFieldVoid(void* destination, std::uint32_t byteCount) {
+    if (byteCount > GetSize() - at_) return false;
+    auto* to = static_cast<std::uint8_t*>(destination);
+    while (byteCount != 0) {
+        std::uint32_t block = shown_;   // the reads go forward, but for a look back (SC4_DUMPFAIL)
+        if (at_ < list_.BlockPlace(block)) block = 0;
+        while (at_ - list_.BlockPlace(block) >= list_.BlockSize(block)) ++block;
+        if (!Show(block)) return false;
+        const std::uint32_t from = at_ - list_.BlockPlace(block), part = std::min(byteCount, list_.BlockSize(block) - from);
+        std::memcpy(to, plain_.data() + from, part);
+        to += part;
+        at_ += part;
+        byteCount -= part;
+    }
+    return true;
+}
 
 // =============================================================================================
 // cSC4DBSegmentIStream
@@ -95,6 +147,16 @@ bool cSC4DBSegmentIStream::Close() {
     record_ = nullptr;
     segment_ = nullptr;
     return true;
+}
+
+cSC4PackedListRecord* cSC4DBSegmentIStream::Unpack() {
+    std::vector<std::uint8_t> bytes(record_->GetSize());   // no more than the file has, or a compressed record can hold (16 MB)
+    if (!GetVoid(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) bytes.clear();
+    const cGZPersistResourceKey key = record_->AsIGZPersistDBRecord()->GetKey();
+    if (!segment_->AsIGZPersistDBSegment()->CloseRecord(record_->AsIGZPersistDBRecord())) bytes.clear();
+    auto* list = new cSC4PackedListRecord(key, std::move(bytes));
+    record_ = list;
+    return list;
 }
 
 bool cSC4DBSegmentIStream::ReadGZSerializable(cIGZSerializable** out, bool loadNow) {
@@ -283,6 +345,14 @@ bool cSC4DBSegmentOStream::Open(cISC4DBSegment* segment, const cGZPersistResourc
     return ok_;
 }
 
+bool cSC4DBSegmentOStream::OpenLoose(cISC4DBSegment* segment) {
+    auto* record = new cGZDBWriteRecordPackedFile(nullptr, 0u, {}, nullptr, true);
+    record->SetAccessFlags(3 | kGZRecordNotListed);
+    segment_ = segment;
+    record_ = record;
+    return ok_ = true;
+}
+
 cIGZPersistDBSerialRecord* cSC4DBSegmentOStream::GetRecord() {
     if (block_) ok_ = block_->HandOver() && ok_;
     block_ = nullptr;
@@ -441,6 +511,7 @@ bool cSC4COMSerializer::Close() {
     if (note)
         platform::PerfNote("city: save: %d rounds, %d objects, %llu bytes; collected %.1f ms, packed %.1f ms, closed %.1f ms, let go %.1f ms", parts_.rounds,
                            parts_.objects, static_cast<unsigned long long>(parts_.bytes), parts_.collected, parts_.packed, parts_.closed, platform::PerfNowMs() - start);
+    if (note && parts_.packedBytes != 0) platform::PerfNote("city: save: packed lists: %llu bytes", static_cast<unsigned long long>(parts_.packedBytes));
     return result;
 }
 
@@ -611,6 +682,7 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
         result = !tableError && tableVersion == 1 && closed;
         if (!result && std::getenv("SC4_DEBUG")) std::fprintf(stderr, "LoadClassObjects: class table failed (version %u error %d closed %d)\n", tableVersion, int(tableError), int(closed));
         table->Release();
+        if (!result && SaveVersionPacksLists(version)) SetCityLoadFault("the class table cannot be read");
 
         if (result) {
             // the debug switches, read once: getenv walks the whole environment, and a big city has hundreds of thousands of objects
@@ -623,12 +695,21 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                 cISC4DBSegmentIStream* stream = nullptr;
                 const cGZPersistResourceKey key{classId, kClassObjectGroup, 0};
                 const double classStart = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
-                if (segment_->OpenIStream(key, &stream)) {
+                if (!segment_->OpenIStream(key, &stream)) {
+                    if (SaveVersionPacksLists(version)) {   // (an old save's class without a record is passed over, as ever)
+                        SetCityLoadFault(ClassFault(classId, "there is no list"));
+                        result = false;
+                    }
+                } else {
+                    cSC4PackedListRecord* const packed = SaveVersionPacksLists(version) ? static_cast<cSC4DBSegmentIStream*>(stream)->Unpack() : nullptr;   // the only kind there is
                     const double classOpened = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;   // (the record is read and decompressed)
                     const std::uint32_t classBytes = platform::PerfLogOn() && stream->GetRecord() ? stream->GetRecord()->GetSize() : 0;
                     stream->SetUserData(versionRef.get());
                     cIGZPersistDBSerialRecord* record = stream->GetRecord();
-                    if (info.expected < kMaxObjectsPerClass) {
+                    if (packed && (!packed->Fault().empty() || packed->ObjectCount() != info.expected)) {
+                        if (packed->Fault().empty()) SetCityLoadFault(ClassFault(classId, "not as many objects as the class table says"));
+                        result = false;
+                    } else if (info.expected < kMaxObjectsPerClass) {
                         for (std::uint32_t n = info.expected; n != 0; --n) {
                             const std::uint32_t position = record->GetPosition();
                             std::uint32_t size = 0;
@@ -643,7 +724,8 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                             std::uint32_t span = size - 8;
                             if (span > kMaxCrcSpan - 1) span = kMaxCrcSpan;
                             std::uint32_t crc = 0;
-                            if (!GetCRC(record, span, crc) || storedCrc != crc) {
+                            // (packed: the block's checksum was right, and this one has just been made from it)
+                            if (packed ? stream->GetError() : !GetCRC(record, span, crc) || storedCrc != crc) {
                                 if (debug) std::fprintf(stderr, "LoadClassObjects: class %08x crc mismatch\n", classId);
                                 record->SeekAbsolute(position + size);
                                 result = false;
@@ -694,6 +776,10 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                     } else {
                         result = false;
                     }
+                    if (packed && !packed->CheckAll()) {
+                        SetCityLoadFault(ClassFault(classId, packed->Fault()));
+                        result = false;
+                    }
                     const bool classClosed = segment_->CloseIStream(stream);
                     if (info.expected != info.actual && debug) std::fprintf(stderr, "LoadClassObjects: class %08x expected %u objects, created %u\n", classId, info.expected, info.actual);
                     if (info.expected != info.actual) result = false;
@@ -713,6 +799,41 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
     return result;
 }
 
+// A packed save: the object that was just written, alone in the block or, where it did not stay there, in the stream's record. It goes to its
+// class's list only now, if its Write said yes. Then block and record are empty for the next.
+bool cSC4COMSerializer::PackObject(cClassInfo& info, cSC4SaveBlock& block, cSC4DBSegmentOStream& stream, bool written, std::uint32_t& size) {
+    if (stream.HasObject()) {
+        if (written) size = block.GetPosition();   // it began at 0
+        const bool added = !written || info.packed->Add(block.Bytes() + 8, size - 8);
+        block.Empty();
+        return added;
+    }
+    auto* const record = static_cast<cGZDBWriteRecordPackedFile*>(stream.GetRecord());   // OpenLoose's
+    if (written) {
+        size = record->GetPosition();
+        std::vector<std::uint8_t> body(size - 8);
+        if (!record->FlushTemporaryFile() || !record->SeekAbsolute(8) || !record->GetFieldVoid(body.data(), size - 8) || !info.packed->Add(body.data(), body.size())) return false;
+    }
+    return record->SetSize(0) && record->SeekAbsolute(0);
+}
+
+bool cSC4COMSerializer::WritePackedLists() {
+    for (auto& [classId, info] : classes_) {
+        if (!info.packed) return false;   // (each has an object)
+        std::vector<std::uint8_t> record;
+        const double before = info.packed->PackingMs();
+        const bool whole = info.packed->Finish(record);
+        const double packing = info.packed->PackingMs();
+        parts_.packed += packing;   // it was in the other two
+        parts_.collected -= before;
+        parts_.closed -= packing - before;
+        info.packed.reset();
+        if (!whole || !segment_->AsIGZPersistDBSegment()->WriteRecord({classId, kClassObjectGroup, 0}, record.data(), static_cast<std::uint32_t>(record.size()))) return false;
+        parts_.packedBytes += record.size();
+    }
+    return true;
+}
+
 bool cSC4COMSerializer::SaveClassObjects() {
     platform::SimProfileScope profile("save: class objects");
     if (mode_ != 2 || saved_) return true;
@@ -721,7 +842,11 @@ bool cSC4COMSerializer::SaveClassObjects() {
     parts_ = {};
     double at = platform::PerfNowMs();
     const auto lap = [&at](double& part) { const double now = platform::PerfNowMs(); part += now - at; at = now; };
-    for (auto& [classId, info] : classes_) info.written = 0;   // every registered object is pending
+    const bool pack = segment_->PacksLists();
+    for (auto& [classId, info] : classes_) {
+        info.written = 0;   // every registered object is pending
+        info.packed.reset();
+    }
 
     std::int32_t savedCount = 0;
     std::int32_t processed = 0;
@@ -738,7 +863,13 @@ bool cSC4COMSerializer::SaveClassObjects() {
             if (info.written == info.named.size()) continue;
             cISC4DBSegmentOStream* made = nullptr;
             const cGZPersistResourceKey key{classId, kClassObjectGroup, 0};
-            if (!segment_->OpenOStream(key, &made, false)) {
+            if (pack) {
+                auto* const loose = new cSC4DBSegmentOStream();
+                loose->AddRef();
+                loose->OpenLoose(segment_);
+                made = loose;
+                if (!info.packed) info.packed = std::make_unique<PackedListWriter>();
+            } else if (!segment_->OpenOStream(key, &made, false)) {
                 failed = true;
                 break;
             }
@@ -761,7 +892,9 @@ bool cSC4COMSerializer::SaveClassObjects() {
                 const bool collected = stream->HasObject();
                 if (!collected) stream->GetRecord();   // it is in the record, at least in part: all of it now
                 if (stream->GetError()) break;         // whatever Write says: the object may lack even its size, checksum and number
-                if (collected) {
+                if (pack) {
+                    if (!PackObject(info, block, *stream, written, size)) failed = true;
+                } else if (collected) {
                     if (written) size = block.Finish();
                     else block.Refuse();
                 } else if (!written) {
@@ -809,6 +942,10 @@ bool cSC4COMSerializer::SaveClassObjects() {
         if (processed == before) break;   // nothing left to write (deviation: the original could spin)
     }
     if (failed) return false;
+    if (pack) {
+        if (!WritePackedLists()) return false;
+        lap(parts_.closed);
+    }
 
     cISC4DBSegmentOStream* table = nullptr;
     const cGZPersistResourceKey tableKey{kClassTableType, kClassObjectGroup, 0};
