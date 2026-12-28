@@ -181,8 +181,7 @@ bool cSC4VehicleManager::HandleRenderPropertiesChanged() {
             const float density = host->AutomataDensityFactor();
             const float value = density * static_cast<float>(AutomataTuning().params.f000);
             SetMaxCount(RoundToInt(value));
-            // Port (mod "busierstreets"): cars and trains at every zoom, unless the player's options show none.
-            SetMinZoom(host->BusierStreets() && density > 0.0f ? 0 : host->AutomataMinZoom() - 1);
+            SetMinZoom(host->AutomataMinZoom() - 1);
             if (std::getenv("SC4_DEBUG")) std::printf("automata: vehicle options density %g -> max %d, min zoom %d\n", static_cast<double>(density), RoundToInt(value), MinZoom());
             int zoom = 0, rotation = 0;
             if (IAutomataViewUtilities* view = host->ViewUtilities()) view->GetZoomAndRotation(zoom, rotation);

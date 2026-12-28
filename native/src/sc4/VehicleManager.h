@@ -74,7 +74,6 @@ public:
     virtual bool HasRenderProperties() const = 0;                 // SL::spRenderProperties != 0
     virtual float AutomataDensityFactor() = 0;                    // spRenderProperties +0x48 -> +0x398
     virtual int AutomataMinZoom() = 0;                            // spRenderProperties +0x30 -> +0x3e0
-    virtual bool BusierStreets() { return false; }                // ours: the built-in mod "busierstreets" is on
     virtual int TimeOfDay() = 0;                                  // SL::sp24HourClock vslot 0x30 GetVisualTimeMode (0 real / 1 noon / 2 midnight)
     virtual void ShowVehicleHeadlights(IAutomataAutomaton* automaton, bool on, bool instant) = 0;   // cSC4Vehicle 0x5b8
     virtual IAutomataAutomaton* CreateVehicleAutomaton() = 0;     // new cSC4Vehicle(this, ...) (refcount 0)

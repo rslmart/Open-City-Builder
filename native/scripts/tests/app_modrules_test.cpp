@@ -350,7 +350,7 @@ int main() {
         const Key tuning{kExemplarType, 0xa998d30b, 1};
         std::vector<Property> props = {{0x4998c89f, kUint32, false, {250}}, {0x4998c904, kUint32, false, {512}},
                                        {0x8a441c9c, kUint8, true, {3, 8}},    {0xea441c97, kUint8, true, {9, 15}},
-                                       {0x4998c90b, kUint32, false, {20}},  {0x4998c91b, kUint8, false, {2}}};
+                                       {0x4998c90b, kUint32, false, {20}}};
         for (std::uint32_t network = 0; network < 4; ++network) {
             props.push_back({0xcba5895b + network, kFloat, true, {0.4f, 0.3f, 0.4f, 0.3f}});
             props.push_back({0xcba58a5b + network, kFloat, true, {0, 0, 0.5f, 1, 2, 3}});
@@ -363,7 +363,6 @@ int main() {
             busy.amounts["busierstreets"] = amount;
             std::map<Key, Record> out = BuildRecords(busy, automata.Source());
             CHECK(out.size() == 1);
-            CHECK(Values(out, tuning, 0x4998c91b) == std::vector<double>{1});   // boats at every zoom, at every amount
             if (amount == 1) { CHECK(Values(out, tuning, 0x4998c89f) == std::vector<double>{250}); continue; }
             CHECK(Values(out, tuning, 0x4998c89f) == std::vector<double>{amount * 250.0});
             CHECK(Values(out, tuning, 0x4998c904) == std::vector<double>{amount * 512.0});

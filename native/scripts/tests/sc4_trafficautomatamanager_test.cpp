@@ -613,12 +613,9 @@ struct FakeTrafficNetwork final : ITrafficNetworkManagerApi {
 // ---- host ------------------------------------------------------------------------------------------------------------------
 // A vehicle-manager host is a traffic host with the vehicle seams (all neutral here), so it serves both managers.
 struct FakeTrafficHost final : IVehicleManagerHost {
-    bool hasProperties = false, busier = false;
-    float density = 1.0f;
-    bool HasRenderProperties() const override { return hasProperties; }
-    float AutomataDensityFactor() override { return density; }
-    int AutomataMinZoom() override { return density > 0.0f ? 3 : 5; }
-    bool BusierStreets() override { return busier; }
+    bool HasRenderProperties() const override { return false; }
+    float AutomataDensityFactor() override { return 1.0f; }
+    int AutomataMinZoom() override { return 1; }
     int TimeOfDay() override { return 0; }
     void ShowVehicleHeadlights(IAutomataAutomaton*, bool, bool) override {}
     IAutomataAutomaton* CreateVehicleAutomaton() override { return nullptr; }
@@ -1498,25 +1495,6 @@ int main() {
         // the fake automata keep a refcount that never deletes; the test owns them
         for (FakeTrafficAutomaton* candidate : {matching, inRect, special, outside, follower, newLeader}) delete candidate;
         CHECK(cSC4AutomataManager::StaticInstanceCount() == 0);
-    }
-
-    // ---------------------------------------------------------------- the zoom limit, and the mod "busierstreets" (ours)
-    {
-        auto* manager = new cSC4VehicleManager(&host);
-        manager->AddRef();
-        host.hasProperties = true;
-        const auto limit = [&](bool busier, float density) {
-            host.busier = busier;
-            host.density = density;
-            manager->HandleRenderPropertiesChanged();
-            return manager->GetMinZoom();
-        };
-        CHECK(limit(false, 1.0f) == 2);   // off: the player's setting
-        CHECK(limit(true, 1.0f) == 0);    // on: every zoom
-        CHECK(limit(true, 0.0f) == 4);    // cars turned off stay as the setting has them
-        host.hasProperties = host.busier = false;
-        host.density = 1.0f;
-        manager->Release();
     }
 
     // ---------------------------------------------------------------- cSC4VehicleManager::HandleNewBuilding (0x1000da9a0)
