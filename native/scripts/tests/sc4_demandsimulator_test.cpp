@@ -354,13 +354,13 @@ void CheckModSwitches() {
     DemandBuildingProfile jobs;
     jobs.purpose = 5;
     host.profiles[kFactory] = host.profiles[kUncounted] = &jobs;
-    const auto setStrength = [&](std::uint16_t strength) {
+    const auto setStrength = [&](double strength) {
         jobs.capacities = {{{0x4100, static_cast<std::uint16_t>(100 * strength)}}};
         host.withoutMods.clear();
         if (strength != 1) host.withoutMods[{kFactory, 0x27812834}] = host.withoutMods[{kUncounted, 0x27812834}] = {0x4100, 100};
         const auto placed = [&](std::uint32_t type, std::uint32_t property, std::vector<std::uint32_t> pairs) {   // the first value is the mod's
             if (strength != 1) host.withoutMods[{type, property}] = pairs;
-            pairs[1] *= strength;
+            pairs[1] = static_cast<std::uint32_t>(pairs[1] * strength);
             cSCPropertyHelp::SetPropertyValue(&host.MakeExemplar(host.buildingKeys[type]).holder, property, pairs);
         };
         for (std::uint32_t type : {kSchool, kUncounted}) placed(type, kDemandPropEffectDemand, {0x2010, 12, 0x4c00, 5});
@@ -375,7 +375,7 @@ void CheckModSwitches() {
         city.sim->DoDemandIndexLinks();
         city.buildings.emplace_back(kUncounted, 1u);   // stands, but its lot changes no total
     };
-    for (const auto& [from, to] : {std::pair<std::uint16_t, std::uint16_t>{1, 1}, {2, 2}, {1, 2}, {4, 2}, {2, 1}}) {
+    for (const auto& [from, to] : {std::pair<double, double>{1, 1}, {2, 2}, {1, 2}, {4, 2}, {2, 1}, {1, 0.5}, {0.5, 2}, {0.5, 1}}) {   // fewer than shipped too
         setStrength(from);
         ModCity city(host), loaded(host), control(host), again(host);
         build(city);

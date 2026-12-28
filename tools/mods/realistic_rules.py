@@ -240,6 +240,7 @@ def main(out):
                  '        Rule r;\n        r.op = Rule::Scale;\n        r.select.group = 0x%08x;\n'
                  '        r.select.instances = {instance};\n        r.property = kJobPairs;\n'
                  '        r.factor = %d.0 / %d;\n        r.first = 1;\n        r.stride = 4;\n        r.onlyIfPresent = true;\n'
+                 '        r.followsAmount = false;   // whole whatever the mod\'s slider says\n'
                  '        rules.push_back(r);\n    }\n'
                  % (PRIVATE_JOBS, ', '.join('0x%08xu' % i for i in PRIVATE_SCHOOLS), RW, PRIVATE_JOBS, sum(PRIVATE_SHIPPED)))
     assert [whole(n * factor) for n in PRIVATE_SHIPPED] == [41, 78, 16]

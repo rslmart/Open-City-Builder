@@ -433,6 +433,17 @@ void cSC4BuildingDevelopmentSimulator::ReleaseConstructionResources(std::uint16_
     resources_->Update();
 }
 
+// native: a city saves what its lots under construction claimed, and each releases today's number when it is done (Lot.cpp SetState):
+// where a mod changes the numbers, a loaded city's claims are counted again.
+void cSC4BuildingDevelopmentSimulator::RecountConstructionResources(const std::vector<std::uint32_t>& underConstruction) {
+    if (!resources_) return;
+    float used = 0;
+    for (std::uint32_t type : underConstruction)
+        if (const BuildingProfile* profile = GetBuildingProfilePtr(type); profile && profile->purpose != 0) used += static_cast<float>(profile->capacity);
+    resources_->SetUsed(used);
+    resources_->Update();
+}
+
 std::int32_t cSC4BuildingDevelopmentSimulator::GetDayOfLastSuccessfulBuild(std::int32_t developerType) const {
     auto it = lastBuildDay_.find(developerType);
     return it == lastBuildDay_.end() ? 0 : it->second;

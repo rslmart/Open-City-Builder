@@ -675,6 +675,17 @@ void cSC4GrowthDeveloper::UpdatePopulationCount(cSC4Lot* lot, std::uint32_t buil
     totalCapacity_ += delta;
 }
 
+// native: the map and the total are saved sums of the numbers in force when each building went up, but a demolished one takes off
+// today's (above). Where a mod changes the numbers, a loaded city is counted again (ModsPostCityInit).
+void cSC4GrowthDeveloper::RecountCapacity(const std::list<cSC4Lot*>& lots) {
+    if (!capacityMap_) return;
+    for (auto& column : capacityMap_->GetGridData()) std::fill(column.begin(), column.end(), std::uint16_t{0});
+    totalCapacity_ = 0;
+    for (cSC4Lot* lot : lots)
+        if (lot->HasCapacity() && static_cast<std::int32_t>(lot->GetOccupantWealth()) == wealth_)
+            UpdatePopulationCount(lot, lot->GetBuildingType(true), true);
+}
+
 //==================================================================================================
 // the map update
 //==================================================================================================
@@ -1056,8 +1067,8 @@ void cSC4GrowthDeveloper::DoIdle(std::uint32_t budgetMilliseconds) {
             float fraction = static_cast<float>(desirability[x][z]) / 100.0f;
             if (fraction < 0.0f) fraction = 0.0f;
             if (fraction > 1.0f) fraction = 1.0f;
-            populationGrid[x][z] = static_cast<std::int16_t>(
-                TruncateToUint16(static_cast<float>(capacity[x][z]) * fraction));
+            populationGrid[x][z] = static_cast<std::int16_t>(std::min<std::uint16_t>(   // native: held at 32,767 (a mod's larger offices)
+                TruncateToUint16(static_cast<float>(capacity[x][z]) * fraction), 0x7fff));
             // The tract developer's UpdatePopulation (building development slot 0x118 -> 0x38); the original
             // leaves the profile's stage byte uninitialised.
             if (buildingDevelopment_)

@@ -241,6 +241,7 @@ std::vector<Rule> RealisticWorkforces() {
         r.first = 1;
         r.stride = 4;
         r.onlyIfPresent = true;
+        r.followsAmount = false;   // whole whatever the mod's slider says
         rules.push_back(r);
     }
     return rules;

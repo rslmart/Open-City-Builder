@@ -812,6 +812,18 @@ bool InstallZoneDeveloperHost(sc4::cSC4City* city) {
     return ok;
 }
 
+// The growth developers' capacity maps and the construction resources in use are saved sums of buildings' numbers. In a city a mod
+// changes, or changed when it was saved, they are counted again by the numbers in force, as the demand totals are
+// (DemandSimulator.h); every other city is left as it is.
+void ModsPostCityInit() {
+    cSC4ZoneDeveloper* developer = Developer();
+    if (!developer || !g_lotHost.ModsChangeJobs()) return;
+    std::vector<std::uint32_t> underConstruction;
+    for (const cSC4Lot* lot : developer->Lots())
+        if (lot->GetState() == kLotStateUnderConstruction) underConstruction.push_back(lot->GetBuildingType(false));
+    NativeRecountConstructionResources(underConstruction);
+    for (void* growth : AllGrowthDevelopers()) static_cast<cSC4GrowthDeveloper*>(growth)->RecountCapacity(developer->Lots());
+}
 
 bool NativeRealisticOccupant(sc4::cISC4Occupant* occupant) {
     using namespace sc4;

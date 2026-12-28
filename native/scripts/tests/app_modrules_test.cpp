@@ -382,6 +382,44 @@ int main() {
         CHECK(Values(plain, key, kJobs) == (std::vector<double>{8208, 41, 6160, 10, 8224, 78, 6176, 19, 8240, 16, 6192, 4}));
     }
 
+    // ---- Realistic City's slider: a home, a shop, an office and a factory, every wealth level a building can hold in proportion
+    {
+        constexpr std::uint32_t kCapacity = 0x27812834, kPower = 0x27812854;
+        const Key home{kExemplarType, 0x67bddf0c, 1}, shop{kExemplarType, 0x47bddf12, 2}, office{kExemplarType, 0x47bddf12, 3},
+            factory{kExemplarType, 0xa7bddf17, 4}, cohort{kCohortType, 0xa7bddf17, 5};
+        FakeData zoned;
+        const auto add = [&zoned](const Key& key, std::vector<double> pairs) {
+            zoned.records[key] = MakeRecord(std::get<0>(key) == kCohortType ? "CQZB1###" : "EQZB1###",
+                                            {{kCapacity, kUint32, true, pairs}, {kPower, kUint32, false, {30}}});
+        };
+        add(home, {0x1010, 200, 0x1020, 100});
+        add(shop, {0x3110, 60, 0x3120, 40, 0x3130, 20});
+        add(office, {0x3320, 500, 0x3330, 200});
+        add(factory, {0x4300, 50});
+        add(cohort, {0x4400, 20});
+        Choices choices;
+        choices.on = {"realistic"};
+        CHECK(BuildRecords(choices, zoned.Source()).empty());   // it starts at 0: no record is touched
+        choices.amounts["realistic"] = 50;
+        std::map<Key, Record> half = BuildRecords(choices, zoned.Source());
+        CHECK(half.size() == 4 && Values(half, home, kCapacity) == (std::vector<double>{0x1010, 170, 0x1020, 85}));
+        CHECK(Values(half, office, kCapacity) == (std::vector<double>{0x3320, 950, 0x3330, 380}));
+        CHECK(Values(half, factory, kCapacity) == (std::vector<double>{0x4300, 70}) && Values(half, cohort, kCapacity) == (std::vector<double>{0x4400, 25}));
+        choices.amounts["realistic"] = 100;
+        std::map<Key, Record> full = BuildRecords(choices, zoned.Source());
+        CHECK(full.size() == 4 && !full.count(shop));   // shops keep the game's numbers
+        CHECK(Values(full, home, kCapacity) == (std::vector<double>{0x1010, 140, 0x1020, 70}));
+        CHECK(Values(full, office, kCapacity) == (std::vector<double>{0x3320, 1400, 0x3330, 560}));
+        CHECK(Values(full, factory, kCapacity) == (std::vector<double>{0x4300, 90}) && Values(full, factory, kPower) == std::vector<double>{30});
+        CHECK(PairChanges(choices, zoned.Source(), full).size() == 4);   // the saved totals follow all of them
+        choices.on.insert({"industryjobs", "industrypollution"});   // with the multiplier too: the slider alone
+        std::map<Key, Record> both = BuildRecords(choices, zoned.Source());
+        CHECK(Values(both, factory, kCapacity) == (std::vector<double>{0x4300, 90}) && Values(both, cohort, kPower) == std::vector<double>{30});
+        choices.on.erase("realistic");   // the mod off, its slider remembered: the multiplier alone, as before
+        std::map<Key, Record> multiplied = BuildRecords(choices, zoned.Source());
+        CHECK(multiplied.size() == 2 && Values(multiplied, factory, kCapacity) == (std::vector<double>{0x4300, 100}));
+    }
+
     // ---- against the game's data, when it is there: every record the rules name exists, only job pairs differ, and the
     // simulator can use every number (it drops $$ and $$$ jobs within a tenth of the $ ones, sc4/Lot.cpp UpdateJobs)
     if (const char* dir = std::getenv("SC4_TEST_GAME_DIR")) {
@@ -414,6 +452,23 @@ int main() {
             for (const Property& p : shipped.properties)
                 if (p.id != 0x27812841) CHECK(record.Find(p.id) && record.Find(p.id)->values == p.values);
         }
+        // the slider's records: found by the buildings' own wealth, each number at least 1 and one month's builders enough for the largest
+        std::map<std::uint32_t, std::vector<std::uint32_t>> groups;
+        for (const dbpf::Entry& entry : package.Entries())
+            if (entry.id.type == kExemplarType || entry.id.type == kCohortType) groups[entry.id.type ^ entry.id.group].push_back(entry.id.instance);
+        game.list = [&groups](std::uint32_t type, std::uint32_t group) { return groups[type ^ group]; };
+        on.amounts["realistic"] = 100;
+        std::map<double, int> buildings;
+        for (auto& [key, record] : BuildRecords(on, game)) {
+            if (out.count(key)) continue;
+            const Property* p = record.Find(0x27812834);
+            CHECK(p && p->values.size() >= 2);
+            if (!p || p->values.size() < 2) continue;
+            for (std::size_t i = 1; i < p->values.size(); i += 2) CHECK(p->values[i] >= 1 && p->values[i] <= 65535);
+            CHECK(p->values.back() <= 20480);
+            ++buildings[p->values[p->values.size() - 2]];
+        }
+        CHECK(buildings == (std::map<double, int>{{0x1010, 89}, {0x1020, 68}, {0x3320, 60}, {0x3330, 64}, {0x4200, 35}, {0x4300, 25}, {0x4400, 27}}));
     } else {
         std::printf("app_modrules: SC4_TEST_GAME_DIR not set, the rules were not checked against the game's data\n");
     }

@@ -19,6 +19,8 @@ constexpr std::uint32_t kPowerConsumed = 0x27812854;
 constexpr std::uint32_t kWaterConsumed = 0xc8ed2d84;
 constexpr std::uint32_t kAssessedValue = 0xe91a0b5f;   // the building value property taxes are figured from
 constexpr std::uint32_t kPollutionAtCenter = 0x27812851;   // air, water, garbage, radiation
+constexpr std::uint32_t kResidentialGroup = 0x67bddf0c;
+constexpr std::uint32_t kCommercialGroup = 0x47bddf12;
 constexpr std::uint32_t kIndustryGroup = 0xa7bddf17;
 constexpr std::uint32_t kCivicGroup = 0x8a3858d8;
 constexpr std::uint32_t kPlacementGroup = 0x084344e0;  // the networks' placement tuning exemplars
@@ -121,6 +123,35 @@ std::vector<Rule> IndustryJobs() {
             Scale(kCohortType, kIndustryGroup, 0, kPowerConsumed, 2.0),
             Scale(kCohortType, kIndustryGroup, 0, kWaterConsumed, 2.0),
             Scale(kCohortType, kIndustryGroup, 0, kAssessedValue, 2.0)};
+}
+
+// Realistic City: the workforces, and its slider's people and jobs of zoned buildings. A factor is the group's median box area per
+// head as shipped (base area x floors) x 0.8 usable, over the real usable area per head. All wealth levels a building can hold are
+// scaled alike: they are alternatives, and a lot's free room is figured from their shares (sc4/Lot.cpp GetAvailableCapacity).
+// Homes: 37 m2 a person (English Housing Survey, Floor Space in English Homes, table 8.1: UK and France 37, Germany 35). Jobs:
+// Homes and Communities Agency, Employment Density Guide, 3rd edition 2015. Left as shipped: R$$$ (roomy in life too), shops
+// (inside the guide's range) and farms (their jobs go by land). Power, water, taxes, garbage and pollution stay per building: the
+// building itself is no larger, and their totals are saved in the city.
+std::vector<Rule> RealisticCity() {
+    struct Group { std::uint32_t group, topPair; double factor; };
+    const Group groups[] = {
+        {kResidentialGroup, 0x1010, 0.35},   // R$: 16.0 m2 as shipped
+        {kResidentialGroup, 0x1020, 0.7},    // R$$: 32.6
+        {kCommercialGroup, 0x3320, 2.6},     // Co$$: 39.2, offices 12 m2 a job
+        {kCommercialGroup, 0x3330, 2.8},     // Co$$$: 56.0, 12; held so that the largest tower (7,146 jobs) can still be built in a month
+        {kIndustryGroup, 0x4200, 1.4},       // I-D: 62.4, industrial and manufacturing 36
+        {kIndustryGroup, 0x4300, 1.8},       // I-M: 81.7, 36
+        {kIndustryGroup, 0x4400, 1.5},       // I-HT: 86.2, light industrial 47
+    };
+    std::vector<Rule> rules = RealisticWorkforces();
+    for (const Group& g : groups)
+        for (std::uint32_t type : {kExemplarType, kCohortType}) {
+            Rule r = Scale(type, g.group, kCapacities, kCapacities, g.factor, 1, 2);
+            r.select.topPair = g.topPair;
+            r.minStrength = 0.001;   // the slider at 0: no record is touched
+            rules.push_back(r);
+        }
+    return rules;
 }
 
 std::vector<Rule> IndustryPollution() {
@@ -313,11 +344,14 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "The Taxes window shows, for homes, shops and industry, the highest tax rate your city still accepts, and a rate "
          "you chose above it in red. Demand goes by your highest rate of the last months (90 days as shipped), so a lower "
          "rate takes that long to count. Schools, hospitals, landmarks, power plants and other placed buildings offer "
-         "jobs in realistic numbers, standing ones too after about a month. Takes effect when the game starts.",
-         kCity, {}, RealisticWorkforces(), nullptr, false, true},
+         "jobs in realistic numbers. The slider does the same for zoned buildings by their size: fewer people in small and "
+         "medium-wealth homes, more jobs in offices and industry; above 0% it replaces the Industry Jobs Multiplier. Standing "
+         "buildings follow after about a month. Takes effect when the game starts.",
+         kCity, MakeAmount("People and jobs", "%.0f%%", 0, 100, 10, 0, 0, 100), RealisticCity(), nullptr, false, true},
         {"industryjobs", "Industry Jobs Multiplier",
          "Industrial buildings offer more jobs, and use power and water and pay taxes in proportion, so an industrial city "
-         "balances as before (Jobs Doubler by Bones1, x2). Bulldoze and rebuild existing industry to use it.",
+         "balances as before (Jobs Doubler by Bones1, x2). Bulldoze and rebuild existing industry to use it. Realistic City's "
+         "slider above 0% takes its place.",
          kCity, MakeAmount("Jobs per building", "x%.1f", 1.5, 4, 0.5, 2, 1, 2, 10), IndustryJobs(), nullptr, false, true},
         {"industrypollution", "Industry Pollution Grows with Jobs",
          "With the Industry Jobs Multiplier on, industrial buildings also make air and water pollution in proportion to "
@@ -459,8 +493,11 @@ std::string FormatChoices(const Choices& choices) {
 
 std::map<Key, Record> BuildRecords(const Choices& choices, const RecordSource& source, std::vector<std::string>* log) {
     std::map<Key, Record> records;
+    const BuiltinMod* realistic = FindBuiltinMod("realistic");   // its slider sets industry's jobs instead of the multiplier
+    const bool jobsSet = choices.on.count("realistic") && realistic && choices.AmountOf(*realistic) > 0;
     for (const BuiltinMod& mod : BuiltinMods()) {
         if (!choices.on.count(mod.key) || (mod.with && !choices.on.count(mod.with))) continue;
+        if (jobsSet && (std::string(mod.key) == "industryjobs" || (mod.with && std::string(mod.with) == "industryjobs"))) continue;
         const BuiltinMod* amountSource = mod.with ? FindBuiltinMod(mod.with) : &mod;
         const double amount = choices.AmountOf(mod);
         const double strength = amountSource ? amountSource->amount.Strength(amount) : 1.0;

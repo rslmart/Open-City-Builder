@@ -191,6 +191,13 @@ void Apply(const std::vector<Rule>& rules, double strength, const RecordSource& 
         if (strength < rule.minStrength) continue;
         const Selector& s = rule.select;
         const std::vector<std::uint32_t> instances = s.instances.empty() && source.list ? source.list(s.type, s.group) : s.instances;
+        const auto applies = [&](Record& record) {
+            const Property* has = s.having ? record.Find(s.having) : nullptr;
+            if (s.having && !has) return false;
+            double top = 0;
+            for (std::size_t i = 0; s.topPair && has && i + 1 < has->values.size(); i += 2) top = std::max(top, has->values[i]);
+            return top == s.topPair && !(rule.op == Rule::Scale && rule.onlyIfPresent && !record.Find(rule.property));
+        };
         for (std::uint32_t instance : instances) {
             const Key key{s.type, s.group, instance};
             auto it = records.find(key);
@@ -201,12 +208,10 @@ void Apply(const std::vector<Rule>& rules, double strength, const RecordSource& 
                     if (missing && !s.instances.empty()) missing->push_back(key);
                     continue;
                 }
-                if (s.having && !record.Find(s.having)) continue;
-                if (rule.op == Rule::Scale && rule.onlyIfPresent && !record.Find(rule.property)) continue;
+                if (!applies(record)) continue;
                 it = records.emplace(key, std::move(record)).first;
             } else {
-                if (s.having && !it->second.Find(s.having)) continue;
-                if (rule.op == Rule::Scale && rule.onlyIfPresent && !it->second.Find(rule.property)) continue;
+                if (!applies(it->second)) continue;
             }
             ApplyRule(rule, t, rule.followsAmount ? ratio : 1.0, it->second);
         }

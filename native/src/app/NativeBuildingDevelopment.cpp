@@ -633,6 +633,7 @@ void NativeBuildingsInFamily(std::uint32_t family, std::vector<std::uint32_t>& o
 std::uint16_t NativeFreeConstructionResources() { auto* s = CityBuildingDevelopment(); return s ? s->GetFreeConstructionResources() : 0; }
 bool NativeClaimConstructionResources(std::uint16_t amount) { auto* s = CityBuildingDevelopment(); return s && s->ClaimConstructionResources(amount); }
 void NativeReleaseConstructionResources(std::uint16_t amount) { if (auto* s = CityBuildingDevelopment()) s->ReleaseConstructionResources(amount); }
+void NativeRecountConstructionResources(const std::vector<std::uint32_t>& types) { if (auto* s = CityBuildingDevelopment()) s->RecountConstructionResources(types); }
 bool NativeBuildingCheat(int which) {
     auto* s = CityBuildingDevelopment();
     if (!s) return false;

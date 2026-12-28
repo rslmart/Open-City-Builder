@@ -416,6 +416,12 @@ int main() {
     CHECK(!sim->ClaimConstructionResources(41));
     sim->ReleaseConstructionResources(10);
     CHECK(sim->GetFreeConstructionResources() == 50);
+    // counted again after a load by today's numbers (0x1001 holds 40): what is released later is what was counted
+    sim->RecountConstructionResources({0x1001, 0x1001, 0x7777});
+    CHECK(resources.used == 80);
+    for (int i = 0; i < 2; ++i) sim->ReleaseConstructionResources(sim->GetBuildingProfile(0x1001).capacity);
+    CHECK(resources.used == 0);
+    sim->ClaimConstructionResources(50);
 
     // growth marks and persisted state
     sim->MarkTract(0x1010, 4, 5);

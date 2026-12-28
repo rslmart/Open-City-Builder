@@ -916,6 +916,37 @@ void TestPopulationCount() {
     delete lot;
 }
 
+// A mod's numbers change between a save and the next load (the map and the total come back as saved), either way: counted again they
+// are those of today's numbers, and nothing is left when the last lot goes.
+void TestRecountCapacity() {
+    Fixture fixture;
+    fixture.MakeExemplar(0x1010, 1, 1, 1, 3);
+    auto* developer = fixture.MakeDeveloper();
+    CHECK(developer->Init(fixture.exemplar));
+    SetLotHost(&fixture.lotHost);
+    auto& number = fixture.lotHost.profile.capacities;
+    number.resize(1);
+    fixture.lotHost.profile.purpose = fixture.lotHost.profile.wealth = 1;
+    fixture.buildingDev.profile.purpose = 1;
+    for (const auto& [from, to] : {std::pair<std::uint16_t, std::uint16_t>{101, 35}, {35, 101}}) {
+        number[0][0x1010] = from;
+        cSC4Lot standing(0, 0, 2, 2, 0), richer(4, 0, 2, 2, 0), empty(4, 4, 2, 2, 0);
+        for (cSC4Lot* lot : {&standing, &richer}) {
+            lot->SetBuildingType(0x1000);
+            lot->SetState(kLotStateUnderConstruction, lot == &richer ? 2 : 1, 0);
+        }
+        empty.SetBuildingType(0x1000);
+        developer->UpdatePopulationCount(&standing, 0x1000, true);
+        CHECK(developer->GetTotalCapacity() == from && developer->GetCapacityMap()->GetTractValue(0, 0) == from);
+        number[0][0x1010] = to;
+        developer->RecountCapacity({&standing, &richer, &empty});
+        CHECK(developer->GetTotalCapacity() == to && developer->GetCapacityMap()->GetTractValue(0, 0) == to);
+        CHECK(developer->GetCapacityMap()->GetTractValue(1, 0) == 0 && developer->GetCapacityMap()->GetTractValue(1, 1) == 0);
+        developer->UpdatePopulationCount(&standing, 0x1000, false);
+        CHECK(developer->GetTotalCapacity() == 0 && developer->GetCapacityMap()->GetTractValue(0, 0) == 0);
+    }
+}
+
 void TestDoMessage() {
     Fixture fixture;
     fixture.MakeExemplar(0x1010, 1, 1, 1, 3);
@@ -1061,6 +1092,12 @@ void TestMapUpdate() {
     d->DoIdle(5);
     CHECK(d->MapUpdateStage() == 2);
     CHECK(d->MapUpdateStartDate() == 100);
+    // A tract of a mod's largest offices is held at what the map can say.
+    cSCPropertyHelp::SetPropertyValue(fixture.exemplar, 0x87cd6357, 100);
+    d->ReadSimulatorTunableValues();
+    d->GetCapacityMap()->SetTractValue(0, 0, 40000);
+    for (int i = 0; i < 40 && d->MapUpdateStage() != 19; ++i) d->DoIdle(5);
+    CHECK(d->GetPopulationMap()->GetTractValue(0, 0) == 32767);
 }
 
 void TestSingleStyleQuirk() {
@@ -1224,6 +1261,7 @@ int main() {
     TestSetTractSizeAndCreationInfo();
     TestMaxCapacity();
     TestPopulationCount();
+    TestRecountCapacity();
     TestDoMessage();
     TestMapUpdate();
     TestSingleStyleQuirk();

@@ -443,6 +443,7 @@ public:
     std::uint16_t GetTotalConstructionResources() const;
     bool ClaimConstructionResources(std::uint16_t amount);
     void ReleaseConstructionResources(std::uint16_t amount);
+    void RecountConstructionResources(const std::vector<std::uint32_t>& underConstruction);   // native: what these buildings will release
     float GetStagePopulationMultiplier(int stage) const { return stageMultipliers_[stage]; }
     int StagePopulationMultiplierCount() const { return static_cast<int>(stageMultipliers_.size()); }
     void SetStagePopulationMultipliers(const std::vector<float>& values) { stageMultipliers_ = values; }

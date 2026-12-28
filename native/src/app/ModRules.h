@@ -31,7 +31,8 @@ struct Selector {
     std::uint32_t type = kExemplarType;
     std::uint32_t group = 0;
     std::vector<std::uint32_t> instances;   // empty: every record of the type in the group ...
-    std::uint32_t having = 0;               // ... that has this property (0: any)
+    std::uint32_t having = 0;               // ... that has this property (0: any) ...
+    std::uint32_t topPair = 0;              // ... with this as the highest id of its (id, count) pairs (0: any): a building's own wealth
 };
 
 struct Rule {
