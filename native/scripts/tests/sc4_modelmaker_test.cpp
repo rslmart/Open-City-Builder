@@ -483,7 +483,14 @@ struct FakeOccupantManager final : cISC4OccupantManager {
     bool GetOccupantsByOccupantManagerCells(OccupantList& out, const int* cell, const int*, cISC4OccupantFilter* filter, std::uint32_t) override {
         return Fill(out, filter, cell);
     }
-    bool GetOccupantsByStandardCityCells(OccupantList&, const int*, const int*, std::uint32_t, std::uint32_t) override { return false; }
+    bool GetOccupantsByStandardCityCells(OccupantList& out, const int*, const int*, std::uint32_t type, std::uint32_t) override {
+        for (cISC4Occupant* occupant : occupants) {
+            if (occupant->GetType() != type) continue;
+            occupant->AddRef();
+            out.push_back(occupant);
+        }
+        return true;
+    }
     bool GetOccupantsByStandardCityCells(OccupantList& out, const int*, const int*, cISC4OccupantFilter* filter, std::uint32_t) override {
         return Fill(out, filter);
     }
@@ -2546,6 +2553,36 @@ int main() {
                 CHECK(city.maker->FilterWalkWaiting() == pieces && !city.Old(City::kInView) && city.Object(City::kFar).visible == pieces && city.Old(City::kFar) == pieces);
                 ends.push_back(city.State());
                 CHECK(!city.Object(City::kFar).visible && city.Object(City::kInView).visible);
+            }
+            if (pieces) {   // every road gets another look: the walk makes its models anew, the view first, and hides no turn; or the whole change does
+                for (bool whole : {false, true}) {
+                    City city(pieces);
+                    city.Turn(2);
+                    city.State();   // that load goes on, and has yet to come to every cell: no look waits for it
+                    if (!whole) city.loader->comesFrom = 0;
+                    s3d::cIS3DModelInstance* old[2] = {city.Object(City::kInView).models[0], city.Object(City::kFar).models[0]};
+                    for (s3d::cIS3DModelInstance* model : old) model->AddRef();   // no new one gets its address
+                    city.Do([&] { CHECK(city.maker->LooksLater()); });
+                    for (int i : rotating) city.Object(i).rotations = 0;
+                    city.Filter(city.all);
+                    CHECK(city.Old(City::kInView) && city.Models(City::kFar) == 1 && city.maker->ViewFilterWaits() && !city.maker->TurnWaits());
+                    if (whole) {
+                        const platform::ParkScope park;
+                        CHECK(!city.maker->LooksLater());
+                        city.Filter(city.some);
+                    } else {
+                        while (city.maker->ViewFilterWaits()) city.Pieces(1);
+                        CHECK(city.Models(City::kInView) == 1 && city.Object(City::kInView).models[0] != old[0] && city.Object(City::kInView).visible);
+                        CHECK(city.Old(City::kFar) && city.Object(City::kFar).models[0] == old[1]);
+                        city.Around(100);   // the view goes there ahead of the walk
+                    }
+                    for (int i : rotating) CHECK(!city.Old(i) && city.Models(i) == 1 && city.Object(i).rotations == 4 && city.Object(i).visible);
+                    CHECK(city.Object(City::kFar).models[0] != old[1] && city.Models(City::kWall) == 1);
+                    for (s3d::cIS3DModelInstance* model : old) model->Release();
+                }
+            } else {
+                City city(pieces);
+                CHECK(!city.maker->LooksLater() && !city.maker->FilterWalkWaiting());   // each road tells its own change, as ever
             }
             {   // the filter's change is made whole: so is the rest of the turn
                 City city(pieces);

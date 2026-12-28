@@ -517,6 +517,9 @@ public:
     bool TurnWaits() const { return (walks_ & kTurnWalk) != 0; }
     bool HasOldModels(cISC4Occupant* occupant) const;
     void WalkAroundView(int reach);   // in cells, from the view's middle as it is now
+    // The pipe and the subway view change the look of every road at once: their models' marks go (sc4/UndergroundCustomView.cpp), and the filter's walk,
+    // started here, takes those as it takes a turn's and makes new ones. False: there is no walk now, each piece is to tell its own change.
+    bool LooksLater() { return occupantManager_ && StartWalk(kFilterWalk) && (turned_ = true); }
     IModelAnimationCoordinator* AnimationCoordinator() const { return animationCoordinator_; }
     bool IsInitialized() const { return initialized_; }
     bool BackgroundLoadingEnabled() const { return backgroundLoading_; }

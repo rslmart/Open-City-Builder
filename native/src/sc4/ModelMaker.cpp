@@ -1050,7 +1050,7 @@ void cSC4ModelMaker::DoViewFilterChange(void* oldInfo, void* newInfo) {
     viewFilter_ = filter;
     if (deferViewUpdate_ || !occupantManager_) return;
     if (StartWalk(kFilterWalk)) return;   // port
-    if (TurnWaits()) RemoveModelsInappropriateForRotation(currentRotation_);
+    if (turned_) RemoveModelsInappropriateForRotation(currentRotation_);
     filterWalk_.clear();
     walks_ = 0;
     filterWaits_ = false;
@@ -1135,7 +1135,9 @@ bool cSC4ModelMaker::WalkCells(const SC4RectT<int>& cityCells, int walks, double
             occupantManager_->GetOccupantsByOccupantManagerCells(list, cell, cell, modelFilter_, 0xffffffff);
             inViewIteration_ = true;
             for (cISC4Occupant* occupant : list) {
-                if ((now & kTurnWalk) != 0) TakeOldModels(occupant);
+                const bool look = (now & kTurnWalk) == 0 && turned_ && HasOldModels(occupant);   // LooksLater: a load under way need not come to it again
+                TakeOldModels(occupant);
+                if (look && viewFilter_ && viewFilter_->IsOccupantIncluded(occupant)) AddModels(occupant, zoom_, rotation_, occupant->GetType(), false);
                 if ((now & kFilterWalk) != 0) OccupantFilterIterationFunction(occupant);
             }
             inViewIteration_ = false;
@@ -2097,7 +2099,7 @@ void cSC4ModelMaker::WaterChanged(const cIGZMessage2Standard& message) {
     const int low[2] = {static_cast<int>(x >> 16) - 1, static_cast<int>(z >> 16) - 1}, high[2] = {static_cast<int>(x & 0xffff) + 1, static_cast<int>(z & 0xffff) + 1};
     const bool everywhere = message.GetType() == kWaterMessages[0];
     OccupantList list;
-    occupantManager_->GetOccupantsByStandardCityCells(list, everywhere ? nullptr : low, everywhere ? nullptr : high, nullptr, 0xffffffff);
+    occupantManager_->GetOccupantsByStandardCityCells(list, everywhere ? nullptr : low, everywhere ? nullptr : high, kModelOccupantTypeNetwork, 0xffffffff);
     for (cISC4Occupant* occupant : list) {
         const cSC4NetworkOccupant* piece = occupant->AsNetworkOccupant();
         PlaceableModels models(piece && !piece->AddOnParts().empty() ? occupant->GetPlaceableObject() : nullptr);

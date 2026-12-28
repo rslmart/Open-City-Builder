@@ -23,6 +23,7 @@
 #include "sc4/ComplexViewOccupantFilter.h"
 #include "sc4/Exemplar.h"
 #include "sc4/Lot.h"
+#include "sc4/ModelMaker.h"
 #include "sc4/ZoneDeveloper.h"
 #include "sc4/UndergroundCustomView.h"
 #include "sc4/OccupantManager.h"
@@ -388,6 +389,11 @@ public:
     int CityCellCountZ() override { cSTETerrain* t = Terrain(); return t ? static_cast<int>(t->CellCountZ()) : 0; }
     void CellOccupants(int x, int z, std::list<cISC4Occupant*>& out) override { native::CellOccupants(x, z, out); }
     cIGZMessageServer2* MessageServer() override { return SL::spMS2; }
+    bool LooksLater() override { return Occupants() && CityModelMaker() && CityModelMaker()->LooksLater(); }
+    void NetworkPieces(std::list<cISC4Occupant*>& out) override {
+        const int low[2] = {0, 0}, high[2] = {CityCellCountX() - 1, CityCellCountZ() - 1};
+        Occupants()->GetOccupantsByStandardCityCells(out, low, high, kOccupantTypeNetwork, 0xffffffffu);
+    }
 };
 
 }  // namespace

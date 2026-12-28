@@ -67,11 +67,19 @@ bool cSC4UndergroundCustomView::DoMessage(cIGZMessage2* message) {
 }
 
 // 0x0013ae90: every cell of the city, then the insertion messages.
+// Port (mod "simthread"): in a full 512 city that and the 74,000 changed messages held the simulation for half a second. There the pieces take
+// their flag and alpha at once, for a save has them, and their models follow in the model maker's walk, those in view before the next picture.
 bool cSC4UndergroundCustomView::InitCustomView() {
     if (!g_host) return true;
-    const int cellsX = g_host->CityCellCountX(), cellsZ = g_host->CityCellCountZ();
-    for (int x = 0; x < cellsX; ++x)
-        for (int z = 0; z < cellsZ; ++z) SetRoadsTranslucent(x, z);
+    if (g_host->LooksLater()) {
+        std::list<cISC4Occupant*> pieces;
+        g_host->NetworkPieces(pieces);
+        TakePieces(pieces, true);
+    } else {
+        const int cellsX = g_host->CityCellCountX(), cellsZ = g_host->CityCellCountZ();
+        for (int x = 0; x < cellsX; ++x)
+            for (int z = 0; z < cellsZ; ++z) SetRoadsTranslucent(x, z);
+    }
     if (cIGZMessageServer2* server = g_host->MessageServer())
         server->AddNotification(static_cast<cIGZMessageTarget2*>(this), kMessageUndergroundOccupantInserted);
     return true;
@@ -84,8 +92,11 @@ bool cSC4UndergroundCustomView::ShutdownCustomView() {
         if (cIGZMessageServer2* server = g_host->MessageServer())
             server->RemoveNotification(static_cast<cIGZMessageTarget2*>(this), kMessageUndergroundOccupantInserted);
     }
+    const bool later = g_host && g_host->LooksLater();   // port
     for (cSC4NetworkOccupant* piece : pieces_) {
-        if (piece->GetNetworkFlag() & kViewFlagUsable) piece->ClearNetworkFlag(kViewFlagTranslucent);   // vslot 0x2c
+        const bool usable = (piece->GetNetworkFlag() & kViewFlagUsable) != 0;
+        if (later) MarkLater(piece, !usable, 0x80);   // the flag's own alpha, as below
+        else if (usable) piece->ClearNetworkFlag(kViewFlagTranslucent);   // vslot 0x2c
         else piece->SetNetworkFlag(kViewFlagTranslucent);                                                  // vslot 0x28
         piece->Release();
     }
@@ -117,10 +128,22 @@ void cSC4UndergroundCustomView::SetRoadsTranslucent(int x, int z) {
     if (!g_host) return;
     std::list<cISC4Occupant*> occupants;
     g_host->CellOccupants(x, z, occupants);
+    TakePieces(occupants, false);
+}
+
+// Port: old models are those whose marks lack the view's rotation, as after a turn (cSC4ModelMaker::TurnWaits).
+void cSC4UndergroundCustomView::MarkLater(cSC4NetworkOccupant* piece, bool on, std::uint8_t alpha) {
+    piece->MarkTranslucent(on, alpha);
+    if (cISC43DPlaceableObject* models = piece->GetPlaceableObject()) models->SetRotationsCreatedFor(0);
+}
+
+void cSC4UndergroundCustomView::TakePieces(std::list<cISC4Occupant*>& occupants, bool later) {
     for (cISC4Occupant* occupant : occupants) {
         if (cSC4NetworkOccupant* piece = SurfacePiece(occupant)) {
-            if (!continues_ || !piece->HasNetworkFlag(kViewFlagTranslucent) || piece->Corner(0).color[3] != kUndergroundViewAlpha)
-                piece->SetTranslucentFlag(kUndergroundViewAlpha);   // vslots 0x28 and 0xe8, then AsOccupant()->0x3c
+            if (!continues_ || !piece->HasNetworkFlag(kViewFlagTranslucent) || piece->Corner(0).color[3] != kUndergroundViewAlpha) {
+                if (later) MarkLater(piece, true, kUndergroundViewAlpha);
+                else piece->SetTranslucentFlag(kUndergroundViewAlpha);   // vslots 0x28 and 0xe8, then AsOccupant()->0x3c
+            }
             pieces_.push_back(piece);
         }
         occupant->Release();

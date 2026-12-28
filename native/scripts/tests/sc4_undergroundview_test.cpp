@@ -12,6 +12,7 @@
 #include "sc4/NetworkOccupant.h"
 #include "sc4/OccupantManager.h"
 #include "sc4/PipeOccupant.h"
+#include "sc4/PlaceableObject.h"
 #include "sc4/UndergroundCustomView.h"
 
 using namespace sc4;
@@ -116,6 +117,11 @@ void TestComplexFilter() {
 
 struct ViewHost final : IUndergroundCustomViewHost {
     std::map<std::pair<int, int>, std::vector<cISC4Occupant*>> cells;
+    bool later = false;
+    bool LooksLater() override { return later; }
+    void NetworkPieces(std::list<cISC4Occupant*>& out) override {
+        for (const auto& [cell, occupants] : cells) CellOccupants(cell.first, cell.second, out);
+    }
     int CityCellCountX() override { return 2; }
     int CityCellCountZ() override { return 2; }
     void CellOccupants(int x, int z, std::list<cISC4Occupant*>& out) override {
@@ -230,6 +236,40 @@ void TestSwitchWork() {
     for (const auto& [occupant, count] : server.changed) CHECK(count == 1);
     for (cSC4NetworkOccupant* piece : pieces) CHECK(!piece->HasNetworkFlag(0x4000) && piece->Corner(0).color[3] == 0xff);
     view->Release();
+    // Where the model maker's walk builds the models: nobody is told, the models' marks go, and what a save writes is the same at once.
+    host.later = true;
+    server.changed.clear();
+    pieces[2]->ClearNetworkFlag(0x10000000);   // not finished
+    server.other = 0;
+    const auto marked = [&pieces] {
+        for (cSC4NetworkOccupant* piece : pieces) {
+            CHECK(piece->GetPlaceableObject()->GetRotationsCreatedFor() == 0);
+            piece->GetPlaceableObject()->SetRotationsCreatedFor(0xf);
+        }
+    };
+    for (cSC4NetworkOccupant* piece : pieces) {
+        piece->SetPlaceableObject(new cSC43DPlaceableObject());
+        piece->GetPlaceableObject()->SetRotationsCreatedFor(0xf);
+    }
+    view = CreateCustomView(kGZCLSID_cSC4PipeCustomView);
+    view->InitCustomView();
+    marked();
+    for (cSC4NetworkOccupant* piece : pieces) {
+        CHECK((piece->GetNetworkFlag() | 0x10000000) == original->GetNetworkFlag() && piece->ModelDrawAttributes().flags == original->ModelDrawAttributes().flags);
+        CHECK(piece->ModelDrawAttributes().shade[3] == original->ModelDrawAttributes().shade[3] && piece->Corner(3).color[3] == 0x40);
+    }
+    subways = CreateCustomView(kGZCLSID_cSC4SubwayCustomView);
+    CHECK(subways->ContinueFrom(view));
+    for (cSC4NetworkOccupant* piece : pieces) CHECK(piece->GetPlaceableObject()->GetRotationsCreatedFor() == 0xf && piece->Corner(0).color[3] == 0x40);   // as they are
+    view->Release();
+    subways->ShutdownCustomView();
+    subways->Release();
+    marked();
+    for (cSC4NetworkOccupant* piece : pieces) {
+        const bool finished = piece != pieces[2];
+        CHECK(piece->HasNetworkFlag(0x4000) == !finished && piece->Corner(0).color[3] == (finished ? 0xff : 0x80) && (piece->ModelDrawAttributes().flags & 2u) == (finished ? 0u : 2u));
+    }
+    CHECK(server.changed.empty() && server.other == 0);
     SetDBSegmentMessageServer(nullptr);
     SetUndergroundCustomViewHost(nullptr);
     original->Release();

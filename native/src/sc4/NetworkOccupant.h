@@ -210,6 +210,8 @@ public:
         networkFlags_ |= kNetworkFlagTranslucent;
         SetTranslucency(true, alpha);
     }
+    // Port: the piece's own part of SetTranslucency, with flag 0x4000. Its models are left as they are, for whoever builds them anew.
+    void MarkTranslucent(bool on, std::uint8_t alpha);
     void MarkLightingUpdateNeeded() { ClearNetworkFlag(kNetworkFlagLightingDone); }
     void UpdateLighting(INetworkOccupantLighting& lighting);   // i386 0x001344b2 (vslot 0x188)
     // Port: lit again if due: flag 0x8000 clear (an added part), or the view has turned since. (The original clears every piece's
@@ -271,6 +273,7 @@ public:
 
 protected:
     void PostChanged();
+    void TakeAlpha(bool on, std::uint8_t alpha);
     // +0x190 also holds the path info the pre-built-model occupant resolves; its Write persists it.
     cIGZUnknown* PathInfoRef() const { return persistRef_; }
     void SetPathInfoRef(cIGZUnknown* ref) { persistRef_ = ref; }

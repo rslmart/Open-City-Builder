@@ -454,6 +454,17 @@ void cSC4NetworkOccupant::SetLit(bool lit) {
 
 // i386 0x001331b0: the model's draw attributes take flag 2 and the alpha (shade[3]); the corners take the alpha.
 void cSC4NetworkOccupant::SetTranslucency(bool on, std::uint8_t alpha) {
+    TakeAlpha(on, alpha);
+    LookChanged();
+    PostOccupantMessage(kMessageOccupantChanged, 0);
+}
+
+void cSC4NetworkOccupant::MarkTranslucent(bool on, std::uint8_t alpha) {
+    networkFlags_ = on ? networkFlags_ | kNetworkFlagTranslucent : networkFlags_ & ~kNetworkFlagTranslucent;
+    TakeAlpha(on, alpha);
+}
+
+void cSC4NetworkOccupant::TakeAlpha(bool on, std::uint8_t alpha) {
     if (on) {
         drawAttributes_.flags |= 2u;
     } else {
@@ -462,8 +473,6 @@ void cSC4NetworkOccupant::SetTranslucency(bool on, std::uint8_t alpha) {
     }
     for (auto& corner : corners_) corner.color[3] = alpha;
     drawAttributes_.shade[3] = static_cast<float>(corners_[0].color[3]) * (1.0f / 255.0f);
-    LookChanged();
-    PostOccupantMessage(kMessageOccupantChanged, 0);
 }
 
 void cSC4NetworkOccupant::TextureCoordinates(SC4TileCorner (&corners)[4], std::uint8_t rf) {

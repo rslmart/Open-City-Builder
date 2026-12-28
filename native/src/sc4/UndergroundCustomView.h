@@ -44,6 +44,9 @@ public:
     // spOccupantManager GetOccupantsByStandardCityCells(cell, cell, all, -1): one reference each.
     virtual void CellOccupants(int x, int z, std::list<cISC4Occupant*>& out) = 0;
     virtual cIGZMessageServer2* MessageServer() = 0;        // SL::spMS2
+    // Port (mod "simthread"): true, and the model maker builds the models of the pieces that are marked for it in its walk (sc4/ModelMaker.h, LooksLater).
+    virtual bool LooksLater() { return false; }
+    virtual void NetworkPieces(std::list<cISC4Occupant*>& out) { (void)out; }   // ... the whole city's, once each: one reference each
 };
 void SetUndergroundCustomViewHost(IUndergroundCustomViewHost* host);
 
@@ -69,6 +72,9 @@ public:
     std::uint32_t NetworkGziid() const { return networkGziid_; }
 
 private:
+    void TakePieces(std::list<cISC4Occupant*>& occupants, bool later);
+    static void MarkLater(cSC4NetworkOccupant* piece, bool on, std::uint8_t alpha);
+
     std::uint32_t refs_ = 0;
     std::list<cSC4NetworkOccupant*> pieces_;   // +0x10
     std::uint32_t networkGziid_;               // +0x18
