@@ -70,6 +70,19 @@ void ApplyRule(const Rule& rule, double strength, double ratio, Record& record) 
         property->list = rule.list;
         return;
     }
+    if (rule.op == Rule::SetPairs) {   // whole values at any strength
+        if (!property) {
+            record.properties.push_back({rule.property, kUint32, true, {}});
+            property = &record.properties.back();
+        }
+        for (std::size_t i = 0; i + 1 < rule.values.size(); i += 2) {
+            std::size_t at = 0;
+            while (at + 1 < property->values.size() && property->values[at] != rule.values[i]) at += 2;
+            if (at + 1 >= property->values.size()) property->values.insert(property->values.end(), {rule.values[i], 0.0});
+            property->values[at + 1] = rule.values[i + 1];
+        }
+        return;
+    }
     if (!property) return;
     const double factor = 1.0 + (rule.factor - 1.0) * strength;
     const int end = rule.count < 0 ? static_cast<int>(property->values.size())

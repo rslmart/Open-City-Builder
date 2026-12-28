@@ -159,6 +159,7 @@ src/app/NativeLuaExtensions.cpp
 src/app/NativeCustomBudgetDepartments.cpp
 src/app/BuiltinModList.cpp
 src/app/CamRules.cpp
+src/app/RealisticRules.cpp
 src/app/ModRules.cpp
 src/app/NativeExemplarPatches.cpp
 src/app/NativeGlyphTextures.cpp

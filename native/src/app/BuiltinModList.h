@@ -22,8 +22,8 @@ struct BuiltinMod {
     Amount amount;          // a slider when Present()
     std::vector<Rule> rules;
     const char* with = nullptr;   // another mod this one shares the amount of, and needs on to have any effect
-    bool code = false;            // changes the game's code rather than exemplars (no rules; the code asks BuiltinModOn)
-    bool counted = false;         // changes buildings' capacities, which a city keeps in saved totals: they follow the switch (CapacityChanges)
+    bool code = false;            // changes the game's code rather than exemplars (no rules; a mod with both has rules and no flag)
+    bool counted = false;         // a city's saved totals follow the switch: they count buildings by pairs it changes (PairChanges)
 };
 
 const std::vector<BuiltinMod>& BuiltinMods();
@@ -45,8 +45,9 @@ std::string FormatChoices(const Choices& choices);
 // The records the mods that are on change, patched in the list's order.
 std::map<Key, Record> BuildRecords(const Choices& choices, const RecordSource& source, std::vector<std::string>* log = nullptr);
 
-// The building capacities (property 0x27812834) that the counted mods change in `records` (BuildRecords for the same choices).
-struct CapacityChange { std::vector<double> without, with; };   // the values without those mods and with them
-std::map<Key, CapacityChange> CapacityChanges(const Choices& choices, const RecordSource& source, std::map<Key, Record>& records);
+// By record and property, the (id, value) pairs a city's saved totals count that the counted mods change in `records` (BuildRecords for
+// the same choices): capacities, and a placed building's supply and jobs. (No mod changes the last two's float tables, 0x27812842 / 43.)
+struct PairChange { std::vector<double> without, with; };   // the values without those mods and with them
+std::map<std::pair<Key, std::uint32_t>, PairChange> PairChanges(const Choices& choices, const RecordSource& source, std::map<Key, Record>& records);
 
 }  // namespace native::mods

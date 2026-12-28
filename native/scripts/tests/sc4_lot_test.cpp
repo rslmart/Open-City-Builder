@@ -1,3 +1,4 @@
+#include <array>
 #include <cstdio>
 #include <cmath>
 #include "rz/PortMemoryStreams.h"
@@ -36,13 +37,16 @@ public:
     cISC4LotConfigurationRef* LotConfigurationById(std::uint32_t id) override { return id == 0x777 ? &config : nullptr; }
     void PostLotMessage(std::uint32_t m, const cSC4Lot&, std::uint32_t, std::uint32_t, std::uint32_t, std::int32_t) override { ++messages; lastMessage = m; }
     void SetLotHighlight(int, int, bool, float) override {}
-    std::int32_t TrafficJobs(const cSC4Lot&, int) override { return 0; }
-    void SetTrafficJobs(const cSC4Lot&, int, std::int32_t) override {}
+    std::array<std::int32_t, 3> trafficJobs{}, buildingJobs{};
+    bool modsChangeJobs = false;
+    std::int32_t TrafficJobs(const cSC4Lot&, int kind) override { return trafficJobs[std::size_t(kind)]; }
+    void SetTrafficJobs(const cSC4Lot&, int kind, std::int32_t jobs) override { trafficJobs[std::size_t(kind)] = jobs; }
+    bool ModsChangeJobs() override { return modsChangeJobs; }
     float ResidentialTravelFactor(int, int) override { return 1.0f; }
     float TravelVolumeFactor() override { return 1.0f; }
     void TravelDistribution(int, float out[3]) override { out[0] = 0.5f; out[1] = 0.5f; out[2] = 0; }
     void JobsPerOccupant(float out[4], int) override { out[1] = 1; out[2] = 2; out[3] = 3; }
-    void ExemplarJobs(const cSC4Lot&, float*) override {}
+    void ExemplarJobs(const cSC4Lot&, float* out) override { for (std::size_t i = 0; i < 3; ++i) out[i + 1] = float(buildingJobs[i]); }
     bool ExemplarProperty(const cSC4Lot&, std::uint32_t, std::int32_t&) override { return false; }
     bool PowerRequirementExceeded(const cSC4Lot&, const LotBuildingProfile&, bool& available) override { available = false; return false; }
     bool TrafficHasJobAccess(const cSC4Lot&, int) override { return false; }
@@ -51,7 +55,8 @@ public:
     bool RoadAccessCells(const cSC4Lot&, int) override { ++roadCalls; return road; }
     bool IsFerryTerminal(const cSC4Lot&) override { return false; }
     bool FerryTerminalRoadAccess(const cSC4Lot&) override { return false; }
-    cIGZUnknown* FindBuildingOccupant(const cSC4Lot&) override { return nullptr; }
+    cIGZUnknown* building = nullptr;
+    cIGZUnknown* FindBuildingOccupant(const cSC4Lot&) override { return building; }
     void WriteSerializable(cIGZOStream& s, cIGZUnknown* o) override { s.SetUint8(o ? 1 : 0); }
     cIGZUnknown* ReadSerializable(cIGZIStream& s, std::uint32_t) override { std::uint8_t b = 0; s.GetUint8(b); return nullptr; }
 };
@@ -161,6 +166,30 @@ int main() {
     back.Release();
     other.Release();
     lot.Release();
+
+    // a landmark's traffic jobs through the lot pass's refresh. With a built-in mod's jobs (or its mark in the save) every wealth gets
+    // its own number; otherwise the original's comparison with the first: one within a tenth of it is left, and none follows it to 0
+    Host city;
+    city.building = &city.config;
+    SetLotHost(&city);
+    auto* landmark = new cSC4Lot(5, 5, 1, 1, 0);
+    landmark->AddRef();
+    landmark->Init();
+    landmark->SetBuildingType(0x99);
+    using Jobs = std::array<std::int32_t, 3>;
+    const auto refresh = [&](bool mods, const Jobs& saved, const Jobs& today) {
+        city.modsChangeJobs = mods;
+        city.trafficJobs = saved;
+        city.buildingJobs = today;
+        landmark->ResetTravelPopulation();
+        landmark->AddTravelPopulation(*landmark);
+        return city.trafficJobs;
+    };
+    CHECK(refresh(true, {1400, 4550, 1050}, {0, 0, 0}) == (Jobs{0, 0, 0}));
+    CHECK(refresh(true, {0, 0, 0}, {100, 95, 40}) == (Jobs{100, 95, 40}));
+    CHECK(refresh(false, {1400, 4550, 1050}, {0, 0, 0}) == (Jobs{0, 4550, 1050}));
+    CHECK(refresh(false, {0, 0, 0}, {100, 95, 40}) == (Jobs{100, 0, 40}));
+    landmark->Release();
     std::puts(failures ? "sc4_lot: FAILED" : "sc4_lot ok");
     return failures != 0;
 }

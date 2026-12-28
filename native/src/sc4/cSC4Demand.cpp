@@ -102,22 +102,23 @@ void cSC4Demand::CalculateActiveDemand(bool smooth) {
     if (host_) host_->PostMessage(kDemandChangedMessage, id_, rounded);
 }
 
-bool cSC4Demand::Write(cIGZOStream& s) const { return WriteWithout(s, 0.0f); }
+bool cSC4Demand::Write(cIGZOStream& s) const { return WriteWithout(s, 0.0f, 0.0f); }
 
-bool cSC4Demand::WriteWithout(cIGZOStream& s, float share) const {
+bool cSC4Demand::WriteWithout(cIGZOStream& s, float supplyShare, float demandShare) const {
     s.SetUint16(2);
     s.SetUint32(id_);
     s.SetFloat32(supply_);
     s.SetFloat32(demand_);
-    s.SetFloat32(newSupply_ - share);
-    s.SetFloat32(newDemand_);
+    s.SetFloat32(newSupply_ - supplyShare);
+    s.SetFloat32(newDemand_ - demandShare);
     s.SetFloat32(extraA_);
     s.SetFloat32(extraB_);
     s.SetFloat32(activeMin_);
     s.SetFloat32(activeMax_);
     s.SetFloat32(active_);
-    // the byte between the nine values and the two modifiers (+0x40): the original reads it as "not 0"; bit 1 is the port's ShareTakenOff
-    s.SetUint8((dirty_ ? 1 : 0) | (share != 0.0f ? 2 : 0));
+    // the byte between the nine values and the two modifiers (+0x40): the original reads it as "not 0"; bit 1 is the port's ShareTakenOff,
+    // kept from then on: a share taken off with the mod off again is 0
+    s.SetUint8((dirty_ ? 1 : 0) | (shareTakenOff_ || supplyShare != 0.0f || demandShare != 0.0f ? 2 : 0));
     s.SetFloat32(economyModifier_);
     s.SetFloat32(taxModifier_);
     s.SetFloat32(demandCap_);

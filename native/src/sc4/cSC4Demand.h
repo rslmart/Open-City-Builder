@@ -74,8 +74,8 @@ public:
     void CopyStateFrom(const cSC4Demand& other) { IDemandHost* host = host_; *this = other; host_ = host; }
     bool Write(cIGZOStream& stream) const;
     bool Read(cIGZIStream& stream);      // accepts versions 1 and 2 (and 0)
-    // Port: the record with a built-in mod's share of the supply taken off as a pending change (ModShareToAdd).
-    bool WriteWithout(cIGZOStream& stream, float share) const;
+    // Port: the record with a built-in mod's share of the supply and of the demand taken off as pending changes (ModShareToAdd).
+    bool WriteWithout(cIGZOStream& stream, float supplyShare, float demandShare) const;
     bool ShareTakenOff() const { return shareTakenOff_; }   // the record read was written so
     std::uint32_t GetGZCLSID() const { return kDemandClassId; }
 
@@ -94,7 +94,7 @@ private:
     std::int32_t regionUse_ = 0;
 };
 
-// Port: a built-in mod's share of a saved supply is the standing buildings' capacities with the mod less those without it. A save takes
+// Port: a built-in mod's share of a saved supply is the standing buildings' numbers with the mod less those without it (a demand's alike). A save takes
 // the share off as a pending change (the total itself stays) and a loaded city adds today's, so the total follows the numbers of the
 // day and later take-offs match. Such a record is marked. This gives the amount to add for one without the mark: saved without a mod,
 // or with one by a build from before this, the mod's numbers in the total. At most what is missing from `whole`, the capacities today.

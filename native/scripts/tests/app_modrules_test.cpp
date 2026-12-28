@@ -3,8 +3,10 @@
 // rounding; group selectors with a required property; rules that ignore the amount or need a minimum strength; the
 // slider amounts (clamped to the range and step, shown with their format); the player's choices file; and a mod that
 // shares another's amount and needs it on.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <string>
@@ -12,6 +14,7 @@
 
 #include "app/BuiltinModList.h"
 #include "app/ModRules.h"
+#include "dbpf/DBPFReader.h"
 
 using namespace native::mods;
 
@@ -315,9 +318,9 @@ int main() {
         std::map<Key, Record> out = BuildRecords(both, industry.Source());
         CHECK(Values(out, factoryB, 0x27812834) == (std::vector<double>{16896, 15}));
         CHECK(Values(out, factoryB, 0x27812851) == (std::vector<double>{-3, 12, 7, 0}));   // the shared amount: x3
-        const auto changes = CapacityChanges(both, industry.Source(), out);   // what a city's saved totals must follow: the jobs
-        CHECK(changes.size() == 1 && changes.at(factoryB).without == (std::vector<double>{16896, 5}) &&
-              changes.at(factoryB).with == (std::vector<double>{16896, 15}));
+        const auto changes = PairChanges(both, industry.Source(), out);   // what a city's saved totals must follow: the jobs
+        CHECK(changes.size() == 1 && changes.at({factoryB, 0x27812834}).without == (std::vector<double>{16896, 5}) &&
+              changes.at({factoryB, 0x27812834}).with == (std::vector<double>{16896, 15}));
         Choices none;
         CHECK(BuildRecords(none, source).empty());                         // retail: every mod off, nothing patched
         // the private school funding row takes its size from the Private School Fix's amount
@@ -372,6 +375,80 @@ int main() {
             CHECK(chance.size() == 4 && static_cast<float>(chance[0]) == 0.8f && static_cast<float>(chance[1]) == 0.6f &&
                   static_cast<float>(chance[2]) == 0.4f);
         }
+    }
+
+    // ---- Realistic City's workforces: the table's numbers in the job pairs (0x27812841), every other pair as shipped
+    {
+        constexpr std::uint32_t kJobs = 0x27812841;
+        struct Building { std::uint32_t group, instance; double low, medium, high; };
+        const Building five[] = {{0x07bddf1c, 0x03140000, 27, 34, 7},           // K-8 school
+                                 {0x07bddf1c, 0x03130000, 300, 374, 75},        // large medical center
+                                 {0x07bddf1c, 0x03880000, 2, 3, 1},             // police kiosk
+                                 {0xc8dbccba, 0x1f4d0000, 116, 84, 10},         // coal power plant
+                                 {0xca386e22, 0x04d40000, 1400, 4550, 1050}};   // Empire State Building
+        FakeData placed;
+        for (const Building& b : five)   // an amenity pair, $$ jobs before $ and no $$$ jobs as shipped
+            placed.records[Key{kExemplarType, b.group, b.instance}] = MakeRecord(
+                "EQZB1###", {{0x27812840, kUint32, true, {1, 2}}, {kJobs, kUint32, true, {6160, 40, 8224, 5, 8208, 9}}});
+        const Key bare{kExemplarType, 0x07bddf1c, 0x03110000};   // a record with no list at all gets one
+        placed.records[bare] = MakeRecord("EQZB1###", {{0x8922041b, kUint32, false, {100}}});
+        Choices off, on;
+        on.on = {"realistic"};
+        CHECK(BuildRecords(off, placed.Source()).empty());   // the mod off: nothing changed
+        std::map<Key, Record> out = BuildRecords(on, placed.Source());
+        for (const Building& b : five) {
+            const Key key{kExemplarType, b.group, b.instance};
+            CHECK(Values(out, key, kJobs) == (std::vector<double>{6160, 40, 8224, b.medium, 8208, b.low, 8240, b.high}));
+            CHECK(Values(out, key, 0x27812840) == (std::vector<double>{1, 2}));
+        }
+        CHECK(Values(out, bare, kJobs) == (std::vector<double>{8208, 10, 8224, 13, 8240, 2}));
+        CHECK(Values(out, bare, 0x8922041b) == std::vector<double>{100});
+        const auto changes = PairChanges(on, placed.Source(), out);   // the saved totals follow the jobs of all six, the added list too
+        CHECK(changes.size() == 6 && changes.at({bare, kJobs}).without.empty() && changes.at({bare, kJobs}).with.size() == 6 &&
+              changes.at({Key{kExemplarType, five[0].group, five[0].instance}, kJobs}).without == (std::vector<double>{6160, 40, 8224, 5, 8208, 9}));
+        // a private school keeps its staff by the funding sliders (33 jobs as shipped, 135 with this mod)
+        FakeData school;
+        const Key key{kExemplarType, 0x8a3858d8, 0x03180000};
+        school.records[key] = MakeRecord("EQZB1###", {{0x8922041b, kUint32, false, {1000}},
+                                                      {kJobs, kUint32, true, {8208, 10, 6160, 10, 8224, 19, 6176, 19, 8240, 4, 6192, 4}}});
+        std::map<Key, Record> plain = BuildRecords(on, school.Source());
+        CHECK(Values(plain, key, kJobs) == (std::vector<double>{8208, 41, 6160, 10, 8224, 78, 6176, 19, 8240, 16, 6192, 4}));
+    }
+
+    // ---- against the game's data, when it is there: every record the rules name exists, only job pairs differ, and the
+    // simulator can use every number (it drops $$ and $$$ jobs within a tenth of the $ ones, sc4/Lot.cpp UpdateJobs)
+    if (const char* dir = std::getenv("SC4_TEST_GAME_DIR")) {
+        dbpf::Package package;
+        CHECK(package.Open(std::string(dir) + "/SimCity_1.dat"));
+        RecordSource game;
+        game.load = [&package](const Key& key, std::vector<std::uint8_t>& bytes) {
+            const dbpf::Entry* entry = package.Find(std::get<0>(key), std::get<1>(key), std::get<2>(key));
+            return entry && package.Read(*entry, bytes);
+        };
+        Choices on;
+        on.on = {"realistic"};
+        std::vector<std::string> log;
+        std::map<Key, Record> out = BuildRecords(on, game, &log);
+        CHECK(log.empty() && out.size() == 107);
+        for (auto& [key, record] : out) {
+            std::vector<std::uint8_t> bytes;
+            Record shipped;
+            CHECK(game.load(key, bytes) && Parse(bytes, shipped));
+            std::map<double, double> before, after;
+            if (const Property* p = shipped.Find(0x27812841))
+                for (std::size_t i = 0; i + 1 < p->values.size(); i += 2) before[p->values[i]] = p->values[i + 1];
+            const std::vector<double> pairs = Values(out, key, 0x27812841);
+            for (std::size_t i = 0; i + 1 < pairs.size(); i += 2) after[pairs[i]] = pairs[i + 1];
+            const double low = after[8208], medium = after[8224], high = after[8240];
+            for (double other : {medium, high}) CHECK(other == 0 || std::abs(other - low) > 0.1 * std::max(other, low));
+            CHECK(low > 0 && low + medium + high <= 7000);
+            for (double kind : {8208.0, 8224.0, 8240.0}) { before.erase(kind); after.erase(kind); }
+            CHECK(before == after);
+            for (const Property& p : shipped.properties)
+                if (p.id != 0x27812841) CHECK(record.Find(p.id) && record.Find(p.id)->values == p.values);
+        }
+    } else {
+        std::printf("app_modrules: SC4_TEST_GAME_DIR not set, the rules were not checked against the game's data\n");
     }
 
     if (failures) std::printf("%d failure(s)\n", failures);

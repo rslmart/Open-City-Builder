@@ -89,6 +89,9 @@ public:
     // Traffic simulator job counts per kind 0..2 (vslot 0x98 set / 0xa0 get).
     virtual std::int32_t TrafficJobs(const cSC4Lot& lot, int kind) = 0;
     virtual void SetTrafficJobs(const cSC4Lot& lot, int kind, std::int32_t jobs) = 0;
+    // Port: whether a built-in mod changes buildings' jobs, or did in any earlier save of the loaded city (UpdateJobs): the lots are
+    // gone through once in about 28 days, so a later save can still hold the mod's jobs.
+    virtual bool ModsChangeJobs() { return false; }
     virtual float ResidentialTravelFactor(int x, int z) = 0;                 // residential sim vslot 0xf0
     virtual float TravelVolumeFactor() = 0;                                  // traffic sim vslot 0xd8
     virtual void TravelDistribution(int kind, float out[3]) = 0;             // traffic sim vslot 0xd0
