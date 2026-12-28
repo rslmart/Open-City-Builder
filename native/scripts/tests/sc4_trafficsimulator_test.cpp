@@ -806,7 +806,8 @@ void TestHighways() {
         c.Put(1, 7, {{12, City::kNorthSouth}}, {{1, 3, 3, 0}, {0, 3, 1, 0}}, City::kIntersection);              // merge
         c.Put(1, 10, {{12, City::kNorthSouth}}, {{1, 3, 3, 0}, {1, 0, 1, 0}}, City::kIntersection);             // exit
         c.Put(1, 13, {{2, 0}}, {{0, 2, 1, 5}, {3, 1, 1, 6}}, City::kIntersection);                             // two ramps
-        c.Put(4, 1, {{2, 0}}, {{1, 3, 1, 5}, {3, 1, 1, 5}}, City::kIntersection);                             // one ramp, both ways
+        c.Put(4, 1, {{2, 0}}, {{1, 3, 1, 5}, {3, 1, 1, 5}}, City::kIntersection);                             // a lane each way
+        c.Put(8, 1, {{2, 0}}, {{1, 3, 1, 5}, {1, 0, 1, 5}}, City::kIntersection);                             // one lane that parts
         c.Put(14, 1, {{12, City::kNorthSouth}}, {{1, 3, 3, 0}, {0, 2, 1, 6}}, City::kIntersection);             // a ramp over the highway
         c.Put(4, 4, overRoad, {{0, 0, 1, 7}, {0, 2, 1, 7}, {2, 0, 1, 7}, {1, 3, 3, 0}}, City::kIntersection);       // a road over it, with a turn back
         c.Put(14, 4, {{2, City::kWestEast | City::kNorthSouth}}, {{0, 2, 3, 0}, {1, 3, 3, 0}, {0, 3, 1, 0}}, City::kIntersection);     // on one level
@@ -822,7 +823,7 @@ void TestHighways() {
         CHECK(on.sim.HighwayKind(1, 1) == "Highway ramp, 1 lane, 1,200");
         CHECK(on.Capacity(1, 4) == 1200 && off.Capacity(1, 4) == 2500);
         CHECK(on.Capacity(1, 7) == 4000 && on.sim.HighwayKind(1, 7) == "Highway merge" && on.sim.HighwayKind(1, 10) == "Highway exit");   // B4
-        CHECK(on.Capacity(1, 13) == 2400 && on.sim.HighwayKind(1, 13) == "2 highway ramps, 1 lane each, 2,400" && on.Capacity(4, 1) == 1200);
+        CHECK(on.Capacity(1, 13) == 2400 && on.sim.HighwayKind(1, 13) == "2 highway ramps, 1 lane each, 2,400" && on.Capacity(4, 1) == 2400 && on.Capacity(8, 1) == 1200);
         on.sim.GetNetworkInfo(1, 1, 1)->inverseCapacity = 1.0f / 960;   // as near an intersection
         CHECK(on.sim.HighwayKind(1, 1) == "Highway ramp, 1 lane, 960");
         const auto* levels = on.sim.BridgeLevels(14, 1);

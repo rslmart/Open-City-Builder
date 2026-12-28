@@ -1036,7 +1036,8 @@ void cSC4TrafficSimulator::SetHighwayCell(cSC4NetworkOccupant& piece, int x, int
         return;
     }
     if (!intersection || links == 0) return;
-    if (most == 1) info.highway = links == 2 && (entries | exits) == 0xf ? HighwayCell::TwoRamps : HighwayCell::Ramp;
+    const auto two = [](unsigned sides) { return (sides & (sides - 1)) != 0; };   // two ramps: neither starts nor ends together
+    if (most == 1) info.highway = links == 2 && two(entries) && two(exits) ? HighwayCell::TwoRamps : HighwayCell::Ramp;
     else if (links == 2 && fewest == 1 && (exits & (exits - 1)) == 0) info.highway = HighwayCell::Merge;
     else if (links == 2 && fewest == 1 && (entries & (entries - 1)) == 0) info.highway = HighwayCell::Exit;
     info.inverseCapacity = RoadInverseCapacity(info);
