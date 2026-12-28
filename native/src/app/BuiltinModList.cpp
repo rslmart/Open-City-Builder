@@ -374,7 +374,8 @@ const std::vector<BuiltinMod>& BuiltinMods() {
         {"busierstreets", "Busier Streets",
          "More cars and people in the streets: at x4 up to 1,000 cars and 2,048 people instead of 250 and 512. Also longer "
          "trains and room for 100 boats instead of 20 (no more of either past x4). The city's traffic and commutes are "
-         "figured as before. Cars, trains and boats show at every zoom. A plugin with its own automata settings replaces these. After it is "
+         "figured as before. With the mod on, cars and trains show at every zoom whatever Graphics Rules.sgr says (Cars: None "
+         "stays none). A plugin with its own automata settings keeps its own train and boat numbers and limits. After it is "
          "turned off, the extra cars go away little by little. Takes effect when the game starts.",
          kTransportation, MakeAmount("Traffic shown", "x%.0f", 1, 8, 1, 4, 1, 4), BusierStreets()},
         {"nopower", "No Power Needed",
