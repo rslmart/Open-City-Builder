@@ -427,7 +427,7 @@ bool cSC4PathFinder::FindNearestStandardDest() {
         candidates.clear();
         auto consider = [&](int x, int z, std::uint8_t bits) {
             if ((bits & destinationFlags_) == 0 || InRect(excludeRect_, x, z)) return;
-            if (map && (host_->DestinationByte(x, z) & destinationFlags_) == 0) return;   // gone for this search (a home in a batch)
+            if (batch_ && (host_->DestinationByte(x, z) & destinationFlags_) == 0) return;   // gone for this search (a home in a batch)
             candidates.emplace_back(x, z);
         };
         // one side of the ring: the cells lo..hi along z (or x) at the fixed x (or z)

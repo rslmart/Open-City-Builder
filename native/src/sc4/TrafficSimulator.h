@@ -15,6 +15,7 @@
 // +0xbd0..0xf70 tunables (read from exemplar {0x6534284a, 0xe7e2c2db, 0xc9133286}).
 #pragma once
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <list>
@@ -663,6 +664,7 @@ public:
     std::uint64_t SearchNodes() const;                        // the path finders' expanded nodes, summed (SearchPhase's work)
     // port (pace): a search slice ends once its work is spent (the original has no search count, so no floor)
     static bool SearchSliceSpent(std::int64_t work) { return work <= 0; }
+    void SetBatchHomesForTest(std::size_t homes) { batchHomes_ = homes; }
     void SetUnitsPerSlice(int units) { unitsPerSlice_ = units < 1 ? 1 : units; }
 
     cSC4SimGrid<std::uint8_t>* GetCongestionMap() const { return congestionMap_; }          // slot 10
@@ -686,8 +688,7 @@ public:
     void PhaseCell(int& x, int& z) const;                             // the source at work in states 15 - 18, as the record holds it
     // tests: a loaded record holding this cycle position, as Read would keep it for DoPostCityInit
     std::size_t LoadedDensityCapacityForTest() const { return loaded_.edgeDensities.capacity(); }
-    void SetLoadedCycleForTest(std::uint32_t state, std::uint32_t days, std::uint32_t total, std::uint32_t dayIndex, std::uint32_t processed, int x = 0, int z = 0) {
-        loaded_.phaseX = std::int16_t(x); loaded_.phaseZ = std::int16_t(z);
+    void SetLoadedCycleForTest(std::uint32_t state, std::uint32_t days, std::uint32_t total, std::uint32_t dayIndex, std::uint32_t processed) {
         loaded_.valid = true; loaded_.state = state; loaded_.days = days; loaded_.total = total; loaded_.dayIndex = dayIndex; loaded_.processed = processed;
     }
     const std::array<std::uint32_t, 3>& CommutersAttempted() const { return attempted_; }
@@ -832,7 +833,7 @@ private:
     cSC4PathFinder* pf_ = nullptr;      // outbound
     cSC4PathFinder* pf2_ = nullptr;     // return leg
     // port (route batches): homes searched against a city that stands still, then entered one after another (TrafficCycle.cpp)
-    static constexpr std::size_t kBatchHomes = 256;
+    std::size_t batchHomes_ = 256;
     static constexpr int kBatchRounds = 4;
     static constexpr std::int64_t kMostDaysOwed = 30;
     struct HomeSearch;
@@ -840,6 +841,10 @@ private:
     HomeGraph* homeGraph_ = nullptr;   // owned; there is one while the mod is on
     bool batchRightHand_ = true, batchCarpool_ = false;   // what the searches of a batch would ask live objects for
     std::uint64_t batchNodes_ = 0;
+    // the log of searches one after another (SC4_TRAFFICDEBUG), as the batch line has it: since the last line
+    struct OneByOne { std::size_t homes = 0, searches = 0; std::int64_t work = 0; std::chrono::steady_clock::duration all{}, search{}, applied{}; };
+    OneByOne oneByOne_;
+    bool homeSearched_ = false;   // for its count of homes: the source at work had a search
     bool DayQuotaMet() const;                                         // §3.3: today's share of the phase is done
     bool SearchBatches(std::int64_t& work);                           // state 18 with the mod; false: not finished today
     std::int64_t SearchBatch();                                       // the next batch, whole; its work as without batches

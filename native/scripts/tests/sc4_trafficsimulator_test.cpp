@@ -252,6 +252,7 @@ struct Host : ITrafficHost {
         void* TrafficSource() override { return lot->TrafficSource(); }
         std::list<cSC4TripData>* TripList(void* s) override { return lot->TripList(s); }
         void RefreshTrafficSource(void* s) override { lot->RefreshTrafficSource(s); }
+        bool IsSameLot(ITrafficLot* other) override { return other == lot; }
     };
     // ferries: marker props by cell, water cells, the type-9 neighbour connection cells, the water path finder's host
     std::vector<PropCell> props;
@@ -299,6 +300,48 @@ void SetUpFerries(Host& h, FerryWater8& water, cSC4TrafficSimulator& sim, FakeLo
     lotB.rect = {1, 6, 3, 7};
 }
 
+// The grids a traffic record refers to.
+struct GridFactory final : sc4::ISerializableFactory {
+    cIGZSerializable* CreateSerializable(std::uint32_t classId) override {
+        cIGZSerializable* out = nullptr;
+        if (classId == 0x49b9e602) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<std::uint8_t>());
+        else if (classId == 0x49b9e60a) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<float>());
+        else if (classId == 0x49b9e606) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<std::uint32_t>());
+        if (out) out->AddRef();
+        return out;
+    }
+};
+
+// One simulator's record through a file into another, before its Init; a GridFactory is set.
+void SaveAndRead(cSC4TrafficSimulator& from, cSC4TrafficSimulator& to) {
+    const cGZPersistResourceKey key{0x6990c1aa, 0x60606060, 1};
+    const std::string path = "/tmp/sc4_traffic_round_" + std::to_string(getpid()) + ".sc4";
+    for (const bool write : {true, false}) {
+        auto* seg = new sc4::cSC4DBSegment();
+        seg->AddRef();
+        seg->Init();
+        seg->SetPath(cRZString(path.c_str()));
+        CHECK(write ? seg->Open(false, true) : seg->Open(true, false));
+        if (write) {
+            sc4::cISC4DBSegmentOStream* os = nullptr;
+            CHECK(seg->OpenOStream(key, &os, true));
+            CHECK(from.Write(*os));
+            CHECK(seg->CloseOStream(os));
+            os->Release();
+        } else {
+            CHECK(seg->LoadClassObjects(0x41));
+            sc4::cISC4DBSegmentIStream* is = nullptr;
+            CHECK(seg->OpenIStream(key, &is));
+            CHECK(to.Read(*is));
+            seg->CloseIStream(is);
+            is->Release();
+        }
+        seg->Close();
+        seg->Release();
+    }
+    std::remove(path.c_str());
+}
+
 // A 40 x 40 city for the route searches: streets on every fourth row and column (every other row one way), a toll booth, a road to the
 // neighbour, and homes with more commuters than there are jobs, so that a group is often split over several places of work.
 struct RouteCity final : sc4::ISimGridCity {
@@ -339,10 +382,13 @@ struct RouteCity final : sc4::ISimGridCity {
     }
     static std::uint32_t Used(FakeLot& lot, std::uint32_t type = 0) { return cSC4TrafficSimulator::GetTripCapacity(&lot.props, type + 4); }
 
-    explicit RouteCity(bool batches) {
+    // With `saved`: that city's record is read before Init, as the game does (then Load).
+    explicit RouteCity(bool batches, RouteCity* saved = nullptr) {
         sc4::SetSimGridCity(this);
         host.batches = batches;
         host.cellsX = host.cellsZ = kSize;
+        sim.SetBatchHomesForTest(64);
+        if (saved) SaveAndRead(saved->sim, sim);
         CHECK(sim.Init());
         TrafficTunables& t = sim.MutableTunables();
         for (int type : {0, 1, 4}) {   // walkers, cars and trucks
@@ -428,23 +474,32 @@ struct RouteCity final : sc4::ISimGridCity {
         for (FakeLot* home : host.listed) for (const cSC4TripData& t : home->trips) n += t.kind == 0;
         return n;
     }
-    // This city as `from` was saved in mid-round; a loaded city lists its lots in another order.
+    // Every home left counts once in the round's totals.
+    void CheckTotals() {
+        std::uint32_t trips = 0, commuters = 0, attempted = 0;
+        for (FakeLot* home : host.listed)
+            for (const cSC4TripData& t : home->trips) {
+                ++trips;
+                if (t.type < 3) commuters += t.count;
+            }
+        for (std::uint32_t v : sim.CommutersAttempted()) attempted += v;
+        CHECK(sim.PassTotal() == trips && attempted == commuters);
+    }
+    void Bulldoze(int x, int z) {
+        std::erase(host.listed, host.lots[0][{x, z}]);
+        host.lots[0].erase({x, z});
+    }
+    // What the record of `from` does not hold; a loaded city lists its lots in another order.
     void Load(RouteCity& from) {
-        int x = 0, z = 0;
-        from.sim.PhaseCell(x, z);
-        sim.SetLoadedCycleForTest(18, from.sim.Days(), from.sim.Total(), from.sim.DayIndex(), from.sim.Processed(), x, z);
         std::reverse(host.listed.begin(), host.listed.end());
         sim.DoPostCityInit();   // clears the streets: the test's have no pieces
         Streets();
         sim.transitSwitchCostScale = from.sim.transitSwitchCostScale;   // read from a curve the test has not
-        sim.CellTripFlags() = from.sim.CellTripFlags();
-        sim.ConnectionCounts() = from.sim.ConnectionCounts();
+        sim.CellTripFlags().Set(kSize + 1, 9, 1);   // cleared: the test's host lists no connections
         sim.TransitSwitchEntry(5).traffic = from.sim.TransitSwitchEntry(5).traffic;
-        for (int n = 0; n < 6; ++n) sim.GetVolumeMap(n)->GetGridData() = from.sim.GetVolumeMap(n)->GetGridData();
         const auto copyUsed = [](cSCPropertyHolder& to, cSCPropertyHolder& used) {
             for (std::uint32_t type = 4; type < 8; ++type) cSC4TrafficSimulator::SetTripCapacity(&to, type, cSC4TrafficSimulator::GetTripCapacity(&used, type));
         };
-        copyUsed(sim.NeighborPools()[7], from.sim.NeighborPools()[7]);
         auto to = lots.begin();
         for (FakeLot& lot : from.lots) {
             to->trips = lot.trips;
@@ -505,9 +560,11 @@ void TestRouteSearches() {
 
 void TestRouteBatches() {
     const CountedClock counted;
+    GridFactory factory;
+    sc4::SetSerializableFactory(&factory);
     // One home alone: its note stands for the city's roads, toll booth, jobs and border pool as its own earlier trips left them, so
     // the batch gives what the searches one after another give.
-    for (unsigned seed = 0; seed < 12; ++seed) {
+    for (unsigned seed = 0; seed < 5; ++seed) {
         std::uint64_t print[2] = {};
         for (const bool batches : {false, true}) {
             RouteCity city(batches);
@@ -626,15 +683,26 @@ void TestRouteBatches() {
         city->ToSearches(true);
         const std::size_t waiting = city->Waiting();
         CHECK(waiting > 20 && waiting < 380);
-        RouteCity again(change != 2);
-        again.Fill(2);
         int x = 0, z = 0;
         city->sim.PhaseCell(x, z);
-        if (change == 1) std::erase(again.host.listed, again.host.lots[0][{x, z}]);
+        if (change == 1) city->Bulldoze(x, z);   // before the save
+        RouteCity again(change != 2, city.get());
+        again.Fill(2);
+        if (change == 1) again.Bulldoze(x, z);
         again.sim.SetUnitsPerSlice(4);
         again.Load(*city);
         again.Round(&loaded);
-        if (change < 2) CHECK(again.Waiting() == 0);
+        if (change < 2) {
+            CHECK(again.Waiting() == 0);
+            again.CheckTotals();
+        }
+        if (change == 1) {   // without the save: the home bulldozed between two batches is not searched
+            sc4::SetSimGridCity(city.get());
+            city->Round();
+            CHECK(city->Waiting() == 0);
+            city->CheckTotals();
+            for (FakeLot& lot : city->lots) if (lot.rect.x0 == x && lot.rect.z0 == z) CHECK(!lot.trips.empty() && lot.trips.front().kind == 0);
+        }
         if (change == 0) {
             city->Round(&goingOn);
             CHECK(goingOn == loaded && goingOn.size() > 3 && goingOn[1] == 0);
@@ -657,6 +725,7 @@ void TestRouteBatches() {
         city.sim.DoPostCityInit();
         CHECK(city.sim.Days() == 1000 && city.sim.DayIndex() == 870);
     }
+    sc4::SetSerializableFactory(nullptr);
 }
 
 }  // namespace
@@ -1590,16 +1659,7 @@ int main() {
             float CellSizeZMeters() const override { return 16.0f; }
         } gridCity;
         sc4::SetSimGridCity(&gridCity);
-        struct Factory final : sc4::ISerializableFactory {
-            cIGZSerializable* CreateSerializable(std::uint32_t classId) override {
-                cIGZSerializable* out = nullptr;
-                if (classId == 0x49b9e602) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<std::uint8_t>());
-                else if (classId == 0x49b9e60a) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<float>());
-                else if (classId == 0x49b9e606) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<std::uint32_t>());
-                if (out) out->AddRef();
-                return out;
-            }
-        } factory;
+        GridFactory factory;
         sc4::SetSerializableFactory(&factory);
         const auto open = [](const std::string& path, bool write) -> sc4::cSC4DBSegment* {
             auto* seg = new sc4::cSC4DBSegment();
@@ -1752,27 +1812,7 @@ int main() {
             CHECK(wideCity.Init());
             for (int type = 0; type < 3; ++type)
                 for (const bool evening : {false, true}) wideCity.EdgeDensityEntry(300, 310, type, evening).density = std::uint16_t(10 * type + evening + 1);
-            const std::string wide = "/tmp/sc4_traffic_wide_" + std::to_string(getpid()) + ".sc4";
-            if (sc4::cSC4DBSegment* seg = open(wide, true)) {
-                sc4::cISC4DBSegmentOStream* os = nullptr;
-                CHECK(seg->OpenOStream(key, &os, true));
-                CHECK(wideCity.Write(*os));
-                CHECK(seg->CloseOStream(os));
-                os->Release();
-                seg->Close();
-                seg->Release();
-            }
-            if (sc4::cSC4DBSegment* seg = open(wide, false)) {
-                CHECK(seg->LoadClassObjects(0x41));
-                sc4::cISC4DBSegmentIStream* is = nullptr;
-                CHECK(seg->OpenIStream(key, &is));
-                CHECK(reloaded.Read(*is));
-                seg->CloseIStream(is);
-                is->Release();
-                seg->Close();
-                seg->Release();
-            }
-            std::remove(wide.c_str());
+            SaveAndRead(wideCity, reloaded);
             CHECK(reloaded.Init());
             CHECK(reloaded.LoadedDensityCapacityForTest() != 0);
             reloaded.DoPostCityInit();

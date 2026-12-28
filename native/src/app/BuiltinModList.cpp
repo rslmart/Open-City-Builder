@@ -307,11 +307,10 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "depend on changed, where the port otherwise works them out for every frame. The picture is the same; large cities "
          "with many buildings in view run a little faster and use some more memory. Takes effect when a city is opened.",
          kCity, {}, {}, nullptr, true},
-        {"routebatches", "Traffic on Several Cores",
-         "Finds the routes of 64 homes at a time instead of one after another, so that several processor cores can share the work: "
-         "commuters will then take up a new road, rail line or workplace in about half the game time, at about the same speed. Traffic "
-         "comes out a little different from the shipped game's. Unfinished: one core still does all the work, so nothing is faster "
-         "yet, and a large city can stop for a moment while it searches. Takes effect when a city is opened.",
+        {"routebatches", "Traffic in Groups",
+         "Finds the routes of up to 256 homes together, all on the roads and jobs as they were before the group, instead of one home "
+         "after another. Traffic comes out a little different from the shipped game's. The game does not run faster for it, and a "
+         "large city can stop for a moment while it searches. Takes effect when a city is opened.",
          kCity, {}, {}, nullptr, true},
         {"industryjobs", "Industry Jobs Multiplier",
          "Industrial buildings offer more jobs, and use power and water and pay taxes in proportion, so an industrial city "
