@@ -2849,7 +2849,8 @@ int main() {
                 return id == 0xebb0f666 && reverse;
             }
             const std::vector<std::uint8_t>* FerryRoute(int, int, int, int) override { return nullptr; }
-            bool Describe(cISC4Occupant*, QueryRouteOccupant& out) override { out.kind = 2; out.types = 1; return true; }
+            std::uint32_t types = 1;
+            bool Describe(cISC4Occupant*, QueryRouteOccupant& out) override { out.kind = 2; out.types = types; return true; }
             const cISC4PathInfo* CellLanes(int, int, std::uint32_t) override { return nullptr; }
             std::uint16_t EdgeDensity(int, int, int, bool backwards) override { return backwards ? 7 : 3; }
             std::string kind;
@@ -2918,6 +2919,12 @@ int main() {
         CHECK(sends(net, 0xa456d95));
         platform::ToolReplyQueue().Run();
         CHECK(host.view.lastText == "Stop sign\n" + numbers);
+        routes.types = 1u << 2;   // an elevated highway's ramp
+        routes.kind = "Highway ramp, 1 lane, 1,200";
+        CHECK(sends(net, 0xa456d95));
+        platform::ToolReplyQueue().Run();
+        CHECK(host.view.lastText == routes.kind + "\n" + numbers);
+        routes.types = 1;
         struct Paths final : IQueryPathView {
             bool QueryInterface(std::uint32_t, void**) override { return false; }
             std::uint32_t AddRef() override { return 1; }

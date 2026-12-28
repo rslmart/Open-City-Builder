@@ -708,13 +708,15 @@ void NativeTrainReport(int limit) {
     std::printf("trains: %d engines (%d mass transit), %d cars in trains, %d cars in the manager, %d buses\n", engines, transit, cars, loose, buses);
 }
 
-// port (mod "realistic"): what kind of junction the road of a cell is, for the road query and netconn: "Roundabout" (with the
-// mod on only), else from the visible cars' lights and stop signs; "" for no junction.
+// port (mod "realistic"): what kind of junction the road of a cell is, for the road query and netconn: with the mod on only a highway
+// ramp, merge, exit or bridge, or "Roundabout"; else from the visible cars' lights and stop signs; "" for no junction.
 std::string NativeJunctionKind(int x, int z) {
     auto* simulator = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator);
     auto* map = Component<cSC4TrafficNetworkMap>(CityComponent::TrafficNetwork);
     cSC4City* city = HostCity();
     if (!simulator || !map || !city || x < 0 || z < 0 || x >= city->CellCountX() || z >= city->CellCountZ()) return {};
+    if (std::string highway = simulator->HighwayKind(x, z); !highway.empty()) return highway;
+    if (const NetworkInfo* road = simulator->GetNetworkInfo(1, x, z); road && road->pieceType == 2) return {};   // elevated: no junction
     if (simulator->Roundabout(x, z)) return "Roundabout";
     unsigned entries = 0;
     for (int side = 0; side < 4; ++side)
@@ -759,6 +761,12 @@ void NativeNetworkConnectionReport(int x0, int z0, int x1, int z1) {
                 if (!part.empty()) line += " | t" + std::to_string(t) + part;
             }
             if (const std::string kind = NativeJunctionKind(x, z); !kind.empty()) line += " | kind " + kind;
+            if (const auto* levels = simulator->BridgeLevels(x, z))
+                for (int a = 0; a < 2; ++a) {
+                    const BridgeLevel& level = (*levels)[std::size_t(a)];
+                    line += std::string(a ? ", N-S" : " | levels W-E") + " piece " + std::to_string(level.pieceType) + " cars " +
+                            std::to_string(std::lround(level.volume)) + " of " + std::to_string(std::lround(1.0f / level.inverseCapacity));
+                }
             const std::uint32_t id = simulator->SwitchIdAt(x, z);
             if (id) { line += " | switch " + std::to_string(id); ++switches[id]; }
             if (nets.empty() && line.empty()) continue;

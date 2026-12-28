@@ -18,6 +18,7 @@
 #include "sc4/Lot.h"
 #include "sc4/NetworkOccupant.h"
 #include "sc4/PathFinder.h"
+#include "sc4/PathInfo.h"
 #include "sc4/SCProperty.h"
 #include "sc4/TrafficSimulator.h"
 #include "sc4/WaterPathFinder.h"
@@ -161,6 +162,11 @@ struct Host : ITrafficHost {
     std::vector<std::vector<std::int32_t>> ordinances;
     bool realistic = false;   // the mod "realistic"
     bool RealisticJunctions() override { return realistic; }
+    std::map<std::pair<int, int>, cSC4NetworkOccupant*> network;   // by cell
+    void NetworkOccupantsInRect(int x0, int z0, int x1, int z1, std::vector<cSC4NetworkOccupant*>& out) override {
+        for (const auto& [cell, piece] : network)
+            if (cell.first >= x0 && cell.first <= x1 && cell.second >= z0 && cell.second <= z1) piece->AddRef(), out.push_back(piece);
+    }
 
     // lots by cell, separately per lot-manager filter
     std::map<std::pair<int, int>, FakeLot*> lots[2];
@@ -631,6 +637,272 @@ void TestRouteBatches() {
 }
 
 }  // namespace
+
+// What a loaded traffic record makes its grids with
+struct GridFactory final : sc4::ISerializableFactory {
+    cIGZSerializable* CreateSerializable(std::uint32_t classId) override {
+        cIGZSerializable* out = nullptr;
+        if (classId == 0x49b9e602) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<std::uint8_t>());
+        else if (classId == 0x49b9e60a) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<float>());
+        else if (classId == 0x49b9e606) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<std::uint32_t>());
+        if (out) out->AddRef();
+        return out;
+    }
+};
+
+// A 16 x 16 city of network pieces with lanes: a two-way road along z 8 and a one-way road down x 8, which cross at (8, 8) on a bridge.
+struct HighwayCity final : sc4::ISimGridCity {
+    std::int32_t CitySizeXInCells() const override { return 16; }
+    std::int32_t CitySizeZInCells() const override { return 16; }
+    float CellSizeXMeters() const override { return 16.0f; }
+    float CellSizeZMeters() const override { return 16.0f; }
+    struct Link { int entry, exit, lanes; float height; };
+    struct Piece final : cSC4NetworkOccupant {
+        cSC4PathInfo* lanes = new cSC4PathInfo;
+        Piece() { lanes->AddRef(); }
+        ~Piece() override { lanes->Release(); }
+        cISC4PathInfo* GetPathInfo() override { return lanes; }
+    };
+    static constexpr std::uint32_t kIntersection = 0x100000;
+    static constexpr std::uint32_t kWestEast = 0x00020002, kNorthSouth = 0x02000200;
+    Host host;
+    cRZRandom random{1};
+    cSC4TrafficSimulator sim{&host, &random};
+    std::list<FakeLot> lots;
+
+    // `edges`: per road type its edges, as the network tool leaves them (0: none, as on an intersection's own ramps)
+    void Put(int x, int z, std::map<int, std::uint32_t> edges, std::vector<Link> links, std::uint32_t flags = 0) {
+        auto* piece = new Piece;
+        piece->AddRef();
+        const float x0 = x * 16.0f, z0 = z * 16.0f, corners[4][3] = {{x0, 0, z0}, {x0, 0, z0 + 16}, {x0 + 16, 0, z0 + 16}, {x0 + 16, 0, z0}};
+        CHECK(piece->Init(corners));
+        piece->SetNetworkFlag(flags);
+        for (const auto& [type, config] : edges) {
+            piece->SetNetworkFlag(cSC4NetworkOccupant::FlagForNetworkType(std::uint32_t(type)));
+            piece->SetEdgeTypesFlag(std::uint8_t(type), config);
+        }
+        for (const Link& link : links) {
+            piece->AddPathConnection(1, std::uint8_t(link.entry), std::uint8_t(link.exit));
+            const auto side = [&](int s) { return cS3DVector3(x0 + 8 + 8 * kCellStepX[s], link.height, z0 + 8 + 8 * kCellStepZ[s]); };
+            for (int lane = 0; lane < link.lanes; ++lane)
+                piece->lanes->NewPath(1u << 24 | std::uint32_t(lane) << 16 | std::uint32_t(link.entry) << 8 | std::uint32_t(link.exit))->points =
+                    {side(link.entry), side(link.exit)};
+        }
+        cSC4NetworkOccupant*& at = host.network[{x, z}];
+        if (at) at->Release();
+        at = piece;
+    }
+    explicit HighwayCity(bool on, std::map<int, std::uint32_t> bridge, bool batches = false, float highwayCapacity = 4000) {
+        sc4::SetCityCellCounts(16, 16);
+        sc4::SetSimGridCity(this);
+        host.cellsX = host.cellsZ = 16;
+        host.realistic = on;
+        host.batches = batches;
+        for (int i = 4; i <= 12; ++i) {
+            if (i == 8) continue;
+            Put(i, 8, {{0, kWestEast}}, {{0, 2, 1, 0}, {2, 0, 1, 0}});
+            Put(8, i, {{0, kNorthSouth}}, {{1, 3, 1, 0}});
+        }
+        Put(8, 8, bridge, {{0, 2, 1, 0}, {2, 0, 1, 0}, {1, 3, 3, 15.7f}});
+        CHECK(sim.Init());
+        Tune(highwayCapacity);
+    }
+    ~HighwayCity() override {
+        for (auto& [cell, piece] : host.network) piece->Release();
+        sc4::SetSimGridCity(nullptr);
+        sc4::SetCityCellCounts(256, 256);
+    }
+    void Tune(float highwayCapacity = 4000) {
+        TrafficTunables& t = sim.MutableTunables();
+        t.count_ec0 = 3;
+        t.inverse_ec8 = {1 / 0.7f, 1 / 0.8f, 1 / 0.9f};
+        t.inverse_e58.fill(1.0f / 1000);
+        t.inverse_e58[2] = t.inverse_e58[12] = 1.0f / highwayCapacity;
+        t.inverse_e58[6] = 1.0f / 2500;
+        t.backgroundTrafficWeights[0] = 1;
+        t.inverseMaximumSpeed[1].fill(1.0f / 31);
+        t.inverseMaximumSpeed[1][2] = 1.0f / 82;
+        t.travelTypeEnabled[1] = t.travelTypeFlag_e95[1] = true;
+        sim.CongestionToInverseSpeedCurve().SetResponseCurveData(std::vector<SC4Point>{{0.0f, 1.0f}, {10.0f, 11.0f}});
+    }
+    void Start(std::uint32_t state) {
+        sim.SetLoadedCycleForTest(state, 0, 0, 0, 0);
+        sim.DoPostCityInit();
+    }
+    void Road(std::uint32_t cars) { sim.ApplyRoute({1, 4, 8, 0x41, 8, 0xaa, 0xaa}, cars, SC4RectInt32{3, 8, 3, 8}, 13, 8, 0, 0); }
+    void Highway(std::uint32_t cars) { sim.ApplyRoute({1, 8, 4, 0x41, 8, 0xff, 0xff}, cars, SC4RectInt32{8, 3, 8, 3}, 8, 13, 0, 0); }
+    // The cars of each level, west-east and north-south; -1 for a cell with one number
+    std::array<float, 2> Levels(int x = 8, int z = 8) const {
+        const auto* levels = sim.BridgeLevels(x, z);
+        return levels ? std::array<float, 2>{(*levels)[0].volume, (*levels)[1].volume} : std::array<float, 2>{-1, -1};
+    }
+    bool Full(float westEast, float northSouth) const {   // the share of each level's capacity in use, exact but for the float's rounding
+        const auto* levels = sim.BridgeLevels(8, 8);
+        const auto is = [&](int a, float share) { return std::fabs((*levels)[std::size_t(a)].volume * (*levels)[std::size_t(a)].inverseCapacity - share) < 1e-6f; };
+        return levels && is(0, westEast) && is(1, northSouth);
+    }
+    int Capacity(int x, int z) const { return int(std::lround(sim.GetCapacity(1, x, z))); }
+    float TripAlongRoad() {
+        cISC4PathFinder* finder = sim.CreatePathFinder();
+        finder->SetTripDestinationFilter(3);
+        finder->SetStartRect(SC4RectInt32{4, 8, 4, 8});
+        finder->SetEndRect(SC4RectInt32{12, 8, 12, 8});
+        finder->ClearAllFlags();
+        finder->ClearAllTravelTypeFlags();
+        finder->SetTravelTypeFlag(2, true);
+        finder->SetMaxTripLength(100);
+        CHECK(finder->FindPath() == 1);
+        const float length = finder->GetTripLength();
+        finder->Release();
+        return length;
+    }
+    // This city's simulator saved, and read into `to`
+    void SaveInto(HighwayCity& to) {
+        const cGZPersistResourceKey key{0x6990c1aa, 0x60606060, 1};
+        GridFactory factory;
+        sc4::SetSerializableFactory(&factory);
+        cRZString path(("/tmp/sc4_traffic_highway_" + std::to_string(getpid()) + ".sc4").c_str());
+        for (const bool write : {true, false}) {
+            auto* seg = new sc4::cSC4DBSegment();
+            seg->AddRef();
+            seg->Init();
+            seg->SetPath(path);
+            CHECK(write ? seg->Open(false, true) : seg->Open(true, false));
+            if (write) {
+                sc4::cISC4DBSegmentOStream* os = nullptr;
+                CHECK(seg->OpenOStream(key, &os, true) && sim.Write(*os) && seg->CloseOStream(os));
+                os->Release();
+            } else {
+                sc4::cISC4DBSegmentIStream* is = nullptr;
+                CHECK(to.sim.Shutdown() && seg->LoadClassObjects(0x41) && seg->OpenIStream(key, &is) && to.sim.Read(*is));
+                seg->CloseIStream(is);
+                is->Release();
+            }
+            seg->Close();
+            seg->Release();
+        }
+        unlink(path.ToChar());
+        sc4::SetSerializableFactory(nullptr);
+        CHECK(to.sim.Init());
+        to.Tune();
+        to.sim.DoPostCityInit();
+    }
+};
+
+// The mod "realistic" on highways: one-lane ramps carry 1,200, and the levels of a bridge have their own cars (T1_HIGHWAY_PLAN B1 - B7).
+void TestHighways() {
+    using City = HighwayCity;
+    const std::map<int, std::uint32_t> overHighway{{2, City::kWestEast | City::kNorthSouth}}, overRoad{{0, City::kWestEast}, {2, City::kNorthSouth}};
+    const auto cells = [](City& c) {   // ramps and crossings away from the roads
+        c.Put(1, 1, {{2, 0}}, {{0, 3, 1, 5}}, City::kIntersection);
+        c.Put(1, 4, {{2, 0}, {6, 0}}, {{0, 3, 1, 5}}, City::kIntersection);                                   // to an avenue
+        c.Put(1, 7, {{12, City::kNorthSouth}}, {{1, 3, 3, 0}, {0, 3, 1, 0}}, City::kIntersection);              // merge
+        c.Put(1, 10, {{12, City::kNorthSouth}}, {{1, 3, 3, 0}, {1, 0, 1, 0}}, City::kIntersection);             // exit
+        c.Put(1, 13, {{2, 0}}, {{0, 2, 1, 5}, {3, 1, 1, 6}}, City::kIntersection);                             // two ramps
+        c.Put(14, 1, {{12, City::kNorthSouth}}, {{1, 3, 3, 0}, {0, 2, 1, 6}}, City::kIntersection);             // a ramp over the highway
+        c.Put(14, 4, {{2, City::kWestEast | City::kNorthSouth}}, {{0, 2, 3, 0}, {1, 3, 3, 0}, {0, 3, 1, 0}}, City::kIntersection);     // on one level
+        c.Put(14, 7, {{2, City::kWestEast | City::kNorthSouth}}, {{0, 2, 3, 0}, {1, 3, 3, 15}, {0, 3, 1, 15}}, City::kIntersection);   // a gap, a turn
+        c.Put(14, 10, {{0, City::kWestEast}}, {{0, 2, 1, 0}, {2, 0, 1, 0}}, City::kIntersection);              // the road at a ramp's end
+        c.Put(14, 13, {{2, City::kNorthSouth}}, {{1, 3, 1, 0}});                                              // no intersection's piece
+    };
+    {
+        City on(true, overRoad), off(false, overRoad), other(true, overRoad, false, 3750);   // the last: another traffic mod's units
+        for (City* c : {&on, &off, &other}) cells(*c), c->Start(0);
+        CHECK(1200.0f * on.sim.GetNetworkInfo(1, 1, 1)->inverseCapacity == 1.0f && 1200.0f * off.sim.GetNetworkInfo(1, 1, 1)->inverseCapacity == 0.3f);   // B1
+        CHECK(on.sim.HighwayKind(1, 1) == "Highway ramp, 1 lane, 1,200");
+        CHECK(on.Capacity(1, 4) == 1200 && off.Capacity(1, 4) == 2500);
+        CHECK(on.Capacity(1, 7) == 4000 && on.sim.HighwayKind(1, 7) == "Highway merge" && on.sim.HighwayKind(1, 10) == "Highway exit");
+        CHECK(std::fabs(3017.0f * on.sim.GetNetworkInfo(1, 1, 7)->inverseCapacity - 0.754f) < 0.001f);   // B4
+        CHECK(on.Capacity(1, 13) == 2400 && on.sim.HighwayKind(1, 13) == "2 highway ramps, 1 lane each, 2,400");
+        on.sim.GetNetworkInfo(1, 1, 1)->inverseCapacity = 1.0f / 960;   // as near an intersection
+        CHECK(on.sim.HighwayKind(1, 1) == "Highway ramp, 1 lane, 960");
+        const auto* levels = on.sim.BridgeLevels(14, 1);
+        CHECK(levels && std::lround(1 / (*levels)[0].inverseCapacity) == 1200 && std::lround(1 / (*levels)[1].inverseCapacity) == 4000);
+        for (const auto [x, z] : {std::pair(14, 4), std::pair(14, 7), std::pair(14, 10), std::pair(14, 13)})   // B6
+            CHECK(!on.sim.BridgeLevels(x, z) && on.sim.HighwayKind(x, z).empty() && on.Capacity(x, z) == off.Capacity(x, z));
+        for (int x = 0; x < 16; ++x)
+            for (int z = 0; z < 16; ++z) CHECK(!off.sim.BridgeLevels(x, z) && off.sim.HighwayKind(x, z).empty() && !other.sim.BridgeLevels(x, z) && other.sim.HighwayKind(x, z).empty());
+        CHECK(other.Capacity(1, 1) == 3750);
+        on.host.network.at({1, 1})->ClearNetworkFlag(City::kIntersection);   // an ordinary piece takes the ramp's place
+        on.sim.DoConnectionsChanged(1, 1, 1, 1);
+        CHECK(on.Capacity(1, 1) == 4000);
+    }
+    const CountedClock counted;
+    for (const auto& bridge : {overHighway, overRoad}) {
+        const bool road = bridge.size() == 2;
+        City city(true, bridge);
+        city.host.grids[0x1010] = 40;   // background traffic
+        cells(city);
+        city.Start(15);
+        const float background = city.sim.GetBackgroundTraffic(8, 8);
+        CHECK(background > 0);
+        city.Highway(3000);
+        city.Road(road ? 500 : 3000);
+        CHECK(road ? city.Full(0.5f, 0.75f) : city.Full(0.75f, 0.75f));   // B5, B2
+        CHECK(city.sim.GetVolumeMap(1)->GetCellValue(8, 8) == (road ? 3500 : 6000));
+        // B7: one pass in short slices; at every one a road edit near by and a reload find the same cars
+        int before = 0, after = 0;
+        for (int slice = 0; slice < 500 && (slice == 0 || city.sim.CycleState() != 0); ++slice) {
+            const std::array<float, 2> was = city.Levels();
+            const bool emptied = was[0] == background && was[1] == background;
+            if (city.sim.CycleState() == 2) ++(emptied ? after : before);
+            city.sim.DoConnectionsChanged(10, 8, 10, 8);
+            CHECK(city.Levels() == was);
+            City again(true, bridge);
+            cells(again);
+            city.SaveInto(again);
+            CHECK(again.Levels() == was);
+            sc4::SetCityCellCounts(16, 16);
+            sc4::SetSimGridCity(&city);
+            city.sim.WorkOnSimCycle(cSC4LimitTimer(1));
+        }
+        CHECK(before > 0 && after > 0 && city.sim.CycleState() == 0);
+        CHECK(std::fabs(city.sim.PublishedStats()[2].max - 0.75f) < 1e-6f);   // the statistics go by the fuller level
+        city.Highway(4000);   // B3: the next pass
+        CHECK((city.Levels() == std::array<float, 2>{background, 4000 + background}));
+    }
+    {   // the search pays for the level it is on; the mod off again is as never on
+        City on(true, overRoad), never(false, overRoad);
+        for (City* c : {&on, &never}) c->Start(18), c->Highway(3000), c->Road(500);
+        const float level = on.TripAlongRoad(), one = never.TripAlongRoad();
+        CHECK(std::fabs(level - 6 * 1.5f / 31) < 1e-5f);   // the six cells between the two next to the ends
+        // without it the bridge is one road at 3,500 of 4,000, and an intersection to the two road cells on each side
+        CHECK(std::fabs(one - (1.875f / 82 + (1.5f + 2 * (1 + 0.5f / 0.8f) + 2 * (1 + 0.5f / 0.9f)) / 31)) < 1e-5f);
+        CHECK(on.Capacity(7, 8) == 1000 && never.Capacity(7, 8) == 800);
+        City off(false, overRoad);
+        on.SaveInto(off);
+        CHECK(off.TripAlongRoad() == one && !off.sim.BridgeLevels(8, 8));
+        CHECK(off.sim.GetVolumeMap(1)->GetGridData() == never.sim.GetVolumeMap(1)->GetGridData());
+        for (int x = 0; x < 16; ++x) for (int z = 0; z < 16; ++z) CHECK(off.sim.GetCapacity(1, x, z) == never.sim.GetCapacity(1, x, z));
+    }
+    std::vector<float> trips[2];   // a home in a batch: its later cars see its own on the level
+    for (const bool batches : {false, true}) {
+        City city(true, overRoad, batches);
+        FakeLot& home = city.lots.emplace_back();
+        home.rect = {4, 7, 4, 7};
+        city.host.lots[0][{4, 7}] = &home;
+        city.host.listed.push_back(&home);
+        for (int n = 0; n < 3; ++n) {
+            home.trips.emplace_back();
+            home.trips.back().count = 150;
+            home.trips.back().index = std::uint8_t(n);
+        }
+        FakeLot& jobs = city.lots.emplace_back();
+        jobs.rect = {12, 7, 12, 7};
+        city.host.lots[0][{12, 7}] = &jobs;
+        cSC4TrafficSimulator::SetTripCapacity(&jobs.props, 0, 5000);
+        city.sim.DoPostCityInit();
+        city.sim.CellTripFlags().Set(13, 8, 1);
+        ++city.sim.ConnectionCounts()[0];
+        std::uint32_t was = 0;
+        for (int calls = 0; calls < 2000 && !(was == 18 && city.sim.CycleState() != 18); ++calls) was = city.sim.CycleState(), city.sim.DoDailySimulation();
+        CHECK(was == 18);
+        for (const cSC4TripData& trip : home.trips) trips[batches].push_back(trip.distance);
+        trips[batches].push_back(city.Levels()[0]);
+        trips[batches].push_back(city.Levels()[1]);
+    }
+    CHECK(trips[0] == trips[1] && trips[0].size() == 5 && trips[0][3] >= 450 && trips[0][4] == 0);
+}
 
 int main() {
     TestRouteSearches();
@@ -1561,16 +1833,7 @@ int main() {
             float CellSizeZMeters() const override { return 16.0f; }
         } gridCity;
         sc4::SetSimGridCity(&gridCity);
-        struct Factory final : sc4::ISerializableFactory {
-            cIGZSerializable* CreateSerializable(std::uint32_t classId) override {
-                cIGZSerializable* out = nullptr;
-                if (classId == 0x49b9e602) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<std::uint8_t>());
-                else if (classId == 0x49b9e60a) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<float>());
-                else if (classId == 0x49b9e606) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<std::uint32_t>());
-                if (out) out->AddRef();
-                return out;
-            }
-        } factory;
+        GridFactory factory;
         sc4::SetSerializableFactory(&factory);
         const auto open = [](const std::string& path, bool write) -> sc4::cSC4DBSegment* {
             auto* seg = new sc4::cSC4DBSegment();
@@ -2541,6 +2804,7 @@ int main() {
     }
 
     TestRouteBatches();
+    TestHighways();
 
     if (failures) return 1;
     std::printf("sc4_trafficsimulator: all passed\n");

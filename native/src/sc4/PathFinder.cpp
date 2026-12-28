@@ -505,6 +505,7 @@ bool cSC4PathFinder::CreateStartNodes() {
             float inverse = 0, extra = 0;
             std::uint8_t type = 0;
             if (!host_->CellNetwork(n, cx, cz, inverse, type, extra)) continue;
+            type &= std::uint8_t(~IPathFinderHost::kTwoLevels);
             if (lotStart && !(type < 13 && kLegalStartingSubtype[type])) continue;
             for (int t = 0; t < 9; ++t) {
                 if (!((startMask >> t) & 1) || kNetworkOfType[t] != n) continue;
@@ -677,16 +678,18 @@ int cSC4PathFinder::FindPath() {
     expanded_ = 0;
     std::uint32_t counter = 0;
     auto inCity = [&](int cx, int cz) { return unsigned(cx) < unsigned(cityWidth_) && unsigned(cz) < unsigned(cityDepth_); };
-    // The step cost onto cell (bx, bz) for type t on network n (§4.8.2 a); false when the cell has no such network. A step that
-    // the caller will not make (`allowed` false) only gets that answer.
-    auto stepCost = [&](int t, int bx, int bz, float& cost, bool allowed = true) {
+    // The step cost onto cell (bx, bz) through its side `entry` for type t on network n (§4.8.2 a); false when the cell has no such
+    // network. A step that the caller will not make (`allowed` false) only gets that answer.
+    auto stepCost = [&](int t, int bx, int bz, int entry, float& cost, bool allowed = true) {
         float inverse = 0, extra = 0;
         std::uint8_t type = 0;
         if (!host_->CellNetwork(kNetworkOfType[t], bx, bz, inverse, type, extra)) return false;
         if (!allowed) return true;
+        const bool levels = type & IPathFinderHost::kTwoLevels;
+        const float level = levels ? host_->LevelVolume(bx, bz, entry, inverse, type) : 0.0f;
         const float v = host_->InverseMaxSpeed(t, type);
         if (host_->AffectedByTraffic(t)) {
-            const float q = host_->Volume(kNetworkOfType[t], bx, bz) * inverse;
+            const float q = (levels ? level : host_->Volume(kNetworkOfType[t], bx, bz)) * inverse;
             cost = host_->CongestionSpeedFactor(q) * v + extra;
         } else {
             cost = v + extra;
@@ -703,7 +706,10 @@ int cSC4PathFinder::FindPath() {
         if (canReach && here) {
             float inverse = 0, extra = 0;
             std::uint8_t type = 0;
-            if (host_->CellNetwork(kNetworkOfType[t], x, z, inverse, type, extra)) cannotEnd = !(type < 13 && kLegalEndingSubtype[type]);
+            if (host_->CellNetwork(kNetworkOfType[t], x, z, inverse, type, extra)) {
+                type &= std::uint8_t(~IPathFinderHost::kTwoLevels);
+                cannotEnd = !(type < 13 && kLegalEndingSubtype[type]);
+            }
         }
         if (!(here && host_->TransitSwitchId(x, z) != 0) && AtGoal(c, here ? cannotEnd : !canReach)) {
             goal_ = c;
@@ -729,7 +735,7 @@ int cSC4PathFinder::FindPath() {
                     if (inCity(bx, bz)) {
                         float cost = 0;
                         const bool allowed = !carCheck || ((prior >> (4 * d + (p->direction & 3))) & 1);
-                        if (stepCost(t, bx, bz, cost, allowed)) {
+                        if (stepCost(t, bx, bz, entry, cost, allowed)) {
                             if (allowed)
                                 AddTripNode(bx, bz, entry, std::uint8_t(t), cost, c, costLimit_[t], false);
                         } else if (const std::uint32_t id = host_->TransitSwitchId(bx, bz)) {
@@ -747,7 +753,7 @@ int cSC4PathFinder::FindPath() {
                     AddTripNode(bx, bz, entry, std::uint8_t(t2), host_->TransitSwitchCost(id), c, costLimit_[t2], false);
                 } else {
                     float cost = 0;
-                    if (stepCost(t2, bx, bz, cost)) AddTripNode(bx, bz, entry, std::uint8_t(t2), cost, c, costLimit_[t2], false);
+                    if (stepCost(t2, bx, bz, entry, cost)) AddTripNode(bx, bz, entry, std::uint8_t(t2), cost, c, costLimit_[t2], false);
                 }
             }
             // §4.8.3 wormholes. A tunnel portal (bit 2) leads to the other portal, entered from the same side, at the tunnel's cost
