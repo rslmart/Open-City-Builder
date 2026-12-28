@@ -405,6 +405,8 @@ public:
     TrafficTunables& MutableTunables() { return tunables_; }
     cSC4ResponseCurve& CongestionToInverseSpeedCurve() { return congestionToInverseSpeed_; }
     cSC4ResponseCurve& FundingCurve() { return fundingCurve_; }
+    cSC4ResponseCurve& AccidentByCongestionCurve() { return accidentByCongestion_; }
+    cSC4ResponseCurve& AccidentByCapacityCurve() { return accidentByCapacity_; }
 
     // ---- network info grid ----
     void InitGrid(int cellsX, int cellsZ);                       // sets +0x40/+0x44 and clears the grid

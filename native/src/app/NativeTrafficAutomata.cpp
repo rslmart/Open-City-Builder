@@ -716,7 +716,6 @@ std::string NativeJunctionKind(int x, int z) {
     cSC4City* city = HostCity();
     if (!simulator || !map || !city || x < 0 || z < 0 || x >= city->CellCountX() || z >= city->CellCountZ()) return {};
     if (std::string highway = simulator->HighwayKind(x, z); !highway.empty()) return highway;
-    if (const NetworkInfo* road = simulator->GetNetworkInfo(1, x, z); road && road->pieceType == 2) return {};   // elevated: no junction
     if (simulator->Roundabout(x, z)) return "Roundabout";
     unsigned entries = 0;
     for (int side = 0; side < 4; ++side)

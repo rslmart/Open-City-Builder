@@ -2920,11 +2920,9 @@ int main() {
         platform::ToolReplyQueue().Run();
         CHECK(host.view.lastText == "Stop sign\n" + numbers);
         routes.types = 1u << 2;   // an elevated highway's ramp
-        routes.kind = "Highway ramp, 1 lane, 1,200";
         CHECK(sends(net, 0xa456d95));
         platform::ToolReplyQueue().Run();
-        CHECK(host.view.lastText == routes.kind + "\n" + numbers);
-        routes.types = 1;
+        CHECK(host.view.lastText == "Stop sign\n" + numbers);
         struct Paths final : IQueryPathView {
             bool QueryInterface(std::uint32_t, void**) override { return false; }
             std::uint32_t AddRef() override { return 1; }
