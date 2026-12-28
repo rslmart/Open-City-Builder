@@ -13,7 +13,6 @@
 #include "app/NativeZoneDeveloperHost.h"
 #include "gz/cIGZMessage2.h"
 #include "platform/PerfLog.h"
-#include "sc4/AnimationTickManager.h"
 #include "sc4/App.h"
 #include "sc4/BuildingOccupant.h"
 #include "sc4/CommonIIDs.h"
@@ -33,7 +32,6 @@ using namespace sc4;
 using lotfill::Ground;
 
 constexpr std::uint32_t kMsgCityShutdown = 0x26d31ec2;
-constexpr std::uint32_t kTickPriority = 0xc0;
 constexpr double kTickMs = 1.0;   // behind it a tick begins nothing more; the last thing it began comes on top
 constexpr int kGrown = 2;         // a new tree is a sapling (0)
 
@@ -92,6 +90,8 @@ private:
     }
 };
 
+void TickTarget();
+
 // Has no lock: it runs only with the city held. With the mod "simthread" the tick and most messages come on the simulation thread, so the
 // models it makes in a step's tick are in that step's picture; opening, closing and a save by hand can come on the main thread.
 class LotFillTarget final : public cIGZMessageTarget2 {
@@ -104,7 +104,7 @@ public:
         if (!reader.terrain || !reader.zones || !reader.occupants) return;
         follower_.emplace(city->CellCountX(), city->CellCountZ());
         EachMessage([this](std::uint32_t type) { SL::spMS2->AddNotification(this, type); });
-        AnimationTickServerView()->AddNotification(this, kTickPriority);   // the city's own tick manager: gone with it
+        CallAfterTicks(&TickTarget);
     }
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid != 1 && iid != kGZIID_cIGZMessageTarget2) { *out = nullptr; return false; }
@@ -116,12 +116,6 @@ public:
     bool DoMessage(cIGZMessage2* message) override {
         const double start = platform::PerfNowMs();
         switch (message->GetType()) {
-            case kAnimationTickMessage:
-                if (cSC4App* app = BootApplication(); pieces_.Allowed(app ? app->GetPreferences() : nullptr, CityModelMaker()) &&
-                                                      follower_->Step(pieces_, CityModelMaker(), CityReader(), [start] { return TimeIsUp(start); }))
-                    Show(start);
-                longestTick_ = std::max(longestTick_, platform::PerfNowMs() - start);
-                break;
             case kMsgCityShutdown: Close(); break;   // sent before the city's managers go
             case kMsgCameraZoomRotationChanged:
             case kMessagePropViewFilterChanged:
@@ -131,6 +125,13 @@ public:
             default: if (follower_) follower_->Hear(*static_cast<cIGZMessage2Standard*>(message));
         }
         return true;
+    }
+    void Tick() {   // while a city is open
+        const double start = platform::PerfNowMs();
+        if (cSC4App* app = BootApplication(); pieces_.Allowed(app ? app->GetPreferences() : nullptr, CityModelMaker()) &&
+                                              follower_->Step(pieces_, CityModelMaker(), CityReader(), [start] { return TimeIsUp(start); }))
+            Show(start);
+        longestTick_ = std::max(longestTick_, platform::PerfNowMs() - start);
     }
     void Command(const std::string& word, const std::string& file) {   // "on": the next ticks make them again
         if (!follower_) return void(std::printf("lotfill: no city is filled\n"));
@@ -170,7 +171,7 @@ private:
     }
     void Close() {
         if (!follower_) return;
-        AnimationTickServerView()->RemoveNotification(this, kTickPriority);
+        CallAfterTicks(nullptr);
         EachMessage([this](std::uint32_t type) { SL::spMS2->RemoveNotification(this, type); });
         off_ = false;
         follower_.reset();
@@ -230,6 +231,7 @@ private:
     bool off_ = false;
 };
 LotFillTarget* g_target = nullptr;   // from the first city filled, to the end: the process ends without the city's managers
+void TickTarget() { g_target->Tick(); }
 
 }  // namespace
 

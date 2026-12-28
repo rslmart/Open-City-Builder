@@ -27,6 +27,7 @@
 #include "sc4/PowerSimulator.h"
 #include "sc4/PropManager.h"
 #include "sc4/PropOccupantInterface.h"
+#include "sc4/PropOccupantVisualEffectIds.h"
 #include "sc4/ZoneDeveloper.h"
 
 namespace native {
@@ -40,18 +41,16 @@ void ReadOccupant(sc4::lotfill::Map& map, const LotFillCells& cells, sc4::cISC4O
     using namespace sc4;
     using lotfill::Ground;
     if (int x = 0, z = 0; wire(&occupant, x, z) && x >= cells.x0 && z >= cells.z0 && x <= cells.x1 && z <= cells.z1) map.cells[std::size_t(z) * map.width + x].planted = true;
-    float low[3], high[3];
-    occupant.GetBoundingBox(low, high);
     Ground ground = Ground::Open;   // a plant or the like: the cell stays open, and empty
+    bool turned = false;
     switch (occupant.GetType()) {
         case kModelOccupantTypeFlora:
         case kModelOccupantTypeLotBaseTexture: break;
         case kModelOccupantTypeBuilding: ground = Ground::Taken; break;
         case kModelOccupantTypeProp:
-            if (const auto* prop = dynamic_cast<cISC4PropOccupant*>(&occupant); prop && (prop->GetOrientation() & 1)) {   // its box is not turned with it
-                const float x = (low[0] + high[0]) / 2, z = (low[2] + high[2]) / 2, w = (high[0] - low[0]) / 2, d = (high[2] - low[2]) / 2;
-                low[0] = x - d, high[0] = x + d, low[2] = z - w, high[2] = z + w;
-            }
+            // Smoke, dust, sparks: nothing stands there, and a building site's sparks move about untold (cSC4ConstructionOccupant::RepositionSparks).
+            if (void* effect = nullptr; occupant.QueryInterface(kGZIID_cISC4PropOccupantVisualEffect, &effect)) return void(occupant.Release());
+            if (const auto* prop = dynamic_cast<cISC4PropOccupant*>(&occupant)) turned = prop->GetOrientation() & 1;
             break;
         case kModelOccupantTypeNetwork: {
             constexpr auto bit = [](eNetworkType type) { return kFlagForNetworkType[type]; };
@@ -62,6 +61,12 @@ void ReadOccupant(sc4::lotfill::Map& map, const LotFillCells& cells, sc4::cISC4O
             break;
         }
         default: return;
+    }
+    float low[3], high[3];
+    occupant.GetBoundingBox(low, high);
+    if (turned) {   // its box is not turned with it
+        const float x = (low[0] + high[0]) / 2, z = (low[2] + high[2]) / 2, w = (high[0] - low[0]) / 2, d = (high[2] - low[2]) / 2;
+        low[0] = x - d, high[0] = x + d, low[2] = z - w, high[2] = z + w;
     }
     const auto cell = [](float at) { return static_cast<int>(std::floor(at / 16.0f)); };
     const int x0 = cell(low[0] + 0.1f), z0 = cell(low[2] + 0.1f), x1 = std::max(x0, cell(high[0] - 0.1f)), z1 = std::max(z0, cell(high[2] - 0.1f));

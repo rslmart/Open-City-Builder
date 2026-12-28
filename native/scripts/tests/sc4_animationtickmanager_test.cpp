@@ -15,6 +15,7 @@
 #include "app/NativeZoneTool.h"
 #include "platform/CityLock.h"
 #include "platform/MainSide.h"
+#include "platform/SimClock.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AnimationTickManager.h"
 
@@ -158,6 +159,37 @@ int main() {
     native::TickAnimation(isWindow);
     CHECK(window.calls == 1 && prop.calls == 4 && prop.delta == 10000);
     native::StopAnimationTicks();
+
+    // What is called after the ticks leaves the others' order as it is without it, and is not called while the ticks are paused. (One more
+    // object in the lists changes that order, and so which of them draws which random number: the last run shows it.)
+    {
+        platform::FixedStepState().on = true;   // the order does not hang on the addresses
+        static std::vector<int> order;
+        const auto run = [](void (*after)(), bool inList) {
+            order.clear();
+            CHECK(native::StartAnimationTicks());
+            if (after) native::CallAfterTicks(after);
+            Target first, others[200];   // 40 at a time: they come and go, as building sites do
+            if (inList) native::AnimationTickManager()->AddTickableObject(&first, 0xc0);
+            for (int i = 0; i < 200; ++i) {
+                others[i].onTick = [i] { order.push_back(i); };
+                native::AnimationTickManager()->AddTickableObject(&others[i], 0xc0);
+                if (i >= 40) native::AnimationTickManager()->RemoveTickableObject(&others[i - 40], 0xffffffffu);
+            }
+            native::TickAnimation();
+            native::AnimationTickManager()->PauseAnimationSystem(true);
+            native::TickAnimation();
+            native::StopAnimationTicks();   // it is called no more
+            return order;
+        };
+        const std::vector<int> alone = run(nullptr, false);
+        std::vector<int> with = run([] { order.push_back(-1); }, false);
+        CHECK(alone.size() == 40 && with.size() == 41 && with.back() == -1);
+        with.pop_back();
+        const std::vector<int> longer = run(nullptr, true);
+        CHECK(with == alone && longer.size() == 40 && longer != alone);
+        platform::FixedStepState().on = false;
+    }
 
     // A window that is marked is ticked by itself in every frame, with the time since its last one; nothing else is.
     {

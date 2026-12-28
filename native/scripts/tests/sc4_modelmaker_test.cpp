@@ -212,7 +212,9 @@ struct FakeOccupant final : cISC4Occupant {
     int refCount = 1;
 
     sc4::cISC4BuildingOccupant* asBuilding = nullptr;   // answered for 0x87dda3a9 when set (borrowed)
+    bool visualEffect = false;
     bool QueryInterface(std::uint32_t iid, void** out) override {
+        if (visualEffect && iid == sc4::kGZIID_cISC4PropOccupantVisualEffect) return *out = this, ++refCount;
         if (iid == sc4::kGZIID_cISC4BuildingOccupant && asBuilding) {
             *out = asBuilding;
             asBuilding->AddRef();
@@ -3297,6 +3299,19 @@ int main() {
         };
         CHECK(filled(false) == std::pair(true, true));
         CHECK(filled(true) == std::pair(false, true));
+
+        // A prop leaves its cell empty; a visual effect does not: a building site's sparks fly to other cells and no message tells it.
+        for (const bool effect : {false, true}) {
+            sc4::lotfill::Map map;
+            map.width = map.depth = 4;
+            map.cells.resize(4 * 4);
+            FakeOccupant prop;
+            prop.type = sc4::kModelOccupantTypeProp;
+            prop.position[0] = prop.position[2] = 24.0f;
+            prop.visualEffect = effect;
+            native::ReadOccupant(map, {0, 0, 3, 3}, prop, [](sc4::cISC4Occupant*, int&, int&) { return false; });
+            CHECK(map.cells[1 * 4 + 1].planted == !effect && prop.refCount == 1);
+        }
 
         // What the city's messages tell of is read again on the next tick, and laid out as a whole new fill would be; the rest stays as it stands.
         {
