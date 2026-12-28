@@ -92,8 +92,6 @@ int main() {
     CHECK(!opens(0, 0));                                    // not a package
     CHECK(!opens(0x24, 0xffffffffu));                       // more records than the file has room for
     CHECK(!opens(0x28, 0xfffffff0u));                       // the index past the end
-    CHECK(!opens(indexAt + 3 * 20 + 12, 0xfffffff0u));      // the directory past the end
-    CHECK(opens(indexAt + 3 * 20 + 16, 0xfffffff0u));       // a directory said to be longer: a line for each record is read at most
     for (const std::size_t length : {std::size_t(0), std::size_t(95), std::size_t(96), file.size() - 1}) {   // cut
         write(Bytes(file.begin(), file.begin() + std::ptrdiff_t(length)));
         CHECK(!dbpf::Package().Open(path, false));
@@ -106,7 +104,42 @@ int main() {
         CHECK(p.Open(path, false) && !reads(p, 1, plain) && reads(p, 2, picture));
     }
 
-    CHECK(largest <= file.size());   // nothing was made room for that the file does not hold
+    for (const bool whole : {true, false})   // the directory past the end, or too long: the plain records stay readable
+        for (const std::size_t at : {indexAt + 3 * 20 + 12, indexAt + 3 * 20 + 16}) {
+            Bytes b = file;
+            Put32(b, at, 0xfffffff0u);
+            write(b);
+            dbpf::Package p;
+            CHECK(p.Open(path, whole) && reads(p, 1, plain) && !reads(p, 2, picture));
+        }
+
+    // counts and lengths that lie inside a large (sparse) file: no large allocation either
+    const auto inLarge = [&](std::size_t at, std::uint32_t value) {
+        Bytes b = file;
+        Put32(b, at, value);
+        write(b);
+        std::filesystem::resize_file(path, 600u << 20);
+        largest = 0;
+        dbpf::Package p;
+        return p.Open(path, false) && reads(p, 1, plain);
+    };
+    CHECK(!inLarge(0x24, 25u << 20) && largest < (1u << 20));
+    CHECK(!inLarge(indexAt + 20 + 16, 500u << 20) && largest < (1u << 20));
+
+    // a key twice in the directory: its last line holds, as before
+    {
+        Bytes b = file;
+        const std::uint32_t twice = std::uint32_t(b.size());
+        b.insert(b.end(), dir.begin(), dir.end()), b.insert(b.end(), dir.begin(), dir.end());
+        Put32(b, twice + 12, 0);
+        for (int i = 0; i < 3; ++i) b.insert(b.end(), dir.begin(), dir.end());   // more lines than records
+        Put32(b, indexAt + 3 * 20 + 12, twice), Put32(b, indexAt + 3 * 20 + 16, 5 * 16);
+        write(b);
+        for (const bool whole : {true, false}) {
+            dbpf::Package p;
+            CHECK(p.Open(path, whole) && reads(p, 2, picture));
+        }
+    }
 
     // a place above 2 GB (a sparse file): read, not wrapped round
     {

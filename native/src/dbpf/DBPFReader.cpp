@@ -1,6 +1,5 @@
 #include "dbpf/DBPFReader.h"
 
-#include <algorithm>
 #include <cstring>
 
 namespace dbpf {
@@ -58,6 +57,9 @@ bool QfsDecompress(const uint8_t* src, size_t n, std::vector<uint8_t>& out) {
     return o == outSize;
 }
 
+// Read in parts, a save's index has some hundred lines and its pictures a few MB.
+static constexpr uint64_t kMostInParts = 32u << 20, kMostLinesInParts = 1u << 16;
+
 // File positions in 64 bits, on Windows too (long has 32 there).
 static bool Seek(std::FILE* f, int64_t offset, int origin) {
 #if defined(_WIN32)
@@ -81,6 +83,7 @@ bool Package::Load(uint64_t offset, uint64_t size, std::vector<uint8_t>& out) co
         out.assign(file_.begin() + std::ptrdiff_t(offset), file_.begin() + std::ptrdiff_t(offset + size));
         return true;
     }
+    if (size > kMostInParts) return false;   // a damaged length may still lie inside a large file
     out.resize(size_t(size));
     if (!Seek(stream_.get(), int64_t(offset), SEEK_SET) || std::fread(out.data(), 1, out.size(), stream_.get()) != out.size()) return false;
     bytesRead_ += size;
@@ -103,7 +106,7 @@ bool Package::Open(const std::string& path, bool whole) {
     if (!Load(0, 96, header) || std::memcmp(header.data(), "DBPF", 4) != 0) return false;
     major_ = Rd32(&header[4]);
     uint32_t count = Rd32(&header[0x24]), off = Rd32(&header[0x28]);
-    if (!Load(off, uint64_t(count) * 20, index)) return false;
+    if ((!whole && count > kMostLinesInParts) || !Load(off, uint64_t(count) * 20, index)) return false;
     entries_.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
         const uint8_t* e = &index[size_t(i) * 20];
@@ -111,21 +114,19 @@ bool Package::Open(const std::string& path, bool whole) {
         en.id = {Rd32(e), Rd32(e + 4), Rd32(e + 8)};
         en.offset = Rd32(e + 12);
         en.size = Rd32(e + 16);
+        lookup_.emplace(en.id, entries_.size());   // the first of a key
         entries_.push_back(en);
     }
     // DIR record: (type, group, instance, uncompressedSize) * n
     for (const Entry& d : entries_) {
         if (d.id.type != 0xe86b1eef || d.size < 16) continue;
-        // a line for each packed record, so never more lines than there are records
-        if (!Load(d.offset, std::min<uint64_t>(d.size, uint64_t(count) * 16), dir)) return false;
+        if (!Load(d.offset, d.size, dir)) continue;   // damaged: the plain records can still be read
         for (size_t q = 0; q + 16 <= dir.size(); q += 16) {
             const uint8_t* r = &dir[q];
             TypeGroupInstance k{Rd32(r), Rd32(r + 4), Rd32(r + 8)};
-            for (Entry& t : entries_)
-                if (t.id == k) { t.uncompressedSize = Rd32(r + 12); break; }
+            if (auto it = lookup_.find(k); it != lookup_.end()) entries_[it->second].uncompressedSize = Rd32(r + 12);
         }
     }
-    for (size_t i = 0; i < entries_.size(); ++i) lookup_.emplace(entries_[i].id, i);
     return true;
 }
 
