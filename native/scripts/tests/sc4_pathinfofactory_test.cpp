@@ -54,12 +54,13 @@ int main() {
 
     // --- a whole file ---
     const std::string text =
-        "SC4PATHS\n1.2\n2\n1\n1\n"
+        "SC4PATHS\n1.2\n2\n2\n1\n"
         "1\n0\n0\n2\n0\n3\n"            // type 1, lane 0, 0 -> 2, flags 0, 3 points
         "0,8,0\n8,8,0\n16,8,0\n"
         "2\n1\n255\n3\n1\n2\n"          // type 2, lane 1, any -> 3, flags 1, 2 points
         "4,0,1\n4,0,1\n"                // identical points: the second is dropped
-        "1\n1\n0\n0\n2\n3,4,5\n";       // stop: kind 1, type 1, lane 0, 0 -> 2
+        "1\n1\n0\n0\n2\n3,4,5\n"        // stop: kind 1 (right-hand traffic), type 1, lane 0, 0 -> 2
+        "2\n1\n0\n0\n2\n3,-4,5\n";      // the same of kind 2 (left-hand traffic)
     {
         cSC4PathInfo info;
         Text t;
@@ -70,12 +71,13 @@ int main() {
         CHECK(a && a->points.size() == 3 && Near(a->length, 16.0f) && Near(a->points[1].x, 8.0f) && Near(a->points[1].z, -8.0f));
         const tPath* b = info.GetPath(MakePathKey(2, 0xff, 3, 1), nullptr);
         CHECK(b && b->points.size() == 1 && b->flags == 1 && b->length == 0.0f);
-        // right-hand traffic: kind 1 -> flag bit 29
+        // right-hand traffic: kind 1 is the one the queries find (bit 28), kind 2 is put aside (bit 29)
         cS3DVector3 stop;
-        CHECK(info.GetStopPoint(stop, MakePathKey(1, 0, 2, 0) | 0x20000000u) && Near(stop.x, 3) && Near(stop.z, -4) && Near(stop.y, 5));
+        CHECK(info.GetStopPoint(stop, 1, 0, 2, 0) && Near(stop.x, 3) && Near(stop.z, -4) && Near(stop.y, 5));
+        CHECK(info.Paths().count(MakePathKey(1, 0, 2, 0) | 0x20000000u) == 1);
         // type 2 paths got twins from MakeBidirectionalPaths: the any-edge one swapped (3 -> 255 is stored as entry 3, exit 255)
         CHECK(info.GetPath(MakePathKey(2, 3, 0xff, 1), nullptr) != nullptr);
-        CHECK(info.Paths().size() == 4);
+        CHECK(info.Paths().size() == 5);
     }
     {
         cSC4PathInfo info;
@@ -83,7 +85,7 @@ int main() {
         t.data = text;
         CHECK(factory.ParsePathText(t, std::uint32_t(t.data.size()), info, false));
         cS3DVector3 stop;
-        CHECK(info.GetStopPoint(stop, MakePathKey(1, 0, 2, 0) | 0x10000000u));   // left-hand: bit 28
+        CHECK(info.GetStopPoint(stop, 1, 0, 2, 0) && Near(stop.z, 4));   // left-hand: kind 2
     }
     // --- rejects ---
     auto parse = [&](const std::string& s) {
