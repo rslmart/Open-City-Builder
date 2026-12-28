@@ -831,6 +831,10 @@ private:
     cSC4SimGrid<float>* peakVolume_ = nullptr;              // 0x69d5c3ac
     cSC4SimGrid<std::uint8_t>* commercialMap_ = nullptr;    // 0xcabd2925 (tract 4)
     cSC4SimGrid<std::uint8_t>* commercialWork_ = nullptr;   // 0xcabd2926
+    // port: CreateMaps' table of the densities, one entry per cell: morning and evening road sum, then the same of the larger
+    // of travel types 7 and 8. Empty outside a pass.
+    std::vector<std::array<std::uint16_t, 4>> mapDensities_;
+    std::size_t mapBucket_ = 0, mapBuckets_ = 0;   // how far edgeDensities_ is read into it, of how many buckets
     cSC4SimGrid<std::uint8_t>* tripLengthMap_ = nullptr;    // 0x69d5c3bf
     std::array<cSC4SimGrid<float>*, 6> volume_{};           // 0x69d5c3e0 + n
     cSC4SimGrid<std::uint8_t>* congestionMap_ = nullptr;    // 0x69d5c402
