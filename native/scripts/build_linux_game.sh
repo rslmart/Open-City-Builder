@@ -22,7 +22,7 @@
 #   WERROR=1 scripts/build_linux_game.sh    any compiler warning fails the build (the gate builds this way)
 #   SC4_GAME_CONTENTS=<folder with GameData/> build/sc4_game_linux [--shot out.png [--frames N] | --script scenario.txt]
 # A header edit rebuilds only the objects that include it (each object keeps the list of what it included in <object>.d).
-# Needs clang, ar, xxd, libc++, SDL3, libepoxy, FreeType, libpng, libjpeg(-turbo) and libmpg123 (the Mac-derived classes assert libc++'s layouts).
+# Needs clang, ar, xxd, libc++, SDL3, libepoxy, FreeType, libpng, zlib, libjpeg(-turbo) and libmpg123 (the Mac-derived classes assert libc++'s layouts).
 set -e
 cd "$(dirname "$0")/.."
 MODE=${1:-fast}
@@ -50,14 +50,14 @@ if [ $MACDEPS = 1 ]; then
   # from run to run would change the flags and rebuild every object
   mkdir -p build; ln -sfn "$DEPS" build/macos_deps_$A
   export PKG_CONFIG_LIBDIR="build/macos_deps_$A/lib/pkgconfig" PKG_CONFIG_PATH=""
-  OCB_LINK_LIBS="$(pkg-config --static --libs sdl3 epoxy freetype2 libpng libjpeg libmpg123 libavformat libavcodec libswscale libswresample libavutil)"
+  OCB_LINK_LIBS="$(pkg-config --static --libs sdl3 epoxy freetype2 libpng zlib libjpeg libmpg123 libavformat libavcodec libswscale libswresample libavutil)"
 fi
 # macOS: the system frameworks the Apple-only code calls (CoreGraphics: the mouse button state in NativeCityView; CoreVideo and
 # OpenGL: the wait for the display's refresh in game_main_linux)
 [ "$(uname -s)" = Darwin ] && LD="$LD -framework CoreGraphics -framework CoreVideo -framework OpenGL"
 [ "$(uname -s)" = Darwin ] && [ $MACDEPS = 0 ] && LD="$LD -arch $(uname -m)"   # the dev build: this Mac's own architecture
 mkdir -p $OBJ
-PKG="$(pkg-config --cflags sdl3 epoxy freetype2 libpng libjpeg libmpg123)"
+PKG="$(pkg-config --cflags sdl3 epoxy freetype2 libpng zlib libjpeg libmpg123)"
 # the Vulkan headers: the release images keep the pinned Khronos copy in /opt/deps/include; elsewhere the system's
 [ -f /opt/deps/include/vulkan/vulkan.h ] && PKG="$PKG -I/opt/deps/include"
 # The intro movies decode through FFmpeg when it is installed (libavformat, libavcodec, libavutil, libswscale, libswresample);
@@ -159,7 +159,7 @@ if [ -n "$WARNINGS" ]; then
   [ "${WERROR:-0}" = 1 ] && { echo "WERROR=1: warnings fail the build"; exit 1; }
 fi
 if [ "$MODE" = windows ]; then   # every library static (the image's /opt/deps), plus the Windows system libraries they need
-  OCB_LINK_LIBS="$(pkg-config --static --libs sdl3 epoxy freetype2 libpng libjpeg libmpg123) $(pkg-config --static --libs libavformat libavcodec libswscale libswresample libavutil 2>/dev/null) -lws2_32 -lpsapi -lpthread"
+  OCB_LINK_LIBS="$(pkg-config --static --libs sdl3 epoxy freetype2 libpng zlib libjpeg libmpg123) $(pkg-config --static --libs libavformat libavcodec libswscale libswresample libavutil 2>/dev/null) -lws2_32 -lpsapi -lpthread"
   # binmode.o: files open in binary mode by default, as on POSIX (the sources pass no O_BINARY; text mode would turn the
   # packages' CR LF bytes into LF)
   OCB_LINK_LIBS="$($CXX_CMD -print-file-name=binmode.o) $OCB_LINK_LIBS"
@@ -170,7 +170,7 @@ if [ "$MODE" = windows ]; then   # every library static (the image's /opt/deps),
   x86_64-w64-mingw32-windres -I build/generated src/app/win/game.rc -O coff -o $OBJ/game_res.o
   OBJS="$OBJS $OBJ/game_res.o"
 fi
-$CXX_CMD -stdlib=libc++ $LD $OBJS $OBJ/lua50/liblua50.a ${OCB_LINK_LIBS:-$(pkg-config --libs sdl3 epoxy freetype2 libpng libjpeg libmpg123) $FFMPEG_LIBS} -o $OUT
+$CXX_CMD -stdlib=libc++ $LD $OBJS $OBJ/lua50/liblua50.a ${OCB_LINK_LIBS:-$(pkg-config --libs sdl3 epoxy freetype2 libpng zlib libjpeg libmpg123) $FFMPEG_LIBS} -o $OUT
 echo "built $OUT"
 # The runnable dev build in the project's bin/ folder (gitignored): the game beside the launcher (bin/open-city-builder, copied
 # there by the launcher's Release build), and bin/open-city-builder-dev, which starts the game on a data folder without it.
