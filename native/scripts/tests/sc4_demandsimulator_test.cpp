@@ -620,19 +620,26 @@ int main() {
     CHECK_NEAR(sim->GetDemand(0x4800, 0)->QueryNewSupply(), util4800Before + (140002.3f - old134));
 
     // Each group counts its connections plus its distinct cities (@ 0x1002282ef, 0x100228789): four type-8
-    // connections and one type-1 connection to one city give B = 4 + 1 and E = 1 + 1.
+    // connections and one type-1 connection to one city give B = 4 + 1 and E = 1 + 1. Two type-2 give C = 2 + 1,
+    // three type-0xa give D = 3 + 1, and F = two type-7 and one type-6 to one city plus its city and the type-0xb's.
     cSCPropertyHelp::SetPropertyValue(&tuning.holder, kDemandTunePropUtilization,
         std::vector<float>{10000, 10000, 100000, 0, 0, 0, 20000, 20000, 20000, 20000, 0, 1000, 100000});
     sim->ReadSimulatorTunableValues();
     host.connections.clear();
     for (int i = 0; i < 4; ++i) addCityConnection(8, cityA);
     addCityConnection(1, cityA);
+    for (int i = 0; i < 2; ++i) addCityConnection(2, cityB);
+    for (int i = 0; i < 3; ++i) addCityConnection(0xa, cityC);
+    for (int i = 0; i < 2; ++i) addCityConnection(7, cityD);
+    addCityConnection(6, cityD);
+    addCityConnection(0xb, cityE);
     host.airportTrips = 0;
     host.seaportTrips = 0;
     const float smallBefore3800 = sim->GetDemand(0x3800, 0)->QueryNewSupply();
     const float smallOld130 = sim->Value130();
     sim->EvaluateConnectionUtilization();
-    const double smallExpected130 = 20000.0 * std::log2(5.0) + 10000.0 * std::log2(2.0);   // ~56438.56
+    const double smallExpected130 = 20000.0 * std::log2(5.0) + 10000.0 * std::log2(2.0)    // B, E
+        + 10000.0 * std::log2(3.0) + 1000.0 * std::log2(4.0) + 20000.0 * std::log2(5.0);   // C, D, F
     CHECK(std::fabs(sim->Value130() - smallExpected130) < 0.05);
     CHECK(std::fabs(sim->GetDemand(0x3800, 0)->QueryNewSupply() - (smallBefore3800 + (smallExpected130 - smallOld130))) < 0.05);
     utilization.assign(13, 0.0f);

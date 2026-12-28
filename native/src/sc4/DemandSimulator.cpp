@@ -978,10 +978,9 @@ void cSC4DemandSimulator::EvaluateConnectionUtilization() {
 
     std::set<const void*> setF;
     for (std::uint32_t type : {7u, 0xbu, 6u}) {
-        std::size_t listSize = 0;
-        const std::set<const void*> part = collect(type, none, listSize);
-        setF.insert(part.begin(), part.end());
-        if (type != 0xbu) listF += listSize;
+        h->ConnectionsOfType(type, list);
+        for (IDemandConnection* connection : list) setF.insert(connection->CityOnOtherSide());
+        if (type != 0xbu) listF += list.size();
     }
 
     auto count = [](std::size_t listSize, std::size_t setSize) {
