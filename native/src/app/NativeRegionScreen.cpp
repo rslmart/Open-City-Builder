@@ -633,13 +633,13 @@ public:
             }
             return names;
         }
-        int AddNewRegion(const cIGZString& name, std::uint32_t baseTerrainType, bool hugeTiles) override {
+        int AddNewRegion(const cIGZString& name, std::uint32_t baseTerrainType, int hugeSide) override {
             cISC4Nation* nation = Nation();
             if (!nation) return -1;
             const std::uint32_t index = nation->AddNewRegion(name);
             cISC4Region* region = nation->GetRegion(index);
             // port (phase 14): every tile 512x512, painted over the region's config.bmp before the region reads it
-            if (region && hugeTiles) native::MakeHugeTileRegion(RegionDirectoryOf(region));
+            if (region && hugeSide) native::MakeHugeTileRegion(RegionDirectoryOf(region), hugeSide);
             if (region) {
                 region->Init();
                 region->SetBaseTerrainType(static_cast<cISC4Region::eBaseTerrainType>(baseTerrainType));
@@ -1031,7 +1031,7 @@ public:
         cRZString path;
         Concrete(holder->get())->GetCitySaveFilePath(path);
         dbpf::Package package;
-        if (!package.Open(path.ToChar())) {
+        if (!package.Open(path.ToChar(), false)) {   // a large city's save has hundreds of MB; the pictures are a few
             if (std::getenv("SC4_DEBUG")) std::printf("region: city %d,%d cannot open %s\n", x, z, path.ToChar());
             return false;
         }
@@ -1133,7 +1133,7 @@ public:
     void RunGraphicOptionsDialog() override {
         native::RunGraphicOptionsDialog([] { return BootApplication() ? BootApplication()->GetPreferences() : nullptr; });
     }
-    void FormatNumber(int value, cRZString& out) override {
+    void FormatNumber(std::int64_t value, cRZString& out) override {
         // thousands separated by commas, as the English language utility makes them
         std::string digits = std::to_string(value < 0 ? -value : value);
         for (int i = int(digits.size()) - 3; i > 0; i -= 3) digits.insert(std::size_t(i), ",");

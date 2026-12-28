@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstring>
 
+#include "sc4/PlaceRevisions.h"
+
 namespace sc4 {
 
 namespace {
@@ -45,6 +47,7 @@ bool cSC4ControllerGrid::Init() {
         shift_ = probe;
     } while (probe < 0x20);
     cells_.resize(static_cast<std::size_t>(side) * side);
+    PlaceRevisions().All();   // other tracts; the city's owner starts its components
     cityWidth_ = static_cast<float>(cellsX << 4);
     cityDepth_ = static_cast<float>(host->CityCellsZ() << 4);
     return true;

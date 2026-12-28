@@ -10,6 +10,7 @@
 #include "sc4/BusinessFeature.h"
 #include "sc4/CommonIIDs.h"
 #include "sc4/DBSegment.h"
+#include "sc4/PlaceRevisions.h"
 
 namespace sc4 {
 
@@ -876,6 +877,7 @@ bool cSC4Lot::Read(cIGZIStream& s) {
     } else {
         for (int i = 0; i < 4; ++i) GetCellByte(s, rect_[i]);
     }
+    PlaceRevisions().All();   // a lot of the save is read after the lot map that holds it; the city's owner loads
     readCellField(cellX_);
     readCellField(cellZ_);
     s.GetFloat32(altitude_);

@@ -293,6 +293,7 @@ bool cSC4Train::DoAnimationTick(std::uint32_t unknown, float milliseconds) {
         tailOccupant_ = occupant;
         tailPathKey_ = tail->GetPathKey();
     }
+    if (GetBehavior() != kStateCollide) LimitCarsOnRepeatedTrack();   // before a car is added or moved
     if (cars_.size() < desiredCars_) AddCarAtEnd();
     if (GetBehavior() != kStateCollide) TickFollowingCars(milliseconds);
     if (!CheckAutomataFlag(kTrafficFlagStopped)) {
@@ -328,6 +329,28 @@ bool cSC4Train::DoAnimationTick(std::uint32_t unknown, float milliseconds) {
     }
     UpdateGhostModel();
     return result;
+}
+
+// Port: the automata tuning can ask for longer trains than the original's (8 cars, freight 15). Where a tile claimed ahead
+// of the engine still has one of its cars on it, the track repeats under the train: the cars past the original's longest
+// come off, or they would run through each other and the tail would open a crossing the head is on.
+void cSC4Train::LimitCarsOnRepeatedTrack() {
+    const std::size_t longest = carGroup_ == kTrainGroupFreightCar ? 15 : 8;
+    if (desiredCars_ <= longest) return;
+    const auto claimed = [this](const ITrafficAutomatonOccupant* on) {
+        return std::any_of(lookahead_.begin(), lookahead_.end(), [on](const tLookaheadNode& node) { return node.occupant.get() == on; });
+    };
+    if (std::none_of(cars_.begin(), cars_.end(), [&](const cSC4TrainCar* car) {
+            return car && car->networkOccupant_ != networkOccupant_ && claimed(car->networkOccupant_);
+        })) return;
+    // the cells only the removed cars stand on are given back: no tail may come to leave them
+    for (std::size_t i = longest; i < cars_.size(); ++i) {
+        tLookaheadNode node;
+        node.occupant = cars_[i] ? cars_[i]->networkOccupant_ : nullptr;
+        const auto under = [&node](const cSC4TrainCar* car) { return car && car->networkOccupant_ == node.occupant.get(); };
+        if (!claimed(node.occupant.get()) && std::none_of(cars_.begin(), cars_.begin() + longest, under)) MarkTrainInCell(node, false);
+    }
+    SetDesiredNumCars(static_cast<std::uint8_t>(longest));
 }
 
 // 0x00394ce4: the base translation, then the throttle: command 0 held accelerates the target by the params' +0x10 per

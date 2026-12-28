@@ -157,6 +157,8 @@ struct Host : ITrafficHost {
     }
     void PostAccidentMessage(int x, int z) override { accidentMessages.emplace_back(x, z); }
     std::vector<std::vector<std::int32_t>> ordinances;
+    bool realistic = false;   // the mod "realistic"
+    bool RealisticJunctions() override { return realistic; }
 
     // lots by cell, separately per lot-manager filter
     std::map<std::pair<int, int>, FakeLot*> lots[2];
@@ -2054,6 +2056,156 @@ int main() {
         road->Release();
         CHECK(city.WorkOnSimCycle(cSC4LimitTimer::Unlimited()));
         CHECK(city.GetCommercialTrafficMap()->GetTractValue(0, 0) == 64 && city.GetCommercialTrafficMap()->GetTractValue(63, 63) == 0);
+    }
+
+    struct Roads {   // roads laid as steps from cell to cell; each cell's car movements are every way in to every other way out
+        Host host;
+        cSC4TrafficSimulator sim;
+        std::set<std::tuple<int, int, int>> in, out;   // cell, side
+        std::map<std::pair<int, int>, int> types;
+        int size;
+        Roads(cRZRandom& random, bool on, int cells = 16) : sim(&host, &random), size(cells) {
+            host.cellsX = host.cellsZ = cells;
+            host.realistic = on;
+            CHECK(sim.Init());
+            sim.DoPostCityInit();
+            TrafficTunables& t = sim.MutableTunables();
+            t.count_ec0 = 3;
+            t.inverse_ec8 = {1 / 0.7f, 1 / 0.8f, 1 / 0.9f};
+            t.inverse_e58.fill(1.0f / 1000);
+            t.inverse_e58[10] = 1.0f / 2000;   // one-way
+        }
+        void Road(int x0, int z0, int x1, int z1, int type, bool twoWay) {
+            const int dx = (x1 > x0) - (x1 < x0), dz = (z1 > z0) - (z1 < z0);
+            const int side = dx < 0 ? 0 : dz < 0 ? 1 : dx > 0 ? 2 : 3;
+            for (int x = x0, z = z0; x != x1 || z != z1; x += dx, z += dz)
+                for (int back = 0; back < (twoWay ? 2 : 1); ++back) {
+                    const int fx = back ? x + dx : x, fz = back ? z + dz : z, tx = back ? x : x + dx, tz = back ? z : z + dz;
+                    out.insert({fx, fz, back ? side ^ 2 : side});
+                    in.insert({tx, tz, back ? side : side ^ 2});
+                    types.try_emplace({fx, fz}, type);
+                    types.try_emplace({tx, tz}, type);
+                }
+        }
+        void Ring(int x, int z, int span, int type = 10) {   // clockwise
+            Road(x, z, x + span, z, type, false);
+            Road(x + span, z, x + span, z + span, type, false);
+            Road(x + span, z + span, x, z + span, type, false);
+            Road(x, z + span, x, z, type, false);
+        }
+        void Cut(int x, int z, int side) {   // the step out of a cell through `side`
+            out.erase({x, z, side});
+            in.erase({x + (side == 2) - (side == 0), z + (side == 3) - (side == 1), side ^ 2});
+        }
+        // As a road change does: the cells of the rectangle afresh, then the intersection pass over it
+        void Update(int x0, int z0, int x1, int z1) {
+            for (const auto& [cell, type] : types) {
+                const auto [x, z] = cell;
+                if (x < x0 || x > x1 || z < z0 || z > z1) continue;
+                unsigned mask = 0, count = 0;
+                for (int e = 0; e < 4; ++e)
+                    for (int w = 0; w < 4; ++w)
+                        if (e != w && in.count({x, z, e}) && out.count({x, z, w})) mask |= 1u << (w + 4 * e), ++count;
+                sim.CellConnections(x, z).masks[1] = std::uint16_t(mask);
+                NetworkInfo* info = sim.AddNetworkInfo(1, x, z);
+                info->pieceType = std::uint8_t(type);
+                info->connectionCount = std::uint8_t(count);
+                info->inverseCapacity = sim.MutableTunables().inverse_e58[std::size_t(type)];
+            }
+            sim.InvalidateIntersectionData(x0, z0, x1, z1);
+            sim.UpdateIntersectionData();
+        }
+        void Update() { Update(0, 0, size - 1, size - 1); }
+        int Capacity(int x, int z) const { return int(std::lround(sim.GetCapacity(1, x, z))); }
+    };
+    {   // the mod "realistic": small one-way rings are roundabouts and lose no junction capacity; off, the game's rule as it was
+        const SizedCity grids(16);
+        // a 3x3 ring at (5,5)-(7,7), two-way roads to the middle of each side
+        const auto arms = [](Roads& r) {
+            r.Ring(5, 5, 2);
+            r.Road(1, 6, 5, 6, 0, true);
+            r.Road(11, 6, 7, 6, 0, true);
+            r.Road(6, 1, 6, 5, 0, true);
+            r.Road(6, 11, 6, 7, 0, true);
+        };
+        Roads on(random, true), off(random, false);
+        for (Roads* r : {&on, &off}) arms(*r), r->Update();
+        CHECK(on.sim.Roundabout(5, 5) && on.sim.Roundabout(6, 5) && on.sim.Roundabout(5, 6) && !on.sim.Roundabout(6, 6) && !on.sim.Roundabout(4, 6));
+        CHECK(!off.sim.Roundabout(5, 6));
+        CHECK(on.Capacity(5, 6) == 2000 && on.Capacity(5, 5) == 2000 && on.Capacity(4, 6) == 1000 && on.Capacity(3, 6) == 1000);
+        CHECK(off.Capacity(5, 6) == 1400 && off.Capacity(5, 5) == 1600 && off.Capacity(4, 6) == 800 && off.Capacity(3, 6) == 900);
+        // broken far from the west and south joins, then closed again: each time as a road change's rectangle (2 cells) says
+        const auto whole = [&](Roads& r) {
+            std::vector<int> capacities;
+            for (int x = 0; x < 16; ++x)
+                for (int z = 0; z < 16; ++z) capacities.push_back(r.Capacity(x, z));
+            return capacities;
+        };
+        const std::vector<int> closed = whole(on);
+        on.Cut(6, 5, 2);
+        on.Update(4, 3, 9, 7);
+        CHECK(!on.sim.Roundabout(5, 6) && on.Capacity(5, 6) == 1400 && on.Capacity(6, 7) == 1400 && on.Capacity(6, 9) == 900);
+        const std::vector<int> broken = whole(on);
+        on.Update();
+        CHECK(whole(on) == broken);
+        on.Road(6, 5, 7, 5, 10, false);
+        on.Update(4, 3, 9, 7);
+        CHECK(on.sim.Roundabout(5, 6) && whole(on) == closed);
+
+        // unrelated junctions near the ring keep their own penalty, on the ring too: two crossings on the west road
+        Roads near(random, true);
+        arms(near);
+        near.Road(3, 4, 3, 8, 0, true);
+        near.Road(2, 4, 2, 8, 0, true);
+        near.Update();
+        CHECK(near.sim.Roundabout(5, 6) && !near.sim.Roundabout(3, 6));
+        CHECK(near.Capacity(3, 6) == 700 && near.Capacity(2, 6) == 700 && near.Capacity(4, 6) == 800 && near.Capacity(5, 6) == 1800);
+
+        // a 2x2 ring in the map's corner
+        Roads corner(random, true);
+        corner.Ring(0, 0, 1);
+        corner.Road(5, 0, 1, 0, 0, true);
+        corner.Road(0, 5, 0, 1, 0, true);
+        corner.Update();
+        for (int x = 0; x < 2; ++x) CHECK(corner.sim.Roundabout(x, 0) && corner.sim.Roundabout(x, 1));
+        CHECK(corner.Capacity(1, 0) == 2000 && corner.Capacity(2, 0) == 1000);
+        corner.in.insert({0, 0, 0});   // a link off the map
+        corner.Update();
+        CHECK(!corner.sim.Roundabout(1, 1));
+
+        // not roundabouts: a two-way loop, an avenue's, a highway's, an ordinary crossing, a ring a road goes through
+        const auto plain = [&](auto lay) {
+            Roads r(random, true);
+            lay(r);
+            r.Update();
+            for (int x = 0; x < 16; ++x)
+                for (int z = 0; z < 16; ++z)
+                    if (r.sim.Roundabout(x, z)) return false;
+            return true;
+        };
+        CHECK(plain([](Roads& r) {
+            r.Road(5, 5, 7, 5, 0, true), r.Road(7, 5, 7, 7, 0, true), r.Road(7, 7, 5, 7, 0, true), r.Road(5, 7, 5, 5, 0, true);
+        }));
+        CHECK(plain([](Roads& r) { r.Ring(5, 5, 2, 6); }));
+        CHECK(plain([](Roads& r) { r.Ring(5, 5, 1, 12); }));
+        CHECK(plain([](Roads& r) { r.Road(1, 6, 11, 6, 0, true), r.Road(6, 1, 6, 11, 0, true); }));
+        CHECK(plain([](Roads& r) { r.Ring(5, 5, 1), r.Road(1, 5, 5, 5, 0, true), r.Road(5, 1, 5, 5, 0, true); }));
+        CHECK(plain([](Roads& r) { r.Ring(5, 5, 3); }));   // 4x4: too large
+
+    }
+    {   // a large road edit: the whole of a 256 city of streets four apart
+        const SizedCity grids(256);
+        double ms[2];
+        for (const bool mod : {false, true}) {
+            Roads big(random, mod, 256);
+            for (int i = 0; i < 256; i += 4) big.Road(0, i, 255, i, 0, true), big.Road(i, 0, i, 255, 0, true);
+            big.Update();
+            big.sim.InvalidateIntersectionData(0, 0, 255, 255);
+            const auto began = std::chrono::steady_clock::now();
+            big.sim.UpdateIntersectionData();
+            ms[mod] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+        }
+        std::printf("junctions at 256, the whole city: %.1f ms off, %.1f ms with the mod\n", ms[0], ms[1]);
     }
 
     if (failures) return 1;

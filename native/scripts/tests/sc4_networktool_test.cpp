@@ -16,6 +16,7 @@
 #include <fstream>
 #include <string>
 #include "platform/MainSide.h"
+#include "platform/SimClock.h"
 #include "sc4/NetworkTool.h"
 #include "sc4/Occupant.h"
 #include "sc4/ResourceAsFile.h"
@@ -1307,6 +1308,20 @@ int main() {
             CHECK(f.host.removedPieces.size() == 2 && f.host.pieces.empty());
             CHECK(f.host.demolishedPieces.size() == 2);
             (void)b;
+            SetNetworkToolHost(nullptr);
+        }
+        // (c) a fixed-step run removes the pieces in the order found, wherever they lie: given here against the address order
+        {
+            Fixture f;
+            SetNetworkToolHost(&f.host);
+            CHECK(f.tool->Init());
+            std::vector<cSC4NetworkOccupant*> given;
+            for (std::uint32_t x : {20u, 23u, 26u}) given.push_back(makePiece(f.host, x, 8, 0, 0));
+            std::sort(given.rbegin(), given.rend(), std::less<cSC4NetworkOccupant*>());
+            platform::FixedStepState().on = true;
+            f.tool->DestroyOccupantsAndResolve(given);
+            platform::FixedStepState().on = false;
+            CHECK(f.host.removedPieces == given);
             SetNetworkToolHost(nullptr);
         }
     }

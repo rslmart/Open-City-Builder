@@ -4,11 +4,13 @@
 #include "sc4/AutomataController.h"
 
 #include <cmath>
+#include <cstring>
 
 #include "gz/StreamOps.h"
 #include "sc4/AutomataAttractor.h"   // tAttractorTemplate (constructed by CreateTemplateInstance, as in the original)
 #include "sc4/DBSegment.h"
 #include "sc4/GeometryUtilities.h"
+#include "sc4/PlaceRevisions.h"
 
 namespace sc4 {
 
@@ -325,6 +327,43 @@ void cSC4AutomataController::UpdateInView(const float* lo, const float* hi) {
         }
     }
     SetFlag(kCtrlFlagInView, visible);
+}
+
+// A visit of the walk (MoveController, then HandleViewChanged) reads, and who changes it:
+//  - the flags (SetFlag, SetTemplate, Read ...), the occupant and its position and box (whoever moves it), the own position
+//    (SetPosition, Init), the template's radius: no message tells of these, so they are read again and compared;
+//  - the lot under the occupant's position and the terrain at the box's corners: marked where they change (sc4/PlaceRevisions.h);
+//  - the view and the city's size: the host's ViewRevision.
+// It writes the tract rect with the tract lists, and the flag "in view", both from the above alone. While all of it is as it was left by
+// the last visit, another one would find the same tracts and set the same flag. (The grid's Add/RemoveController and a MoveController from
+// elsewhere leave other tracts, which then differ from the noted ones.)
+cSC4AutomataController::WalkState cSC4AutomataController::ReadWalk() const {
+    WalkState s;
+    s.occupant = occupant_;
+    GetPosition(s.position);
+    if (occupant_ && !CheckFlag(kCtrlFlagFixedPosition | kCtrlFlagBoxFromPosition)) {
+        float lo[3], hi[3];
+        occupant_->GetBoundingBox(lo, hi);
+        s.box[0] = lo[0];
+        s.box[1] = lo[2];
+        s.box[2] = hi[0];
+        s.box[3] = hi[2];
+    }
+    s.radius = GetRadius();
+    s.flags = flags_;
+    std::memcpy(s.tracts, tractRect_, 4);
+    return s;
+}
+
+bool cSC4AutomataController::SameSinceWalk(std::uint64_t view) const {
+    if (walked_.at < view) return false;
+    WalkState s = ReadWalk();
+    s.at = walked_.at;
+    static_assert(sizeof(WalkState) == 56);   // no gaps: compared to the last bit
+    const cPlaceRevisions& places = PlaceRevisions();
+    return std::memcmp(&s, &walked_, sizeof s) == 0 &&
+           places.SameSince(s.at, places.BlockOf(s.position[0]), places.BlockOf(s.position[2])) &&
+           places.SameSince(s.at, s.tracts[0], s.tracts[1]) && places.SameSince(s.at, s.tracts[2], s.tracts[3]);   // the corners' blocks
 }
 
 void cSC4AutomataController::GetPosition(float* xyz) const {

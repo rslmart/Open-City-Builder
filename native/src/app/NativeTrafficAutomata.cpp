@@ -708,6 +708,20 @@ void NativeTrainReport(int limit) {
     std::printf("trains: %d engines (%d mass transit), %d cars in trains, %d cars in the manager, %d buses\n", engines, transit, cars, loose, buses);
 }
 
+// port (mod "realistic"): what kind of junction the road of a cell is, for the road query and netconn: "Roundabout" (with the
+// mod on only), else from the visible cars' lights and stop signs; "" for no junction.
+std::string NativeJunctionKind(int x, int z) {
+    auto* simulator = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator);
+    auto* map = Component<cSC4TrafficNetworkMap>(CityComponent::TrafficNetwork);
+    cSC4City* city = HostCity();
+    if (!simulator || !map || !city || x < 0 || z < 0 || x >= city->CellCountX() || z >= city->CellCountZ()) return {};
+    if (simulator->Roundabout(x, z)) return "Roundabout";
+    unsigned entries = 0;
+    for (int side = 0; side < 4; ++side)
+        if ((simulator->CellConnections(x, z).masks[1] >> (4 * side)) & 0xf) entries |= 1u << side;
+    return map->JunctionKind(x, z, entries, simulator->GetConnectionCount(1, x, z) > 2);
+}
+
 // Kit command `netconn X0 Z0 X1 Z1` (read-only): what the traffic simulator holds for each cell, after `netcells` printed the
 // network pieces: its network records (network n: 0 walk, 1 road, 2 rail, 3 subway, 4 elevated, 5 monorail), the connection
 // masks for travel types 0 walk, 1 car, 2 bus, 3 passenger train, 5 freight train, 7 el train, 8 monorail as entry>exits
@@ -726,7 +740,8 @@ void NativeNetworkConnectionReport(int x0, int z0, int x1, int z1) {
             std::string line, nets;
             for (int n = 0; n < 6; ++n)
                 if (const NetworkInfo* info = simulator->GetNetworkInfo(n, x, z))
-                    nets += " " + std::to_string(n) + "(piece " + std::to_string(info->pieceType) + " links " + std::to_string(info->connectionCount) + ")";
+                    nets += " " + std::to_string(n) + "(piece " + std::to_string(info->pieceType) + " links " + std::to_string(info->connectionCount) +
+                            " capacity " + std::to_string(std::lround(simulator->GetCapacity(n, x, z))) + ")";
             const TrafficCellConnections& c = simulator->CellConnections(x, z);
             for (int t : kTypes) {
                 std::string part;
@@ -743,6 +758,7 @@ void NativeNetworkConnectionReport(int x0, int z0, int x1, int z1) {
                 }
                 if (!part.empty()) line += " | t" + std::to_string(t) + part;
             }
+            if (const std::string kind = NativeJunctionKind(x, z); !kind.empty()) line += " | kind " + kind;
             const std::uint32_t id = simulator->SwitchIdAt(x, z);
             if (id) { line += " | switch " + std::to_string(id); ++switches[id]; }
             if (nets.empty() && line.empty()) continue;

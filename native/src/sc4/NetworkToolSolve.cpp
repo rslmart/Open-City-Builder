@@ -9,6 +9,7 @@
 //
 // Port note: the original's sets are __gnu_cxx::hash_set; std::unordered_set walks them in another order. Where the
 // walk order matters (which unsolved cell ApplyNetworkRules picks first) a different but equally valid order results.
+#include "platform/StableOrder.h"
 #include "sc4/NetworkTool.h"
 #include "sc4/NamSettings.h"
 #include "sc4/Occupant.h"
@@ -3585,8 +3586,9 @@ std::uint32_t FirstTypeOf(std::uint32_t flags) {
 // Mac i386 0x00128fae (network-tools.md §10). Rounds until nothing is queued and no cell waits for a re-solve:
 //   1. close the set: every queued piece drops its edge from the neighbours it connects to (their cells are re-solved);
 //      a grouped edge, an immovable neighbour, an intersection or a tunnel portal pulls more pieces in;
-//   2. remove the pieces in pointer order (std::set): those on a destroyed cell (the caller's cells, and the cells a
-//      destroyed piece's grouped edges lead to) go outright, the others through RemoveOrReplaceOccupant;
+//   2. remove the pieces in pointer order (std::set; a fixed-step run: the order found, platform/StableOrder.h): those on a
+//      destroyed cell (the caller's cells, and the cells a destroyed piece's grouped edges lead to) go outright, the others
+//      through RemoveOrReplaceOccupant;
 //   3. re-solve: the movable pieces within two cells of every re-solve cell, then insert the solved pieces;
 //   4. a piece the solve left unsolved loses its weaker network type (two types) or is queued for removal; a lot
 //      connection node is only marked unusable.
@@ -3609,9 +3611,12 @@ void cSC4NetworkTool::DestroyOccupantsAndResolve(const std::vector<cSC4NetworkOc
 
     int rounds = 0;
     do {
-        std::set<cSC4NetworkOccupant*> removal;   // one reference each
+        platform::StableRanks ranks;   // the removal's order reaches saved lists (the traffic simulator's road cells)
+        const auto order = [&ranks](cSC4NetworkOccupant* a, cSC4NetworkOccupant* b) { return ranks.Less(a, b); };
+        std::set<cSC4NetworkOccupant*, decltype(order)> removal(order);   // one reference each
         std::set<cSC4NetworkOccupant*> visited;
-        auto addToRemoval = [&removal](cSC4NetworkOccupant* piece) {   // takes over the caller's reference
+        auto addToRemoval = [&](cSC4NetworkOccupant* piece) {   // takes over the caller's reference
+            ranks.Add(piece);
             if (!removal.insert(piece).second) piece->Release();
         };
         auto addIntersectionPieces = [&](cSC4NetworkOccupant* piece) {

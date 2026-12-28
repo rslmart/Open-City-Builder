@@ -6,8 +6,10 @@
 // (PostSound).
 #include <cstdint>
 #include "platform/Unwired.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #include "app/NativeAudio.h"
 #include "app/NativeCity.h"
@@ -20,6 +22,8 @@
 #include "sc4/AutomataScriptSystem.h"
 #include "sc4/Automaton.h"
 #include "sc4/Lot.h"
+#include "sc4/Render3D.h"
+#include "sc4/ViewUtilities.h"
 #include "sc4/ZoneDeveloper.h"
 #include "sc4/cSC4City.h"
 #include "sc4/cSTETerrain.h"
@@ -65,6 +69,28 @@ struct NativeAutomataControllerHost final : IAutomataControllerHost {
     }
     void BeginWalk() override { walk_ = Walk{true, Terrain(), Lots(), CityWidth(), CityDepth()}; }
     void EndWalk() override { walk_ = Walk{}; }
+    // All that IsPointInViewFrustum reads, compared to the last bit: nothing tells of every camera change.
+    std::uint64_t ViewRevision() override {
+        const SC4ViewUtilities* view = CityRenderer() ? CityRenderer()->GetViewUtilities() : nullptr;
+        ViewKey key;
+        key.objects[0] = view;
+        key.objects[1] = walk_.terrain;
+        key.objects[2] = walk_.lots;
+        key.size[0] = walk_.width;
+        key.size[1] = walk_.depth;
+        if (view) {
+            const FrustumBounds& f = view->ViewFrustum();
+            key.camera = view->Projection();
+            const float limits[6] = {f.subLeft, f.subRight, f.subLow, f.subHigh, f.nearPlane, f.farPlane};
+            std::copy(limits, limits + 6, key.limits);
+        }
+        static_assert(sizeof key == 88);   // no gaps
+        if (std::memcmp(&key, &viewKey_, sizeof key) != 0) {
+            viewKey_ = key;
+            viewRevision_ = NextRevision();
+        }
+        return viewRevision_;
+    }
     bool GetOccupantLot(cISC4Occupant* occupant, SC4CellRect& rect, std::uint32_t& facing) override {
         cSC4ZoneDeveloper* lots = walk_.on ? walk_.lots : Lots();
         cSC4Lot* lot = lots && occupant ? lots->GetOccupantLot(occupant) : nullptr;
@@ -130,6 +156,12 @@ private:
         cSC4ZoneDeveloper* lots = nullptr;
         float width = 0.0f, depth = 0.0f;
     } walk_;
+    struct ViewKey {
+        const void* objects[3] = {};
+        scene::ViewProjection camera;
+        float limits[6] = {}, size[2] = {}, unused = 0.0f;
+    } viewKey_;
+    std::uint64_t viewRevision_ = NextRevision();
 };
 
 }  // namespace

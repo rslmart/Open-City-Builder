@@ -1,6 +1,5 @@
 #include "dbpf/DBPFReader.h"
 
-#include <cstdio>
 #include <cstring>
 
 namespace dbpf {
@@ -58,40 +57,76 @@ bool QfsDecompress(const uint8_t* src, size_t n, std::vector<uint8_t>& out) {
     return o == outSize;
 }
 
-bool Package::Open(const std::string& path) {
-    FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) return false;
-    std::fseek(f, 0, SEEK_END);
-    long len = std::ftell(f);
-    std::fseek(f, 0, SEEK_SET);
-    if (len < 96) { std::fclose(f); return false; }
-    file_.resize(size_t(len));
-    size_t got = std::fread(file_.data(), 1, file_.size(), f);
-    std::fclose(f);
-    if (got != file_.size() || std::memcmp(file_.data(), "DBPF", 4) != 0) return false;
-    major_ = Rd32(&file_[4]);
-    uint32_t count = Rd32(&file_[0x24]), off = Rd32(&file_[0x28]);
-    if (uint64_t(off) + uint64_t(count) * 20 > file_.size()) return false;
+// Read in parts, a save's index has some hundred lines and its pictures a few MB.
+static constexpr uint64_t kMostInParts = 32u << 20, kMostLinesInParts = 1u << 16;
+
+// File positions in 64 bits, on Windows too (long has 32 there).
+static bool Seek(std::FILE* f, int64_t offset, int origin) {
+#if defined(_WIN32)
+    return ::_fseeki64(f, offset, origin) == 0;
+#else
+    return ::fseeko(f, static_cast<off_t>(offset), origin) == 0;
+#endif
+}
+
+static int64_t Tell(std::FILE* f) {
+#if defined(_WIN32)
+    return ::_ftelli64(f);
+#else
+    return ::ftello(f);
+#endif
+}
+
+bool Package::Load(uint64_t offset, uint64_t size, std::vector<uint8_t>& out) const {
+    if (offset > length_ || size > length_ - offset) return false;   // before anything is allocated
+    if (!stream_) {
+        out.assign(file_.begin() + std::ptrdiff_t(offset), file_.begin() + std::ptrdiff_t(offset + size));
+        return true;
+    }
+    if (size > kMostInParts) return false;   // a damaged length may still lie inside a large file
+    out.resize(size_t(size));
+    if (!Seek(stream_.get(), int64_t(offset), SEEK_SET) || std::fread(out.data(), 1, out.size(), stream_.get()) != out.size()) return false;
+    bytesRead_ += size;
+    return true;
+}
+
+bool Package::Open(const std::string& path, bool whole) {
+    stream_.reset(std::fopen(path.c_str(), "rb"));
+    if (!stream_ || !Seek(stream_.get(), 0, SEEK_END)) return false;
+    const int64_t len = Tell(stream_.get());
+    if (len < 96 || !Seek(stream_.get(), 0, SEEK_SET)) return false;
+    length_ = uint64_t(len);
+    if (whole) {
+        file_.resize(size_t(len));
+        if (std::fread(file_.data(), 1, file_.size(), stream_.get()) != file_.size()) return false;
+        bytesRead_ = length_;
+        stream_.reset();
+    }
+    std::vector<uint8_t> header, index, dir;
+    if (!Load(0, 96, header) || std::memcmp(header.data(), "DBPF", 4) != 0) return false;
+    major_ = Rd32(&header[4]);
+    uint32_t count = Rd32(&header[0x24]), off = Rd32(&header[0x28]);
+    if ((!whole && count > kMostLinesInParts) || !Load(off, uint64_t(count) * 20, index)) return false;
     entries_.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
-        const uint8_t* e = &file_[off + size_t(i) * 20];
+        const uint8_t* e = &index[size_t(i) * 20];
         Entry en;
         en.id = {Rd32(e), Rd32(e + 4), Rd32(e + 8)};
         en.offset = Rd32(e + 12);
         en.size = Rd32(e + 16);
+        lookup_.emplace(en.id, entries_.size());   // the first of a key
         entries_.push_back(en);
     }
     // DIR record: (type, group, instance, uncompressedSize) * n
     for (const Entry& d : entries_) {
-        if (d.id.type != 0xe86b1eef) continue;
-        for (uint32_t q = 0; q + 16 <= d.size; q += 16) {
-            const uint8_t* r = &file_[d.offset + q];
+        if (d.id.type != 0xe86b1eef || d.size < 16) continue;
+        if (!Load(d.offset, d.size, dir)) continue;   // damaged: the plain records can still be read
+        for (size_t q = 0; q + 16 <= dir.size(); q += 16) {
+            const uint8_t* r = &dir[q];
             TypeGroupInstance k{Rd32(r), Rd32(r + 4), Rd32(r + 8)};
-            for (Entry& t : entries_)
-                if (t.id == k) { t.uncompressedSize = Rd32(r + 12); break; }
+            if (auto it = lookup_.find(k); it != lookup_.end()) entries_[it->second].uncompressedSize = Rd32(r + 12);
         }
     }
-    for (size_t i = 0; i < entries_.size(); ++i) lookup_.emplace(entries_[i].id, i);
     return true;
 }
 
@@ -106,10 +141,10 @@ const Entry* Package::FindFirstOfType(uint32_t t) const {
 }
 
 bool Package::Read(const Entry& e, std::vector<uint8_t>& out) const {
-    if (uint64_t(e.offset) + e.size > file_.size()) return false;
-    const uint8_t* p = &file_[e.offset];
-    if (e.uncompressedSize) return QfsDecompress(p, e.size, out);
-    out.assign(p, p + e.size);
+    std::vector<uint8_t> stored;
+    if (!Load(e.offset, e.size, stored)) return false;
+    if (e.uncompressedSize) return QfsDecompress(stored.data(), stored.size(), out);
+    out.swap(stored);
     return true;
 }
 

@@ -390,7 +390,7 @@ public:
         cRZString path;
         city->GetCitySaveFilePath(path);
         dbpf::Package package;
-        if (path.Strlen() == 0 || !package.Open(path.ToChar())) return false;
+        if (path.Strlen() == 0 || !package.Open(path.ToChar(), false)) return false;   // the pictures only, not the whole city
         auto load = [&](std::uint32_t instance) -> cIGZBuffer* {
             const dbpf::Entry* entry = package.Find(0x8a2482b9, 0x4a2482bb, instance);
             std::vector<std::uint8_t> bytes;

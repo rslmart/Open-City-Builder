@@ -151,7 +151,8 @@ struct FakeOccupant final : ITrafficAutomatonOccupant {
     void ClearNetworkFlag(std::uint32_t f) override { networkFlags &= ~f; }
     bool ConnectsToNeighbor(int, std::uint32_t) const override { return true; }
     cISC4Occupant* AsOccupant() override { return &base; }
-    ITrafficNetworkMapPathInfo* GetPathInfo() override { return nullptr; }
+    ITrafficNetworkMapPathInfo* crossing = nullptr;   // a level crossing on the map
+    ITrafficNetworkMapPathInfo* GetPathInfo() override { return crossing; }
     void ReleasePathInfo() override {}
     bool PathConnectionExists(std::uint32_t, std::uint8_t, std::uint8_t) const override { return true; }
     bool IsIntersection() const override { return false; }
@@ -826,6 +827,110 @@ void TestTrainPlayerDrive() {
     engine->Shutdown();
     engine->Release();
     car->Release();
+}
+
+// Longer trains than the original's (15 freight cars) on short tracks, the cars added the normal way. The engine is put
+// 4 units on at a time, with the lookahead and the claim the game leaves at each new tile; one tile is a level crossing.
+struct RailCrossingPath final : ITrafficNetworkMapPathInfo {
+    bool IsIntersection(std::uint32_t type) override { return type == 3; }
+    int SnapPointToAnyPath(cS3DVector3&, std::uint32_t, std::uint32_t*) override { return 0; }
+    int GetStopPointCount(std::uint32_t, std::uint8_t, std::uint8_t, std::uint8_t) override { return 1; }
+    bool GetJunctionKeys(std::uint32_t, std::uint8_t, std::vector<std::uint32_t>&) override { return false; }
+    void MakeTunnelPaths(ITrafficNetworkMapOccupant*, ITrafficNetworkMapOccupant*) override {}
+};
+struct LoopEngine final : cSC4Train {
+    using cSC4Train::cSC4Train;
+    void SetRadiusForTest(float radius) { radius_ = radius; }
+    void Claim(const std::deque<tLookaheadNode>& ahead) {   // as cSC4Train::ChooseNewDestination: all, then the newest
+        const bool first = lookahead_.empty();
+        lookahead_ = ahead;
+        for (const tLookaheadNode& node : lookahead_)
+            if (first || &node == &lookahead_.back()) MarkTrainInCell(node, true);
+    }
+    void Put(const cS3DVector3& nose, const cS3DVector3& heading) {
+        pathPos_ = nose;
+        backPoint_ = Vec(nose.x - 8.0f * heading.x, 0, nose.z - 8.0f * heading.z);
+        const float at[3] = {nose.x - 4.0f * heading.x, 0, nose.z - 4.0f * heading.z}, facing[3] = {heading.x, 0, heading.z};
+        MoveTo(at, facing);
+    }
+};
+void TestLongTrainShortTrack() {
+    for (const bool loop : {false, true}) {
+        World world;
+        std::vector<std::pair<int, int>> cells;   // a straight line of 8 tiles, or the ring round 6 x 4 cells (16 tiles)
+        for (int x = 0; x < (loop ? 6 : 8); ++x) cells.push_back({x, 0});
+        if (loop) {
+            for (int z = 1; z < 4; ++z) cells.push_back({5, z});
+            for (int x = 4; x >= 0; --x) cells.push_back({x, 3});
+            for (int z = 2; z > 0; --z) cells.push_back({0, z});
+        }
+        const int tiles = static_cast<int>(cells.size());
+        cSC4PathInfo* info = MakePathInfo();
+        std::vector<FakeOccupant*> track;
+        std::vector<std::uint32_t> keys;
+        std::vector<cS3DVector3> from, heading;
+        for (int i = 0; i < tiles; ++i) {
+            const auto [x, z] = cells[i];
+            const auto [nx, nz] = loop ? cells[(i + 1) % tiles] : std::pair<int, int>{x + 1, z};
+            const float dx = static_cast<float>(nx - x), dz = static_cast<float>(nz - z);
+            heading.push_back(Vec(dx, 0, dz));
+            from.push_back(Vec(16.0f * x + 8 - 8 * dx, 0, 16.0f * z + 8 - 8 * dz));
+            keys.push_back(AddPath(info, 3, 0, static_cast<std::uint8_t>(i), {from[i], Vec(from[i].x + 16 * dx, 0, from[i].z + 16 * dz)}));
+            track.push_back(Own(MakeOccupant(info)));
+            track[i]->cellX = x;
+            track[i]->cellZ = z;
+        }
+        RailCrossingPath crossingPath;
+        FakeOccupant* crossing = track[3];
+        crossing->crossing = &crossingPath;
+        crossing->base.cells = SC4CellRect{3, 0, 3, 0};
+        CHECK(world.map->HandleNetworkOccupantUsable(crossing, false));
+
+        auto* engine = new LoopEngine(&world.host, &world.automatonHost);
+        engine->AddRef();
+        engine->AddOccupantGroup(kTrainGroupFreightEngine);
+        engine->Init();
+        engine->SetRadiusForTest(8.0f);
+        engine->SetDesiredNumCars(25);
+        std::vector<TestRailCar*> cars;
+        std::size_t longest = 0;
+        for (int step = 0, at = -1; step < (loop ? 3 * 4 * tiles : 4 * tiles); ++step) {
+            const int tile = step / 4 % tiles;
+            const float into = 4.0f * (step % 4);
+            if (tile != at) {
+                at = tile;
+                engine->SetPath(track[tile], keys[tile], &info->GetPath(keys[tile], nullptr)->points, true);
+                std::deque<tLookaheadNode> ahead;
+                for (int k = 0; k <= 6 && (loop || tile + k < tiles); ++k) {
+                    ahead.emplace_back();
+                    ahead.back().occupant = track[(tile + k) % tiles];
+                }
+                engine->Claim(ahead);
+            }
+            engine->Put(Vec(from[tile].x + into * heading[tile].x, 0, from[tile].z + into * heading[tile].z), heading[tile]);
+            if (!world.manager.nextCreated) {
+                cars.push_back(new TestRailCar(&world.host, &world.automatonHost));
+                cars.back()->AddRef();
+                cars.back()->SetRadiusForTest(4.0f);
+                cars.back()->Init();
+                world.manager.nextCreated = cars.back();
+            }
+            engine->DoAnimationTick(0, 0.0f);
+            longest = std::max<std::size_t>(longest, engine->GetNumCars());
+            if (track[tile] == crossing) CHECK(world.map->GetIntersectionMap().at(crossing).automata.size() == 1);
+        }
+        if (loop) {   // it grew past 15 until it met itself, and stayed at 15 from there
+            CHECK(longest > 15 && engine->GetNumCars() == 15 && engine->GetDesiredNumCars() == 15);
+        } else {      // nothing repeats: the line ends before the train is full
+            CHECK(engine->GetNumCars() > 0 && engine->GetNumCars() < 25 && engine->GetDesiredNumCars() == 25);
+        }
+        engine->Shutdown();
+        for (TestRailCar* car : cars) car->Release();
+        engine->Release();
+        CHECK(world.map->HandleRemoveNetworkOccupant(crossing));
+        for (FakeOccupant* occupant : track) occupant->Release();
+        info->Release();
+    }
 }
 
 void TestTrain() {
@@ -2602,6 +2707,7 @@ int main() {
     TestPedestrian();
     TestTrailerVehicle();
     TestTrain();
+    TestLongTrainShortTrack();
     TestTrainPlayerDrive();
     TestMayorLimo();
     for (auto& cleanup : FakeCleanups()) cleanup();

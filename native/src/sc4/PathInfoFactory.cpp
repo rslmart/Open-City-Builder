@@ -148,7 +148,7 @@ bool cSC4PathInfoFactory::ParsePathText(IPathTextSource& source, std::uint32_t r
         if (!ReadUint32(source, exit, remaining) || (exit > 3 && exit != 0xff)) return false;
         cS3DVector3 point;
         if (!ReadVector3(source, point, remaining)) return false;
-        const std::uint32_t stopFlag = ((kind != 1) != rightHand) ? 0x20000000u : 0x10000000u;
+        const std::uint32_t stopFlag = ((kind != 2) != rightHand) ? 0x20000000u : 0x10000000u;
         info.NewStopPoint(point, (exit & 0xff) | ((entry & 0xff) << 8) | (type << 24) | stopFlag | ((lane & 0xff) << 16));
     }
     info.MakeBidirectionalPaths();

@@ -280,6 +280,7 @@ public:
     virtual void SetBudgetIncome(bool massTransit, int line, std::int64_t amount) { (void)massTransit; (void)line; (void)amount; }
     virtual void RecordHistory(std::uint32_t id, std::uint32_t value) { (void)id; (void)value; }   // history warehouse slot 12
     virtual bool OrdinanceOn(std::uint32_t id) { (void)id; return false; }                         // carpool 0xa2bf1ddc
+    virtual bool RealisticJunctions() { return false; }   // port: the mod "realistic", asked when a city is opened
     virtual void PostTrafficMapChanged() {}                                                         // 0x69247dc7
     // CheckForAccident: the view utilities' visible terrain rectangle (i386 +0x3ec..+0x3f8: min x, min z, max x, max z; false
     // without a view); an accident on the network piece at a cell (SL::spCity vslot 0xac's CreateAccident(the traffic map tile's
@@ -639,6 +640,8 @@ public:
     void DoLotActivated(ITrafficLot* lot);                         // 0x00723AF0
     void DoLotDeactivated(ITrafficLot* lot);                       // 0x0071E2F0
     void UpdateIntersectionData();                                 // 0x0071B9A0
+    bool RealisticJunctions() const { return realisticJunctions_; }
+    bool Roundabout(int x, int z) const;                           // port (mod "realistic"); false with the mod off
     bool ConfirmRoute(const std::vector<std::uint8_t>& route) const;   // 0x0070E320
     // 0x00719910: mode 0 outbound, 1 return leg, 2 both directions.
     void ApplyRoute(const std::vector<std::uint8_t>& route, std::uint32_t count, const SC4RectInt32& sourceRect, int destX, int destZ,
@@ -793,6 +796,7 @@ private:
     int insertionMode_ = 0;
     std::uint64_t insertionPoint_ = 0;
     bool intersectionDirty_ = false;
+    bool realisticJunctions_ = false;   // port: ITrafficHost::RealisticJunctions, not saved
     int dirtyX0_ = 0, dirtyZ0_ = 0, dirtyX1_ = 0, dirtyZ1_ = 0;
 
     // neighbour connections: the four border tables, the pool map and its default pool

@@ -522,6 +522,8 @@ public:
     virtual const cISC4PathInfo* CellLanes(int x, int z, std::uint32_t networks) = 0;
     // traffic simulator vslot 0x30 GetTrafficEdgeDensity(x, z, travel type, reverse): the record's density (+0x20).
     virtual std::uint16_t EdgeDensity(int x, int z, int travelType, bool reverse) { (void)x; (void)z; (void)travelType; (void)reverse; return 0; }
+    // port (mod "realistic"): what kind of junction the road of a cell is; "" for none, and with the mod off
+    virtual std::string JunctionKind(int x, int z) { (void)x; (void)z; return {}; }
 };
 
 class IQueryHost {

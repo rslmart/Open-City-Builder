@@ -2852,6 +2852,8 @@ int main() {
             bool Describe(cISC4Occupant*, QueryRouteOccupant& out) override { out.kind = 2; out.types = 1; return true; }
             const cISC4PathInfo* CellLanes(int, int, std::uint32_t) override { return nullptr; }
             std::uint16_t EdgeDensity(int, int, int, bool backwards) override { return backwards ? 7 : 3; }
+            std::string kind;
+            std::string JunctionKind(int, int) override { return kind; }
         } routes;
         const cRZAutoRefCount<cGZMessageServer2> server(new cGZMessageServer2());
         server->HoldForWindows(&native::IsMainSide);
@@ -2911,6 +2913,11 @@ int main() {
         CHECK(sends(net, 0xa456d95));
         platform::ToolReplyQueue().Run();
         CHECK(host.view.lastText.find(": 3") != std::string::npos && !routes.elsewhere);
+        const std::string numbers = host.view.lastText;   // the mod "realistic": the junction's kind goes above them
+        routes.kind = "Stop sign";
+        CHECK(sends(net, 0xa456d95));
+        platform::ToolReplyQueue().Run();
+        CHECK(host.view.lastText == "Stop sign\n" + numbers);
         struct Paths final : IQueryPathView {
             bool QueryInterface(std::uint32_t, void**) override { return false; }
             std::uint32_t AddRef() override { return 1; }

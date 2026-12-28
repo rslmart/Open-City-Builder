@@ -41,8 +41,9 @@ bool SplitHugeTile(const std::string& regionDir, int x, int z, int side, const s
 // region's config.bmp) only the marker goes, else the saves move back. Called when a region opens, before its saves are read.
 void SettleHugeTiles(const std::string& regionDir, const std::vector<cISC4Region::cLocation>& locations);
 
-// A new region whose every tile is 512x512 (the new-region dialog's "512x512 tiles" box): config.bmp cleared and covered with
-// 8x8 yellow squares (a bitmap side that is not a multiple of 8 leaves its last rows / columns empty).
-bool MakeHugeTileRegion(const std::string& regionDir);
+// A new region whose every tile is 512x512 (the new-region dialog's "512x512 tiles" box): config.bmp cleared, `side` squares a
+// side (the dialog's 32, 48 or 64), and covered with 8x8 yellow squares (a side that is not a multiple of 8 leaves its last
+// rows / columns empty).
+bool MakeHugeTileRegion(const std::string& regionDir, int side = 32);
 
 }  // namespace native

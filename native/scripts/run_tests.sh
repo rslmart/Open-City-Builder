@@ -60,6 +60,7 @@ declare -a TESTS=(
  "jobs_parallelfor:$T/jobs_parallelfor_test.cpp $S/jobs/ParallelRunner.cpp $S/jobs/JobSystem.cpp -lpthread"
  "ecs_jobsystem:$T/ecs_jobsystem_test.cpp -lpthread"
  "rz_fastcompression:$T/rz_fastcompression_test.cpp $S/rz/cRZFastCompression3.cpp $S/rz/cRZString.cpp $S/dbpf/DBPFReader.cpp"
+ "dbpf_reader:$T/dbpf_reader_test.cpp $S/dbpf/DBPFReader.cpp $S/rz/cRZFastCompression3.cpp $S/rz/cRZString.cpp"
  "rz_variant:$T/rz_variant_test.cpp $S/rz/cRZVariant.cpp $S/rz/cRZString.cpp"
  "rz_inifile:$T/rz_inifile_test.cpp $S/rz/cRZIniFile.cpp $S/rz/cRZFile.cpp $S/rz/cRZString.cpp $S/rz/RZStringUtils.cpp $S/rz/RZConvert.cpp"
  "audio_hitinifile:$T/audio_hitinifile_test.cpp $S/audio/HitIniFile.cpp $S/rz/cRZIniFile.cpp $S/rz/cRZFile.cpp $S/rz/cRZString.cpp $S/rz/RZStringUtils.cpp $S/rz/RZConvert.cpp"

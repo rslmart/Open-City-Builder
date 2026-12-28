@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <string>
 
 #include <sys/wait.h>
@@ -90,6 +91,33 @@ std::map<std::string, std::string> Files(const fs::path& dir) {
     for (const auto& entry : fs::recursive_directory_iterator(dir))
         if (entry.is_regular_file()) files[fs::relative(entry.path(), dir).string()] = Text(entry.path());
     return files;
+}
+
+// The new-region dialog's sizes: 32 squares a side writes the bitmap it always did (all yellow, 24-bit, bottom-up); 48 and 64
+// are read back by the region's own config.bmp reader as that many 512x512 tiles, up to the far corner.
+void RegionSizes(const fs::path& region) {
+    const std::string dir = region.string() + "/";
+    std::string expected = std::string("BM") + '\x36' + '\x0c' + std::string(6, '\0') + '\x36' + std::string(3, '\0') + '\x28' + std::string(3, '\0');
+    for (int i = 0; i < 2; ++i) expected += '\x20' + std::string(3, '\0');   // 32 wide, 32 high
+    expected += std::string("\x01\0\x18\0", 4) + std::string(4, '\0') + std::string("\0\x0c\0\0", 4);
+    for (int i = 0; i < 2; ++i) expected += std::string("\x13\x0b\0\0", 4);
+    expected += std::string(8, '\0');
+    for (int i = 0; i < 32 * 32; ++i) expected += std::string("\0\xff\xff", 3);
+    CHECK(native::MakeHugeTileRegion(dir) && Text(region / "config.bmp") == expected);
+    CHECK(native::MakeHugeTileRegion(dir, 32) && Text(region / "config.bmp") == expected);
+    for (int side : {48, 64}) {
+        CHECK(native::MakeHugeTileRegion(dir, side));
+        CHECK(Text(region / "config.bmp").size() == std::size_t(54 + side * side * 3));
+        cSC4Region read;
+        read.SetDirectoryName(cRZString("Region"));
+        read.Init();
+        std::vector<cISC4Region::cLocation> tiles;
+        read.GetCityLocations(tiles);
+        std::set<std::pair<int, int>> at;
+        for (const cISC4Region::cLocation& tile : tiles)
+            if (tile.size == 3 && tile.x % 8 == 0 && tile.z % 8 == 0 && tile.x < side && tile.z < side) at.insert({tile.x, tile.z});
+        CHECK(tiles.size() == std::size_t(side / 8) * (side / 8) && at.size() == tiles.size() && at.count({side - 8, side - 8}));
+    }
 }
 
 // Four 512x512 tiles, each combined from four large ones, into one 1024x1024 tile and back; then both stopped in the middle.
@@ -246,6 +274,7 @@ int main() {
     RegionFiles files;
     files.regions = root.string() + "/";
     SetRegionHost(&files);
+    RegionSizes(region);
     GiantTile(region);
     SetRegionHost(nullptr);
 
