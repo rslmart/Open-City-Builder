@@ -2811,15 +2811,16 @@ int main() {
         big.Update();
         const std::vector<int> empty = whole(big);
         FakeLot house;
-        big.host.lots[0][{7, 7}] = &house;   // as the zone developer reports a new lot, then a deleted one
-        big.sim.InsideRingChanged(7, 7, 7, 7);
+        // over the ring's east side and one cell inside; as the zone developer reports a new lot, then a deleted one
+        big.host.lots[0][{7, 7}] = big.host.lots[0][{8, 7}] = &house;
+        big.sim.InsideRingChanged(7, 7, 8, 7);
         big.sim.UpdateIntersectionData();
         const std::vector<int> built = whole(big);
         CHECK(!big.sim.Roundabout(4, 6) && built != empty);
         big.Update();
         CHECK(whole(big) == built);
         big.host.lots[0].clear();
-        big.sim.InsideRingChanged(7, 7, 7, 7);
+        big.sim.InsideRingChanged(7, 7, 8, 7);
         big.sim.UpdateIntersectionData();
         CHECK(whole(big) == empty);
         const auto piece = [&](int type) {   // on the cell (5,7)

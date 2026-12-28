@@ -966,7 +966,7 @@ bool cSC4TrafficSimulator::Roundabout(int x, int z) const {
     const auto builtInside = [this](int x0, int z0, int span) {
         for (int x = x0 + 1; x < x0 + span; ++x)
             for (int z = z0 + 1; z < z0 + span; ++z)
-                if (host_->LotAt(x, z, 0)) return true;
+                if (host_->CellHasLot(x, z)) return true;
         std::vector<cSC4NetworkOccupant*> pieces;
         host_->NetworkOccupantsInRect(x0 + 1, z0 + 1, x0 + span - 1, z0 + span - 1, pieces);
         bool built = false;
@@ -985,13 +985,13 @@ bool cSC4TrafficSimulator::Roundabout(int x, int z) const {
     return false;
 }
 
-// port (mod "realistic"): a lot, or a piece that carries no traffic, came or went: the cells of a 4x4 or 5x5 ring around it need
-// their capacities again. (A road or rail there is a connection change, which already reaches them.)
+// port (mod "realistic"): a lot, or a piece that carries no traffic, came or went: the cells of every 4x4 or 5x5 ring whose inside
+// it reaches need their capacities again. (A road or rail there is a connection change, which already reaches them.)
 void cSC4TrafficSimulator::InsideRingChanged(int x0, int z0, int x1, int z1) {
     if (!realisticJunctions_) return;
     for (int span = 3; span <= 4; ++span)
-        for (int cx = x1 - span + 1; cx < x0; ++cx)
-            for (int cz = z1 - span + 1; cz < z0; ++cz)
+        for (int cx = x0 - span + 1; cx < x1; ++cx)
+            for (int cz = z0 - span + 1; cz < z1; ++cz)
                 if (OneWayRing(cx, cz, span)) InvalidateIntersectionData(cx, cz, cx + span, cz + span);
 }
 

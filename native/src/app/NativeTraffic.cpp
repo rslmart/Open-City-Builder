@@ -320,6 +320,10 @@ public:
         cSC4ZoneDeveloper* developer = ZoneDeveloper();
         return View(developer ? developer->GetLot(x, z, filter == 1) : nullptr);
     }
+    bool CellHasLot(int x, int z) override {
+        cSC4ZoneDeveloper* developer = ZoneDeveloper();
+        return developer && developer->GetLot(x, z, false);
+    }
     bool RouteBatches() override { return BuiltinModOn("routebatches"); }
     void PrepareLotLookup() override { lotLookup_ = ZoneDeveloper(); }
     bool LotRectAt(int x, int z, SC4RectInt32& rect, sc4::cISCPropertyHolder*& holder) override {   // no view, no reference: nothing changes

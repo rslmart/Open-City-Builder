@@ -215,6 +215,7 @@ public:
     // `filter` is the second argument the original passes: 1 in the commute-map and trip-destination sweeps,
     // 0 in the single-cell lookups.
     virtual ITrafficLot* LotAt(int x, int z, int filter) = 0;
+    virtual bool CellHasLot(int x, int z) { return LotAt(x, z, 0) != nullptr; }   // port: the app answers without making a view
     // port (route batches): whether homes are searched in batches, asked when the city opens; then LotAt's lot (filter 0) by its
     // rectangle and property holder, in a call that changes nothing, after PrepareLotLookup and while the city stands still
     virtual bool RouteBatches() { return false; }
