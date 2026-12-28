@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 
@@ -126,19 +127,42 @@ std::vector<std::uint8_t> PackedListIndex::Finish() {
     return std::move(bytes_);
 }
 
-PackedListWriter::PackedListWriter()
-    : blocks_([this](PlainBlock&& block) {
-          const double start = platform::PerfNowMs();
-          const Bytes one = PackBlock(block);
-          packingMs_ += platform::PerfNowMs() - start;
-          if (one.empty()) return false;
-          packed_.insert(packed_.end(), one.begin(), one.end());
-          index_.Add(one);
-          return true;
-      }) {}
+bool BlockPacker::Send(PackedListWriter& list, PlainBlock&& block) {
+    while (lists_.size() >= kMostBlocks)
+        if (!Take()) return false;
+    packing_.Push([block = std::move(block)] {
+        const double start = platform::PerfNowMs();
+        Bytes bytes = PackBlock(block);
+        return Packed{std::move(bytes), platform::PerfNowMs() - start, std::this_thread::get_id()};
+    });
+    lists_.push_back(&list);
+    ++list.underWay_;
+    ++blocks_;
+    return !alone_ || Take();
+}
+
+bool BlockPacker::Take() {
+    const double start = platform::PerfNowMs();
+    const std::optional<Packed> packed = packing_.Take();
+    waitedMs_ += platform::PerfNowMs() - start;
+    PackedListWriter& list = *lists_.front();
+    lists_.pop_front();
+    --list.underWay_;
+    if (!packed || packed->bytes.empty()) return false;
+    packingMs_ += packed->ms;
+    ownBlocks_ += packed->thread == std::this_thread::get_id();
+    list.packed_.insert(list.packed_.end(), packed->bytes.begin(), packed->bytes.end());
+    list.index_.Add(packed->bytes);
+    return true;
+}
+
+PackedListWriter::PackedListWriter(BlockPacker& packer)
+    : packer_(packer), blocks_([this](PlainBlock&& block) { return packer_.Send(*this, std::move(block)); }) {}
 
 bool PackedListWriter::Finish(std::vector<std::uint8_t>& record) {
-    if (!blocks_.Finish()) return false;
+    if (!SendLast()) return false;
+    while (underWay_ != 0)
+        if (!packer_.Take()) return false;
     const Bytes end = index_.Finish();
     packed_.insert(packed_.end(), end.begin(), end.end());
     record = std::move(packed_);
@@ -147,7 +171,8 @@ bool PackedListWriter::Finish(std::vector<std::uint8_t>& record) {
 
 bool PackObjectList(const std::uint8_t* list, std::size_t length, std::vector<std::uint8_t>& packed) {
     packed.clear();
-    PackedListWriter writer;
+    BlockPacker packer(0);
+    PackedListWriter writer(packer);
     while (length != 0) {
         if (length < kSmallestObject) return false;
         const std::uint32_t size = Get32(list);

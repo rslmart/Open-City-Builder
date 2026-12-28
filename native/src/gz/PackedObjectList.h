@@ -14,10 +14,14 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
+
+#include "jobs/InOrder.h"
 
 struct PackedBlockHeader {
     enum Kind : std::uint16_t { kObjects = 0, kFirstPiece = 1, kNextPiece = 2 };
@@ -72,24 +76,54 @@ private:
     std::vector<std::uint8_t> bytes_;
 };
 
-// All of these in one, on one thread: the record of a list whose objects come one by one.
+class PackedListWriter;
+
+// Packs the blocks of a save's lists, on helpers of the worker pool while the lists' thread goes on. They reach their lists in the order in
+// which they came, so the number of helpers changes no byte. When it goes, no helper has anything of the save any more.
+class BlockPacker {
+public:
+    static constexpr std::size_t kMostHelpers = 6, kMostBlocks = 8;   // blocks: that wait or are in work, 4 MB each
+    explicit BlockPacker(std::size_t helpers) : alone_(helpers == 0), packing_(helpers) {}
+    bool Send(PackedListWriter& list, PlainBlock&& block);   // waits while there are too many. False: one could not be packed
+    bool Take();                                             // the oldest goes to its list
+    double PackingMs() const { return packingMs_; }          // of all threads
+    double WaitedMs() const { return waitedMs_; }            // the lists' thread, for a block or packing one itself
+    std::size_t Blocks() const { return blocks_; }
+    std::size_t OwnBlocks() const { return ownBlocks_; }     // that the lists' thread packed itself
+
+private:
+    struct Packed {
+        std::vector<std::uint8_t> bytes;
+        double ms;
+        std::thread::id thread;
+    };
+    const bool alone_;   // each block is packed as it comes
+    double packingMs_ = 0, waitedMs_ = 0;
+    std::size_t blocks_ = 0, ownBlocks_ = 0;
+    std::deque<PackedListWriter*> lists_;   // of the blocks in packing_
+    jobs::InOrder<Packed> packing_;
+};
+
+// All of these in one: the record of a list whose objects come one by one. It lives until the packer has gone or has given it all its blocks.
 class PackedListWriter {
 public:
-    PackedListWriter();
+    explicit PackedListWriter(BlockPacker& packer);
     PackedListWriter(const PackedListWriter&) = delete;
     PackedListWriter& operator=(const PackedListWriter&) = delete;
     bool Add(const std::uint8_t* body, std::size_t length) { return blocks_.Add(body, length); }   // as ObjectBlocks::Add
+    bool SendLast() { return blocks_.Finish(); }   // there are no more objects
     bool Finish(std::vector<std::uint8_t>& record);
-    double PackingMs() const { return packingMs_; }   // so far
 
 private:
+    friend class BlockPacker;
+    BlockPacker& packer_;
+    std::size_t underWay_ = 0;   // blocks the packer has
     std::vector<std::uint8_t> packed_;
     PackedListIndex index_;
-    double packingMs_ = 0;
     ObjectBlocks blocks_;
 };
 
-// A whole plain list. False, and `packed` empty: it is not framed as above (or a checksum is wrong) and must be written plain.
+// A whole plain list, on this thread. False, and `packed` empty: it is not framed as above (or a checksum is wrong) and must be written plain.
 bool PackObjectList(const std::uint8_t* list, std::size_t length, std::vector<std::uint8_t>& packed);
 
 // Unpacking. The record must stay in memory. Every failure leaves a text in `error`, with the block's number where one is at fault.

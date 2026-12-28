@@ -31,7 +31,7 @@
 #include "gz/cGZMessageServer2.h"
 #include "gz/cGZPersistResourceKeyList.h"
 #include "gz/cGZPersistResourceManager.h"
-#include "jobs/ParallelFor.h"
+#include "jobs/ParallelRunner.h"
 #include "platform/CityLock.h"
 #include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
@@ -945,6 +945,9 @@ int main() {
         --platform::CityLockData().parkDepth;
         CHECK(stock(newest()) && host.drawn == 4 && target.writtenOn == mainThread && notes(byMain) == before + 5);
         next();
+        jobs::JobSystem helpers(2);   // these two are packed, by helpers
+        jobs::SetParallelPool(&helpers);
+        hooks.writeLoadSaveVersion = [](cIGZPersistDBSegment* segment) { static_cast<sc4::cSC4DBSegment*>(segment)->PackLists(true); return true; };
         {   // the player's first save, asked for behind such a one, is drawn as ever
             std::atomic<bool> inside{false};
             target.during = [&] {
@@ -974,6 +977,8 @@ int main() {
                 leave();
             }
             CHECK(newest() == RecordsOf(host, own) && notes(bySim) == 10 && notes(byMain) == before + 5);
+            jobs::SetParallelPool(nullptr);
+            hooks.writeLoadSaveVersion = nullptr;
             platform::PerfLogWrite();
             std::ifstream in(log);
             double took = 0, waited = 0;

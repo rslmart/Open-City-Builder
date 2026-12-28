@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <atomic>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -6,6 +8,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <new>
 #include <optional>
 #include <string>
 #include <thread>
@@ -14,7 +17,7 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
-#include "jobs/ParallelFor.h"
+#include "jobs/ParallelRunner.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZString.h"
 #include "rz/cRZVariant.h"
@@ -22,6 +25,20 @@
 #include "gz/cGZPersistResourceKeyList.h"
 #include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
+
+// Large pieces of memory asked for by other threads than the main one: from the g_mostLarge-th on they are refused.
+static std::atomic<int> g_large{0}, g_mostLarge{INT_MAX};
+static std::thread::id g_main;
+void* operator new(std::size_t bytes) {
+    if (bytes > 1000000 && std::this_thread::get_id() != g_main && g_large++ >= g_mostLarge) throw std::bad_alloc();
+    if (void* const p = std::malloc(bytes ? bytes : 1)) return p;
+    throw std::bad_alloc();
+}
+void* operator new[](std::size_t bytes) { return operator new(bytes); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -475,6 +492,50 @@ void TestPackedRefusals(const std::string& path) {
     unlink(path.c_str());
 }
 
+// Helpers pack the blocks while the objects are collected: the file is the one that a thread alone makes, with any number of them, for a class
+// that goes on in a later round too. A save in which a helper finds no memory, or that breaks off while helpers have blocks of it, says no,
+// and has none of them left when it does: objects, segment and pool go at once (the address and thread checks).
+void TestPackedHelpers(const std::string& path) {
+    const auto save = [&](bool breaksOff) {
+        Nodes nodes;
+        const auto make = [&](std::uint32_t classId, std::uint32_t words) {
+            nodes.push_back(std::make_unique<Node>(classId));
+            nodes.back()->AddRef();
+            nodes.back()->value = static_cast<std::uint32_t>(nodes.size());
+            nodes.back()->words = words;
+            return nodes.back().get();
+        };
+        cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+        CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(false, true));
+        seg->PackLists(true);
+        cISC4DBSegmentOStream* os = nullptr;
+        CHECK(seg->OpenOStream(cGZPersistResourceKey{0x10101010, 0x20202020, 7}, &os, true));
+        for (int i = 0; i < 48; ++i) {   // four to a block; one of three pieces; every eighth names one of a lower class, and that one of this
+            Node* const node = make(kNodeClass, i == 20 ? 2300000 : 240000);
+            if (i % 8 == 0) (node->child = make(kEarlyClass, 240000))->child = make(kNodeClass, 200000);
+            node->unreadable = breaksOff && i == 40;
+            CHECK(SC4WriteGZSerializable(*os, node));
+        }
+        CHECK(seg->CloseOStream(os));
+        os->Release();
+        const bool saved = seg->SaveClassObjects();
+        return seg->Close() && saved;
+    };
+    CHECK(save(false));
+    const std::vector<unsigned char> alone = TakeFile(path);
+    for (const std::size_t helpers : {1u, 2u, 6u})
+        for (int round = 0; round < 3; ++round) {
+            jobs::JobSystem pool(helpers);
+            jobs::SetParallelPool(&pool);
+            CHECK(save(false) && TakeFile(path) == alone);
+            g_mostLarge = round == 0 ? g_large + 3 : INT_MAX;   // the second block of a helper
+            CHECK(!save(round != 0));
+            g_mostLarge = INT_MAX;
+            unlink(path.c_str());   // the next one is to begin a file
+            jobs::SetParallelPool(nullptr);
+        }
+}
+
 // A packed save loads back; a damaged one is refused, and the reason names the class and the block; a full disk fails the save.
 void TestPackedLoad(const std::string& path) {
     std::uint32_t sum = 0;
@@ -522,7 +583,7 @@ void TestPackedLoad(const std::string& path) {
     CHECK(refused("class aaaa0001: the packed list has no end") && g_created <= 5);   // nothing of it was used
     CHECK(save());
     change(list, [](auto& record) { record[record.size() / 2] ^= 1; });
-    CHECK(refused("class aaaa0001: block 1: damaged"));
+    CHECK(refused("class aaaa0001: block 1: damaged") && g_created <= 99 + 5);   // the objects of block 0 and of the other class
     CHECK(save());
     change(list, [](auto& record) { record[19] = 0x7f; });   // the first block's size is 2 GB
     CHECK(refused("class aaaa0001: block 0: its header is not the one in the index"));
@@ -543,6 +604,7 @@ void TestPackedLoad(const std::string& path) {
 }  // namespace
 
 int main() {
+    g_main = std::this_thread::get_id();
     Factory factory;
     SetSerializableFactory(&factory);
     std::string path = "/tmp/sc4_dbsegment_test_" + std::to_string(getpid()) + ".sc4";
@@ -555,7 +617,14 @@ int main() {
     TestHeld(path + ".held");
     TestPackedSave(path + ".packed");
     TestPackedRefusals(path + ".packed");
+    TestPackedHelpers(path + ".packed");
     TestPackedLoad(path + ".packed");
+    {   // the same with helpers, which have the damaged block before it is its turn
+        jobs::JobSystem pool(3);
+        jobs::SetParallelPool(&pool);
+        TestPackedLoad(path + ".packed");
+        jobs::SetParallelPool(nullptr);
+    }
 
     std::uint32_t leafId = 0;
     {

@@ -135,8 +135,8 @@ public:
     virtual bool PacksLists() const { return false; }
 };
 
-// The port's: a packed class record that is read as the plain one it stands for. One block is unpacked at a time, and none is passed over
-// unchecked, so made-up sizes take no memory.
+// The port's: a packed class record that is read as the plain one it stands for. Helpers unpack the next few blocks ahead, no more, and none
+// is shown or passed over unchecked, so made-up sizes take no memory.
 class cSC4PackedListRecord final : public cGZPersistDBSerialRecord {
 public:
     cSC4PackedListRecord(const cGZPersistResourceKey& key, std::vector<std::uint8_t> bytes);
@@ -154,12 +154,19 @@ public:
     void DoPostClose() override { accessFlags_ = 0; }
 
 private:
+    struct Unpacked {
+        std::vector<std::uint8_t> plain;
+        std::string fault;
+    };
+    static constexpr std::uint32_t kAhead = 4;
     bool Show(std::uint32_t block);
-    std::vector<std::uint8_t> bytes_, plain_;   // the record; the block that is unpacked
+    Unpacked Unpack(std::uint32_t block) const;   // any thread
+    std::vector<std::uint8_t> bytes_, plain_;   // the record; the block that is shown
     PackedObjectList list_;
     std::uint32_t at_ = 0;                      // in the plain list
-    std::uint32_t shown_ = 0, checked_ = 0;     // the unpacked block (once any is checked); the first that has not been unpacked yet
+    std::uint32_t shown_ = 0, checked_ = 0;     // the block that is shown (once any is checked); the first that has not been shown yet
     std::string fault_;
+    jobs::InOrder<Unpacked> ahead_{jobs::Helpers(kAhead)};   // checked_ and what follows. The last here: it goes first, and waits for the helpers
 };
 
 class cSC4DBSegmentIStream final : public cISC4DBSegmentIStream {
@@ -332,7 +339,7 @@ private:
     };
     void Reset();
     bool PackObject(cClassInfo& info, cSC4SaveBlock& block, cSC4DBSegmentOStream& stream, bool written, std::uint32_t& size);
-    bool WritePackedLists();
+    bool WritePackedLists(BlockPacker& packer);
     bool GetCRC(cIGZPersistDBSerialRecord* record, std::uint32_t length, std::uint32_t& crc);
     bool OnSetGZSerializable(const cIGZSerializable* object, std::uint32_t id, std::uint32_t classId);
     bool OnGetGZSerializable(cIGZSerializable** out, std::uint64_t id, std::uint32_t classId);

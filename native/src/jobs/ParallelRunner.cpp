@@ -5,6 +5,9 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <utility>
+
+#include "jobs/InOrder.h"
 
 namespace jobs {
 namespace {
@@ -58,6 +61,7 @@ void SetParallelPool(JobSystem* pool) {
     g_pool = pool;
     ParallelWidth() = pool ? pool->ThreadCount() : 0;
     SetParallelRunner(pool ? &RunParallel : nullptr);
+    JobPusherSlot() = pool ? +[](std::function<void()> job) { return g_pool->PushJob(std::move(job)); } : nullptr;
 }
 
 }  // namespace jobs

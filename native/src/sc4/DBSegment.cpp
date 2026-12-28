@@ -54,12 +54,26 @@ bool cSC4PackedListRecord::Show(std::uint32_t block) {
     if (!fault_.empty()) return false;
     if (checked_ != 0 && shown_ == block) return true;
     for (std::uint32_t next = std::min(checked_, block); next <= block; ++next) {
-        plain_.resize(list_.BlockSize(next));
-        if (!list_.Unpack(next, plain_.data(), fault_)) return false;
+        Unpacked now;
+        if (next < checked_) now = Unpack(next);   // a look back
+        else {
+            for (std::uint32_t more; ahead_.Size() <= kAhead && (more = next + static_cast<std::uint32_t>(ahead_.Size())) < list_.BlockCount();)
+                ahead_.Push([this, more] { return Unpack(more); });
+            now = ahead_.Take().value_or(Unpacked{{}, "block " + std::to_string(next) + ": there is not enough memory"});
+        }
+        fault_ = now.fault;
+        if (!fault_.empty()) return false;
+        plain_ = std::move(now.plain);
         shown_ = next;
         checked_ = std::max(checked_, next + 1);
     }
     return true;
+}
+
+cSC4PackedListRecord::Unpacked cSC4PackedListRecord::Unpack(std::uint32_t block) const {
+    Unpacked out{std::vector<std::uint8_t>(list_.BlockSize(block)), {}};
+    list_.Unpack(block, out.plain.data(), out.fault);
+    return out;
 }
 
 bool cSC4PackedListRecord::CheckAll() { return fault_.empty() && (checked_ == list_.BlockCount() || Show(list_.BlockCount() - 1)); }
@@ -511,7 +525,6 @@ bool cSC4COMSerializer::Close() {
     if (note)
         platform::PerfNote("city: save: %d rounds, %d objects, %llu bytes; collected %.1f ms, packed %.1f ms, closed %.1f ms, let go %.1f ms", parts_.rounds,
                            parts_.objects, static_cast<unsigned long long>(parts_.bytes), parts_.collected, parts_.packed, parts_.closed, platform::PerfNowMs() - start);
-    if (note && parts_.packedBytes != 0) platform::PerfNote("city: save: packed lists: %llu bytes", static_cast<unsigned long long>(parts_.packedBytes));
     return result;
 }
 
@@ -828,18 +841,14 @@ bool cSC4COMSerializer::PackObject(cClassInfo& info, cSC4SaveBlock& block, cSC4D
     return record->SetSize(0) && record->SeekAbsolute(0);
 }
 
-bool cSC4COMSerializer::WritePackedLists() {
+bool cSC4COMSerializer::WritePackedLists(BlockPacker& packer) {
+    for (auto& [classId, info] : classes_)
+        if (!info.packed || !info.packed->SendLast()) return false;   // (each has an object)
     for (auto& [classId, info] : classes_) {
-        if (!info.packed) return false;   // (each has an object)
         std::vector<std::uint8_t> record;
-        const double before = info.packed->PackingMs();
-        const bool whole = info.packed->Finish(record);
-        const double packing = info.packed->PackingMs();
-        parts_.packed += packing;   // it was in the other two
-        parts_.collected -= before;
-        parts_.closed -= packing - before;
+        if (!info.packed->Finish(record)) return false;
         info.packed.reset();
-        if (!whole || !segment_->AsIGZPersistDBSegment()->WriteRecord({classId, kClassObjectGroup, 0}, record.data(), static_cast<std::uint32_t>(record.size()))) return false;
+        if (!segment_->AsIGZPersistDBSegment()->WriteRecord({classId, kClassObjectGroup, 0}, record.data(), static_cast<std::uint32_t>(record.size()))) return false;
         parts_.packedBytes += record.size();
     }
     return true;
@@ -863,6 +872,7 @@ bool cSC4COMSerializer::SaveClassObjects() {
     std::int32_t savedCount = 0;
     std::int32_t processed = 0;
     bool failed = false;
+    BlockPacker packer(jobs::Helpers(BlockPacker::kMostHelpers));   // however this ends, no helper is left behind it
     cSC4SaveBlock block;
     while (processed != totalObjects_ && !failed) {
         const std::int32_t before = processed;
@@ -880,7 +890,7 @@ bool cSC4COMSerializer::SaveClassObjects() {
                 loose->AddRef();
                 loose->OpenLoose(segment_);
                 made = loose;
-                if (!info.packed) info.packed = std::make_unique<PackedListWriter>();
+                if (!info.packed) info.packed = std::make_unique<PackedListWriter>(packer);
             } else if (!segment_->OpenOStream(key, &made, false)) {
                 failed = true;
                 break;
@@ -955,8 +965,15 @@ bool cSC4COMSerializer::SaveClassObjects() {
     }
     if (failed) return false;
     if (pack) {
-        if (!WritePackedLists()) return false;
+        const double waited = packer.WaitedMs();   // it is in the time of the collecting, and what comes in that of the closing
+        if (!WritePackedLists(packer)) return false;
         lap(parts_.closed);
+        parts_.collected -= waited;
+        parts_.closed -= packer.WaitedMs() - waited;
+        parts_.packed = packer.PackingMs();
+        platform::PerfNote("city: save: packed lists: collected %.1f ms, waited for helpers %.1f ms, packed %.1f ms on up to %zu helper threads, %zu blocks (%zu by the city's own), %llu bytes",
+                           parts_.collected, packer.WaitedMs(), parts_.packed, jobs::Helpers(BlockPacker::kMostHelpers), packer.Blocks(), packer.OwnBlocks(),
+                           static_cast<unsigned long long>(parts_.packedBytes));
     }
 
     cISC4DBSegmentOStream* table = nullptr;
