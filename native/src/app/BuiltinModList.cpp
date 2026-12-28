@@ -309,8 +309,8 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          kCity, {}, {}, nullptr, true},
         {"lotfill", "Lots Filled In",
          "Narrow open strips between lots and the edge of built-up land get lawns, trees, bushes and fences in the style of the "
-         "lots beside them. Only the picture changes: the city, its saves and your clicks know nothing of them. In the making: "
-         "what is built after a city is opened is not followed yet. Takes effect when a city is opened.",
+         "lots beside them. Only the picture changes: the city, its saves and your clicks know nothing of them. "
+         "Takes effect when a city is opened.",
          kCity, {}, {}, nullptr, true},
         {"industryjobs", "Industry Jobs Multiplier",
          "Industrial buildings offer more jobs, and use power and water and pay taxes in proportion, so an industrial city "

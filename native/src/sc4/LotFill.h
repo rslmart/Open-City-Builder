@@ -6,9 +6,8 @@
 // open cell that shares a side with a developed lot, shared out into pieces by fixed squares of the map. One side of a piece,
 // the one with the lowest number of its place, leads: the kind of the lot beside it picks the set the piece is filled from.
 #pragma once
+#include <array>
 #include <cstdint>
-#include <map>
-#include <utility>
 #include <vector>
 
 namespace sc4::lotfill {
@@ -31,6 +30,7 @@ struct Cell {
     Ground ground = Ground::Open;
     Kind kind = Kind::None;   // of a developed lot
     bool planted = false;     // a tree or prop of the game or the player stands on it
+    bool operator==(const Cell&) const = default;
 };
 struct Map {
     int width = 0, depth = 0;     // cells in x and z
@@ -54,6 +54,7 @@ struct FillCell {
     bool beach = false;        // no lawn here
     std::uint32_t lawn = 0;    // lot base texture; 0 = none
     std::uint8_t alpha = 255;  // the lawn's strength
+    std::array<float, 4> corners{};   // the ground its objects stand on
     std::vector<Object> objects;
     bool operator==(const FillCell&) const = default;
 };
@@ -66,20 +67,25 @@ struct Piece {
     bool operator==(const Piece&) const = default;
 };
 
-// The strips (in the order of their first cells), then, with `edge`, the edge pieces (square by square).
+// Every piece, by the square of the map that its first cell is in: a square's strips, then, with `edge`, its edge piece.
 std::vector<Piece> Fill(const Map& map, bool edge = true);
-// The same a piece at a time. `map` stays as it is, and where it is, until the last.
+// The same in small steps, and again where the map has changed: only the pieces that can differ then.
 class Filling {
 public:
-    explicit Filling(const Map& map, bool edge = true);
-    bool Next(Piece& out);   // false: there is no more
+    explicit Filling(Map start, bool edge = true);
+    Map map;   // changed only when Next has said that there is no more, and each change is told:
+    void Changed(int x0, int z0, int x1, int z1);   // these cells, or the ground's height at their corners
+    // A step. False: there is no more. `out` has no cells if the step ended without a piece; those of kind None are in no piece any more.
+    bool Next(Piece& out);
 
 private:
-    const Map& map_;
-    std::vector<std::uint8_t> classes_;
-    std::vector<char> seen_;                                     // strip cells
-    int first_ = 0;                                              // the strips begin here or behind
-    std::map<std::pair<int, int>, std::vector<int>> squares_;   // the edge cells to come, by (z / 8, x / 8)
+    bool edge_;
+    int wide_;                            // squares in x
+    std::vector<std::uint8_t> classes_;   // of the cells
+    std::vector<char> seen_;              // strip cells
+    std::vector<char> listed_;            // squares
+    std::vector<int> squares_;            // to be done
+    std::size_t classified_ = 0, filled_ = 0;   // so many of them
 };
 
 }  // namespace sc4::lotfill

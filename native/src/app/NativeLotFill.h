@@ -1,37 +1,45 @@
 // NativeLotFill — the "lotfill" mod's layer in the city view (not game code; the rule itself is sc4/LotFill.h). Its pieces are the
 // game's own props, flora and lot textures, kept out of the occupant manager; the model maker makes their models, as for the
 // place-lot tool's preview (ShowPreviewOccupant): a save, the simulators and the query know nothing of them.
-// When a city opens it is read and filled over the next ticks. What changes in it later is not followed yet (slice S3).
+// When a city opens it is read and filled over the next ticks; what the city's messages tell of later is read again and laid out anew.
 #pragma once
 #include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstdlib>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "gz/cIGZMessage2.h"
 #include "rz/cRZAutoRefCount.h"
 #include "s3d/ModelInstance.h"
 #include "sc4/CameraControl.h"
 #include "sc4/CellTextureModel.h"
+#include "sc4/CommonIIDs.h"
+#include "sc4/Lot.h"
 #include "sc4/LotFill.h"
 #include "sc4/ModelMaker.h"
 #include "sc4/NetworkOccupant.h"
 #include "sc4/NetworkTool.h"
 #include "sc4/PlaceableObject.h"
+#include "sc4/PowerSimulator.h"
 #include "sc4/PropManager.h"
 #include "sc4/PropOccupantInterface.h"
+#include "sc4/ZoneDeveloper.h"
 
 namespace native {
 
-// What stands on open land, into the map's cells: by the box, with the inset of the occupant manager's query for city cells. A power pole,
+using LotFillCells = sc4::SC4RectT<int>;   // both ends included
+
+// What stands on open land, into these cells of the map: by the box, with the inset of the occupant manager's query for city cells. A power pole,
 // a wire over a cell and a network's pylon: the cell that `wire` tells (the power simulator's look-up, IPowerHost::WireCell).
 template <class Wire>
-void ReadOccupant(sc4::lotfill::Map& map, sc4::cISC4Occupant& occupant, Wire wire) {
+void ReadOccupant(sc4::lotfill::Map& map, const LotFillCells& cells, sc4::cISC4Occupant& occupant, Wire wire) {
     using namespace sc4;
     using lotfill::Ground;
-    if (int x = 0, z = 0; wire(&occupant, x, z) && x >= 0 && z >= 0 && x < map.width && z < map.depth) map.cells[std::size_t(z) * map.width + x].planted = true;
+    if (int x = 0, z = 0; wire(&occupant, x, z) && x >= cells.x0 && z >= cells.z0 && x <= cells.x1 && z <= cells.z1) map.cells[std::size_t(z) * map.width + x].planted = true;
     float low[3], high[3];
     occupant.GetBoundingBox(low, high);
     Ground ground = Ground::Open;   // a plant or the like: the cell stays open, and empty
@@ -49,7 +57,7 @@ void ReadOccupant(sc4::lotfill::Map& map, sc4::cISC4Occupant& occupant, Wire wir
             constexpr auto bit = [](eNetworkType type) { return kFlagForNetworkType[type]; };
             const auto* piece = dynamic_cast<cSC4NetworkOccupant*>(&occupant);
             const std::uint32_t types = piece ? piece->GetNetworkFlag() & 0x1fff & ~(bit(kNetworkPipe) | bit(kNetworkSubway)) : 0;
-            if (types == 0) return;   // nothing, or only what lies under the ground
+            if (types == 0 || (piece->GetNetworkFlag() & 0x80000000u)) return;   // only what lies under the ground, or a tool's preview
             ground = types & (bit(kNetworkRail) | bit(kNetworkHighway) | bit(kNetworkGroundHighway)) ? Ground::Railway : Ground::Network;
             break;
         }
@@ -57,8 +65,8 @@ void ReadOccupant(sc4::lotfill::Map& map, sc4::cISC4Occupant& occupant, Wire wir
     }
     const auto cell = [](float at) { return static_cast<int>(std::floor(at / 16.0f)); };
     const int x0 = cell(low[0] + 0.1f), z0 = cell(low[2] + 0.1f), x1 = std::max(x0, cell(high[0] - 0.1f)), z1 = std::max(z0, cell(high[2] - 0.1f));
-    for (int z = std::max(z0, 0); z <= std::min(z1, map.depth - 1); ++z)
-        for (int x = std::max(x0, 0); x <= std::min(x1, map.width - 1); ++x) {
+    for (int z = std::max(z0, cells.z0); z <= std::min(z1, cells.z1); ++z)
+        for (int x = std::max(x0, cells.x0); x <= std::min(x1, cells.x1); ++x) {
             lotfill::Cell& at = map.cells[std::size_t(z) * map.width + x];
             if (ground == Ground::Open) at.planted = true;
             else if (at.ground == Ground::Open || (ground != Ground::Taken && (at.ground == Ground::Network || at.ground == Ground::Water))) at.ground = ground;
@@ -68,7 +76,7 @@ void ReadOccupant(sc4::lotfill::Map& map, sc4::cISC4Occupant& occupant, Wire wir
 // What the layer shows, cell by cell. The models are made for one zoom and rotation, as all models are, and only around the view.
 class LotFillPieces {
 public:
-    using Cells = sc4::SC4RectT<int>;
+    using Cells = LotFillCells;
     static constexpr int kNearestFarZoom = 1;   // at this zoom and farther out nothing is shown, so nothing is in the region's picture
     static constexpr int kAhead = 4, kBehind = 12;   // cells around the view: made this far, and taken away that much farther out
 
@@ -78,8 +86,19 @@ public:
         cRZAutoRefCount<sc4::cISC43DPlaceableObject> lawn{};
         std::vector<cRZAutoRefCount<sc4::cISC4Occupant>> occupants{};   // visible (flag), in no manager
     };
-    std::vector<Place> places;
+    std::map<std::pair<int, int>, Place> places;   // by z and x
     std::size_t Waiting() const { return queue_.size(); }
+
+    // What is planned for a cell now. As before: what is shown stays. Else it goes at once, and the new comes with the next Show.
+    void Plan(sc4::lotfill::FillCell&& cell, sc4::cSC4ModelMaker* maker) {
+        const bool empty = !cell.lawn && cell.objects.empty();
+        const auto at = places.find({cell.z, cell.x});
+        if (at == places.end() ? empty : at->second.plan == cell) return;
+        planned_ = true;
+        queue_.clear();   // it points to places
+        if (at != places.end()) TakeAway(at->second, maker), places.erase(at);
+        if (!empty) places[{cell.z, cell.x}].plan = std::move(cell);
+    }
 
     // Every tick; `view`: the cells in view. An object at a time, the middle of the view first, until `timeIsUp`. `make` gives an
     // object's occupant (one reference), or null.
@@ -88,12 +107,12 @@ public:
         if (zoom <= kNearestFarZoom) return;
         const Cells &load = maker.LoadRect(), near = Grown(view, kAhead);   // no model is made outside the load rectangle
         const Cells made{std::max(near.x0, load.x0), std::max(near.z0, load.z0), std::min(near.x1, load.x1), std::min(near.z1, load.z1)};
-        if (made.x0 != made_.x0 || made.z0 != made_.z0 || made.x1 != made_.x1 || made.z1 != made_.z1) {
+        if (std::exchange(planned_, false) || made.x0 != made_.x0 || made.z0 != made_.z0 || made.x1 != made_.x1 || made.z1 != made_.z1) {
             made_ = made;
             Queue();
         }
         while (!queue_.empty()) {
-            Place& place = places[queue_.back().second];
+            Place& place = *queue_.back().second;
             if (!Within(made_, place)) TakeAway(place, &maker);
             else MakeNext(place, maker, zoom, rotation, make);
             if (place.done == 0 || place.done > place.plan.objects.size()) queue_.pop_back();
@@ -108,7 +127,7 @@ public:
     }
     void Hide(sc4::cSC4ModelMaker* maker) {
         if (made_.x0 == kNone.x0) return;   // nothing was made
-        for (Place& place : places) TakeAway(place, maker);
+        for (auto& [at, place] : places) TakeAway(place, maker);
         queue_.clear();
         made_ = kNone;
     }
@@ -123,7 +142,7 @@ public:
     struct Counts { std::size_t occupants = 0, lawns = 0, models = 0; };
     Counts Count() const {
         Counts out;
-        for (const Place& place : places) {
+        for (const auto& [at, place] : places) {
             out.occupants += place.occupants.size();
             if (place.lawn) ++out.lawns, ++out.models;
             for (sc4::cISC4Occupant* occupant : place.occupants) out.models += Models(occupant).size();
@@ -140,15 +159,14 @@ private:
     void Queue() {   // the last is the first to be done
         queue_.clear();
         const Cells kept = Grown(made_, kBehind);
-        for (std::size_t i = 0; i < places.size(); ++i) {
-            const Place& place = places[i];
+        for (auto& [at, place] : places) {
             if (!Within(made_, place)) {
-                if (place.done != 0 && !Within(kept, place)) queue_.emplace_back(INT_MAX, i);
+                if (place.done != 0 && !Within(kept, place)) queue_.emplace_back(INT_MAX, &place);
             } else if (place.done <= place.plan.objects.size()) {
-                queue_.emplace_back(std::abs(2 * place.plan.x - made_.x0 - made_.x1) + std::abs(2 * place.plan.z - made_.z0 - made_.z1), i);
+                queue_.emplace_back(std::abs(2 * place.plan.x - made_.x0 - made_.x1) + std::abs(2 * place.plan.z - made_.z0 - made_.z1), &place);
             }
         }
-        std::sort(queue_.rbegin(), queue_.rend());
+        std::stable_sort(queue_.begin(), queue_.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     }
     template <class Make>
     static void MakeNext(Place& place, sc4::cSC4ModelMaker& maker, int zoom, int rotation, Make& make) {
@@ -199,11 +217,129 @@ private:
     }
 
     Cells made_ = kNone;                              // the cells to be filled
-    std::vector<std::pair<int, std::size_t>> queue_;   // the places with something to do, the farthest from the view's middle first
+    std::vector<std::pair<int, Place*>> queue_;   // the places with something to do, the farthest from the view's middle first
+    bool planned_ = false;                            // since the queue was made
+};
+
+// Keeps the plan as a whole new one of the city would be. Its messages only mark blocks of cells; a tick reads those again, and the rule
+// (Filling) does again what a changed cell can reach. So many changes in one place, or in one tick, are one piece of work.
+class LotFillFollower {
+public:
+    static constexpr int kBlock = 4;   // city cells: a cell of the occupant manager (64 m)
+    static constexpr std::uint32_t kZonesChanged = 0x07699455, kHeightsChanged = 0x278e6003, kWaterChanged = 0x678e6e3a, kSeaLevelChanged = 0x89171496;
+    static constexpr std::uint32_t kMessages[] = {sc4::kMessageOccupantInserted, sc4::kMessageOccupantRemovedFromManager, sc4::kMessageLotStateChanged,
+                                                  kZonesChanged, kHeightsChanged, kWaterChanged, kSeaLevelChanged};
+
+    LotFillFollower(int width, int depth)
+        : filling_(OpenLand(width, depth)), wide_((width + kBlock - 1) / kBlock), deep_((depth + kBlock - 1) / kBlock), marked_(std::size_t(wide_) * deep_, 0) {
+        Mark(0, 0, width - 1, depth - 1);
+    }
+    const sc4::lotfill::Map& Map() const { return filling_.map; }
+    bool Busy() const { return laying_ || !blocks_.empty(); }
+
+    void Hear(const cIGZMessage2Standard& message) {
+        switch (message.GetType()) {
+            case sc4::kMessageOccupantInserted:
+            case sc4::kMessageOccupantRemovedFromManager:
+                switch (std::uint32_t(message.GetData3())) {   // those that ReadOccupant knows: cars and the like come and go all the time
+                    case sc4::kModelOccupantTypeFlora: case sc4::kModelOccupantTypeLotBaseTexture: case sc4::kModelOccupantTypeBuilding: case sc4::kModelOccupantTypeProp:
+                    case sc4::kPowerOccupantPole: case sc4::kPowerOccupantNetwork: case sc4::kPowerOccupantPylon:
+                        const auto* occupant = static_cast<const sc4::cISC4Occupant*>(message.GetVoid1());
+                        if (std::uint16_t at[4]; occupant && occupant->GetOccupantManagerBBox(at)) {   // the manager's cells, the city's from 0x40 on
+                            const auto cell = [&](int i) { return (at[i] - 0x40) * kBlock; };
+                            Mark(cell(0), cell(1), cell(2), cell(3));
+                        }
+                }
+                break;
+            case sc4::kMessageLotStateChanged: {
+                void* lot = nullptr;
+                std::int32_t at[4];
+                cIGZUnknown* object = const_cast<cIGZMessage2Standard&>(message).GetIGZUnknown();
+                if (!object || !object->QueryInterface(sc4::kGZIID_PlainObject, &lot)) break;   // borrowed
+                static_cast<sc4::cSC4Lot*>(lot)->GetBoundingRect(at);
+                Mark(at[0], at[1], at[2], at[3]);
+                break;
+            }
+            case kZonesChanged: {   // painted or taken away
+                const auto& at = static_cast<const sc4::SC4CellRegion<int>*>(message.GetVoid2())->bounds;
+                Mark(at.x0, at.z0, at.x1, at.z1);
+                break;
+            }
+            case kHeightsChanged:
+            case kWaterChanged: {   // corners, as two pairs of 16 bits
+                const auto x = std::uint32_t(message.GetData1()), z = std::uint32_t(message.GetData2());
+                Mark(int(x >> 16) - 1, int(z >> 16) - 1, int(x & 0xffff), int(z & 0xffff));
+                break;
+            }
+            case kSeaLevelChanged: Mark(0, 0, Map().width - 1, Map().depth - 1); break;
+        }
+    }
+    // Every tick. `read`: these cells of the city and their corners, into the map; the cells are open land before. True: all is done.
+    template <class Read, class TimeIsUp>
+    bool Step(LotFillPieces& pieces, sc4::cSC4ModelMaker* maker, Read read, TimeIsUp timeIsUp) {
+        for (sc4::lotfill::Piece piece; !timeIsUp();) {
+            if (!laying_ && !blocks_.empty()) {
+                ReadBlock(read);
+                continue;
+            }
+            laying_ = filling_.Next(piece);
+            if (!laying_ && blocks_.empty()) return true;
+            for (sc4::lotfill::FillCell& cell : piece.cells) pieces.Plan(std::move(cell), maker);
+        }
+        return false;
+    }
+
+private:
+    static sc4::lotfill::Map OpenLand(int width, int depth) {
+        sc4::lotfill::Map map;
+        map.width = width, map.depth = depth;
+        map.cells.resize(std::size_t(width) * depth);
+        map.heights.resize(std::size_t(width + 1) * (depth + 1));
+        return map;
+    }
+    void Mark(int x0, int z0, int x1, int z1) {   // cells
+        for (int z = std::max(z0, 0) / kBlock; z <= std::min(z1 / kBlock, deep_ - 1); ++z)
+            for (int x = std::max(x0, 0) / kBlock; x <= std::min(x1 / kBlock, wide_ - 1); ++x)
+                if (const int block = z * wide_ + x; !std::exchange(marked_[block], 1)) blocks_.push_back(block);
+    }
+    template <class Read>
+    void ReadBlock(Read& read) {
+        sc4::lotfill::Map& map = filling_.map;
+        const int block = blocks_.back(), x0 = block % wide_ * kBlock, z0 = block / wide_ * kBlock;
+        blocks_.pop_back();
+        marked_[block] = 0;
+        const LotFillCells cells{x0, z0, std::min(x0 + kBlock, map.width) - 1, std::min(z0 + kBlock, map.depth) - 1};
+        const auto each = [&](int more, auto&& call) {   // the cells, or with 1 more their corners
+            int i = 0;
+            for (int z = cells.z0; z <= cells.z1 + more; ++z)
+                for (int x = cells.x0; x <= cells.x1 + more; ++x) call(x, z, std::size_t(z) * (map.width + more) + x, i++);
+        };
+        sc4::lotfill::Cell before[kBlock * kBlock];
+        float heights[(kBlock + 1) * (kBlock + 1)];
+        const float sea = map.seaLevel;
+        each(0, [&](int, int, std::size_t at, int i) { before[i] = std::exchange(map.cells[at], {}); });
+        each(1, [&](int, int, std::size_t at, int i) { heights[i] = map.heights[at]; });
+        read(map, cells);
+        each(0, [&](int x, int z, std::size_t at, int i) {
+            if (map.cells[at].ground != sc4::lotfill::Ground::Open) map.cells[at].planted = false;   // nobody asks
+            if (map.cells[at] != before[i]) filling_.Changed(x, z, x, z);
+        });
+        each(1, [&](int x, int z, std::size_t at, int i) {
+            if (map.heights[at] != heights[i]) filling_.Changed(x - 1, z - 1, x, z);
+        });
+        if (map.seaLevel != sea) filling_.Changed(0, 0, map.width - 1, map.depth - 1);   // its beaches
+    }
+
+    sc4::lotfill::Filling filling_;
+    int wide_, deep_;            // blocks
+    std::vector<char> marked_;   // blocks
+    std::vector<int> blocks_;    // to be read
+    bool laying_ = false;        // the rule is at work: the map stays as it is
 };
 
 void InstallLotFill();   // once the message server exists
-// Script word `lotfill [on|off]`: shows the pieces or takes them away (as a zoom does), and prints what there is.
-void LotFillCommand(const std::string& word);
+// Script word `lotfill [on|off|dump FILE]`: shows the pieces or takes them away (as a zoom does), or writes the plan, a line for each cell with
+// something in it; and prints what there is.
+void LotFillCommand(const std::string& word, const std::string& file);
 
 }  // namespace native

@@ -3160,10 +3160,10 @@ int RunScenario(const std::string& path) {
             int limit = 8;
             words >> limit;
             native::NativeAnimationReport(limit);
-        } else if (command == "lotfill") {   // lotfill [on|off]: the built-in mod's pieces shown or taken away, and their number
-            std::string word;
-            words >> word;
-            native::LotFillCommand(word);
+        } else if (command == "lotfill") {   // lotfill [on|off|dump FILE]: the built-in mod's pieces shown, taken away or written down, and their number
+            std::string word, file;
+            words >> word >> file;
+            native::LotFillCommand(word, file);
         } else if (command == "simspeed") {   // simspeed N: the simulator's speed (0 turtle, 1 llama, 2 cheetah)
             int speed = 2;
             words >> speed;

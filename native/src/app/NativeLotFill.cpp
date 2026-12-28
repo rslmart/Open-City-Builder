@@ -1,7 +1,6 @@
 #include "app/NativeLotFill.h"
 
 #include <cstdio>
-#include <memory>
 #include <optional>
 
 #include "app/NativeAnimationTicks.h"
@@ -37,7 +36,6 @@ using lotfill::Ground;
 constexpr std::uint32_t kMsgCityInitDone = 0x26d31ec1, kMsgCityShutdown = 0x26d31ec2;
 constexpr std::uint32_t kTickPriority = 0xc0;
 constexpr double kTickMs = 1.0;   // behind it a tick begins nothing more; the last thing it began comes on top
-constexpr int kBlock = 4;         // city cells: a cell of the occupant manager (64 m)
 constexpr int kGrown = 2;         // a new tree is a sapling (0)
 
 template <class T> T* Plain(CityComponent which, std::uint32_t iid) {   // the city keeps it
@@ -58,24 +56,22 @@ struct CityReader {
     cSC4ZoneManager* zones = static_cast<cSC4ZoneManager*>(Counted<cIGZSerializable>(CityComponent::ZoneManager, 0xe4fda3d4));
     cISC4OccupantManager* occupants = Counted<cISC4OccupantManager>(CityComponent::OccupantManager, kGZIID_cISC4OccupantManager);
 
-    void Read(lotfill::Map& map, int blockX, int blockZ) const {
-        const int x0 = blockX * kBlock, z0 = blockZ * kBlock, x1 = std::min(x0 + kBlock, map.width), z1 = std::min(z0 + kBlock, map.depth);
-        for (int z = z0; z <= z1; ++z)
-            for (int x = x0; x <= x1; ++x) map.heights[std::size_t(z) * (map.width + 1) + x] = terrain->GetAltitudeAtVertex(x, z);
+    void operator()(lotfill::Map& map, const LotFillCells& cells) const {   // a block
+        map.seaLevel = terrain->GetSeaLevel();
+        for (int z = cells.z0; z <= cells.z1 + 1; ++z)
+            for (int x = cells.x0; x <= cells.x1 + 1; ++x) map.heights[std::size_t(z) * (map.width + 1) + x] = terrain->GetAltitudeAtVertex(x, z);
         bool all = true;
-        for (int z = z0; z < z1; ++z)
-            for (int x = x0; x < x1; ++x) {
-                const lotfill::Cell cell = CellAt(x, z);
+        for (int z = cells.z0; z <= cells.z1; ++z)
+            for (int x = cells.x0; x <= cells.x1; ++x) {
+                const lotfill::Cell& cell = map.cells[std::size_t(z) * map.width + x] = CellAt(x, z);
                 all = all && cell.ground != Ground::Open && cell.ground != Ground::Water;
-                lotfill::Cell& at = map.cells[std::size_t(z) * map.width + x];   // what reaches in from the blocks before is there already
-                if (cell.ground == Ground::Water ? at.ground == Ground::Open : cell.ground != Ground::Open) at = cell;
             }
         if (all) return;
-        const int block[2] = {blockX + 0x40, blockZ + 0x40};
+        const int block[2] = {cells.x0 / LotFillFollower::kBlock + 0x40, cells.z0 / LotFillFollower::kBlock + 0x40};
         OccupantList found;
         occupants->GetOccupantsByOccupantManagerCells(found, block, block, static_cast<cISC4OccupantFilter*>(nullptr), 0xffffffffu);
         for (cISC4Occupant* occupant : found)
-            ReadOccupant(map, *occupant, [](cISC4Occupant* one, int& x, int& z) { return NativePowerHost()->WireCell(one, x, z); });
+            ReadOccupant(map, cells, *occupant, [](cISC4Occupant* one, int& x, int& z) { return NativePowerHost()->WireCell(one, x, z); });
         occupants->ReleaseOccupantList(found);
     }
 
@@ -112,35 +108,58 @@ public:
         const double start = platform::PerfNowMs();
         switch (message->GetType()) {
             case kAnimationTickMessage:
-                if (cSC4App* app = BootApplication(); pieces_.Allowed(app ? app->GetPreferences() : nullptr, CityModelMaker()))
-                    reading_ ? Read(start) : Show(start);
+                if (cSC4App* app = BootApplication(); pieces_.Allowed(app ? app->GetPreferences() : nullptr, CityModelMaker()) &&
+                                                      follower_->Step(pieces_, CityModelMaker(), CityReader(), [start] { return TimeIsUp(start); }))
+                    Show(start);
                 longestTick_ = std::max(longestTick_, platform::PerfNowMs() - start);
                 break;
             case kMsgCityInitDone: Open(); break;
             case kMsgCityShutdown: Close(); break;   // sent before the city's managers go
-            default:
+            case kMsgCameraZoomRotationChanged:
+            case kMessagePropViewFilterChanged:
                 pieces_.Heard(message->GetType(), CityModelMaker());
                 longestHide_ = std::max(longestHide_, platform::PerfNowMs() - start);
+                break;
+            default: if (follower_) follower_->Hear(*static_cast<cIGZMessage2Standard*>(message));
         }
         return true;
     }
-    void Command(const std::string& word) {   // "on": the next ticks make them again
+    void Command(const std::string& word, const std::string& file) {   // "on": the next ticks make them again
+        if (!follower_) return void(std::printf("lotfill: no city is filled\n"));
         if (word == "off" || word == "on") off_ = word == "off";
         if (off_) pieces_.Hide(CityModelMaker());
+        if (word == "dump") Dump(file);
+        struct { int pieces = 0, cells = 0; } sums[2];   // strips and edge pieces with at least one filled cell
+        for (const lotfill::Piece& piece : lotfill::Fill(follower_->Map())) {
+            const auto cells = std::count_if(piece.cells.begin(), piece.cells.end(), [](const lotfill::FillCell& cell) { return cell.filled; });
+            sums[piece.edge].pieces += cells != 0, sums[piece.edge].cells += int(cells);
+        }
         const LotFillPieces::Counts count = pieces_.Count();
         std::printf("lotfill: %s%s, strips %d (%d cells filled), edge pieces %d (%d), shown: occupants %zu, lawns %zu, models %zu; cells waiting %zu; "
                     "longest tick %.2f ms, longest taking away %.2f ms\n",
-                    off_ ? "off" : "on", reading_ ? ", still reading the city" : "", strips_.pieces, strips_.cells, edges_.pieces, edges_.cells,
+                    off_ ? "off" : "on", follower_->Busy() ? ", still at work" : "", sums[0].pieces, sums[0].cells, sums[1].pieces, sums[1].cells,
                     count.occupants, count.lawns, count.models, pieces_.Waiting(), longestTick_, longestHide_);
     }
 
 private:
-    struct Reading {
-        lotfill::Map map;
-        int block = 0;
-        std::optional<lotfill::Filling> filling;
-    };
-    struct Filled { int pieces = 0, cells = 0; };   // with at least one filled cell
+    static constexpr std::uint32_t kViewMessages[] = {kMsgCityShutdown, kMsgCameraZoomRotationChanged, kMessagePropViewFilterChanged};
+    template <class Call>
+    static void EachMessage(Call&& call) {
+        for (std::uint32_t type : kViewMessages) call(type);
+        for (std::uint32_t type : LotFillFollower::kMessages) call(type);
+    }
+    void Dump(const std::string& name) {   // what is still to be done is done first
+        follower_->Step(pieces_, CityModelMaker(), CityReader(), [] { return false; });
+        std::FILE* file = std::fopen(name.c_str(), "w");
+        if (!file) return void(std::printf("lotfill: cannot write %s\n", name.c_str()));
+        for (const auto& [at, place] : pieces_.places) {
+            const lotfill::FillCell& cell = place.plan;
+            std::fprintf(file, "%d %d lawn %08x %d ground %.2f %.2f %.2f %.2f", cell.x, cell.z, cell.lawn, cell.alpha, cell.corners[0], cell.corners[1], cell.corners[2], cell.corners[3]);
+            for (const lotfill::Object& object : cell.objects) std::fprintf(file, " | %08x %d %d turn %d", object.id, object.x, object.z, object.turn);
+            std::fprintf(file, "\n");
+        }
+        std::fclose(file);
+    }
 
     void Open() {
         Close();
@@ -148,43 +167,20 @@ private:
         if (!city || !BuiltinModOn("lotfill")) return;
         const CityReader reader;
         if (!reader.terrain || !reader.zones || !reader.occupants) return;
-        reading_ = std::make_unique<Reading>();
-        lotfill::Map& map = reading_->map;
-        map.width = city->CellCountX(), map.depth = city->CellCountZ();
-        map.seaLevel = reader.terrain->GetSeaLevel();
-        map.cells.resize(std::size_t(map.width) * map.depth);
-        map.heights.resize(std::size_t(map.width + 1) * (map.depth + 1));
+        follower_.emplace(city->CellCountX(), city->CellCountZ());
+        EachMessage([this](std::uint32_t type) { SL::spMS2->AddNotification(this, type); });
         AnimationTickServerView()->AddNotification(this, kTickPriority);   // the city's own tick manager: gone with it
-        ticking_ = true;
     }
     void Close() {
-        if (ticking_) AnimationTickServerView()->RemoveNotification(this, kTickPriority);
-        ticking_ = off_ = false;
-        reading_.reset();
+        if (!follower_) return;
+        AnimationTickServerView()->RemoveNotification(this, kTickPriority);
+        EachMessage([this](std::uint32_t type) { SL::spMS2->RemoveNotification(this, type); });
+        off_ = false;
+        follower_.reset();
         pieces_.Clear(CityModelMaker());
-        strips_ = edges_ = {};
         longestTick_ = longestHide_ = 0;
     }
     static bool TimeIsUp(double start) { return platform::PerfNowMs() - start >= kTickMs; }
-    void Read(double start) {   // the whole city first: a strip can be long, and the rule looks around each cell
-        lotfill::Map& map = reading_->map;
-        const int blocksX = (map.width + kBlock - 1) / kBlock, blocks = blocksX * ((map.depth + kBlock - 1) / kBlock);
-        for (const CityReader reader; reading_->block < blocks; ++reading_->block) {
-            if (TimeIsUp(start)) return;
-            reader.Read(map, reading_->block % blocksX, reading_->block / blocksX);
-        }
-        if (!reading_->filling) reading_->filling.emplace(map);
-        for (lotfill::Piece piece; !TimeIsUp(start);) {
-            if (!reading_->filling->Next(piece)) return reading_.reset();
-            Filled& sum = piece.edge ? edges_ : strips_;
-            const int before = sum.cells;
-            for (lotfill::FillCell& cell : piece.cells) {
-                sum.cells += cell.filled;
-                if (cell.lawn || !cell.objects.empty()) pieces_.places.push_back({std::move(cell)});
-            }
-            sum.pieces += sum.cells != before;
-        }
-    }
     void Show(double start) {
         cSC4ModelMaker* maker = CityModelMaker();
         IModelMakerHost* host = ModelMakerHost();
@@ -231,11 +227,10 @@ private:
         return occupant;
     }
 
-    std::unique_ptr<Reading> reading_;   // until every piece is known
+    std::optional<LotFillFollower> follower_;   // while a city is open
     LotFillPieces pieces_;
-    Filled strips_, edges_;
     double longestTick_ = 0, longestHide_ = 0;   // ms, since the city opened
-    bool ticking_ = false, off_ = false;
+    bool off_ = false;
 };
 LotFillTarget& Target() {   // kept to the end: the process ends without the city's managers
     static auto* target = new LotFillTarget;
@@ -245,11 +240,9 @@ LotFillTarget& Target() {   // kept to the end: the process ends without the cit
 }  // namespace
 
 void InstallLotFill() {
-    if (!SL::spMS2) return;
-    for (std::uint32_t type : {kMsgCityInitDone, kMsgCityShutdown, kMsgCameraZoomRotationChanged, kMessagePropViewFilterChanged})
-        SL::spMS2->AddNotification(&Target(), type);
+    if (SL::spMS2) SL::spMS2->AddNotification(&Target(), kMsgCityInitDone);   // the mod's switch counts when a city opens
 }
 
-void LotFillCommand(const std::string& word) { Target().Command(word); }
+void LotFillCommand(const std::string& word, const std::string& file) { Target().Command(word, file); }
 
 }  // namespace native

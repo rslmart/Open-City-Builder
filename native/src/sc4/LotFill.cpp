@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <tuple>
+#include <utility>
 
 namespace sc4::lotfill {
 namespace {
@@ -70,6 +71,7 @@ struct Draws {   // a cell's own numbers, one after the other
 // ---- the map --------------------------------------------------------------------------------------------------------------
 constexpr int kDx[4] = {0, 1, 0, -1}, kDz[4] = {-1, 0, 1, 0};
 constexpr int kNarrow = 3;   // the longest row of open cells that is a narrow gap
+constexpr int kSquare = 8;   // the edge is shared out into squares of so many cells
 enum : std::uint8_t { kOther, kStrip, kEdge };
 bool Inside(const Map& m, int x, int z) { return x >= 0 && z >= 0 && x < m.width && z < m.depth; }
 const Cell& At(const Map& m, int x, int z) { return m.cells[std::size_t(z) * m.width + x]; }
@@ -79,35 +81,27 @@ Kind SideKind(const Map& m, int x, int z, int side) {
     return Inside(m, nx, nz) && At(m, nx, nz).ground == Ground::Lot ? At(m, nx, nz).kind : Kind::None;
 }
 
-std::vector<std::uint8_t> Classify(const Map& m, bool edge) {
-    std::vector<std::uint8_t> out(m.cells.size(), kOther);
+std::uint8_t ClassOf(const Map& m, int x, int z, bool edge) {
+    if (At(m, x, z).ground != Ground::Open) return kOther;
     const auto closes = [](const Cell& c) { return c.ground == Ground::Lot || c.ground == Ground::Network || c.ground == Ground::Railway; };
-    const auto lot = [](const Cell& c) { return c.ground == Ground::Lot && c.kind != Kind::None; };
-    for (const bool alongZ : {false, true}) {
-        const int lines = alongZ ? m.width : m.depth, length = alongZ ? m.depth : m.width;
-        for (int line = 0; line < lines; ++line) {
-            const auto index = [&](int i) { return alongZ ? std::size_t(i) * m.width + line : std::size_t(line) * m.width + i; };
-            for (int i = 0; i < length;) {
-                int end = i;
-                while (end < length && m.cells[index(end)].ground == Ground::Open) ++end;
-                if (end > i && end - i <= kNarrow && i > 0 && end < length) {   // the map's border closes nothing
-                    const Cell &a = m.cells[index(i - 1)], &b = m.cells[index(end)];
-                    if (closes(a) && closes(b) && (lot(a) || lot(b)))
-                        for (int k = i; k < end; ++k) out[index(k)] = kStrip;
-                }
-                i = std::max(end, i + 1);
+    for (const bool alongZ : {false, true}) {   // the row of open cells through it
+        int length = 1, closed = 0;
+        bool lot = false;
+        for (const int way : {-1, 1})
+            for (int i = 1; i <= kNarrow; ++i, ++length) {
+                const int nx = alongZ ? x : x + way * i, nz = alongZ ? z + way * i : z;
+                if (!Inside(m, nx, nz)) break;   // the map's border closes nothing
+                const Cell& end = At(m, nx, nz);
+                if (end.ground == Ground::Open) continue;
+                closed += closes(end);
+                lot = lot || (end.ground == Ground::Lot && end.kind != Kind::None);
+                break;
             }
-        }
+        if (length <= kNarrow && closed == 2 && lot) return kStrip;
     }
-    if (!edge) return out;
-    for (int z = 0; z < m.depth; ++z)
-        for (int x = 0; x < m.width; ++x) {
-            std::uint8_t& c = out[std::size_t(z) * m.width + x];
-            if (c != kOther || At(m, x, z).ground != Ground::Open) continue;
-            for (int side = 0; side < 4; ++side)
-                if (SideKind(m, x, z, side) != Kind::None) c = kEdge;
-        }
-    return out;
+    for (int side = 0; edge && side < 4; ++side)
+        if (SideKind(m, x, z, side) != Kind::None) return kEdge;
+    return kOther;
 }
 
 bool Filled(const Map& m, int x, int z) {
@@ -309,6 +303,7 @@ Piece MakePiece(const Map& m, const std::vector<std::uint8_t>& cls, const std::v
         cell.x = i % m.width, cell.z = i / m.width;
         cell.filled = Filled(m, cell.x, cell.z);
         cell.beach = Beach(m, cell.x, cell.z);
+        for (int k = 0; k < 4; ++k) cell.corners[k] = Height(m, cell.x + k % 2, cell.z + k / 2);
         if (cell.filled) edge ? EdgeCell(m, cls, look, piece.lawn, cell) : StripCell(m, cls, look, cell);
         piece.cells.push_back(std::move(cell));
     }
@@ -331,35 +326,68 @@ Kind KindOfBuilding(std::uint32_t purpose, std::uint32_t wealth) {
     }
 }
 
-Filling::Filling(const Map& map, bool edge) : map_(map), classes_(Classify(map, edge)), seen_(map.cells.size(), 0) {
-    for (int i = 0; i < int(classes_.size()); ++i)
-        if (classes_[i] == kEdge) squares_[{i / map.width / 8, i % map.width / 8}].push_back(i);
+Filling::Filling(Map start, bool edge)
+    : map(std::move(start)), edge_(edge), wide_((map.width + kSquare - 1) / kSquare), classes_(map.cells.size(), kOther), seen_(map.cells.size(), 0),
+      listed_(std::size_t(wide_) * ((map.depth + kSquare - 1) / kSquare), 0) {
+    Changed(0, 0, map.width - 1, map.depth - 1);
+}
+
+// A cell's class depends on the cells up to 3 away, what stands on it on the classes up to 2 away (an edge cell's group stands back from a
+// strip's), a beach on water 4 away. So every piece that can differ has a cell, or its square, in these squares.
+void Filling::Changed(int x0, int z0, int x1, int z1) {
+    constexpr int kReach = 5;
+    for (int z = std::max(z0 - kReach, 0) / kSquare; z <= std::min(z1 + kReach, map.depth - 1) / kSquare; ++z)
+        for (int x = std::max(x0 - kReach, 0) / kSquare; x <= std::min(x1 + kReach, map.width - 1) / kSquare; ++x)
+            if (const int square = z * wide_ + x; !std::exchange(listed_[square], 1)) squares_.push_back(square);
 }
 
 bool Filling::Next(Piece& out) {
-    for (; first_ < int(classes_.size()); ++first_) {
-        if (classes_[first_] != kStrip || seen_[first_]) continue;
-        std::vector<int> cells{first_};
-        seen_[first_] = 1;
-        for (std::size_t i = 0; i < cells.size(); ++i)
-            for (int side = 0; side < 4; ++side) {
-                const int x = cells[i] % map_.width + kDx[side], z = cells[i] / map_.width + kDz[side], at = z * map_.width + x;
-                if (Inside(map_, x, z) && classes_[at] == kStrip && !seen_[at]) seen_[at] = 1, cells.push_back(at);
-            }
-        std::sort(cells.begin(), cells.end());
-        out = MakePiece(map_, classes_, cells, false);
-        return true;
-    }
+    out = {};
     if (squares_.empty()) return false;
-    out = MakePiece(map_, classes_, squares_.begin()->second, true);
-    squares_.erase(squares_.begin());
+    if (filled_ == squares_.size()) {
+        for (const int square : squares_) listed_[square] = 0;
+        squares_.clear();
+        classified_ = filled_ = 0;
+        std::fill(seen_.begin(), seen_.end(), 0);
+        return false;
+    }
+    const bool classify = classified_ < squares_.size();   // all of them first
+    const int square = squares_[classify ? classified_++ : filled_], x0 = square % wide_ * kSquare, z0 = square / wide_ * kSquare;
+    std::vector<int> edges;
+    for (int z = z0; z < std::min(z0 + kSquare, map.depth); ++z)
+        for (int x = x0; x < std::min(x0 + kSquare, map.width); ++x) {
+            const int i = z * map.width + x;
+            if (classify) {
+                const std::uint8_t before = std::exchange(classes_[i], ClassOf(map, x, z, edge_));
+                if (before == kOther || classes_[i] != kOther) continue;
+                FillCell& gone = out.cells.emplace_back();
+                gone.x = x, gone.z = z;
+                continue;
+            }
+            if (classes_[i] == kEdge) edges.push_back(i);
+            if (classes_[i] != kStrip || seen_[i]) continue;
+            std::vector<int> cells{i};
+            seen_[i] = 1;
+            for (std::size_t k = 0; k < cells.size(); ++k)
+                for (int side = 0; side < 4; ++side) {
+                    const int nx = cells[k] % map.width + kDx[side], nz = cells[k] / map.width + kDz[side], at = nz * map.width + nx;
+                    if (Inside(map, nx, nz) && classes_[at] == kStrip && !seen_[at]) seen_[at] = 1, cells.push_back(at);
+                }
+            std::sort(cells.begin(), cells.end());
+            out = MakePiece(map, classes_, cells, false);
+            return true;
+        }
+    if (classify) return true;
+    ++filled_;
+    if (!edges.empty()) out = MakePiece(map, classes_, edges, true);
     return true;
 }
 
-std::vector<Piece> Fill(const Map& m, bool edge) {
+std::vector<Piece> Fill(const Map& map, bool edge) {
     std::vector<Piece> out;
-    Filling filling(m, edge);
-    for (Piece piece; filling.Next(piece);) out.push_back(std::move(piece));
+    Filling filling(map, edge);
+    for (Piece piece; filling.Next(piece);)
+        if (!piece.cells.empty()) out.push_back(std::move(piece));
     return out;
 }
 

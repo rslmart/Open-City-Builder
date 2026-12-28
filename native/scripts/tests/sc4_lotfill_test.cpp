@@ -4,7 +4,10 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
+#include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "sc4/LotFill.h"
@@ -256,6 +259,48 @@ static void StripsSameWithoutEdge() {
     CHECK(!without.empty() && with == without);
 }
 
+// Lots, roads, railways, zones, water, trees and heights come and go, one or some at once: what follows them is the whole new fill each time.
+static Map Scattered(unsigned seed) {   // 24 x 24 cells, a third of them lots
+    std::mt19937 random(seed);
+    Rows rows(24, std::string(24, '.'));
+    for (std::string& row : rows)
+        for (char& ch : row)
+            if (random() % 3 == 0) ch = "123scCfdmhP="[random() % 12];
+    return Parse(rows);
+}
+
+static void FollowedIsWhole(Map map, unsigned seed, int most) {   // `most` changes, some at once
+    using Plan = std::map<std::pair<int, int>, FillCell>;
+    const auto put = [](Plan& plan, Piece& piece) {
+        for (FillCell& c : piece.cells) piece.kind == Kind::None ? void(plan.erase({c.z, c.x})) : void(plan[{c.z, c.x}] = c);
+    };
+    std::mt19937 random(seed);
+    const auto draw = [&](int n) { return int(random() % unsigned(n)); };
+    const int width = map.width;
+    Filling filling(std::move(map));
+    Plan followed;
+    int redone = 0, changes = 0;
+    for (int round = 0; changes < most; ++round) {
+        for (Piece piece; filling.Next(piece); put(followed, piece)) redone += round ? int(piece.cells.size()) : 0;
+        Plan whole;
+        for (Piece& piece : Fill(filling.map)) put(whole, piece);
+        CHECK(followed == whole);
+        for (int some = draw(3) ? 1 : 1 + draw(8); some > 0; --some, ++changes) {
+            const int x = draw(width), z = draw(width), length = draw(4) ? 1 : 1 + draw(12);   // a cell, or a road
+            if (draw(5) == 0) {
+                filling.map.heights[std::size_t(z) * (width + 1) + x] += float(draw(9) - 4);
+                filling.Changed(x - 1, z - 1, x, z);
+                continue;
+            }
+            const std::string kinds = "123scCfdmhP#=z~t......";
+            const Cell cell = Parse({std::string(1, kinds[std::size_t(draw(int(kinds.size())))])}).cells[0];
+            for (int i = x; i < std::min(x + length, width); ++i) filling.map.cells[std::size_t(z) * width + i] = cell;
+            filling.Changed(x, z, std::min(x + length, width) - 1, z);
+        }
+    }
+    CHECK(redone > 0 && redone / changes < 400);   // not the whole town each time
+}
+
 int main() {
     Gap();
     OneFenceKind();
@@ -268,6 +313,8 @@ int main() {
     UnrelatedStripStays();
     Edge();
     StripsSameWithoutEdge();
+    FollowedIsWhole(Town(), 7, 200);
+    FollowedIsWhole(Scattered(1645), 1645, 200);   // one that needs all of the rule's reach
     std::printf("sc4_lotfill: %d failures\n", failures);
     return failures ? 1 : 0;
 }
