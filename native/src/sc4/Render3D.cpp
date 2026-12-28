@@ -346,6 +346,7 @@ bool cSC43DRender::CreateBackingStore() {
         spInstance->second_ = spInstance->keepsPicture_ = spInstance->pictured_ = false;
         spInstance->backingStoreValid_ = ok;
         spInstance->kept_ = false;
+        spInstance->FreeFar();
     }
     return ok;
 }
@@ -1016,7 +1017,7 @@ std::optional<cS3DVector3> cSC43DRender::StaysInReach() {
     if (!drawnControl_ || !quadGrid_) return held_ = false, std::nullopt;
     const cS3DVector3 at = drawnControl_->ViewTarget();
     const bool reached = InReach();
-    held_ = !reached || preview_ || pictured_ || ShowsOldView();   // (also in the picture that ends that: until it is on the screen)
+    held_ = !reached || preview_ || pictured_ || ShowsOldView() || farShown_;   // (also in the picture that ends that: until it is on the screen)
     if (reached) return shownAt_ = at, std::nullopt;
     ++statics_->stayed;
     drawnControl_->SetViewTargetPosition(shownAt_);
@@ -1057,6 +1058,8 @@ void cSC43DRender::ShowAskedZoom(double now) {
         if (mail.askedAt != 0.0) last = mail.askedAt, first = first == 0.0 ? last : first;
     }
     if (first == 0.0) hurries_ = false;
+    ShowFar(asked, last);
+    if (ShowsFar(asked) && asked != from) return;   // until the step's picture is there
     if (first == 0.0 || asked == from || asked.rotation != from.rotation || !ScrollsFreely()) {
         if (preview_) LeavePreview(asked.rotation != from.rotation ? "turn" : "given up");
         leftOut_.reset();
@@ -1090,6 +1093,8 @@ void cSC43DRender::ShowAskedZoom(double now) {
         return;
     }
     if (before) NotePreview(*before, "new zoom");
+    else KeepFar(from);
+    farShown_ = 0;
     storeStale_ = true;
     Render3DHost()->DrawnViewChanged();
 }
@@ -1121,6 +1126,16 @@ void cSC43DRender::ShowStepView() {
     if (pictured_ || ShowsOldView()) held_ = true;
     keepsPicture_ = false;
     clickedAt_ = mail_.Last().takenAt;
+    if (ShowsFar(stepView_->control.Look()) && !ShowsOldView()) {   // the old view's picture, should the kept one not fit any more (ShowFar)
+        const bool whole = kept_ && keptStored_ && backingStoreValid_ && !storeStale_;
+        DropParts("a new view");
+        if (whole && MakeSecondStore()) pictured_ = second_ = true;
+    }
+    if (!preview_) KeepFar(drawnControl_->Look());
+    if (farShown_ && !ShowsFar(stepView_->control.Look())) {
+        if (!pictured_ && DropParts("a new view")) storeLit_ = false;   // neither store has a whole picture
+        farShown_ = 0;
+    }
     EndPreview("real view");
     stepView_->refused = 0;
     shownAt_ = stepView_->control.ViewTarget();
@@ -1396,12 +1411,13 @@ void cSC43DRender::RedrawWholeView(ViewUpdateReason reason) {
 }
 
 void cSC43DRender::ForceFullRedraw() {   // 0x1007658ae
+    NoteLook();
     DoFullViewUpdate(kViewUpdateForceFullRedraw);
 }
 
 // ---- port (built-in mod "simthread"): the daylight changed (Render3D.h, LightSweep) ----
 void cSC43DRender::RedrawForLight() {
-    if (!HoldsRedraws() || !StepsStatics()) return ForceFullRedraw();
+    if (!HoldsRedraws() || !StepsStatics()) return DoFullViewUpdate(kViewUpdateForceFullRedraw);
     redrawLight_ = true;
 }
 
@@ -1448,18 +1464,22 @@ bool cSC43DRender::BeginParts(PartsFor what) {
     if (!mpBackingStoreExtension || !mpBackingStoreExtension->CanMakeSecond()) return false;   // (Vulkan and Metal have none)
     const CameraLook look = drawnControl_->Look();
     const double expected = ExpectedMs(look), now = platform::PerfNowMs();
-    if (preview_ || !partialWritesAllowed_ || !DrawsLevel() || (light && expected < sweepFromMs) || (view && expected <= partsFromMs)) return false;
-    if (view ? !stands && !pictured_ && !storeLit_ : !storeLit_ || !backingStoreValid_) return false;
+    const int far = view && ShowsFar(look) ? farShown_ : 0;   // that is what is shown: no other picture is needed
+    if (preview_ || !partialWritesAllowed_ || !DrawsLevel() || (light && expected < sweepFromMs) || (view && !far && expected <= partsFromMs)) return false;
+    if (view ? !far && !stands && !pictured_ && !storeLit_ : !storeLit_ || !backingStoreValid_) return false;
     const double since = view && stands ? sweep_->since : now;
     // While the player tilts or magnifies on and on, each step's view is another one: after a while one is shown.
-    if (view && stands && look.zoom == sweep_->look.zoom && look.rotation == sweep_->look.rotation && now - since > sweepSoonMs) return false;
-    if (!(view && (stands || pictured_)) && !mpBackingStoreExtension->MakeSecond()) return false;
+    if (view && stands && !far && look.zoom == sweep_->look.zoom && look.rotation == sweep_->look.rotation && now - since > sweepSoonMs) return false;
+    if (!far && !(view && (stands || pictured_)) && !MakeSecondStore()) return false;
+    const bool old = !far || pictured_ || (stands && sweep_->old);
     DropParts("another view");
-    second_ = true;
+    second_ |= !far;
     ground_->HoldDaylight(nullptr);
     sweep_.emplace();
     sweep_->what = what;
     sweep_->look = look;
+    sweep_->far = far;
+    sweep_->old = old;
     sweep_->to = what == PartsFor::Places ? storeLight_ : ground_->Day();
     sweep_->begun = now, sweep_->since = since;
     sweep_->expected = expected;
@@ -1502,6 +1522,9 @@ bool cSC43DRender::DrawParts(double since) {
     if (!sweep_ || !stepsStatics_ || storeStale_ || !backingStoreValid_) return false;
     Sweep& sweep = *sweep_;
     const bool view = ShowsOldView(), light = sweep.what == PartsFor::Light;
+    const double waited = begin - (clickedAt_ > 0.0 ? clickedAt_ : sweep.since);
+    if (sweep.far && sweep.parts == 0 && !movers_->drawing.link.Current().body.modelsIn && waited < farLateMs - 2.0 * sweep.expected) return false;   // else it would be drawn again and again as they come
+    const bool late = view && waited > farLateMs;
     const bool soon = !view && begin - sweep.begun > sweepSoonMs;   // it is to be over before the next light
     if (!view && begin - since > (soon ? 2.5 : 1.0) * sweepBusyMs) return false;   // a long picture gets no longer
     ground_->HoldDaylight(&sweep.to);
@@ -1530,7 +1553,7 @@ bool cSC43DRender::DrawParts(double since) {
         else sweep.todo.insert(sweep.todo.begin(), rect);   // behind what is older, which is taken from the end: a scroll that goes on holds nothing up
     }
     // As much as the time allows, by what the part before took for its pixels, or all of the view: the city's middle takes longer than its edge.
-    const double most = light && soon ? 2.0 * sweep.most : sweep.most, from = view ? since : begin, fair = viewportWidth_ * viewportHeight_ / sweep.expected;
+    const double most = late ? farLatePictureMs : light && soon ? 2.0 * sweep.most : sweep.most, from = view && !late ? since : begin, fair = viewportWidth_ * viewportHeight_ / sweep.expected;
     for (bool more = true; more && !sweep.todo.empty(); more = now - from < 0.75 * most) {
         const cRZRect part = sweep.Next(viewportWidth_, (most - (now - from)) * sweep.pace);
         const double took = draw(part);
@@ -1557,12 +1580,12 @@ void cSC43DRender::EndParts(double now) {
     const bool view = sweep.what == PartsFor::View;
     sweep_.reset();
     if (platform::PerfLogOn())
-        platform::PerfNote("%s: shown after %.0f ms, %d pictures, %d parts of %.1f ms together, longest part %.1f ms, all at once expected %.0f ms, zoom %d turn %d, %.0f ms after the click",
+        platform::PerfNote("%s: shown after %.0f ms, %d pictures, %d parts of %.1f ms together, longest part %.1f ms, all at once expected %.0f ms, zoom %d turn %d, %.0f ms after the click%s",
                            PartsName(view, sweep.what == PartsFor::Light), now - sweep.begun, sweep.pictures, sweep.parts, sweep.ms, sweep.longest, sweep.expected, sweep.look.zoom, sweep.look.rotation,
-                           view && clickedAt_ > 0.0 ? now - clickedAt_ : 0.0);
+                           view && clickedAt_ > 0.0 ? now - clickedAt_ : 0.0, view ? FarNote(sweep.look.zoom).c_str() : "");
     if (view) wholeMs[sweep.look.zoom] = sweep.ms * sweep.look.magnification * sweep.look.magnification, clickedAt_ = -1.0;
     storeLight_ = sweep.to;
-    swept_ = true;
+    storeLit_ = swept_ = true;
     sweptAt_ = now;
     ground_->HoldDaylight(nullptr);
     statics_->drawing.redrawLight |= !scene::SameVector(storeLight_.global, ground_->GlobalLight());   // a newer one came meanwhile
@@ -1583,10 +1606,16 @@ bool cSC43DRender::DropParts(const char* by) {
 // Where a new view will be drawn in parts the old one's last picture stays, with what moves in it: the next one is written down (KeepPicture), and the
 // step's waits for that.
 bool cSC43DRender::KeepsPictureFirst() {
-    if (keepsPicture_ || pictured_ || ShowsOldView() || !kept_ || !partialWritesAllowed_ || !mpBackingStoreExtension || !platform::CityRunsAlone()) return false;
+    if (keepsPicture_ || pictured_ || (farShown_ ? ShowsFar(stepView_->control.Look()) : ShowsOldView()) || !kept_ || !partialWritesAllowed_ || !mpBackingStoreExtension || !platform::CityRunsAlone()) return false;
     if (!mpBackingStoreExtension->CanMakeSecond() || ExpectedMs(stepView_->control.Look()) <= partsFromMs) return false;
-    if (!second_) second_ = mpBackingStoreExtension->MakeSecond();
+    if (!second_) second_ = MakeSecondStore();
     return keepsPicture_ = second_;
+}
+bool cSC43DRender::MakeSecondStore() {
+    if (mpBackingStoreExtension->MakeSecond()) return true;
+    if (!farMade_ || farShown_) return false;
+    FreeFar();   // there is no room for both
+    return mpBackingStoreExtension->MakeSecond();
 }
 void cSC43DRender::KeepPicture() {
     if (DropParts("a new view")) storeStale_ = true;   // (should that not come after all)
@@ -1594,6 +1623,100 @@ void cSC43DRender::KeepPicture() {
     mpBackingStoreExtension->ExchangeSecond();
     mpBackingStoreExtension->SaveFromFrame(0, 0, viewportWidth_, viewportHeight_, 0, 0);
     mpBackingStoreExtension->ExchangeSecond();
+}
+
+// The drawing leaves the view that the shown store is of. (After KeepPicture storeStale_ says no more than that the store misses its last changes.)
+void cSC43DRender::KeepFar(const CameraLook& look) {
+    if (look.zoom > 1 || !kept_ || !keptStored_ || !backingStoreValid_ || !storeLit_ || (storeStale_ && !pictured_) || ShowsOldView()) return;
+    if (!mpBackingStoreExtension || !mpBackingStoreExtension->CanMakeSecond()) return;
+    int to = 0;
+    for (int i = 1; i < gd::IBackingStore::kSeconds; ++i) {
+        if (i == farShown_) continue;
+        if (far_[i].since != 0.0 && far_[i].look == look) { to = i; break; }
+        if (to == 0 || far_[i].since < far_[to].since) to = i;
+    }
+    if (!mpBackingStoreExtension->MakeSecond(to, false)) return;
+    farMade_ = true;
+    mpBackingStoreExtension->ExchangeSecond(to);
+    far_[to] = {look, storeAt_, storeLight_, storeLooks_, platform::PerfNowMs()};
+    backingStoreValid_ = storeLit_ = false;
+}
+
+// Why it is not to be shown for its view, which has gone so far since; null: it is.
+const char* cSC43DRender::Unfit(const FarPicture& far, const cS3DVector2& moved) const {
+    constexpr float kLightStep = 0.06f, kCovers = 0.6f;   // the daylight's steps are 0.03 to 0.06; of the window
+    const cS3DVector3 &was = far.light.global, &is = ground_->Day().global;
+    const float scale = cSC4CameraControl::DevicePixelScale(), width = static_cast<float>(viewportWidth_) * scale, height = static_cast<float>(viewportHeight_) * scale;
+    if (far.looks != movers_->drawing.link.Current().body.looks) return "another data view or snow";
+    if (std::max({std::fabs(was.x - is.x), std::fabs(was.y - is.y), std::fabs(was.z - is.z)}) > kLightStep) return "another light";
+    return std::max(0.0f, width - std::fabs(moved.x)) * std::max(0.0f, height - std::fabs(moved.y)) < kCovers * width * height ? "too far away" : nullptr;
+}
+
+// Before a picture without the city: the far picture for the view that is asked for, if that is not on the screen itself, and as long as it fits. Where
+// none does and another view is asked for, one that is shown stays, too. Else it is as if there were none: the old view's picture, or if that was not
+// kept (BeginParts) all of the view at once.
+void cSC43DRender::ShowFar(const CameraLook& asked, double clickedAt) {
+    const CameraLook drawn = drawnControl_->Look();
+    if (!ground_ || (asked == drawn && (preview_ || !(ShowsOldView() || clickedAt_ >= 0.0 || farShown_)))) return void(farShown_ = 0);   // (it is)
+    float low = 0.0f, high = 0.0f;
+    if (asked == drawn || (asked.zoom <= 1 && farMade_ && Render3DHost()->TerrainHeights(low, high))) {
+        cS3DVector2 at = ViewAt();
+        if (asked != drawn) {   // where it will be: the camera goes there and back
+            const cS3DVector3 was = drawnControl_->ViewTarget();
+            if (preview_ && !Differ(was, preview_->target)) drawnControl_->SetViewTargetPosition(preview_->at);
+            drawnControl_->ShowLook(asked, low, high);
+            at = ViewAt();
+            drawnControl_->ShowLook(drawn, low, high);
+            drawnControl_->SetViewTargetPosition(was);
+        } else if (!ShowsFar(asked)) {
+            farShown_ = 0;
+        }
+        farWhy_ = "none of this view";
+        for (int i = 1; i < gd::IBackingStore::kSeconds; ++i) {
+            if (far_[i].since == 0.0 || far_[i].look != asked) continue;
+            const cS3DVector2 moved = Pixels(far_[i].at, at);
+            farWhy_ = Unfit(far_[i], moved);
+            if (farWhy_) {
+                if (farShown_ == i) farShown_ = 0;
+                break;
+            }
+            farMove_ = moved;
+            if (std::exchange(farShown_, i) == i) break;
+            keepsPicture_ = false;   // (of the old view; ShowStepView has it)
+            if (clickedAt <= 0.0) clickedAt = clickedAt_;
+            farAfterMs_ = clickedAt > 0.0 ? platform::PerfNowMs() - clickedAt : 0.0;
+        }
+    }
+    if (farShown_ && !ShowsFar(asked) && Unfit(far_[farShown_], farMove_)) farShown_ = 0;
+    if (farShown_ || !ShowsOldView() || !std::exchange(sweep_->far, 0) || sweep_->old) return;
+    atOnce_ = storeStale_ = true;
+}
+
+void cSC43DRender::DrawFar() {
+    const float scale = cSC4CameraControl::DevicePixelScale();
+    if (ShowsFar(drawnControl_->Look())) farMove_ = Pixels(far_[farShown_].at, storeAt_);   // as what moves over it
+    ClearViewportWithSolidColor(viewportClearColor_, false, true);
+    mpBackingStoreExtension->ExchangeSecond(farShown_);
+    mpBackingStoreExtension->RestoreMovedByFramePixels(static_cast<int>(-farMove_.x + static_cast<float>(keptShakeX_) * scale), static_cast<int>(farMove_.y + static_cast<float>(keptShakeY_) * scale));
+    mpBackingStoreExtension->ExchangeSecond(farShown_);
+}
+
+void cSC43DRender::FreeFar() {
+    farShown_ = 0;
+    for (FarPicture& far : far_) far = {};
+    if (!farMade_ || !platform::OnMainThread()) return;   // the next Draw
+    for (int i = 1; i < gd::IBackingStore::kSeconds; ++i) mpBackingStoreExtension->DropSecond(i);
+    farMade_ = false;
+}
+
+std::string cSC43DRender::FarNote(int zoom) const {
+    const auto kept = std::ranges::count_if(far_, [](const FarPicture& far) { return far.since != 0.0; });
+    const double scale = cSC4CameraControl::DevicePixelScale(), each = viewportWidth_ * scale * viewportHeight_ * scale * 8.0 / 1048576.0;   // colour and depth
+    char text[160] = "";
+    if (zoom > 1) return text;
+    if (farWhy_) std::snprintf(text, sizeof text, ", no kept picture shown (%s), %d kept, these alone %.0f MB", farWhy_, static_cast<int>(kept), static_cast<double>(kept) * each);
+    else std::snprintf(text, sizeof text, ", kept picture shown %.0f ms after the click, %d kept, these alone %.0f MB", farAfterMs_, static_cast<int>(kept), static_cast<double>(kept) * each);
+    return text;
 }
 
 // i386 0x00504c0c: the camera control's screen offset moved since its last update; Draw blits the backing store by that many
@@ -3884,6 +4007,7 @@ void cSC43DRender::EndMoverEpoch() {
     keepsPicture_ = pictured_ = false;
     DropParts("the city's end");
     if (second_ && platform::OnMainThread()) mpBackingStoreExtension->DropSecond(), second_ = false;
+    FreeFar();
     std::ranges::fill(wholeMs, 0.0);   // another city, other costs
     mail_.Do([](CameraMail& mail, bool) {
         mail.askedAt = mail.takenAt = 0.0;
@@ -4138,7 +4262,12 @@ bool cSC43DRender::DrawKept() {
     const bool swept = DrawParts(begin);
     movingStats.open = true;
     ++movingStats.again;
-    if (ShowsOldView()) {   // that, as it was; what moves waits for the new one
+    if (!sweep_ && !statics_->drawing.redrawAll) storeLooks_ = movers_->drawing.link.Current().body.looks;
+    if (ShowsFar(drawnControl_->Look()) && !ShowsOldView() && backingStoreValid_ && !storeStale_) farShown_ = 0;   // the view itself is there
+    if (farShown_) held_ = true;
+    if (farShown_ && !ShowsFar(drawnControl_->Look())) {   // before the step's picture of it: nothing says what moves there
+        DrawFar();
+    } else if (ShowsOldView() && !farShown_) {   // that, as it was; what moves waits for the new one
         held_ = true;
         mpBackingStoreExtension->ExchangeSecond();
         RestoreUnmovedBackingStore();
@@ -4159,8 +4288,8 @@ bool cSC43DRender::DrawKept() {
     if (const CameraLook look = drawnControl_->Look(); drewWhole_ && level) wholeMs[look.zoom] = movingStats.drawMs * look.magnification * look.magnification;
     if (clickedAt_ >= 0.0 && !ShowsOldView()) {
         if (platform::PerfLogOn())
-            platform::PerfNote("new view: at once in %.1f ms, zoom %d turn %d, %.0f ms after the click", movingStats.drawMs, drawnControl_->Look().zoom, drawnControl_->Look().rotation,
-                               clickedAt_ > 0.0 ? platform::PerfNowMs() - clickedAt_ : 0.0);
+            platform::PerfNote("new view: at once in %.1f ms, zoom %d turn %d, %.0f ms after the click%s", movingStats.drawMs, drawnControl_->Look().zoom, drawnControl_->Look().rotation,
+                               clickedAt_ > 0.0 ? platform::PerfNowMs() - clickedAt_ : 0.0, FarNote(drawnControl_->Look().zoom).c_str());
         clickedAt_ = -1.0;
     }
     ApplyViewEffects();
@@ -4186,7 +4315,8 @@ void cSC43DRender::DrawOverStore(double begin, bool shown) {
     }
     ShiftToStore(picture);
     picture.tape.Play(*drawContext_, picture.again);
-    if (keptStored_ && (!shown || keptShakeX_ != 0 || keptShakeY_ != 0)) RestoreShaken(keptShakeX_, keptShakeY_);
+    if (farShown_) DrawFar();
+    else if (keptStored_ && (!shown || keptShakeX_ != 0 || keptShakeY_ != 0)) RestoreShaken(keptShakeX_, keptShakeY_);
     if (SC4RectFloat visible; quadGrid_) {   // the view may have moved since the packet was made
         GetVisibleContainerRect(visible, kFrustumView);
         const cRZRect looked{picture.madeX0, picture.madeZ0, picture.madeX1, picture.madeZ1};
@@ -4420,6 +4550,8 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
 
     context.SetViewPass(4);
     picture.key = KeyOf(view);
+    picture.looks = looks_;
+    picture.modelsIn = Render3DHost()->ViewModelsIn();
     picture.statics = statics_->drawing.link.Published();
     picture.ground = ground_ ? ground_->sent : 0;
     picture.at[0] = ViewAt().x;
@@ -5135,6 +5267,7 @@ void cSC43DRender::Draw() {
     // Port (built-in mod "simthread"): without the city the last picture is drawn again; where there is none nothing is, until a step's comes. Only
     // a debugging switch takes the city.
     if (second_ && !sweep_ && !keepsPicture_ && platform::PerfNowMs() - sweptAt_ > sweepRoomMs) mpBackingStoreExtension->DropSecond(), second_ = false;   // the light stands still by now
+    if (farMade_ && far_[1].since == 0.0) FreeFar();
     std::optional<platform::CityExclusive> city;
     if (movers_ && !platform::OwnsCityLock()) {
         if (AsksWhole() || DrawKept()) return;
@@ -5148,6 +5281,7 @@ void cSC43DRender::Draw() {
     movingStats.open = false;
     if (movers_) TakeCameraMail(), TakeCityView(), EndPreview("given up");
     keepsPicture_ = pictured_ = false;
+    farShown_ = 0;
     if (DropParts("a picture with the city")) storeStale_ = true;
     const bool stale = std::exchange(storeStale_, false);   // (its store is not this view's)
     kept_ = stepsStatics_ = takesStep_ = awaitsStep_ = held_ = false;   // until this picture is one
@@ -5810,7 +5944,9 @@ bool cSC43DRender::DoMessage(cIGZMessage2* message) {
     } else if (type == 0xa6b79612) {   // the camera target moved: the view slides by whole pixels
         DoViewTranslationChange3();
         ++changeCounter_;   // 0x100762c45
-    } else if (type == 0xa6b79621 || type == 0x6acb92a9) {   // full redraw requests (vslot 0x50 in the i386 build)
+    } else if (type == 0xa6b79621) {   // full redraw requests (vslot 0x50 in the i386 build); port: this one is no other look of the city (NoteLook)
+        DoFullViewUpdate(kViewUpdateForceFullRedraw);
+    } else if (type == 0x6acb92a9) {
         ForceFullRedraw();
     } else if (type == 0x870bc918) {
         // Terrain cells redrawn (cSTETerrain::RedisplayTerrain): data 1 / 2 pack the cell columns / rows (first << 16 | last),

@@ -406,9 +406,11 @@ public:
         return overlays ? static_cast<std::int32_t>(overlays->AddHeightMap(kSnowlineTexture)) : -1;
     }
     void RemoveSnowlineEffect(std::int32_t handle) override {
+        if (g_render) g_render->NoteLook();
         if (sc4::cSTEOverlayManager* overlays = DecalOverlayManager(0)) overlays->RemoveOverlay(static_cast<std::uint32_t>(handle));
     }
     void SetSnowlineAltitude(std::int32_t handle, float altitude, float bias) override {
+        if (g_render) g_render->NoteLook();
         if (sc4::cSTEOverlayManager* overlays = DecalOverlayManager(0))
             overlays->SetHeightMapParams(static_cast<std::uint32_t>(handle), bias, altitude);
     }
