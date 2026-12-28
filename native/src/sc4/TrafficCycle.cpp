@@ -2035,16 +2035,18 @@ std::uint64_t cSC4TrafficSimulator::SearchNodes() const {
 
 // Port (route batches): the day's slice as above, but in whole batches, so that a batch can take the searches of several days. The days
 // after it then search nothing: the count of days is set so that the day's quota (DayQuotaMet) stays met until as many days have
-// passed as the searches would have taken one after another, at each day's work or the day's share of the round, whichever is more.
+// passed as the searches would have taken one after another, at each day's work or the day's share of the round, whichever is more. Both
+// are kBatchPace times those of a city without batches, on every machine.
 // The record holds both counts and the searches done, so a loaded city waits as long; the round's own count of days follows from it.
 bool cSC4TrafficSimulator::SearchBatches(std::int64_t& work) {
+    work *= kBatchPace;
     const std::int64_t day = work;
     if (processed_ > 0 && DayQuotaMet()) {
         work = 0;
         return false;
     }
     while (sourceIndex_ < sources_.size()) {
-        const std::uint64_t round = std::max<std::uint32_t>(1, (total_ - passCounters_[9]) / 18);   // days, as set when it began
+        const std::uint64_t round = std::max<std::uint32_t>(1, (total_ - passCounters_[9]) / (18 * kBatchPace));   // days, from what it began with
         const std::uint64_t share = total_ == 0 ? 0 : processed_ * round / total_;                  // days whose share is done
         if (SearchSliceSpent(work) && share > dayIndex_) {
             const std::uint64_t due = std::min(share, dayIndex_ + 1 + std::uint64_t((day / 2 - work) / day));

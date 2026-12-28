@@ -860,6 +860,7 @@ private:
     std::size_t batchHomes_ = 256;
     static constexpr int kBatchRounds = 4;
     static constexpr std::int64_t kMostDaysOwed = 30;
+    static constexpr int kBatchPace = 2;   // times the searches a day of a city without batches: a round takes half as many days
     struct HomeSearch;
     struct Finders { PathGraph& graph; cSC4PathFinder& out; cSC4PathFinder& back; HomeGraph* own = nullptr; };
     HomeGraph* homeGraph_ = nullptr;   // owned; there is one while the mod is on

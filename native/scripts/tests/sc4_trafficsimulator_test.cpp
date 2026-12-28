@@ -640,15 +640,15 @@ void TestRouteBatches() {
         }
         CHECK(print[0] == print[1]);
     }
-    {   // days with too little work for their share of the round: the round takes as long as without batches
+    for (const int units : {2, 8}) {   // days with too little work for their share of the round, and with more: half as many as without batches
         std::vector<std::uint32_t> perDay[2];
         for (const bool batches : {false, true}) {
             RouteCity city(batches);
             city.Fill(1);
-            city.sim.SetUnitsPerSlice(2);
+            city.sim.SetUnitsPerSlice(units);
             city.Round(&perDay[batches]);
         }
-        CHECK(perDay[0].size() == 18 && perDay[1].size() == 18);
+        CHECK(perDay[0].size() == (units == 2 ? 18 : 12) && perDay[1].size() == (units == 2 ? 9 : 5));
     }
     {   // a place that is full but still marked free: two homes of a batch find that out, and it counts as one place less
         RouteCity city(true);
@@ -675,7 +675,7 @@ void TestRouteBatches() {
             reads.insert(counted.clock.ns - ns);
             most = std::max(most, city.sim.Processed() - before);
         }
-        CHECK(reads.size() == 1 && days >= 7 && days <= 10 && most >= 64 && city.Waiting() == 0);
+        CHECK(reads.size() == 1 && days >= 4 && days <= 5 && most >= 64 && city.Waiting() == 0);
         std::map<std::pair<int, int>, std::uint32_t> workers;
         for (FakeLot* home : city.host.listed)
             for (const cSC4TripData& t : home->trips)
