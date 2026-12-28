@@ -377,6 +377,11 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "buildings by their size: fewer people in low- and medium-wealth homes, more jobs in offices and industry; above 0% it "
          "replaces the Industry Jobs Multiplier. Standing buildings follow after about a month. Takes effect when the game starts.",
          kCity, MakeAmount("People and jobs", "%.0f%%", 0, 100, 10, 0, 0, 100), RealisticCity(), nullptr, false, true},
+        {"routebatches", "Traffic in Groups",
+         "Finds the routes of up to 256 homes together, all on the roads and jobs as they were before the group, instead of one home "
+         "after another. Traffic comes out a little different from the shipped game's. The game does not run faster for it, and a "
+         "large city can stop for a moment while it searches. Takes effect when a city is opened.",
+         kCity, {}, {}, nullptr, true},
         {"industryjobs", "Industry Jobs Multiplier",
          "Industrial buildings offer more jobs, and use power and water and pay taxes in proportion, so an industrial city "
          "balances as before (Jobs Doubler by Bones1, x2). Bulldoze and rebuild existing industry to use it. Realistic City's "
@@ -481,7 +486,7 @@ int ModSlot(const std::string& key) {
                                         "nopower", "nowater", "unlimitedmoney", "mayorterraform", "allrewards",
                                         "camdemand", "cambudget", "campolice", "camresidential", "camutilities", "camplaystyle",
                                         "fastcheetah", "giantcities", "smoothframes", "moderncamera", "hugegrowth",
-                                        "keptshadows", "simthread", "realistic", "busierstreets"};
+                                        "keptshadows", "simthread", "realistic", "busierstreets", "routebatches"};
     for (int i = 0; i < static_cast<int>(std::size(slots)); ++i)
         if (key == slots[i]) return i;
     return -1;

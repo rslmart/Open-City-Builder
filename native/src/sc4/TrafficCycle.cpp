@@ -62,6 +62,9 @@ bool Debug() {
     return on;
 }
 
+// The time for the log only: not the clock a fixed-step run counts, and not read at all without the log.
+std::chrono::steady_clock::time_point LogClock() { return Debug() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}; }
+
 // round(v): the 1.5 * 2^23 idiom, round half to even
 inline std::uint32_t RoundHalfEven(float v) { return std::uint32_t(std::lrintf(v)); }
 
@@ -147,7 +150,7 @@ bool ReadRoute(const std::vector<std::uint8_t>& route, std::vector<RouteRecord>&
 
 // ---- the path finder's view of the network model ------------------------------------------------------------------------------
 
-class cSC4TrafficSimulator::PathGraph final : public IPathFinderHost {
+class cSC4TrafficSimulator::PathGraph : public IPathFinderHost {
 public:
     explicit PathGraph(cSC4TrafficSimulator& sim) : s_(sim) {}
     int CityWidthInCells() override { return s_.cellsX_; }
@@ -230,8 +233,134 @@ public:
     float NearestDestinationAttractiveness() override { return s_.tunables_.value_f60; }
     float CongestionSpeedFactor(float ratio) override { return s_.congestionToInverseSpeed_.GetOutputValue(ratio); }
     bool StrikeOn() override { return s_.strikeState_ == kStrikeOn; }
-private:
+    virtual bool RightHandTraffic() { return s_.host_->IsRightHandTraffic(); }
+protected:
     cSC4TrafficSimulator& s_;
+};
+
+// ---- port: homes searched in batches (the routebatches mod) ---------------------------------------------------------------------
+//
+// The original searches one home after another, each on the roads and jobs the one before it left. A batch searches its homes against a
+// city that stands still: a home's search reads the city, writes into its own note and changes nothing else, so it does not matter
+// when, in what order or on which core it runs. The notes are then entered one after another in the homes' fixed order; the homes whose
+// jobs were taken by one entered before them are searched again together, against the city as it is by then.
+
+// One home's search: the note.
+struct cSC4TrafficSimulator::HomeSearch {
+    ITrafficLot* source = nullptr;
+    std::list<cSC4TripData>* live = nullptr;   // the home's own list
+    SC4RectInt32 rect{};
+    std::list<cSC4TripData> trips{};           // the list as it is after the search
+    std::vector<cSC4TripData*> found{};        // the trips in it that got a route, in the order found
+    struct Jobs { cISCPropertyHolder* holder; std::uint32_t kind, count; };
+    std::vector<Jobs> jobs{};                  // taken, by place of work (a neighbour city's pool too)
+    // bits of the job map found out of date (a full place still marked free): a cell's bits, or 0 = one free place of kind x fewer
+    struct Full { int x, z; std::uint8_t bits; };
+    std::vector<Full> full{};
+    std::uint32_t searches = 0, split = 0;
+    std::int64_t work = 0;
+};
+
+// The city as one home sees it during its search: as it stood when the batch began, with the home's own cars and jobs. It has its own
+// path finders; each core needs one of these.
+class cSC4TrafficSimulator::HomeGraph final : public PathGraph {
+public:
+    explicit HomeGraph(cSC4TrafficSimulator& sim) : PathGraph(sim), own_(std::size_t(sim.cellsX_) * std::size_t(sim.cellsZ_)) {
+        for (cSC4PathFinder* finder : {&out, &back}) {
+            finder->Init();
+            finder->SetBatch(true);
+        }
+    }
+    cSC4PathFinder out{this}, back{this};
+    std::uint64_t Nodes() const { return out.NodesExpandedTotal() + back.NodesExpandedTotal(); }
+
+    void Start(HomeSearch& home) {
+        for (const auto& [key, cars] : cars_) own_[key / 8] = 0;
+        cars_.clear();
+        loads_.clear();
+        gone_.clear();
+        home_ = &home;
+        home.trips = *home.live;
+        home.found.clear();
+        home.jobs.clear();
+        home.full.clear();
+        home.searches = home.split = 0;
+    }
+    // The home's cars on a cell and its load on a transit switch, from the city's: running sums, so that they round as the city's do.
+    float& Cars(int n, int x, int z) {
+        const std::uint32_t cell = std::uint32_t(x) * std::uint32_t(s_.cellsZ_) + std::uint32_t(z);
+        const auto [it, first] = cars_.try_emplace(cell * 8 + std::uint32_t(n), 0.0f);
+        if (first) {
+            it->second = PathGraph::Volume(n, x, z);
+            own_[cell] = std::uint8_t(own_[cell] | 1u << n);
+        }
+        return it->second;
+    }
+    float& Load(std::uint32_t id) {
+        const auto [it, first] = loads_.try_emplace(id, 0.0f);
+        if (first) it->second = Switch(id).traffic;
+        return it->second;
+    }
+    void TakeJobs(std::uint32_t count, int x, int z, int travelType, std::uint8_t kind) {   // as ApplyTrafficToDestination
+        SC4RectInt32 cells{x, z, x, z};
+        cISCPropertyHolder* holder = nullptr;
+        if (!InCity(x, z)) holder = NeighborPool(travelType, x, z);
+        else LotAtCell(x, z, cells, holder);
+        if (!holder) return;
+        auto it = std::find_if(home_->jobs.begin(), home_->jobs.end(), [&](const HomeSearch::Jobs& j) { return j.holder == holder && j.kind == kind; });
+        if (it == home_->jobs.end()) it = home_->jobs.insert(it, {holder, kind, 0});
+        it->count += count;
+        if (UsedTripCapacity(holder, kind) < MaxTripCapacity(holder, kind)) return;
+        for (int cx = cells.x0; cx <= cells.x1; ++cx)
+            for (int cz = cells.z0; cz <= cells.z1; ++cz) gone_[Cell(cx, cz)] |= std::uint8_t(1u << kind);
+    }
+
+    float Volume(int n, int x, int z) override {
+        if (!InCity(x, z)) return 0.0f;
+        const std::uint32_t cell = std::uint32_t(x) * std::uint32_t(s_.cellsZ_) + std::uint32_t(z);
+        return (own_[cell] >> n) & 1 ? cars_.find(cell * 8 + std::uint32_t(n))->second : PathGraph::Volume(n, x, z);
+    }
+    float TransitSwitchCost(std::uint32_t id) override {
+        const TransitSwitch& entry = Switch(id);
+        const auto own = loads_.find(id);
+        return s_.SwitchCostAt(entry, own == loads_.end() ? entry.traffic : own->second);
+    }
+    std::uint32_t UsedTripCapacity(cISCPropertyHolder* holder, std::uint32_t kind) override {
+        std::uint32_t used = PathGraph::UsedTripCapacity(holder, kind);
+        for (const HomeSearch::Jobs& j : home_->jobs)
+            if (j.holder == holder && j.kind == kind) used += j.count;
+        return used;
+    }
+    std::uint8_t DestinationByte(int x, int z) override {
+        const std::uint8_t bits = PathGraph::DestinationByte(x, z);
+        if (gone_.empty()) return bits;
+        const auto it = gone_.find(Cell(x, z));
+        return it == gone_.end() ? bits : std::uint8_t(bits & ~it->second);
+    }
+    void SetDestinationByte(int x, int z, std::uint8_t value) override {
+        const std::uint8_t bits = std::uint8_t(DestinationByte(x, z) & ~value);
+        if (bits == 0) return;
+        gone_[Cell(x, z)] |= bits;
+        home_->full.push_back({x, z, bits});
+    }
+    void DecrementFreeDestinations(int k) override { home_->full.push_back({k, 0, 0}); }
+    bool LotAtCell(int x, int z, SC4RectInt32& rect, cISCPropertyHolder*& holder) override {
+        holder = nullptr;
+        return InCity(x, z) && s_.host_->LotRectAt(x, z, rect, holder);
+    }
+    bool RightHandTraffic() override { return s_.batchRightHand_; }
+
+private:
+    static std::uint32_t Cell(int x, int z) { return (std::uint32_t(x + 1) << 16) | std::uint32_t(z + 1); }   // the off-map ring too
+    const TransitSwitch& Switch(std::uint32_t id) const {
+        static const TransitSwitch none;
+        const auto it = s_.transitSwitches_.find(id);
+        return it == s_.transitSwitches_.end() ? none : it->second;
+    }
+    HomeSearch* home_ = nullptr;
+    std::vector<std::uint8_t> own_;                        // per cell, bit n: cars_ has the cell for network n
+    std::unordered_map<std::uint32_t, float> cars_, loads_;   // by cell * 8 + n; by switch
+    std::unordered_map<std::uint32_t, std::uint8_t> gone_;    // bits of the job map this home no longer sees
 };
 
 std::uint8_t cSC4TrafficSimulator::DestinationByte(int x, int z) const {
@@ -323,6 +452,7 @@ bool cSC4TrafficSimulator::Init() {
         pf2_->AddRef();
         pf2_->Init();
     }
+    if (!homeGraph_ && host_->RouteBatches()) homeGraph_ = new HomeGraph(*this);
     if (const char* units = std::getenv("SC4_TRAFFICUNITS")) SetUnitsPerSlice(std::atoi(units));
     cycleState_ = 0;
     if (Debug()) std::fprintf(stderr, "traffic: init %dx%d commute max %.2f units/slice %d\n", cellsX_, cellsZ_, tunables_.tripScale, unitsPerSlice_);
@@ -350,6 +480,8 @@ bool cSC4TrafficSimulator::Shutdown() {
     DropMapDensities();
     for (cSC4PathFinder** pf : {&pf_, &pf2_})
         if (*pf) { (*pf)->Release(); *pf = nullptr; }
+    delete homeGraph_;
+    homeGraph_ = nullptr;
     auto drop = [](auto*& grid) { if (grid) { grid->Release(); grid = nullptr; } };
     drop(airMap_); drop(peakVolume_); drop(commercialMap_); drop(commercialWork_); drop(tripLengthMap_);
     drop(congestionMap_); drop(peakRatio_);
@@ -1222,8 +1354,11 @@ void cSC4TrafficSimulator::DoPostCityInit() {
     // Step 13: total, dayIndex and processed keep their loaded values. The original also recomputes days = lots/18 here (Mac
     // 0x100081f7f) and ignores the saved one. Port (reload routing loss, DECISIONS 2026-12-21): in a city wider than 256 cells that
     // makes days ~6x too large, so every day ends after one slice and state 18 never finishes; there a valid, non-zero saved days
-    // is kept. A city up to 256 cells recomputes it as the original does.
-    days_ = WideCells() && loaded_.valid && loaded_.days != 0 ? loaded_.days : std::uint32_t(lots.size()) / 18;
+    // is kept. A city up to 256 cells recomputes it as the original does. With route batches the count of days says when the next
+    // batch is due (SearchBatches), so it is kept too; a record from without them can be far ahead of its quota, and waits a month at most.
+    days_ = (WideCells() || homeGraph_) && loaded_.valid && loaded_.days != 0 ? loaded_.days : std::uint32_t(lots.size()) / 18;
+    if (homeGraph_ && cycleState_ == 18 && total_ != 0)
+        dayIndex_ = std::uint32_t(std::max(std::int64_t(dayIndex_), std::int64_t(std::uint64_t(processed_) * days_ / total_) - kMostDaysOwed));
     UpdateMassTransitBudget();
     UpdateRoadsBudget();
     UpdateIntersectionData();
@@ -1282,6 +1417,11 @@ void cSC4TrafficSimulator::ResumeLoadedCycle() {
             if (std::int16_t(x) == L.phaseX && std::int16_t(z) == L.phaseZ) { held = i; found = true; }
         }
         sourceIndex_ = !found ? 0 : (state == 15 || state == 16) ? held + 1 : held;
+        if (homeGraph_ && state == 18 && !found)   // the home is gone (it can be before the save): on with the one after it
+            for (int x = 0, z = 0; sourceIndex_ < sources_.size(); ++sourceIndex_) {
+                sources_[sourceIndex_]->Location(x, z);
+                if (BatchOrder(x, z) > BatchOrder(L.phaseX, L.phaseZ)) break;
+            }
     }
     if (Debug())
         std::fprintf(stderr, "traffic: resume state %u at (%d,%d): source %zu of %zu%s, processed %u of %u, day %u, %zu edge densities\n", state, L.phaseX,
@@ -1294,6 +1434,24 @@ void cSC4TrafficSimulator::ResetSources() {
     sources_.clear();
     host_->AllTrafficSources(sources_);
     sourceIndex_ = 0;
+    if (!homeGraph_ || cycleState_ != 18) return;
+    std::vector<std::pair<std::uint32_t, std::unique_ptr<ITrafficLot>>> order;
+    for (auto& source : sources_) {
+        int x = 0, z = 0;
+        source->Location(x, z);
+        order.emplace_back(BatchOrder(x, z), std::move(source));
+    }
+    std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (std::size_t i = 0; i < order.size(); ++i) sources_[i] = std::move(order[i].second);
+}
+
+// The place of a home in the rounds of a city with route batches: its cell (the off-map ring too), scrambled one to one. It is the same
+// after a load, comes up once, and neighbours, who want the same jobs and streets, are seldom in one batch.
+std::uint32_t cSC4TrafficSimulator::BatchOrder(int x, int z) {
+    std::uint32_t k = std::uint32_t(x + 1) * 1026u + std::uint32_t(z + 1);
+    k = (k ^ (k >> 16)) * 0x85ebca6bu;
+    k = (k ^ (k >> 13)) * 0xc2b2ae35u;
+    return k ^ (k >> 16);
 }
 
 void cSC4TrafficSimulator::EnterState(std::uint32_t state) {
@@ -1362,8 +1520,22 @@ bool cSC4TrafficSimulator::WorkOnSimCycle(const cSC4LimitTimer& timer) {
         {
             std::int64_t work = std::int64_t(units) * kSearchWorkPerUnit;
             if (SplitSearchSlices() && sliceWorkLeft_ > 0) work = sliceWorkLeft_;   // the rest of a slice a timer stopped
+            const std::int64_t had = work;
+            const std::uint32_t before = processed_;
+            const auto began = LogClock();
             finished = SearchPhase(cycleState_ == 17, work, &timer);
             sliceWorkLeft_ = !finished && SplitSearchSlices() && work > 0 ? work : 0;
+            if (!Debug()) break;
+            OneByOne& log = oneByOne_;
+            log.all += LogClock() - began;
+            log.searches += processed_ - before;
+            log.work += had - work;
+            if (!finished && (sliceWorkLeft_ > 0 || !DayQuotaMet())) break;   // the day goes on
+            const auto ms = [](std::chrono::steady_clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
+            if (log.search != log.search.zero())
+                std::fprintf(stderr, "traffic: one by one: state %u homes %zu searches %zu work %lld, search %.3f ms enter %.3f ms\n", cycleState_, log.homes,
+                             log.searches, (long long)log.work, ms(log.search - log.applied), ms(log.all - log.search + log.applied));
+            log = {};
             break;
         }
         case 15: finished = FinishTripMap(timer); break;
@@ -1451,8 +1623,7 @@ bool cSC4TrafficSimulator::DoDailySimulation() {
             continue;
         }
         if (sliceWorkLeft_ > 0) continue;   // port: a split slice is finished before the day's quota is looked at (the timer ends the call)
-        if (cycleState_ >= 16 && cycleState_ <= 18 && dayIndex_ < days_ &&
-            std::uint64_t(processed_) >= std::uint64_t(total_) * (dayIndex_ + 1) / days_) {
+        if (DayQuotaMet()) {
             ++dayIndex_;
             if (Debug()) std::fprintf(stderr, "traffic: day %u state %u: %u of %u searched (day %u of %u), %llu nodes so far\n", host_->SimDateNumber(),
                                       cycleState_, processed_, total_, dayIndex_, days_, (unsigned long long)SearchNodes());
@@ -1462,6 +1633,11 @@ bool cSC4TrafficSimulator::DoDailySimulation() {
     }
     host_->EndOfWork();
     return result;
+}
+
+bool cSC4TrafficSimulator::DayQuotaMet() const {
+    return cycleState_ >= 16 && cycleState_ <= 18 && dayIndex_ < days_ &&
+           std::uint64_t(processed_) >= std::uint64_t(total_) * (dayIndex_ + 1) / days_;
 }
 
 // ---- states 0, 16, 17, 18 (§4.3, §4.4) ------------------------------------------------------------------------------------
@@ -1570,8 +1746,8 @@ std::int64_t cSC4TrafficSimulator::ConfirmSourceTrips(ITrafficLot& source) {
 }
 
 // SetupTrip 0x0070EC40 for pf (the outbound leg).
-void cSC4TrafficSimulator::SetupTripFor(ITrafficLot& source, cSC4TripData& trip) {
-    cSC4PathFinder* pf = pf_;
+void cSC4TrafficSimulator::SetupTripFor(const Finders& f, const SC4RectInt32& home, cSC4TripData& trip, bool goOn) {
+    cSC4PathFinder* pf = &f.out;
     pf->SetTrafficDensity(trip.count);
     if (trip.kind == 1) {
         pf->SetTripDestinationFilter(3);
@@ -1585,16 +1761,14 @@ void cSC4TrafficSimulator::SetupTripFor(ITrafficLot& source, cSC4TripData& trip)
         pf->SetDestinationFlag((trip.flags & 2) && trip.type == 0 ? 7 : std::uint8_t(1u << (trip.type & 7)));
     }
     pf->SetMaxWorkTime(0);
-    pf2_->SetMaxWorkTime(0);
-    SC4RectInt32 start;
-    source.OccupiedRect(start);
-    pf->SetStartRect(start);
+    f.back.SetMaxWorkTime(0);
+    pf->SetStartRect(home);
     pf->ClearAllFlags();
     pf->ClearAllTravelTypeFlags();
     pf->SetStartingCostArray(nullptr);
     pf->SetMaxTripLength(tunables_.tripScale);
     if (trip.type <= 2) {
-        if (continueSearch_) pf->SetFlag(4);
+        if (goOn) pf->SetFlag(4);
         pf->SetTravelTypeFlag(0x1cf, false);
         if (trip.flags & 4) {
             pf->SetTravelTypeFlag(std::uint16_t(1u << (trip.index & 0xf)), true);
@@ -1610,34 +1784,31 @@ void cSC4TrafficSimulator::SetupTripFor(ITrafficLot& source, cSC4TripData& trip)
 }
 
 // PerformPathSearch 0x0071C6C0 (searches never suspend here: no work-time limit).
-int cSC4TrafficSimulator::PerformPathSearch(ITrafficLot& source, cSC4TripData& trip) {
+int cSC4TrafficSimulator::PerformPathSearch(const Finders& f, const SC4RectInt32& home, cSC4TripData& trip) {
+    cSC4PathFinder* pf_ = &f.out;   // not always the members of these names
+    cSC4PathFinder* pf2_ = &f.back;
     if (pf_->FindPath() != 1) return 0;
     int ex = 0, ez = 0;
     pf_->GetEndCell(ex, ez);
     trip.sourceX = std::int16_t(ex);
     trip.sourceZ = std::int16_t(ez);
-    SC4RectInt32 sourceRect;
-    source.OccupiedRect(sourceRect);
-    const bool probe = (trip.flags & 2) != 0;
     if (trip.type == 3 || pf_->WasTripReversible()) {
         if (trip.type != 3) trip.flags |= 1;
         pf_->GetCompressedRoute(trip.route, trip.extra);
-        if (!probe) ApplyRoute(trip.route, pf_->GetTrafficArrived(), sourceRect, ex, ez, trip.type == 3 ? 0 : 2, trip.type);
+        ApplyTrip(trip, pf_->GetTrafficArrived(), home, f.own);
         return 1;
     }
     trip.flags &= std::uint8_t(~1u);
     // the return leg: pf2 from the destination back to the source (traffic-simulator.md §4.4, TS17)
     if (unsigned(ex) < unsigned(cellsX_) && unsigned(ez) < unsigned(cellsZ_)) {
-        if (ITrafficLot* lot = host_->LotAt(ex, ez, 0)) {
-            SC4RectInt32 r;
-            lot->OccupiedRect(r);
-            pf2_->SetStartRect(r);
-        }
+        SC4RectInt32 r;
+        cISCPropertyHolder* holder = nullptr;
+        if (f.graph.LotAtCell(ex, ez, r, holder)) pf2_->SetStartRect(r);
     } else {
         int hx = ex, hz = ez;
         const std::uint8_t last = pf_->GetLastTravelType();
         const TrafficNeighborConnection* record = GetTrafficNeighborConnection(ex, ez);
-        if ((last == 1 || last == 2) && record && (record->types & 0x1108)) FindHighwayReturnTile(hx, hz, false);
+        if ((last == 1 || last == 2) && record && (record->types & 0x1108)) FindHighwayReturnTile(hx, hz, false, f.graph.RightHandTraffic());
         pf2_->SetStartRect(SC4RectInt32{hx, hz, hx, hz});
     }
     SC4RectInt32 end = pf_->StartRect();
@@ -1645,7 +1816,7 @@ int cSC4TrafficSimulator::PerformPathSearch(ITrafficLot& source, cSC4TripData& t
         const TrafficNeighborConnection* record = GetTrafficNeighborConnection(end.x0, end.z0);
         if (record && (record->types & 0x1108)) {
             int hx = end.x0, hz = end.z0;
-            FindHighwayReturnTile(hx, hz, true);
+            FindHighwayReturnTile(hx, hz, true, f.graph.RightHandTraffic());
             end = {hx, hz, hx, hz};
         }
     }
@@ -1667,11 +1838,38 @@ int cSC4TrafficSimulator::PerformPathSearch(ITrafficLot& source, cSC4TripData& t
     pf_->GetCompressedRoute(trip.route, trip.extra);
     pf2_->GetCompressedRoute(trip.routeReversed, backTypes);
     trip.extra |= backTypes;
-    if (!probe) {
-        ApplyRoute(trip.route, pf_->GetTrafficArrived(), sourceRect, ex, ez, 0, trip.type);
-        ApplyRoute(trip.routeReversed, pf_->GetTrafficArrived(), sourceRect, ex, ez, 1, trip.type);
-    }
+    ApplyTrip(trip, pf_->GetTrafficArrived(), home, f.own);
     return 1;
+}
+
+void cSC4TrafficSimulator::ApplyTrip(const cSC4TripData& trip, std::uint32_t count, const SC4RectInt32& home, HomeGraph* own) {
+    if (trip.flags & 2) return;   // a placeholder takes no road and no job
+    const auto began = own ? std::chrono::steady_clock::time_point{} : LogClock();
+    const bool oneRoute = trip.type == 3 || (trip.flags & 1);
+    ApplyRoute(trip.route, count, home, trip.sourceX, trip.sourceZ, oneRoute && trip.type != 3 ? 2 : 0, trip.type, own);
+    if (!oneRoute) ApplyRoute(trip.routeReversed, count, home, trip.sourceX, trip.sourceZ, 1, trip.type, own);
+    if (!own && Debug()) oneByOne_.applied += LogClock() - began;
+}
+
+bool cSC4TrafficSimulator::SearchTrip(const Finders& f, const SC4RectInt32& home, std::list<cSC4TripData>& trips,
+                                      std::list<cSC4TripData>::iterator it, bool& goOn) {
+    cSC4TripData& trip = *it;
+    const bool reRoute = trip.kind == 1;
+    SetupTripFor(f, home, trip, goOn);
+    const bool found = PerformPathSearch(f, home, trip) != 0;
+    goOn = false;
+    trip.kind = found ? 3 : 5;
+    if (!found) return false;
+    trip.distance = f.out.GetTripLength();
+    const std::uint32_t arrived = f.out.GetTrafficArrived();
+    if (reRoute || arrived >= trip.count) return true;
+    cSC4TripData rest = trip;
+    rest.count = trip.count - arrived;
+    rest.kind = 0;
+    trip.count = arrived;
+    trips.insert(std::next(it), rest);
+    goOn = true;
+    return true;
 }
 
 // ReRouteTrips (17) and FullTrips (18): the source's status-1 (re-route) or status-0 (full search) trips.
@@ -1700,10 +1898,157 @@ bool cSC4TrafficSimulator::SplitSearchSlices() const {
 // A term growing with the search (its hash chains: a fixed 3,079 buckets) hardly improved the fit. A split slice
 // (SplitSearchSlices) carries the work left to the next call. The quota floor is DoDailySimulation's.
 std::uint64_t cSC4TrafficSimulator::SearchNodes() const {
-    return (pf_ ? pf_->NodesExpandedTotal() : 0) + (pf2_ ? pf2_->NodesExpandedTotal() : 0);
+    return batchNodes_ + (pf_ ? pf_->NodesExpandedTotal() : 0) + (pf2_ ? pf2_->NodesExpandedTotal() : 0);
+}
+
+// Port (route batches): the day's slice as above, but in whole batches, so that a batch can take the searches of several days. The days
+// after it then search nothing: the count of days is set so that the day's quota (DayQuotaMet) stays met until as many days have
+// passed as the searches would have taken one after another, at each day's work or the day's share of the round, whichever is more.
+// The record holds both counts and the searches done, so a loaded city waits as long; the round's own count of days follows from it.
+bool cSC4TrafficSimulator::SearchBatches(std::int64_t& work) {
+    const std::int64_t day = work;
+    if (processed_ > 0 && DayQuotaMet()) {
+        work = 0;
+        return false;
+    }
+    while (sourceIndex_ < sources_.size()) {
+        const std::uint64_t round = std::max<std::uint32_t>(1, (total_ - passCounters_[9]) / 18);   // days, as set when it began
+        const std::uint64_t share = total_ == 0 ? 0 : processed_ * round / total_;                  // days whose share is done
+        if (SearchSliceSpent(work) && share > dayIndex_) {
+            const std::uint64_t due = std::min(share, dayIndex_ + 1 + std::uint64_t((day / 2 - work) / day));
+            days_ = std::uint32_t(std::max(due, total_ * due / (std::uint64_t(processed_) + 1) + 1));
+            return false;
+        }
+        work -= SearchBatch();
+    }
+    return true;
+}
+
+std::int64_t cSC4TrafficSimulator::SearchBatch() {
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point began = LogClock();
+    // what a search would ask live objects for or put right on the way
+    native::NamOn();
+    batchRightHand_ = host_->IsRightHandTraffic();
+    batchCarpool_ = host_->OrdinanceOn(kOrdinanceCarpool);
+    host_->PrepareLotLookup();
+    for (auto& side : neighborConnections_)
+        for (TrafficNeighborConnection& connection : side)
+            if (connection.pool != 0 && !neighborPools_.count(connection.pool)) connection.pool = 0;
+
+    std::vector<HomeSearch> homes;
+    for (; sourceIndex_ < sources_.size() && homes.size() < batchHomes_; ++sourceIndex_) {
+        ITrafficLot& source = *sources_[sourceIndex_];
+        // a lot bulldozed since the round began (without batches it is still searched, and takes jobs and roads until the next round)
+        int x = 0, z = 0;
+        source.Location(x, z);
+        if (graph_->InCity(x, z) && !source.IsSameLot(host_->LotAt(x, z, 0))) continue;
+        std::list<cSC4TripData>* trips = source.TripList(source.TrafficSource());
+        if (!trips || std::none_of(trips->begin(), trips->end(), [](const cSC4TripData& t) { return t.kind == 0; })) {
+            CompleteTripSourceCalculations(source);
+            continue;
+        }
+        homes.push_back({&source, trips});
+        source.OccupiedRect(homes.back().rect);
+    }
+    // Rounds: all homes left are searched, then entered in their order, but for those whose jobs are gone by then; these are the next
+    // round's. The first of a round always fits. What is left after the last round is searched and entered one by one.
+    struct Part {   // for the log
+        std::size_t homes = 0;
+        std::int64_t work = 0, longest = 0, cores[3] = {};
+        Clock::duration time{};
+        void Add(const std::vector<HomeSearch*>& searched, Clock::duration took) {
+            const std::size_t counts[3] = {4, 8, 14};
+            for (int i = 0; i < 3; ++i) {   // the searching's length in work units when each core takes the next home as it gets free
+                std::vector<std::int64_t> busy(counts[i]);
+                for (const HomeSearch* home : searched) *std::min_element(busy.begin(), busy.end()) += home->work;
+                cores[i] += *std::max_element(busy.begin(), busy.end());
+            }
+            for (const HomeSearch* home : searched) {
+                work += home->work;
+                longest = std::max(longest, home->work);
+            }
+            homes += searched.size();
+            time += took;
+        }
+    } once, again;
+    std::vector<HomeSearch*> left;
+    for (HomeSearch& home : homes) left.push_back(&home);
+    int rounds = 0;
+    for (; !left.empty() && rounds < kBatchRounds; ++rounds) {
+        const Clock::time_point start = LogClock();
+        for (HomeSearch* home : left) SearchHome(*homeGraph_, *home);   // any order, any core
+        if (Debug()) (rounds == 0 ? once : again).Add(left, LogClock() - start);
+        std::vector<HomeSearch*> later;
+        for (HomeSearch* home : left) {
+            if (StillFits(*home)) EnterHome(*home);
+            else later.push_back(home);
+        }
+        left.swap(later);
+    }
+    for (HomeSearch* home : left) {
+        SearchHome(*homeGraph_, *home);
+        EnterHome(*home);
+    }
+    std::int64_t work = 0;   // each home's last search: what it takes without batches
+    for (const HomeSearch& home : homes) work += home.work;
+    if (Debug() && !homes.empty()) {
+        const auto ms = [](Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
+        std::int64_t alone = 0;
+        for (const HomeSearch* home : left) alone += home->work;
+        std::fprintf(stderr, "traffic: batch: homes %zu work %lld longest %lld on 4/8/14 cores %lld/%lld/%lld, again %zu homes work %lld, search %.3f ms enter %.3f ms, "
+                     "rounds %d, again on 4/8/14 cores %lld/%lld/%lld ms %.3f, alone %zu homes work %lld\n",
+                     once.homes, (long long)once.work, (long long)once.longest, (long long)once.cores[0], (long long)once.cores[1], (long long)once.cores[2],
+                     again.homes, (long long)again.work, ms(once.time), ms(LogClock() - began - once.time - again.time), rounds, (long long)again.cores[0],
+                     (long long)again.cores[1], (long long)again.cores[2], ms(again.time), left.size(), (long long)alone);
+    }
+    return work;
+}
+
+void cSC4TrafficSimulator::SearchHome(HomeGraph& graph, HomeSearch& home) {
+    graph.Start(home);
+    const Finders finders{graph, graph.out, graph.back, &graph};
+    const std::uint64_t before = graph.Nodes();
+    bool goOn = false;
+    for (auto it = home.trips.begin(); it != home.trips.end(); ++it) {
+        if (it->kind != 0) continue;
+        ++home.searches;
+        if (SearchTrip(finders, home.rect, home.trips, it, goOn)) home.found.push_back(&*it);
+        home.split += goOn ? 1 : 0;
+    }
+    home.work = std::int64_t(graph.Nodes() - before) + home.searches * kSearchOverhead;
+}
+
+bool cSC4TrafficSimulator::StillFits(const HomeSearch& home) const {
+    return std::all_of(home.jobs.begin(), home.jobs.end(), [](const HomeSearch::Jobs& j) {
+        return j.count == 0 || std::uint64_t(j.count) + GetTripCapacity(j.holder, j.kind + 4) <= GetTripCapacity(j.holder, j.kind);
+    });
+}
+
+void cSC4TrafficSimulator::EnterHome(HomeSearch& home) {
+    bool cleared = false;   // the place's bits were still set: an earlier home of the batch has not found it full too
+    for (const HomeSearch::Full& f : home.full) {
+        if (f.bits == 0) {
+            if (cleared && FreeDestinations(f.x) != 0) --connectionCounts_[std::size_t(f.x)];
+            cleared = false;
+        } else if (const std::uint8_t bits = DestinationByte(f.x, f.z); bits & f.bits) {
+            graph_->SetDestinationByte(f.x, f.z, std::uint8_t(bits & ~f.bits));
+            cleared = graph_->InCity(f.x, f.z);
+        }
+    }
+    home.live->swap(home.trips);
+    for (const cSC4TripData* trip : home.found) ApplyTrip(*trip, trip->count, home.rect, nullptr);
+    processed_ += home.searches;
+    toSearch_ += home.split;
+    total_ += home.split;
+    passCounters_[9] += home.split;
+    batchNodes_ += std::uint64_t(home.work - home.searches * kSearchOverhead);
+    CompleteTripSourceCalculations(*home.source);
 }
 
 bool cSC4TrafficSimulator::SearchPhase(bool reRoute, std::int64_t& work, const cSC4LimitTimer* timer) {
+    if (homeGraph_ && !reRoute && !SearchBatches(work)) return false;   // when they are done, only the end of the phase is left
+    const Finders finders{*graph_, *pf_, *pf2_};
     const bool timed = timer && SplitSearchSlices();
     bool searched = false;
     while (sourceIndex_ < sources_.size()) {
@@ -1723,35 +2068,20 @@ bool cSC4TrafficSimulator::SearchPhase(bool reRoute, std::int64_t& work, const c
                     ++passCounters_[4];
                     continue;
                 }
-                SetupTripFor(source, trip);
+                SC4RectInt32 rect;
+                source.OccupiedRect(rect);
                 const std::uint64_t before = SearchNodes();
-                const int found = PerformPathSearch(source, trip);
+                const auto start = LogClock();
+                const bool found = SearchTrip(finders, rect, *trips, it, continueSearch_);
+                oneByOne_.search += LogClock() - start;
+                homeSearched_ = true;
                 work -= std::int64_t(SearchNodes() - before);
                 ++processed_;
-                if (found) {
-                    trip.kind = 3;
-                    trip.distance = pf_->GetTripLength();
-                    if (reRoute) {
-                        ++passCounters_[1];
-                    } else {
-                        const std::uint32_t arrived = pf_->GetTrafficArrived();
-                        if (arrived < trip.count) {
-                            cSC4TripData rest = trip;
-                            rest.count = trip.count - arrived;
-                            rest.kind = 0;
-                            trip.count = arrived;
-                            trips->insert(std::next(it), rest);
-                            continueSearch_ = true;
-                            ++toSearch_;
-                            ++total_;
-                            ++passCounters_[9];
-                        } else {
-                            continueSearch_ = false;
-                        }
-                    }
-                } else {
-                    trip.kind = 5;
-                    continueSearch_ = false;
+                if (found && reRoute) ++passCounters_[1];
+                if (continueSearch_) {
+                    ++toSearch_;
+                    ++total_;
+                    ++passCounters_[9];
                 }
             }
             if (reRoute) {   // merge into each status-0 trip every later trip of its type and strategy
@@ -1772,6 +2102,8 @@ bool cSC4TrafficSimulator::SearchPhase(bool reRoute, std::int64_t& work, const c
         }
         ++sourceIndex_;
         continueSearch_ = false;
+        oneByOne_.homes += homeSearched_;
+        homeSearched_ = false;
     }
     if (!reRoute) std::swap(typeCountsBuilding_, typeCountsPublished_);
     if (Debug()) std::fprintf(stderr, "traffic: search phase %s done at day %u: %u searched, %zu sources, %llu nodes so far\n",
@@ -2385,15 +2717,17 @@ bool cSC4TrafficSimulator::ConfirmRoute(const std::vector<std::uint8_t>& route) 
 }
 
 void cSC4TrafficSimulator::ApplyRoute(const std::vector<std::uint8_t>& route, std::uint32_t count, const SC4RectInt32& sourceRect, int destX,
-                                      int destZ, int mode, std::uint8_t type) {
+                                      int destZ, int mode, std::uint8_t type, HomeGraph* own) {
     std::vector<RouteRecord> records;
     if (!ReadRoute(route, records) || records.empty()) return;
     const float n = float(count);
-    const float nCar = host_->OrdinanceOn(kOrdinanceCarpool) ? float(std::ceil(double(n * 0.8f))) : n;
+    const float nCar = (own ? batchCarpool_ : host_->OrdinanceOn(kOrdinanceCarpool)) ? float(std::ceil(double(n * 0.8f))) : n;
     SC4RectInt32 r = sourceRect;
     if (mode == 1) {
         r = {destX, destZ, destX, destZ};
-        if (unsigned(destX) < unsigned(cellsX_) && unsigned(destZ) < unsigned(cellsZ_))
+        cISCPropertyHolder* holder = nullptr;
+        if (own) own->LotAtCell(destX, destZ, r, holder);
+        else if (unsigned(destX) < unsigned(cellsX_) && unsigned(destZ) < unsigned(cellsZ_))
             if (ITrafficLot* lot = host_->LotAt(destX, destZ, 0)) lot->OccupiedRect(r);
     }
     float income = 0;
@@ -2410,7 +2744,7 @@ void cSC4TrafficSimulator::ApplyRoute(const std::vector<std::uint8_t>& route, st
     };
     // TS16: a crossing from a neighbour city (the departure cell is not on the route): the first cell is beside the start rect along
     // exactly one axis, is a terminal's arrival cell, and the terminal has a neighbour link from the rect's corner
-    {
+    if (!own) {
         const RouteRecord& first = records[0];
         const bool besideX = first.x == r.x0 - 1 || first.x == r.x1 + 1, besideZ = first.z == r.z0 - 1 || first.z == r.z1 + 1;
         if (besideX != besideZ && inCity(first.x, first.z) && first.type <= 8)
@@ -2434,14 +2768,17 @@ void cSC4TrafficSimulator::ApplyRoute(const std::vector<std::uint8_t>& route, st
         if (unsigned(rec.x) < unsigned(cellsX_) && unsigned(rec.z) < unsigned(cellsZ_)) {
             // 1. volume
             if (GetNetworkInfo(kNetworkOfType[t], rec.x, rec.z) && tunables_.travelTypeEnabled[std::size_t(t)]) {
-                float& vol = volume_[std::size_t(kNetworkOfType[t])]->GetGridData()[std::size_t(rec.x)][std::size_t(rec.z)];
+                float& vol = own ? own->Cars(kNetworkOfType[t], rec.x, rec.z)
+                                 : volume_[std::size_t(kNetworkOfType[t])]->GetGridData()[std::size_t(rec.x)][std::size_t(rec.z)];
                 vol += q;
                 if (mode == 2) vol += q;
             }
             // 2. transit switch: its load and fee, unless the route passes under it by subway
             if (const std::uint32_t id = SwitchIdAt(rec.x, rec.z); id != lastSwitch) {
                 const int nextType = i + 1 < records.size() ? records[i + 1].type : t;
-                if (id != 0 && !(t == 6 && nextType == 6)) {
+                if (id != 0 && !(t == 6 && nextType == 6) && own) {
+                    own->Load(id) += q;
+                } else if (id != 0 && !(t == 6 && nextType == 6)) {
                     TransitSwitch& sw = transitSwitches_[id];
                     sw.traffic += q;
                     fees += q * sw.toll;
@@ -2462,18 +2799,18 @@ void cSC4TrafficSimulator::ApplyRoute(const std::vector<std::uint8_t>& route, st
                     if (std::abs(dx) + std::abs(dz) == 1) o = dx == -1 ? 0 : dz == -1 ? 1 : dx == 1 ? 2 : 3;
                 }
             }
-            if (e >= 0 && o >= 0) {
+            if (e >= 0 && o >= 0 && !own) {
                 auto add = [&](bool evening, int index) {
                     std::uint16_t& v = EdgeDensityEntry(rec.x, rec.z, t, evening).current[std::size_t(index)];
                     v = std::uint16_t(std::min<std::uint32_t>(0xffff, v + qi));
                 };
                 add(mode == 1, 4 * e + o);
                 if (mode == 2) add(true, 4 * o + e);
-            } else if (!last) {
+            } else if (!last && (e < 0 || o < 0)) {
                 return;   // quirk: an undefined side mid-route ends ApplyRoute (income lost)
             }
             // 4. ferry legs: a departure cell whose next record is a jump (TS16)
-            if (!last && records[i + 1].jumped)
+            if (!last && records[i + 1].jumped && !own)
                 if (FerryTerminal* t = FerryByDeparture(rec.x, rec.z)) {
                     t->ridersCurrent = std::uint16_t(t->ridersCurrent + qi);
                     if (mode == 2) t->ridersCurrent = std::uint16_t(t->ridersCurrent + qi);
@@ -2500,6 +2837,10 @@ void cSC4TrafficSimulator::ApplyRoute(const std::vector<std::uint8_t>& route, st
         }
         // 5. income
         income += q * tunables_.values_dfc[std::size_t(t)];
+    }
+    if (own) {
+        if (mode != 1) own->TakeJobs(count, destX, destZ, lastType, type);
+        return;
     }
     if (mode != 1) ApplyTrafficToDestination(count, destX, destZ, std::uint8_t(lastType), type);
     incomeAcc_ = double(float(incomeAcc_ + double(income)));

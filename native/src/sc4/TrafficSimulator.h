@@ -15,6 +15,7 @@
 // +0xbd0..0xf70 tunables (read from exemplar {0x6534284a, 0xe7e2c2db, 0xc9133286}).
 #pragma once
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <list>
@@ -204,6 +205,17 @@ public:
     // `filter` is the second argument the original passes: 1 in the commute-map and trip-destination sweeps,
     // 0 in the single-cell lookups.
     virtual ITrafficLot* LotAt(int x, int z, int filter) = 0;
+    // port (route batches): whether homes are searched in batches, asked when the city opens; then LotAt's lot (filter 0) by its
+    // rectangle and property holder, in a call that changes nothing, after PrepareLotLookup and while the city stands still
+    virtual bool RouteBatches() { return false; }
+    virtual void PrepareLotLookup() {}
+    virtual bool LotRectAt(int x, int z, SC4RectInt32& rect, cISCPropertyHolder*& holder) {
+        ITrafficLot* lot = LotAt(x, z, 0);
+        if (!lot) return false;
+        lot->OccupiedRect(rect);
+        holder = lot->Properties();
+        return true;
+    }
 
     // ---- neighbour connections: cSC4NeighborsSimulator / cISC4NeighborConnection / cISC4RegionalCity ----
     virtual void* NeighborFindConnection(int connectionType, int x, int z) = 0;       // simulator vslot 0x58
@@ -440,6 +452,7 @@ public:
     bool GetTransitSwitchQueryData(int x, int z, TransitSwitchQueryData& out);
     TransitSwitch& TransitSwitchEntry(std::uint32_t id) { return transitSwitches_[id]; }
     float TransitSwitchEntryCost(std::uint32_t id);   // FLT_MAX-like 1.7014117e38 when saturated
+    float SwitchCostAt(const TransitSwitch& entry, float traffic) const;   // the same with a load of the caller's
     float transitSwitchCostScale = 1.0f;               // +0x8c8 (Windows +0x720)
     // Windows 0x00720873 (DoPostCityInit) and 0x0072420e (DoMessage 0x08dac3e7 for department 0xc921ceeb): the scale is curve
     // 0xca5f7821 at the Mass Transit department's funding fraction x 100.
@@ -500,6 +513,7 @@ public:
     // is not a border neighbour cell.
     int GetNeighborConnectionInnerCell(int x, int z, int& innerX, int& innerZ) const;
     void FindHighwayReturnTile(int& x, int& z, bool flag) const;
+    void FindHighwayReturnTile(int& x, int& z, bool flag, bool rightHandTraffic) const;
     int LastCellX() const { return lastX_; }    // +0x40, highest valid x index
     int LastCellZ() const { return lastZ_; }    // +0x44
 
@@ -643,14 +657,17 @@ public:
     bool RealisticJunctions() const { return realisticJunctions_; }
     bool Roundabout(int x, int z) const;                           // port (mod "realistic"); false with the mod off
     bool ConfirmRoute(const std::vector<std::uint8_t>& route) const;   // 0x0070E320
-    // 0x00719910: mode 0 outbound, 1 return leg, 2 both directions.
+    class HomeGraph;
+    // 0x00719910: mode 0 outbound, 1 return leg, 2 both directions. With `own` (a home in a batch) the cars and the jobs go into that
+    // home's note and nothing else changes.
     void ApplyRoute(const std::vector<std::uint8_t>& route, std::uint32_t count, const SC4RectInt32& sourceRect, int destX, int destZ,
-                    int mode, std::uint8_t type);
+                    int mode, std::uint8_t type, HomeGraph* own = nullptr);
     std::uint32_t CycleState() const { return cycleState_; }
     std::uint32_t Processed() const { return processed_; }   // the current search or confirm phase's count (tests)
     std::uint64_t SearchNodes() const;                        // the path finders' expanded nodes, summed (SearchPhase's work)
     // port (pace): a search slice ends once its work is spent (the original has no search count, so no floor)
     static bool SearchSliceSpent(std::int64_t work) { return work <= 0; }
+    void SetBatchHomesForTest(std::size_t homes) { batchHomes_ = homes; }
     void SetUnitsPerSlice(int units) { unitsPerSlice_ = units < 1 ? 1 : units; }
 
     cSC4SimGrid<std::uint8_t>* GetCongestionMap() const { return congestionMap_; }          // slot 10
@@ -669,6 +686,9 @@ public:
     std::uint32_t PassTotal() const { return passTotal_; }
     void SetPassTotal(std::uint32_t trips) { passTotal_ = trips; }   // inspection for the tests (the last cycle's trip count)
     std::uint32_t Days() const { return days_; }                      // the search phase's day count (tests)
+    std::uint32_t DayIndex() const { return dayIndex_; }              // the days of the phase that are over (tests)
+    std::uint32_t Total() const { return total_; }                    // the phase's searches in all (tests)
+    void PhaseCell(int& x, int& z) const;                             // the source at work in states 15 - 18, as the record holds it
     // tests: a loaded record holding this cycle position, as Read would keep it for DoPostCityInit
     std::size_t LoadedDensityCapacityForTest() const { return loaded_.edgeDensities.capacity(); }
     void SetLoadedCycleForTest(std::uint32_t state, std::uint32_t days, std::uint32_t total, std::uint32_t dayIndex, std::uint32_t processed) {
@@ -816,6 +836,26 @@ private:
     PathGraph* graph_ = nullptr;   // owned (TrafficCycle.cpp)
     cSC4PathFinder* pf_ = nullptr;      // outbound
     cSC4PathFinder* pf2_ = nullptr;     // return leg
+    // port (route batches): homes searched against a city that stands still, then entered one after another (TrafficCycle.cpp)
+    std::size_t batchHomes_ = 256;
+    static constexpr int kBatchRounds = 4;
+    static constexpr std::int64_t kMostDaysOwed = 30;
+    struct HomeSearch;
+    struct Finders { PathGraph& graph; cSC4PathFinder& out; cSC4PathFinder& back; HomeGraph* own = nullptr; };
+    HomeGraph* homeGraph_ = nullptr;   // owned; there is one while the mod is on
+    bool batchRightHand_ = true, batchCarpool_ = false;   // what the searches of a batch would ask live objects for
+    std::uint64_t batchNodes_ = 0;
+    // the log of searches one after another (SC4_TRAFFICDEBUG), as the batch line has it: since the last line
+    struct OneByOne { std::size_t homes = 0, searches = 0; std::int64_t work = 0; std::chrono::steady_clock::duration all{}, search{}, applied{}; };
+    OneByOne oneByOne_;
+    bool homeSearched_ = false;   // for its count of homes: the source at work had a search
+    bool DayQuotaMet() const;                                         // §3.3: today's share of the phase is done
+    bool SearchBatches(std::int64_t& work);                           // state 18 with the mod; false: not finished today
+    std::int64_t SearchBatch();                                       // the next batch, whole; its work as without batches
+    void SearchHome(HomeGraph& graph, HomeSearch& home);              // one home, into its note only
+    bool StillFits(const HomeSearch& home) const;                     // its jobs have not been taken since
+    void EnterHome(HomeSearch& home);                                 // the note into the city
+    static std::uint32_t BatchOrder(int x, int z);                    // the homes' order in a round
     bool initialized_ = false;
     std::uint32_t cycleState_ = 0;
     int unitsPerSlice_ = 64;
@@ -886,8 +926,11 @@ private:
     bool SearchPhase(bool reRoute, std::int64_t& work, const cSC4LimitTimer* timer = nullptr);
     bool SplitSearchSlices() const;
     std::int64_t ConfirmSourceTrips(ITrafficLot& source);   // 0x0071D920 (port: returns the work spent, ConfirmTripsPhase)
-    int PerformPathSearch(ITrafficLot& source, cSC4TripData& trip);   // 0x0071C6C0: 1 found, 0 not found
-    void SetupTripFor(ITrafficLot& source, cSC4TripData& trip);       // 0x0070EC40
+    // One trip's search and its result in the list; a part without room becomes the list's next trip (`goOn`: it is searched from here).
+    bool SearchTrip(const Finders& f, const SC4RectInt32& home, std::list<cSC4TripData>& trips, std::list<cSC4TripData>::iterator it, bool& goOn);
+    int PerformPathSearch(const Finders& f, const SC4RectInt32& home, cSC4TripData& trip);   // 0x0071C6C0: 1 found, 0 not found
+    void SetupTripFor(const Finders& f, const SC4RectInt32& home, cSC4TripData& trip, bool goOn);   // 0x0070EC40
+    void ApplyTrip(const cSC4TripData& trip, std::uint32_t count, const SC4RectInt32& home, HomeGraph* own);   // a found trip's routes
     void CompleteTripSourceCalculations(ITrafficLot& source);         // 0x0070F0A0
     bool FinishTripMap(const cSC4LimitTimer& timer);   // state 15 (0x0070FEF0)
     bool CreateMaps(const cSC4LimitTimer& timer);      // state 2 (0x0071A0C0)

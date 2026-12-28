@@ -277,18 +277,10 @@ bool cSC4TrafficSimulator::Write(cIGZOStream& stream) const {
     stream.SetUint32(strategyBucketCounter_);
     stream.SetUint32(strategyBucket_);
     // the phase position: the source being worked in states 15 - 18 (15 and 16 resume after it, 17 and 18 at it)
-    std::int16_t phaseX = 0, phaseZ = 0;
-    if (cycleState_ >= 15 && cycleState_ <= 18) {
-        const std::size_t held = cycleState_ <= 16 ? (sourceIndex_ > 0 ? sourceIndex_ - 1 : sources_.size()) : sourceIndex_;
-        if (held < sources_.size() && sources_[held]) {
-            int x = 0, z = 0;
-            sources_[held]->Location(x, z);
-            phaseX = std::int16_t(x);
-            phaseZ = std::int16_t(z);
-        }
-    }
-    stream.SetSint16(phaseX);
-    stream.SetSint16(phaseZ);
+    int phaseX = 0, phaseZ = 0;
+    PhaseCell(phaseX, phaseZ);
+    stream.SetSint16(std::int16_t(phaseX));
+    stream.SetSint16(std::int16_t(phaseZ));
     if (fromFile) {                                          // the lot iterator
         for (std::int8_t v : L.lotIteratorStates) stream.SetSint8(v);
         for (std::int32_t v : L.lotIterator) stream.SetSint32(v);
@@ -1026,9 +1018,19 @@ void cSC4TrafficSimulator::UpdateTransitSwitchCostScale() {
     transitSwitchCostScale = curveF78_.GetOutputValue(host_->MassTransitFundingFraction() * 100.0f);
 }
 
+void cSC4TrafficSimulator::PhaseCell(int& x, int& z) const {
+    if (cycleState_ < 15 || cycleState_ > 18) return;
+    const std::size_t held = cycleState_ <= 16 ? (sourceIndex_ > 0 ? sourceIndex_ - 1 : sources_.size()) : sourceIndex_;
+    if (held < sources_.size() && sources_[held]) sources_[held]->Location(x, z);
+}
+
 float cSC4TrafficSimulator::TransitSwitchEntryCost(std::uint32_t id) {
-    TransitSwitch& entry = transitSwitches_[id];
-    const float ratio = entry.traffic / entry.capacity;
+    const TransitSwitch& entry = transitSwitches_[id];
+    return SwitchCostAt(entry, entry.traffic);
+}
+
+float cSC4TrafficSimulator::SwitchCostAt(const TransitSwitch& entry, float traffic) const {
+    const float ratio = traffic / entry.capacity;
     if (5.0f <= ratio) return 1.7014117e+38f;
     return congestionToInverseSpeed_.GetOutputValue(ratio) * entry.cost * transitSwitchCostScale;
 }
@@ -1167,8 +1169,9 @@ int cSC4TrafficSimulator::GetNeighborConnectionInnerCell(int x, int z, int& inne
     return 3;
 }
 
-void cSC4TrafficSimulator::FindHighwayReturnTile(int& x, int& z, bool flag) const {
-    const bool right = host_->IsRightHandTraffic();
+void cSC4TrafficSimulator::FindHighwayReturnTile(int& x, int& z, bool flag) const { FindHighwayReturnTile(x, z, flag, host_->IsRightHandTraffic()); }
+
+void cSC4TrafficSimulator::FindHighwayReturnTile(int& x, int& z, bool flag, bool right) const {
     int step;
     if (right == flag) {
         if (x < 0) { --z; return; }

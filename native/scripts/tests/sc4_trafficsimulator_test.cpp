@@ -136,6 +136,8 @@ struct Host : ITrafficHost {
     void CityCellCount(int& x, int& z) override { x = cellsX; z = cellsZ; }
     std::uint32_t growthScale = 1;   // the hugegrowth mod's k
     std::uint32_t GrowthScale() override { return growthScale; }
+    bool batches = false;   // the routebatches mod
+    bool RouteBatches() override { return batches; }
     std::uint32_t simDate = 0;
     std::uint32_t SimDateNumber() override { return simDate; }
     std::map<std::uint32_t, int> messages;
@@ -252,6 +254,7 @@ struct Host : ITrafficHost {
         void* TrafficSource() override { return lot->TrafficSource(); }
         std::list<cSC4TripData>* TripList(void* s) override { return lot->TripList(s); }
         void RefreshTrafficSource(void* s) override { lot->RefreshTrafficSource(s); }
+        bool IsSameLot(ITrafficLot* other) override { return other == lot; }
     };
     // ferries: marker props by cell, water cells, the type-9 neighbour connection cells, the water path finder's host
     std::vector<PropCell> props;
@@ -299,9 +302,438 @@ void SetUpFerries(Host& h, FerryWater8& water, cSC4TrafficSimulator& sim, FakeLo
     lotB.rect = {1, 6, 3, 7};
 }
 
+// The grids a traffic record refers to.
+struct GridFactory final : sc4::ISerializableFactory {
+    cIGZSerializable* CreateSerializable(std::uint32_t classId) override {
+        cIGZSerializable* out = nullptr;
+        if (classId == 0x49b9e602) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<std::uint8_t>());
+        else if (classId == 0x49b9e60a) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<float>());
+        else if (classId == 0x49b9e606) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<std::uint32_t>());
+        if (out) out->AddRef();
+        return out;
+    }
+};
+
+// One simulator's record through a file into another, before its Init; a GridFactory is set.
+void SaveAndRead(cSC4TrafficSimulator& from, cSC4TrafficSimulator& to) {
+    const cGZPersistResourceKey key{0x6990c1aa, 0x60606060, 1};
+    const std::string path = "/tmp/sc4_traffic_round_" + std::to_string(getpid()) + ".sc4";
+    for (const bool write : {true, false}) {
+        auto* seg = new sc4::cSC4DBSegment();
+        seg->AddRef();
+        seg->Init();
+        seg->SetPath(cRZString(path.c_str()));
+        CHECK(write ? seg->Open(false, true) : seg->Open(true, false));
+        if (write) {
+            sc4::cISC4DBSegmentOStream* os = nullptr;
+            CHECK(seg->OpenOStream(key, &os, true));
+            CHECK(from.Write(*os));
+            CHECK(seg->CloseOStream(os));
+            os->Release();
+        } else {
+            CHECK(seg->LoadClassObjects(0x41));
+            sc4::cISC4DBSegmentIStream* is = nullptr;
+            CHECK(seg->OpenIStream(key, &is));
+            CHECK(to.Read(*is));
+            seg->CloseIStream(is);
+            is->Release();
+        }
+        seg->Close();
+        seg->Release();
+    }
+    std::remove(path.c_str());
+}
+
+// A 40 x 40 city for the route searches: streets on every fourth row and column (every other row one way), a toll booth, a road to the
+// neighbour, and homes with more commuters than there are jobs, so that a group is often split over several places of work.
+struct RouteCity final : sc4::ISimGridCity {
+    static constexpr int kSize = 40;
+    std::int32_t CitySizeXInCells() const override { return kSize; }
+    std::int32_t CitySizeZInCells() const override { return kSize; }
+    float CellSizeXMeters() const override { return 16.0f; }
+    float CellSizeZMeters() const override { return 16.0f; }
+
+    Host host;
+    cRZRandom random{1};
+    std::list<FakeLot> lots;   // every lot; host.listed holds the homes
+    cSC4TrafficSimulator sim{&host, &random};
+
+    FakeLot& AddLot(int x, int z) {
+        lots.emplace_back();
+        lots.back().rect = {x, z, x, z};
+        host.lots[0][{x, z}] = &lots.back();
+        return lots.back();
+    }
+    FakeLot& AddHome(int x, int z, std::uint32_t people, std::uint8_t type = 0, std::uint8_t strategy = 1) {
+        const auto at = host.lots[0].find({x, z});
+        FakeLot& home = at != host.lots[0].end() ? *at->second : AddLot(x, z);
+        if (at == host.lots[0].end()) host.listed.push_back(&home);
+        cSC4TripData trip;
+        trip.count = people;
+        trip.type = type;
+        trip.index = strategy;
+        home.trips.push_back(trip);
+        return home;
+    }
+    FakeLot& AddJobs(int x, int z, std::uint32_t jobs, std::uint8_t type = 0) {
+        FakeLot& lot = AddLot(x, z);
+        cSC4TrafficSimulator::SetTripCapacity(&lot.props, type, jobs);
+        sim.CellTripFlags().Set(std::size_t(x + 1), std::size_t(z + 1), std::uint8_t(1u << type));
+        ++sim.ConnectionCounts()[type];
+        return lot;
+    }
+    static std::uint32_t Used(FakeLot& lot, std::uint32_t type = 0) { return cSC4TrafficSimulator::GetTripCapacity(&lot.props, type + 4); }
+
+    // With `saved`: that city's record is read before Init, as the game does (then Load).
+    explicit RouteCity(bool batches, RouteCity* saved = nullptr) {
+        sc4::SetSimGridCity(this);
+        host.batches = batches;
+        host.cellsX = host.cellsZ = kSize;
+        sim.SetBatchHomesForTest(64);
+        if (saved) SaveAndRead(saved->sim, sim);
+        CHECK(sim.Init());
+        TrafficTunables& t = sim.MutableTunables();
+        for (int type : {0, 1, 4}) {   // walkers, cars and trucks
+            t.inverseMaximumSpeed[std::size_t(type)][0] = type == 0 ? 1.0f : 0.13f;
+            t.travelTypeEnabled[std::size_t(type)] = t.travelTypeFlag_e95[std::size_t(type)] = true;
+        }
+        sim.CongestionToInverseSpeedCurve().SetResponseCurveData(std::vector<SC4Point>{{0.0f, 1.0f}, {1.0f, 1.7f}, {4.0f, 9.0f}});
+        TrafficNeighborConnection& east = sim.NeighborConnections()[2][8];
+        east.types = 0x4;
+        east.pool = 7;
+        east.cost = 3.0f;
+        cSC4TrafficSimulator::SetTripCapacity(&sim.NeighborPools()[7], 0, 90);
+        sim.CellTripFlags().Set(kSize + 1, 9, 1);
+        ++sim.ConnectionCounts()[0];
+        Streets();
+    }
+    ~RouteCity() override { sc4::SetSimGridCity(nullptr); }
+
+    void Streets() {
+        const auto street = [](int x, int z) { return x >= 0 && z >= 0 && x < kSize && z < kSize && (x % 4 == 0 || z % 4 == 0); };
+        for (int x = 0; x < kSize; ++x)
+            for (int z = 0; z < kSize; ++z) {
+                if (!street(x, z)) continue;
+                std::uint16_t walk = 0, drive = 0;
+                for (int out = 0; out < 4; ++out) {
+                    const int nx = x + kCellStepX[out], nz = z + kCellStepZ[out];
+                    if (!street(nx, nz) && !(nx == kSize && nz == 8)) continue;
+                    for (int in = 0; in < 4; ++in) {
+                        if (in == out) continue;
+                        walk = std::uint16_t(walk | 1u << (4 * in + out));
+                        if (!(z % 8 == 4 && out == 0)) drive = std::uint16_t(drive | 1u << (4 * in + out));
+                    }
+                }
+                TrafficCellConnections& cell = sim.CellConnections(x, z);
+                cell.masks[0] = walk;
+                cell.masks[1] = cell.masks[4] = drive;
+                if (x == 20 && z == 10) {   // the toll booth
+                    sim.SetSwitchIdAt(x, z, 5);
+                    sim.TransitSwitchEntry(5).cost = 1.5f;
+                    sim.TransitSwitchEntry(5).capacity = 30.0f;
+                    continue;
+                }
+                sim.AddNetworkInfo(0, x, z)->inverseCapacity = 0.001f;
+                sim.AddNetworkInfo(1, x, z)->inverseCapacity = 1.0f / 70.0f;
+            }
+    }
+
+    // 200 homes and 25 places of work, drawn from a seed.
+    void Fill(unsigned seed) {
+        std::mt19937 draw(seed);
+        for (int x = 2; x < kSize; x += 8)
+            for (int z = 1; z < kSize; z += 8) AddJobs(x, z, 60 + draw() % 160, x == 18 ? 3 : 0);
+        for (int x = 1; x < kSize; x += 2)
+            for (int z = 1; z < kSize; z += 2) {
+                if (x % 4 != z % 4) continue;
+                for (int n = 1 + int(draw() % 3); n > 0; --n) {
+                    const std::uint8_t type = draw() % 10 == 0 ? 3 : 0;
+                    AddHome(x, z, 1 + draw() % 20, type, std::uint8_t(draw() % 3));
+                }
+            }
+    }
+    // One round, to the end of its searches (state 18); `perDay`: the searches of each of its days.
+    void Round(std::vector<std::uint32_t>* perDay = nullptr) {
+        for (int calls = 0; calls < 20000; ++calls) {
+            const std::uint32_t was = sim.CycleState(), before = was == 18 ? sim.Processed() : 0;
+            const bool dayDone = sim.DoDailySimulation();
+            if (perDay && (was == 18 || sim.CycleState() == 18)) {
+                if (perDay->empty() || dayDone || sim.CycleState() != 18) perDay->push_back(0);   // the last call can go on into state 15
+                perDay->back() += sim.Processed() - before;
+            }
+            if (was == 18 && sim.CycleState() != 18) return;
+        }
+        CHECK(!"the round ends");
+    }
+    // On to state 18 with something searched, or only to state 18; a cycle that never gets there fails instead of hanging the test.
+    void ToSearches(bool searched) {
+        int calls = 0;
+        while ((sim.CycleState() != 18 || (searched && sim.Processed() == 0)) && ++calls < 20000) sim.DoDailySimulation();
+        CHECK(calls < 20000);
+    }
+    std::size_t Waiting() const {   // trips not searched yet
+        std::size_t n = 0;
+        for (FakeLot* home : host.listed) for (const cSC4TripData& t : home->trips) n += t.kind == 0;
+        return n;
+    }
+    // Every home left counts once in the round's totals.
+    void CheckTotals() {
+        std::uint32_t trips = 0, commuters = 0, attempted = 0;
+        for (FakeLot* home : host.listed)
+            for (const cSC4TripData& t : home->trips) {
+                ++trips;
+                if (t.type < 3) commuters += t.count;
+            }
+        for (std::uint32_t v : sim.CommutersAttempted()) attempted += v;
+        CHECK(sim.PassTotal() == trips && attempted == commuters);
+    }
+    void Bulldoze(int x, int z) {
+        std::erase(host.listed, host.lots[0][{x, z}]);
+        host.lots[0].erase({x, z});
+    }
+    // What the record of `from` does not hold; a loaded city lists its lots in another order.
+    void Load(RouteCity& from) {
+        std::reverse(host.listed.begin(), host.listed.end());
+        sim.DoPostCityInit();   // clears the streets: the test's have no pieces
+        Streets();
+        sim.transitSwitchCostScale = from.sim.transitSwitchCostScale;   // read from a curve the test has not
+        sim.CellTripFlags().Set(kSize + 1, 9, 1);   // cleared: the test's host lists no connections
+        sim.TransitSwitchEntry(5).traffic = from.sim.TransitSwitchEntry(5).traffic;
+        const auto copyUsed = [](cSCPropertyHolder& to, cSCPropertyHolder& used) {
+            for (std::uint32_t type = 4; type < 8; ++type) cSC4TrafficSimulator::SetTripCapacity(&to, type, cSC4TrafficSimulator::GetTripCapacity(&used, type));
+        };
+        auto to = lots.begin();
+        for (FakeLot& lot : from.lots) {
+            to->trips = lot.trips;
+            copyUsed((to++)->props, lot.props);
+        }
+    }
+    // Everything the searches leave behind, as one number: the trips, the cars, the toll booth's load, the jobs taken, the job map and
+    // the totals.
+    std::uint64_t Fingerprint() {
+        std::uint64_t h = 14695981039346656037ull;
+        const auto add = [&h](const auto& value) {
+            unsigned char bytes[sizeof value];
+            std::memcpy(bytes, &value, sizeof value);
+            for (unsigned char b : bytes) h = (h ^ b) * 1099511628211ull;
+        };
+        for (FakeLot& lot : lots) {
+            for (const cSC4TripData& t : lot.trips) {
+                for (std::uint8_t b : t.route) add(b);
+                for (std::uint8_t b : t.routeReversed) add(b);
+                add(t.count); add(t.kind); add(t.flags); add(t.sourceX); add(t.sourceZ); add(t.distance); add(t.extra);
+            }
+            for (std::uint32_t type = 0; type < 4; ++type) add(Used(lot, type));
+        }
+        for (std::uint32_t type = 0; type < 4; ++type) add(cSC4TrafficSimulator::GetTripCapacity(&sim.NeighborPools()[7], type + 4));
+        for (int n = 0; n < 6; ++n)
+            for (const auto& column : sim.GetVolumeMap(n)->GetGridData()) for (float v : column) add(v);
+        for (const auto& column : sim.GetTripLengthMap()->GetGridData()) for (std::uint8_t v : column) add(v);
+        add(sim.TransitSwitchEntry(5).traffic);
+        for (int x = -1; x <= kSize; ++x) for (int z = -1; z <= kSize; ++z) add(sim.DestinationByte(x, z));
+        for (int k = 0; k < 4; ++k) add(sim.FreeDestinations(k));
+        for (std::uint32_t v : sim.CommutersAttempted()) add(v);
+        for (std::uint32_t v : sim.CommutersRouted()) add(v);
+        for (std::uint32_t v : sim.TravelTypeCounts()) add(v);
+        add(sim.PassTotal());
+        return h;
+    }
+};
+
+// The counted clock from its first hour on, as it was again afterwards.
+struct CountedClock {
+    platform::FixedStepClock& clock = platform::FixedStepState();
+    const bool wasOn = clock.on;
+    const std::uint64_t wasNs = clock.ns;
+    CountedClock() { clock.on = true; clock.owner = std::this_thread::get_id(); clock.ns = 3'600'000'000'000ull; }
+    ~CountedClock() { clock.on = wasOn; clock.ns = wasNs; }
+};
+
+// Without the routebatches mod: the results, the days and the clock reads of the code before it (the numbers were taken from that code).
+void TestRouteSearches() {
+    const CountedClock counted;
+    RouteCity city(false);
+    city.Fill(1);
+    city.sim.SetUnitsPerSlice(8);
+    std::vector<std::uint32_t> perDay;
+    city.Round(&perDay);
+    CHECK(perDay.size() == 12 && city.Fingerprint() == 0xf876c3b77b9bdc30ull && counted.clock.ns == 3600012860000ull);
+}
+
+void TestRouteBatches() {
+    const CountedClock counted;
+    GridFactory factory;
+    sc4::SetSerializableFactory(&factory);
+    // One home alone: its note stands for the city's roads, toll booth, jobs and border pool as its own earlier trips left them, so
+    // the batch gives what the searches one after another give.
+    for (unsigned seed = 0; seed < 5; ++seed) {
+        std::uint64_t print[2] = {};
+        for (const bool batches : {false, true}) {
+            RouteCity city(batches);
+            city.Fill(seed);
+            for (auto& [cell, lot] : city.host.lots[0]) lot->trips.clear();
+            city.host.listed.assign(1, city.host.lots[0][{int(seed % 5) * 4 + 9, 9}]);
+            CHECK(city.host.listed[0] != nullptr);
+            if (!city.host.listed[0]) return;
+            for (std::uint8_t n = 0; n < 12; ++n) city.AddHome(int(seed % 5) * 4 + 9, 9, 25 + 9 * n, n == 5 ? 3 : 0, n % 3);
+            city.Round();
+            CHECK(city.host.listed[0]->trips.size() >= 8);   // the 12 groups are merged into 4, those split over several places
+            print[batches] = city.Fingerprint();
+        }
+        CHECK(print[0] == print[1]);
+    }
+    {   // a group that finds only part of its jobs goes on to the next place
+        RouteCity city(true);
+        FakeLot& near = city.AddJobs(6, 5, 12);
+        FakeLot& far = city.AddJobs(14, 5, 50);
+        FakeLot& home = city.AddHome(3, 5, 30);
+        city.Round();
+        CHECK(home.trips.size() == 2 && home.trips.front().kind == 3 && home.trips.front().count == 12 && home.trips.back().kind == 3 && home.trips.back().count == 18);
+        CHECK(RouteCity::Used(near) == 12 && RouteCity::Used(far) == 18 && city.sim.Processed() == 2 && city.sim.PassTotal() == 2);
+        CHECK(city.sim.DestinationByte(6, 5) == 0 && city.sim.DestinationByte(14, 5) == 1 && city.sim.FreeDestinations(0) == 3);   // 4 before
+    }
+    {   // two homes of one batch want the same last jobs: the second is searched again and is as if it had come after the first
+        std::uint64_t print[2][2] = {};
+        for (const bool batches : {false, true})
+            for (const bool swapped : {false, true}) {
+                RouteCity city(batches);
+                FakeLot& near = city.AddJobs(6, 5, 10);
+                FakeLot& far = city.AddJobs(14, 5, 50);
+                city.AddHome(3, 5, 8);
+                city.AddHome(7, 7, 8);
+                if (swapped) std::swap(city.host.listed[0], city.host.listed[1]);
+                city.Round();
+                CHECK(RouteCity::Used(near) == 10 && RouteCity::Used(far) == 6);
+                print[batches][swapped] = city.Fingerprint();
+            }
+        CHECK(print[0][0] != print[0][1] && print[1][0] == print[1][1]);
+        CHECK(print[1][0] == print[0][0] || print[1][0] == print[0][1]);
+    }
+    {   // eight homes want the same last jobs, place after place: more rounds of searches than a batch has, and one fixed result
+        std::uint64_t print[2] = {};
+        for (const bool swapped : {false, true}) {
+            RouteCity city(true);
+            std::vector<FakeLot*> places;
+            for (int n = 0; n < 7; ++n) places.push_back(&city.AddJobs(6 + 4 * n, 5, 10));
+            for (int n = 0; n < 8; ++n) city.AddHome(1 + n % 3, 5 + 4 * (n / 3), 8);
+            if (swapped) std::reverse(city.host.listed.begin(), city.host.listed.end());
+            city.Round();
+            std::uint32_t used = 0, people = 0;
+            for (FakeLot* place : places) {
+                used += RouteCity::Used(*place);
+                CHECK(RouteCity::Used(*place) <= 10);
+            }
+            for (FakeLot* home : city.host.listed)
+                for (const cSC4TripData& t : home->trips) people += t.kind == 3 && t.sourceX < RouteCity::kSize ? t.count : 0;
+            CHECK(used == people && used > 50 && city.Waiting() == 0);
+            print[swapped] = city.Fingerprint();
+        }
+        CHECK(print[0] == print[1]);
+    }
+    {   // days with too little work for their share of the round: the round takes as long as without batches
+        std::vector<std::uint32_t> perDay[2];
+        for (const bool batches : {false, true}) {
+            RouteCity city(batches);
+            city.Fill(1);
+            city.sim.SetUnitsPerSlice(2);
+            city.Round(&perDay[batches]);
+        }
+        CHECK(perDay[0].size() == 18 && perDay[1].size() == 18);
+    }
+    {   // a place that is full but still marked free: two homes of a batch find that out, and it counts as one place less
+        RouteCity city(true);
+        cSC4TrafficSimulator::SetTripCapacity(&city.AddJobs(6, 5, 10).props, 4, 10);
+        city.AddJobs(14, 5, 50);
+        city.AddHome(3, 5, 8);
+        city.AddHome(7, 7, 8);
+        city.Round();
+        CHECK(city.sim.DestinationByte(6, 5) == 0 && city.sim.FreeDestinations(0) == 3 && city.Waiting() == 0);
+    }
+    {   // a whole city: every home once, no place over its jobs, the days its work is worth, and a search reads no clock
+        RouteCity city(true);
+        city.Fill(1);
+        city.sim.SetUnitsPerSlice(8);
+        city.ToSearches(false);
+        std::set<std::uint64_t> reads;
+        std::uint32_t days = 0, most = 0;
+        while (city.sim.CycleState() == 18 && days < 1000) {
+            const std::uint64_t ns = counted.clock.ns;
+            const std::uint32_t before = city.sim.Processed();
+            city.sim.DoDailySimulation();
+            ++days;
+            if (city.sim.CycleState() != 18) break;
+            reads.insert(counted.clock.ns - ns);
+            most = std::max(most, city.sim.Processed() - before);
+        }
+        CHECK(reads.size() == 1 && days >= 7 && days <= 10 && most >= 64 && city.Waiting() == 0);
+        std::map<std::pair<int, int>, std::uint32_t> workers;
+        for (FakeLot* home : city.host.listed)
+            for (const cSC4TripData& t : home->trips)
+                if (t.kind == 3 && t.type == 0) workers[{t.sourceX, t.sourceZ}] += t.count;
+        for (const auto& [cell, n] : workers) {
+            cSCPropertyHolder* place = cell.first == RouteCity::kSize ? &city.sim.NeighborPools()[7] : &city.host.lots[0][cell]->props;
+            CHECK(n == cSC4TrafficSimulator::GetTripCapacity(place, 4) && n <= cSC4TrafficSimulator::GetTripCapacity(place, 0));
+        }
+    }
+    // Saved in mid-round and loaded: the round goes on at the same home, after the same days of rest, to the same end. Without the home
+    // it stood at, or with the mod changed in between, every home still gets its turn, at the latest in the next round.
+    for (const int change : {0, 1, 2, 3}) {   // nothing, the home gone, the mod turned off, the mod turned on
+        std::vector<std::uint32_t> goingOn, loaded;
+        const auto city = std::make_unique<RouteCity>(change != 3);
+        city->Fill(2);
+        city->sim.SetUnitsPerSlice(change == 3 ? 64 : 4);
+        city->ToSearches(true);
+        const std::size_t waiting = city->Waiting();
+        CHECK(waiting > 20 && waiting < 380);
+        int x = 0, z = 0;
+        city->sim.PhaseCell(x, z);
+        if (change == 1) city->Bulldoze(x, z);   // before the save
+        RouteCity again(change != 2, city.get());
+        again.Fill(2);
+        if (change == 1) again.Bulldoze(x, z);
+        again.sim.SetUnitsPerSlice(4);
+        again.Load(*city);
+        again.Round(&loaded);
+        if (change < 2) {
+            CHECK(again.Waiting() == 0);
+            again.CheckTotals();
+        }
+        if (change == 1) {   // without the save: the home bulldozed between two batches is not searched
+            sc4::SetSimGridCity(city.get());
+            city->Round();
+            CHECK(city->Waiting() == 0);
+            city->CheckTotals();
+            for (FakeLot& lot : city->lots) if (lot.rect.x0 == x && lot.rect.z0 == z) CHECK(!lot.trips.empty() && lot.trips.front().kind == 0);
+        }
+        if (change == 0) {
+            city->Round(&goingOn);
+            CHECK(goingOn == loaded && goingOn.size() > 3 && goingOn[1] == 0);
+            const auto trips = [](RouteCity& c) {
+                std::vector<std::tuple<std::uint8_t, std::uint32_t, std::int16_t, std::int16_t, float, std::vector<std::uint8_t>>> out;
+                for (FakeLot& lot : c.lots) for (const cSC4TripData& t : lot.trips) out.emplace_back(t.kind, t.count, t.sourceX, t.sourceZ, t.distance, t.route);
+                return out;
+            };
+            CHECK(trips(*city) == trips(again));
+        }
+        if (change > 1) {
+            CHECK(loaded.size() < 80);
+            again.Round();
+            CHECK(again.Waiting() == 0);
+        }
+    }
+    {   // a record made without the mod, 899 days ahead of its quota: a month's rest, not 899 days'
+        RouteCity city(true);
+        city.sim.SetLoadedCycleForTest(18, 1000, 1000, 1, 900);
+        city.sim.DoPostCityInit();
+        CHECK(city.sim.Days() == 1000 && city.sim.DayIndex() == 870);
+    }
+    sc4::SetSerializableFactory(nullptr);
+}
+
 }  // namespace
 
 int main() {
+    TestRouteSearches();
     Host host;
     cRZRandom random(12345);
     cSC4TrafficSimulator sim(&host, &random);
@@ -1229,16 +1661,7 @@ int main() {
             float CellSizeZMeters() const override { return 16.0f; }
         } gridCity;
         sc4::SetSimGridCity(&gridCity);
-        struct Factory final : sc4::ISerializableFactory {
-            cIGZSerializable* CreateSerializable(std::uint32_t classId) override {
-                cIGZSerializable* out = nullptr;
-                if (classId == 0x49b9e602) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<std::uint8_t>());
-                else if (classId == 0x49b9e60a) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<float>());
-                else if (classId == 0x49b9e606) out = static_cast<cIGZSerializable*>(new sc4::cSC4SimGrid<std::uint32_t>());
-                if (out) out->AddRef();
-                return out;
-            }
-        } factory;
+        GridFactory factory;
         sc4::SetSerializableFactory(&factory);
         const auto open = [](const std::string& path, bool write) -> sc4::cSC4DBSegment* {
             auto* seg = new sc4::cSC4DBSegment();
@@ -1391,27 +1814,7 @@ int main() {
             CHECK(wideCity.Init());
             for (int type = 0; type < 3; ++type)
                 for (const bool evening : {false, true}) wideCity.EdgeDensityEntry(300, 310, type, evening).density = std::uint16_t(10 * type + evening + 1);
-            const std::string wide = "/tmp/sc4_traffic_wide_" + std::to_string(getpid()) + ".sc4";
-            if (sc4::cSC4DBSegment* seg = open(wide, true)) {
-                sc4::cISC4DBSegmentOStream* os = nullptr;
-                CHECK(seg->OpenOStream(key, &os, true));
-                CHECK(wideCity.Write(*os));
-                CHECK(seg->CloseOStream(os));
-                os->Release();
-                seg->Close();
-                seg->Release();
-            }
-            if (sc4::cSC4DBSegment* seg = open(wide, false)) {
-                CHECK(seg->LoadClassObjects(0x41));
-                sc4::cISC4DBSegmentIStream* is = nullptr;
-                CHECK(seg->OpenIStream(key, &is));
-                CHECK(reloaded.Read(*is));
-                seg->CloseIStream(is);
-                is->Release();
-                seg->Close();
-                seg->Release();
-            }
-            std::remove(wide.c_str());
+            SaveAndRead(wideCity, reloaded);
             CHECK(reloaded.Init());
             CHECK(reloaded.LoadedDensityCapacityForTest() != 0);
             reloaded.DoPostCityInit();
@@ -2207,6 +2610,7 @@ int main() {
         }
         std::printf("junctions at 256, the whole city: %.1f ms off, %.1f ms with the mod\n", ms[0], ms[1]);
     }
+    TestRouteBatches();
 
     if (failures) return 1;
     std::printf("sc4_trafficsimulator: all passed\n");

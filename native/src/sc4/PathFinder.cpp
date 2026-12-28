@@ -427,6 +427,7 @@ bool cSC4PathFinder::FindNearestStandardDest() {
         candidates.clear();
         auto consider = [&](int x, int z, std::uint8_t bits) {
             if ((bits & destinationFlags_) == 0 || InRect(excludeRect_, x, z)) return;
+            if (batch_ && (host_->DestinationByte(x, z) & destinationFlags_) == 0) return;   // gone for this search (a home in a batch)
             candidates.emplace_back(x, z);
         };
         // one side of the ring: the cells lo..hi along z (or x) at the fixed x (or z)
@@ -637,11 +638,11 @@ bool cSC4PathFinder::AtGoal(TripNode* node, bool cannotEnd) {
 // §4.4 / §4.8: modified A* from the start nodes; 1 found, 0 not found, 2 suspended (only with a max work time).
 int cSC4PathFinder::FindPath() {
     if (!initialized_) return 0;
-    platform::DetTrace("findpath", (std::uint64_t(maxWorkTime_) << 32) | tripFlags_);
+    if (!batch_) platform::DetTrace("findpath", (std::uint64_t(maxWorkTime_) << 32) | tripFlags_);
     const native::NamSettings* namSettings = native::NamOn();
     const bool namRailPrior = namSettings && namSettings->verticalPathSeparation;
     using Clock = std::chrono::steady_clock;
-    const Clock::time_point deadline = platform::ClockNow() + std::chrono::milliseconds(maxWorkTime_);
+    const Clock::time_point deadline = batch_ ? Clock::time_point::max() : platform::ClockNow() + std::chrono::milliseconds(maxWorkTime_);
     trafficArrived_ = 0;
     if (!(tripFlags_ & 8)) reversalX_ = reversalZ_ = -2;
     const float* costs = startingCosts_ ? startingCosts_ : host_->DefaultStartingCosts();
@@ -775,7 +776,7 @@ int cSC4PathFinder::FindPath() {
         // §4.8.5 close and time check
         c->closed = 1;
         c->inQueue = 0;
-        if (maxWorkTime_ != 0) {
+        if (maxWorkTime_ != 0 && !batch_) {
             counter += 1024;
             if ((counter & 0x3ff) == 0 && platform::ClockNow() >= deadline) {
                 resume_ = true;

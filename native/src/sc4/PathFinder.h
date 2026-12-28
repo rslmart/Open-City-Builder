@@ -160,7 +160,7 @@ public:
     virtual float TransitSwitchCost(std::uint32_t id) { (void)id; return 0.0f; }
     // The destination bitmask map, [x + 1][z + 1] (off-map ring included), and the free destination counts per type.
     virtual std::uint8_t DestinationByte(int x, int z) { (void)x; (void)z; return 0; }
-    // The same bytes as a map for the ring scan; null: the scan asks DestinationByte cell by cell.
+    // The same bytes as a map for the ring scan, or with bits DestinationByte no longer has; null: the scan asks cell by cell.
     virtual const DestinationMap* Destinations() { return nullptr; }
     virtual void SetDestinationByte(int x, int z, std::uint8_t value) { (void)x; (void)z; (void)value; }
     virtual std::uint32_t FreeDestinations(int k) { (void)k; return 0; }
@@ -251,6 +251,7 @@ public:
     void SetEndRect(SC4RectInt32 rect) override { endRect_ = rect; }
     void SetMaxWorkTime(std::uint32_t milliseconds) override { maxWorkTime_ = milliseconds; }
     void Reset() override { resume_ = false; }
+    void SetBatch(bool on) { batch_ = on; }   // port: no clock read and no trace note, so a search may run on any thread
     std::uint32_t GetTrafficArrived() override { return trafficArrived_; }
     float GetTripLength() override { return tripLength_; }
     float GetTripLengthScaledForDisplay() override { return host_->TripScaleForDisplay() * tripLength_; }
@@ -336,6 +337,7 @@ private:
     int cityWidth_ = 0, cityDepth_ = 0;            // +0xdc / +0xe0
     std::uint32_t maxWorkTime_ = 0;                // +0xe4
     bool resume_ = false;                          // +0xe8
+    bool batch_ = false;                           // port (SetBatch)
     std::uint32_t congestion_[9] = {};             // +0xec
     std::uint8_t blockedTypes_ = 0;                // +0x110
     std::int16_t reversalX_ = 0, reversalZ_ = 0;   // +0x112 / +0x114

@@ -24,6 +24,7 @@
 #include "app/NativeCity.h"
 #include "sc4/BuildingDevelopmentSimulator.h"
 #include "app/NativeGrowthDevelopers.h"
+#include "app/NativeMods.h"
 #include "app/NativeSimHosts.h"
 #include "gz/SimHostRegistry.h"
 #include "gz/cGZPersistResourceManager.h"
@@ -319,6 +320,17 @@ public:
         cSC4ZoneDeveloper* developer = ZoneDeveloper();
         return View(developer ? developer->GetLot(x, z, filter == 1) : nullptr);
     }
+    bool RouteBatches() override { return BuiltinModOn("routebatches"); }
+    void PrepareLotLookup() override { lotLookup_ = ZoneDeveloper(); }
+    bool LotRectAt(int x, int z, SC4RectInt32& rect, sc4::cISCPropertyHolder*& holder) override {   // no view, no reference: nothing changes
+        cSC4Lot* lot = lotLookup_ ? lotLookup_->GetLot(x, z, false) : nullptr;
+        if (!lot) return false;
+        std::int32_t r[4];
+        lot->GetBoundingRect(r);
+        rect = SC4RectInt32{r[0], r[1], r[2], r[3]};
+        holder = &lot->Properties();
+        return true;
+    }
     // ---- neighbour connections: the neighbours simulator's (loaded with the city) and the region's cities on the other side ----
     void* NeighborFindConnection(int type, int x, int z) override {
         cSC4NeighborsSimulator* n = Neighbors();
@@ -593,6 +605,7 @@ private:
         return department ? department->GetFundingPercentage() : 1.0f;
     }
     std::map<cSC4Lot*, std::unique_ptr<LotView>> views_;
+    cSC4ZoneDeveloper* lotLookup_ = nullptr;   // for the batch PrepareLotLookup was called for
 } g_traffic;
 
 }  // namespace
