@@ -318,9 +318,9 @@ int main() {
         std::map<Key, Record> out = BuildRecords(both, industry.Source());
         CHECK(Values(out, factoryB, 0x27812834) == (std::vector<double>{16896, 15}));
         CHECK(Values(out, factoryB, 0x27812851) == (std::vector<double>{-3, 12, 7, 0}));   // the shared amount: x3
-        const auto changes = CapacityChanges(both, industry.Source(), out);   // what a city's saved totals must follow: the jobs
-        CHECK(changes.size() == 1 && changes.at(factoryB).without == (std::vector<double>{16896, 5}) &&
-              changes.at(factoryB).with == (std::vector<double>{16896, 15}));
+        const auto changes = PairChanges(both, industry.Source(), out);   // what a city's saved totals must follow: the jobs
+        CHECK(changes.size() == 1 && changes.at({factoryB, 0x27812834}).without == (std::vector<double>{16896, 5}) &&
+              changes.at({factoryB, 0x27812834}).with == (std::vector<double>{16896, 15}));
         Choices none;
         CHECK(BuildRecords(none, source).empty());                         // retail: every mod off, nothing patched
         // the private school funding row takes its size from the Private School Fix's amount
@@ -370,6 +370,9 @@ int main() {
         }
         CHECK(Values(out, bare, kJobs) == (std::vector<double>{8208, 10, 8224, 13, 8240, 2}));
         CHECK(Values(out, bare, 0x8922041b) == std::vector<double>{100});
+        const auto changes = PairChanges(on, placed.Source(), out);   // the saved totals follow the jobs of all six, the added list too
+        CHECK(changes.size() == 6 && changes.at({bare, kJobs}).without.empty() && changes.at({bare, kJobs}).with.size() == 6 &&
+              changes.at({Key{kExemplarType, five[0].group, five[0].instance}, kJobs}).without == (std::vector<double>{6160, 40, 8224, 5, 8208, 9}));
         // a private school keeps its staff by the funding sliders (33 jobs as shipped, 135 with this mod)
         FakeData school;
         const Key key{kExemplarType, 0x8a3858d8, 0x03180000};

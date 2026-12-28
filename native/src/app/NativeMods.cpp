@@ -96,8 +96,8 @@ void WritePackedFile(const std::map<mods::Key, std::vector<std::uint8_t>>& recor
     std::ofstream(path, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
 }
 
-std::map<mods::Key, mods::CapacityChange> gCapacityChanges;   // of the mods that are on in this run
-const cIGZPersistDBSegment* gModsSegment = nullptr;           // our packed file, compared only
+std::map<std::pair<mods::Key, std::uint32_t>, mods::PairChange> gPairChanges;   // of the mods that are on in this run
+const cIGZPersistDBSegment* gModsSegment = nullptr;   // our packed file, compared only
 
 const cIGZPersistDBSegment* SegmentOf(const cGZPersistResourceKey& key) {
     cIGZPersistDBSegment* segment = nullptr;
@@ -131,7 +131,7 @@ void RegisterChosenMods() {
     };
     std::vector<std::string> log;
     std::map<mods::Key, mods::Record> records = mods::BuildRecords(choices, source, &log);
-    gCapacityChanges = mods::CapacityChanges(choices, source, records);
+    gPairChanges = mods::PairChanges(choices, source, records);
     for (const std::string& line : log) std::fprintf(stderr, "mods: %s\n", line.c_str());
     if (std::getenv("SC4_DEBUG"))
         for (const BuiltinMod& mod : BuiltinMods())
@@ -857,23 +857,22 @@ const BuildingCheats& ChosenBuildingCheats() {
     return gBuildingCheats;
 }
 
-bool NativeModsChangeCapacities() { return !gCapacityChanges.empty(); }
+bool NativeModsChangePairs() { return !gPairChanges.empty(); }
 
-bool NativeCapacitiesWithoutMods(const cGZPersistResourceKey& key, std::vector<std::uint32_t>& pairs) {
-    constexpr std::uint32_t kCapacities = 0x27812834;
+bool NativePairsWithoutMods(const cGZPersistResourceKey& key, std::uint32_t property, std::vector<std::uint32_t>& pairs) {
     void* raw = nullptr;
-    if (gCapacityChanges.empty() || !SL::spRM || !SL::spRM->GetResource(key, 0xa52160f5, &raw, 0, nullptr) || !raw) return false;
+    if (gPairChanges.empty() || !SL::spRM || !SL::spRM->GetResource(key, 0xa52160f5, &raw, 0, nullptr) || !raw) return false;
     auto* exemplar = static_cast<sc4::cISCResExemplar*>(raw);
     bool changed = false;
     // From the record that supplies the property: the exemplar, else its nearest cohort that has it. It is a mod's while our file
     // supplies that record and the value is the one we wrote; a property the mod added comes from the next cohort without it.
     const auto supplied = [&](auto* record) {
-        if (!record->IsPropertyLocal(kCapacities)) return false;
-        sc4::cSCPropertyHelp::GetPropertyValue(record->AsISCPropertyHolder(), kCapacities, pairs);
+        if (!record->IsPropertyLocal(property)) return false;
+        sc4::cSCPropertyHelp::GetPropertyValue(record->AsISCPropertyHolder(), property, pairs);
         cGZPersistResourceKey at;
         record->GetKey(at);
-        const auto ours = gCapacityChanges.find({at.type, at.group, at.instance});
-        if (ours == gCapacityChanges.end() || SegmentOf(at) != gModsSegment ||
+        const auto ours = gPairChanges.find({{at.type, at.group, at.instance}, property});
+        if (ours == gPairChanges.end() || SegmentOf(at) != gModsSegment ||
             !std::equal(pairs.begin(), pairs.end(), ours->second.with.begin(), ours->second.with.end())) return true;
         changed = true;
         pairs.assign(ours->second.without.begin(), ours->second.without.end());

@@ -103,6 +103,7 @@ constexpr std::uint32_t kDemandPropRegionUse = 0x47bb3f60;
 constexpr std::uint32_t kDemandJobsProperty = 0x47bb3f30;
 
 // building exemplar property the lot-state message reads
+constexpr std::uint32_t kDemandPropBuildingCapacities = 0x27812834;
 constexpr std::uint32_t kDemandPropBuildingIgnoreCapacity = 0x27812844;
 
 // tunable exemplar {0x6534284a, 0xe7e2c2db, 0x4a1f3ce6}
@@ -287,10 +288,10 @@ public:
     virtual void Developers(std::vector<IDemandDeveloper*>& out) = 0;                      // +0x110
     virtual void AllBuildingTypes(std::vector<std::uint32_t>& out) = 0;                     // +0x50
     virtual bool BuildingKeyFromType(std::uint32_t type, cGZPersistResourceKey& key) = 0;   // +0x68
-    // native: the building types and wealths of the lots whose capacity the totals hold (none while no built-in mod changes
-    // capacities), and a building's capacity pairs without those mods (false: they do not change it).
+    // native: the building types and wealths of the lots the totals count (none while no built-in mod changes what they count
+    // for), and a building's (id, value) pairs of a property without those mods (false: they do not change them).
     virtual void CountedBuildings(std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) { out.clear(); }
-    virtual bool CapacitiesWithoutMods(const cGZPersistResourceKey&, std::vector<std::uint32_t>&) { return false; }
+    virtual bool PairsWithoutMods(const cGZPersistResourceKey&, std::uint32_t, std::vector<std::uint32_t>&) { return false; }
     virtual std::int32_t DayOfLastSuccessfulBuild(std::uint32_t developerType) = 0;         // +0x1a0
     virtual IDemandLot* LotAt(int x, int z, int ignore) = 0;                                // lot manager +0x28
     // residential simulator
@@ -426,8 +427,9 @@ private:
     void RecordChannelHistory();
     void ApplyCensusDeltas();
     bool CapacityOf(std::uint32_t buildingType, std::uint32_t wealth, std::uint32_t& developerType, std::int32_t& total) const;
-    // Port: how much of each developer type's supply the built-in mods' capacities make (ModShareToAdd), and the whole of it today.
-    struct ModShare { float changed = 0.0f, whole = 0.0f; };
+    // Port: how much of each supply and demand the built-in mods' building numbers make (ModShareToAdd): capacities and the placed
+    // buildings' effects. Of a developer type's supply also what all the capacities make today.
+    struct ModShare { float changed = 0.0f, whole = 0.0f, demand = 0.0f; };
     std::map<std::uint32_t, ModShare> ModShares() const;
 
     IDemandSimulatorHost* host_ = nullptr;

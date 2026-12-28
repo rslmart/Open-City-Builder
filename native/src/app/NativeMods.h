@@ -32,10 +32,11 @@ struct BuildingCheats {
 };
 const BuildingCheats& ChosenBuildingCheats();
 
-// Whether a built-in mod that is on changes buildings' capacities; and a building exemplar's capacity pairs without such mods.
+// Whether a built-in mod that is on changes the pairs a city's saved totals count buildings by (mods::PairChanges); and those of
+// one property of a building exemplar without such mods.
 // False: none changes this building (a player's plugin may supply its numbers).
-bool NativeModsChangeCapacities();
-bool NativeCapacitiesWithoutMods(const cGZPersistResourceKey& key, std::vector<std::uint32_t>& pairs);
+bool NativeModsChangePairs();
+bool NativePairsWithoutMods(const cGZPersistResourceKey& key, std::uint32_t property, std::vector<std::uint32_t>& pairs);
 
 // Kit verb exemplarprop GROUP INSTANCE PROPERTY: the values the game reads (prints "absent" or "no record").
 void NativeExemplarPropertyReport(std::uint32_t group, std::uint32_t instance, std::uint32_t property);

@@ -13,6 +13,7 @@ namespace native::mods {
 namespace {
 
 constexpr std::uint32_t kJobPairs = 0x27812841;        // building: jobs by wealth (purpose, count pairs)
+constexpr std::uint32_t kSupplyPairs = 0x27812840;     // building: what it adds to supplies (purpose, count pairs)
 constexpr std::uint32_t kCapacities = 0x27812834;      // building: capacity pairs (purpose, count)
 constexpr std::uint32_t kPowerConsumed = 0x27812854;
 constexpr std::uint32_t kWaterConsumed = 0xc8ed2d84;
@@ -223,7 +224,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
           Set(0xc8dbccba, 0x1f440000, kJobPairs, kUint32, true, {8208, 11, 8224, 12, 8240, 9, 6160, 11, 6176, 12, 6192, 9})}},
         {"spaceport", "Space Port Fix",
          "The Space Port supports the high-tech industry demand it promises (Space Port Fix).",
-         kFixes, {}, {Set(kCivicGroup, 0x03840000, 0x27812840, kUint32, true, {19456, 150000})}},
+         kFixes, {}, {Set(kCivicGroup, 0x03840000, kSupplyPairs, kUint32, true, {19456, 150000})}},
         {"area51", "Area 5.1 and Air Force Base Together",
          "Area 5.1 and the Air Force Base can be built in the same city (Area 5.1 exclusion fix).",
          kFixes, {}, {Set(kCivicGroup, 0x03960000, 0xea2e078b, kUint32, false, {3806634496.0})}},
@@ -313,7 +314,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "you chose above it in red. Demand goes by your highest rate of the last months (90 days as shipped), so a lower "
          "rate takes that long to count. Schools, hospitals, landmarks, power plants and other placed buildings need "
          "realistic numbers of workers, standing ones too after about a month. Takes effect when the game starts.",
-         kCity, {}, RealisticWorkforces()},
+         kCity, {}, RealisticWorkforces(), nullptr, false, true},
         {"industryjobs", "Industry Jobs Multiplier",
          "Industrial buildings offer more jobs, and use power and water and pay taxes in proportion, so an industrial city "
          "balances as before (Jobs Doubler by Bones1, x2). Bulldoze and rebuild existing industry to use it.",
@@ -479,20 +480,22 @@ std::map<Key, Record> BuildRecords(const Choices& choices, const RecordSource& s
     return records;
 }
 
-std::map<Key, CapacityChange> CapacityChanges(const Choices& choices, const RecordSource& source, std::map<Key, Record>& records) {
-    std::map<Key, CapacityChange> changes;
+std::map<std::pair<Key, std::uint32_t>, PairChange> PairChanges(const Choices& choices, const RecordSource& source, std::map<Key, Record>& records) {
+    std::map<std::pair<Key, std::uint32_t>, PairChange> changes;
     Choices others = choices;
     for (const BuiltinMod& mod : BuiltinMods())
         if (mod.counted) others.on.erase(mod.key);
     if (others.on == choices.on) return changes;
     std::map<Key, Record> before = BuildRecords(others, source);
     for (auto& [key, record] : records) {
-        const Property* with = record.Find(kCapacities);
         std::vector<std::uint8_t> bytes;
-        if (!with || (!before.count(key) && !(source.load(key, bytes) && Parse(bytes, before[key])))) continue;
-        const Property* without = before[key].Find(kCapacities);
-        if (!without) changes[key] = {{}, with->values};
-        else if (without->values != with->values) changes[key] = {without->values, with->values};
+        if (!before.count(key) && !(source.load(key, bytes) && Parse(bytes, before[key]))) continue;
+        for (std::uint32_t property : {kCapacities, kSupplyPairs, kJobPairs}) {
+            const Property* with = record.Find(property);
+            const Property* without = before[key].Find(property);
+            if (with && (!without || without->values != with->values))
+                changes[{key, property}] = {without ? without->values : std::vector<double>{}, with->values};
+        }
     }
     return changes;
 }

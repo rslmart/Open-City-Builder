@@ -157,6 +157,30 @@ bool cSC4DemandSimulator::StaticShutdown(void*) {
     return true;
 }
 
+namespace {
+// Property 0x27812841 is a (id, value) u32 table that feeds the target's demand (the original puts the
+// value in the node's +0x18 slot); property 0x27812840 feeds the target's supply (+0x14).
+struct EffectTable { std::uint32_t pairs, aux; bool demandSide; };
+constexpr EffectTable kEffectTables[2] = {{kDemandPropEffectDemand, kDemandPropEffectDemandAux, true},
+                                          {kDemandPropEffectSupply, kDemandPropEffectSupplyAux, false}};
+
+std::list<DemandAgentEffect> EffectsOf(cISCPropertyHolder* holder, const EffectTable& table, const std::vector<std::uint32_t>& values) {
+    std::list<DemandAgentEffect> list;
+    std::vector<float> aux;
+    const bool hasAux = cSCPropertyHelp::GetPropertyValue(holder, table.aux, aux);
+    for (std::size_t i = 0; i + 1 < values.size(); i += 2) {
+        DemandAgentEffect effect;
+        effect.id = values[i];
+        const std::size_t pairIndex = i / 2;
+        const float value = (hasAux && pairIndex < aux.size()) ? aux[pairIndex]
+                                                               : static_cast<float>(values[i + 1]);
+        if (table.demandSide) effect.demand = value; else effect.supply = value;
+        list.push_back(effect);
+    }
+    return list;
+}
+}  // namespace
+
 void cSC4DemandSimulator::AddToAgentEffectMap(std::uint32_t buildingType, const cGZPersistResourceKey& key) {
     IDemandSimulatorHost* h = DemandSimulatorHost();
     if (!h) return;
@@ -164,25 +188,9 @@ void cSC4DemandSimulator::AddToAgentEffectMap(std::uint32_t buildingType, const 
     if (!holder) return;
 
     std::list<DemandAgentEffect> list;
-    // Property 0x27812841 is a (id, value) u32 table that feeds the target's demand (the original puts the
-    // value in the node's +0x18 slot); property 0x27812840 feeds the target's supply (+0x14).
-    struct Group { std::uint32_t table, aux; bool demandSide; };
-    const Group groups[2] = {{kDemandPropEffectDemand, kDemandPropEffectDemandAux, true},
-                             {kDemandPropEffectSupply, kDemandPropEffectSupplyAux, false}};
-    for (const Group& group : groups) {
+    for (const EffectTable& table : kEffectTables) {
         std::vector<std::uint32_t> values;
-        if (!cSCPropertyHelp::GetPropertyValue(holder, group.table, values)) continue;
-        std::vector<float> aux;
-        const bool hasAux = cSCPropertyHelp::GetPropertyValue(holder, group.aux, aux);
-        for (std::size_t i = 0; i + 1 < values.size(); i += 2) {
-            DemandAgentEffect effect;
-            effect.id = values[i];
-            const std::size_t pairIndex = i / 2;
-            const float value = (hasAux && pairIndex < aux.size()) ? aux[pairIndex]
-                                                                   : static_cast<float>(values[i + 1]);
-            if (group.demandSide) effect.demand = value; else effect.supply = value;
-            list.push_back(effect);
-        }
+        if (cSCPropertyHelp::GetPropertyValue(holder, table.pairs, values)) list.splice(list.end(), EffectsOf(holder, table, values));
     }
     if (!list.empty()) g_agentEffectMap[buildingType] = std::move(list);
     h->ReleaseExemplar(holder);
@@ -264,9 +272,11 @@ bool cSC4DemandSimulator::Init() {
                                     ? ModShareToAdd(share.changed, share.whole, demand->QuerySupplyValue() + demand->QueryNewSupply())
                                     : share.changed;
             if (std::getenv("SC4_DEMANDDEBUG"))
-                std::fprintf(stderr, "demand: %05x mod share %g of %g, saved supply %g%+g, added %g\n", id, share.changed, share.whole,
-                             demand->QuerySupplyValue(), demand->QueryNewSupply(), added);
+                std::fprintf(stderr, "demand: %05x mod share %g of %g, saved supply %g%+g, added %g; saved demand %g%+g, added %g\n", id,
+                             share.changed, share.whole, demand->QuerySupplyValue(), demand->QueryNewSupply(), added,
+                             demand->QueryDemandValue(), demand->QueryNewDemand(), share.demand);
             demand->AddToSupplyValue(added);
+            demand->AddToDemandValue(share.demand);
         }
     }
     DoDemandIndexLinks();
@@ -1313,14 +1323,24 @@ std::map<std::uint32_t, cSC4DemandSimulator::ModShare> cSC4DemandSimulator::ModS
         if (!exemplar) continue;
         bool ignore = false;                        // such a lot changes no total (DoMessage)
         cSCPropertyHelp::GetPropertyValue(exemplar, kDemandPropBuildingIgnoreCapacity, ignore);
+        std::vector<std::uint32_t> pairs;
+        for (const EffectTable& table : kEffectTables) {   // what AddAgentEffect counts for the lot
+            if (ignore || !h->PairsWithoutMods(key, table.pairs, pairs)) continue;
+            std::vector<std::uint32_t> today;
+            cSCPropertyHelp::GetPropertyValue(exemplar, table.pairs, today);
+            for (const auto& [values, times] : {std::pair{&today, count}, std::pair{&pairs, -count}})
+                for (const DemandAgentEffect& effect : EffectsOf(exemplar, table, *values)) {
+                    shares[effect.id].changed += static_cast<float>(times) * effect.supply;
+                    shares[effect.id].demand += static_cast<float>(times) * effect.demand;
+                }
+        }
         h->ReleaseExemplar(exemplar);
         std::uint32_t developerType = 0;
         std::int32_t capacity = 0;
         if (ignore || !CapacityOf(type, wealth, developerType, capacity)) continue;
         ModShare& share = shares[developerType];
         share.whole += static_cast<float>(count * capacity);
-        std::vector<std::uint32_t> pairs;
-        if (!h->CapacitiesWithoutMods(key, pairs)) continue;
+        if (!h->PairsWithoutMods(key, kDemandPropBuildingCapacities, pairs)) continue;
         std::int32_t without = 0;
         for (std::size_t i = 0; i + 1 < pairs.size(); i += 2)
             if (pairs[i] == developerType) without = static_cast<std::uint16_t>(pairs[i + 1]);   // as the building's profile reads them
@@ -1424,7 +1444,8 @@ namespace {
 // by the simulator's map, so the view only borrows it; the serializer's references keep the view alive through the save.
 class DemandSerializable final : public cIGZSerializable {
 public:
-    DemandSerializable(const cSC4Demand* demand, float modShare) : demand_(const_cast<cSC4Demand*>(demand)), modShare_(modShare) {}
+    DemandSerializable(const cSC4Demand* demand, float supplyShare, float demandShare)
+        : demand_(const_cast<cSC4Demand*>(demand)), supplyShare_(supplyShare), demandShare_(demandShare) {}
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid == kGZIID_cIGZUnknown || iid == kGZIID_cIGZSerializable) { *out = static_cast<cIGZSerializable*>(this); AddRef(); return true; }
         if (iid == kGZIID_PlainObject) { *out = demand_; return true; }
@@ -1433,12 +1454,12 @@ public:
     }
     std::uint32_t AddRef() override { return ++refs_; }
     std::uint32_t Release() override { if (--refs_ == 0) { delete this; return 0; } return refs_; }
-    bool Write(cIGZOStream& stream) const override { return demand_->WriteWithout(stream, modShare_); }
+    bool Write(cIGZOStream& stream) const override { return demand_->WriteWithout(stream, supplyShare_, demandShare_); }
     bool Read(cIGZIStream& stream) override { return demand_->Read(stream); }
     std::uint32_t GetGZCLSID() const override { return demand_->GetGZCLSID(); }
 private:
     cSC4Demand* demand_;
-    float modShare_;
+    float supplyShare_, demandShare_;
     std::uint32_t refs_ = 0;
 };
 }  // namespace
@@ -1454,16 +1475,16 @@ bool cSC4DemandSimulator::Write(cIGZOStream& stream) const {
     void* dbStream = nullptr;
     const bool references = stream.QueryInterface(kGZIID_cISC4DBSegmentOStream, &dbStream) && dbStream;
     if (dbStream) static_cast<cIGZUnknown*>(dbStream)->Release();
-    const std::map<std::uint32_t, ModShare> shares = ModShares();   // empty while no built-in mod changes capacities
+    const std::map<std::uint32_t, ModShare> shares = ModShares();   // empty while no built-in mod changes what buildings count for
     for (const auto& entry : demands_) {
         stream.SetUint32(entry.first);
         if (!entry.second) return false;
         const auto it = shares.find(entry.first);
-        const float share = it == shares.end() ? 0.0f : it->second.changed;
+        const ModShare share = it == shares.end() ? ModShare{} : it->second;
         if (references) {   // a city file: each demand is its own object, referenced here (as Read reads it)
-            cRZAutoRefCount<cIGZSerializable> view(new DemandSerializable(entry.second, share));
+            cRZAutoRefCount<cIGZSerializable> view(new DemandSerializable(entry.second, share.changed, share.demand));
             if (!SC4WriteGZSerializable(stream, view.get())) return false;
-        } else if (!entry.second->WriteWithout(stream, share)) {
+        } else if (!entry.second->WriteWithout(stream, share.changed, share.demand)) {
             return false;
         }
     }
