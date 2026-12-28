@@ -832,7 +832,7 @@ private:
     cSC4PathFinder* pf_ = nullptr;      // outbound
     cSC4PathFinder* pf2_ = nullptr;     // return leg
     // port (route batches): homes searched against a city that stands still, then entered one after another (TrafficCycle.cpp)
-    static constexpr std::size_t kBatchHomes = 64;
+    static constexpr std::size_t kBatchHomes = 256;
     static constexpr int kBatchRounds = 4;
     static constexpr std::int64_t kMostDaysOwed = 30;
     struct HomeSearch;
