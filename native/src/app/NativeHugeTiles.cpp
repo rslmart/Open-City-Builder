@@ -129,18 +129,6 @@ bool PaintConfigBitmap(const std::string& regionDir, const std::function<std::ve
     return false;
 }
 
-// A name in `directory` that no file has yet: `name`, then "stem (2).ext", "stem (3).ext" ...
-fs::path FreeName(const fs::path& directory, const fs::path& name) {
-    fs::path candidate = directory / name;
-    std::error_code error;
-    for (int n = 2; fs::exists(fs::symlink_status(candidate, error)); ++n) {
-        candidate = directory / name.stem();
-        candidate += " (" + std::to_string(n) + ")";
-        candidate += name.extension();
-    }
-    return candidate;
-}
-
 // What is at `path` itself: Link is also, on Windows, a junction (the reparse points that stand for another place; OneDrive marks
 // ordinary files as reparse points too) and anything else that is no file or folder; Unknown what cannot be told just now.
 enum class Kind { None, File, Folder, Link, Unknown };
@@ -158,6 +146,20 @@ Kind KindOf(const fs::path& path) {
 #endif
     return type == fs::file_type::regular ? Kind::File : type == fs::file_type::directory ? Kind::Folder : Kind::Link;
 }
+// A name in `directory` that no file has yet: `name`, then "stem (2).ext", "stem (3).ext" ... Empty when it cannot be told
+// whether one is taken (a cloud file out of reach): a rename would replace it.
+fs::path FreeName(const fs::path& directory, const fs::path& name) {
+    fs::path candidate = directory / name;
+    Kind taken;
+    for (int n = 2; (taken = KindOf(candidate)) != Kind::None; ++n) {
+        if (taken == Kind::Unknown) return {};
+        candidate = directory / name.stem();
+        candidate += " (" + std::to_string(n) + ")";
+        candidate += name.extension();
+    }
+    return candidate;
+}
+
 bool IsLink(const fs::path& path) { return KindOf(path) >= Kind::Link; }   // (or what cannot be told)
 bool IsFile(const fs::path& path) { return KindOf(path) == Kind::File; }
 
@@ -174,14 +176,16 @@ void MovePartsBack(const std::string& regionDir, const fs::path& dir) {
     std::vector<fs::path> saves;
     bool allBack = true;
     for (fs::directory_iterator it(dir, error), end; !error && it != end; it.increment(error)) {
-        const Kind kind = it->path().extension() == ".sc4" ? KindOf(it->path()) : Kind::None;
+        if (it->path().extension() != ".sc4") continue;
+        const Kind kind = KindOf(it->path());
         if (kind == Kind::File) saves.push_back(it->path());
-        if (kind == Kind::Unknown) allBack = false;   // perhaps a save: the marker stays
+        if (kind == Kind::Unknown || kind == Kind::None) allBack = false;   // perhaps a save, or one that comes back: the marker stays
     }
     if (error) return;
     for (const fs::path& save : saves) {
         const auto shown = save.u8string();   // (string() can throw on Windows)
-        if (!Rename(save, FreeName(regionDir, save.filename()))) {
+        const fs::path to = FreeName(regionDir, save.filename());
+        if (to.empty() || !Rename(save, to)) {
             allBack = false;
             std::fprintf(stderr, "huge tiles: could not move %s back\n", reinterpret_cast<const char*>(shown.c_str()));
         } else if (std::getenv("SC4_HUGETILESTOP")) {   // dev: a crash in the middle, one save back, for the recovery test
@@ -251,7 +255,7 @@ bool CombineHugeTile(const std::string& regionDir, int x, int z, int side, const
     for (const std::string& save : parts.saves) {
         if (!ok || save.empty()) continue;
         const fs::path to = dir / fs::path(save).filename();
-        ok = IsSave(save) && !fs::exists(fs::symlink_status(to, error)) && Rename(save, to);
+        ok = IsSave(save) && KindOf(to) == Kind::None && Rename(save, to);
     }
     const Square square = side == 8 ? Square{x, z, 8, 0xff, 0xff, 0x00} : Square{x, z, 16, 0xff, 0x00, 0xff};
     ok = ok && cRZFile::FlushToDisk(dir) && cRZFile::FlushToDisk(regionDir);
