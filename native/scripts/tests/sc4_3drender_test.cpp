@@ -97,32 +97,40 @@ struct FakeStore final : gd::IBackingStore {
     bool Exists() const override { return exists; }
     std::function<void(int w, int h)> shifted;   // a restore that is not at its own place
     std::function<void(bool save, bool whole)> copied;
-    std::vector<int> frame, stored, second;   // the pixels, where a test looks at them
+    std::vector<int> frame, stored;           // the pixels, where a test looks at them
+    std::array<std::vector<int>, kSeconds> others;
+    std::array<bool, kSeconds> has{};
     int scale = 1;                            // of them to the view's own; 1: the store moves by those
     bool MovesByFramePixels() const override { return scale != 1; }
     void RestoreMovedByFramePixels(int x, int y) override {
         const int wide = int(width) * scale, high = 480 * scale, w = wide - std::abs(x), h = high - std::abs(y);
         const int from[2] = {std::max(0, -x), std::max(0, -y)}, to[2] = {std::max(0, x), std::max(0, y)};
         for (int row = 0; row < h; ++row) std::copy_n(&stored[(from[1] + row) * wide + from[0]], w, &frame[(to[1] + row) * wide + to[0]]);
-        restoreLog.push_back({from[0], from[1], w, h, to[0], to[1]});
+        if (out > 0) farAt = {x, y}, ++fars;
+        else restoreLog.push_back({from[0], from[1], w, h, to[0], to[1]});
     }
-    bool room = true, seconds = false;        // for a second picture; there is one
-    int makes = 0;                            // calls of MakeSecond
+    bool room = true, &seconds = has[0];      // for a second picture; there is one
+    int most = 1;                             // there is room for so many of them
+    int makes = 0;                            // calls of MakeSecond for the first
+    int out = 0, fars = 0;                    // the number of the one that is in the stored one's place; so many restores were a kept picture's,
+    std::array<int, 2> farAt{};               // ... the last one moved so
     bool CanMakeSecond() const override { return room; }
     std::function<void(bool exchange)> beside;
-    bool MakeSecond() override {
-        ++makes;
-        if (!room) return false;
-        second = stored;
-        if (beside) beside(false);
-        return seconds = true;
+    bool MakeSecond(int number, bool copies) override {
+        makes += number == 0;
+        if (!room || number >= most) return false;
+        if (!has[number]) others[number].assign(stored.size(), -1);
+        if (copies) others[number] = stored;
+        if (copies && beside) beside(false);
+        return has[number] = true;
     }
-    void ExchangeSecond() override {
-        CHECK(seconds);
-        std::swap(stored, second);
-        if (beside) beside(true);
+    void ExchangeSecond(int number) override {
+        CHECK(has[number]);
+        std::swap(stored, others[number]);
+        out = out == number ? 0 : number;
+        if (number == 0 && beside) beside(true);
     }
-    void DropSecond() override { seconds = false; }
+    void DropSecond(int number) override { has[number] = false; }
     void Copy(const std::vector<int>& from, std::vector<int>& to, int srcX, int srcY, int w, int h, int dstX, int dstY) {
         for (int y = 0; y < h * scale && !frame.empty(); ++y)
             for (int x = 0; x < w * scale; ++x) to[(dstY * scale + y) * int(width) * scale + dstX * scale + x] = from[(srcY * scale + y) * int(width) * scale + srcX * scale + x];
@@ -626,6 +634,8 @@ struct FakeHost final : IRender3DHost {
     s3d::cIS3DModelInstance* old = nullptr;   // a turn's old models are still going, and this is one of them
     bool TurnWaits() override { return old != nullptr; }
     bool IsOldModel(s3d::cIS3DModelInstance* model) override { return model == old; }
+    bool modelsIn = true;
+    bool ViewModelsIn() override { return modelsIn; }
     int walksFinished = 0;
     void FinishModelWalks() override { ++walksFinished; }
     std::function<void()> viewChanged;
@@ -812,6 +822,12 @@ struct PictureDriver final : sc4test::FakeGDriver {
     void SetViewport(std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h) override {
         FakeGDriver::SetViewport(x, y, w, h);
         std::ranges::copy(std::array{int(x), 480 - int(y + h), int(x + w), 480 - int(y)}, clip);
+    }
+    std::vector<int>* pixels = nullptr;   // the store's `frame`, where a test looks at it
+    void Clear(std::uint32_t mask) override {
+        FakeGDriver::Clear(mask);
+        if (pixels && clip[2] - clip[0] == 640 && clip[3] - clip[1] == 480) frame.clear();
+        for (int y = clip[1]; pixels && !pixels->empty() && (mask & 0x4000) && y < clip[3]; ++y) std::fill(&(*pixels)[y * 640 + clip[0]], &(*pixels)[y * 640] + clip[2], 0);
     }
     int parts = 0;   // copies to or from the store of less than the whole view
     int mode = 0;
@@ -2301,6 +2317,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             int lotView = -1;
             std::array<int, 4> lot{};   // the house's in that view
             const auto viewOf = [](const sc4::cSC4CameraControl& of) { return of.GetVirtualZoom() * 4 + of.Rotation(); };
+            driver.pixels = &store.frame;
             paint = [&](SC4DrawContext& context) {
                 context.SetSelfLitShade({0.0f, 0.0f, 0.0f});
                 context.ResetShade();
@@ -2474,6 +2491,120 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             cSC43DRender::partsFromMs = std::numeric_limits<double>::infinity();
             ask(1, 0);
             CHECK(takes() && picture() != old && drawn == 1);
+            // The two farthest zooms: a finished picture of one is kept when it is left. (Until here there was no room for any: then all is as above.)
+            cSC43DRender::partsFromMs = 0.0;
+            store.most = store.kSeconds;
+            const double farLate = std::exchange(cSC43DRender::farLateMs, 1.0e9);   // however slow this is
+            const auto answer = [&] {
+                step([&] { render->TakeCameraMail(); render->TakeViewMail(); publish(); });
+                while (!takes()) picture();
+                picture();
+            };
+            const auto go = [&](int zoomTo, int turnTo) {   // and wait until it is there
+                picture();
+                render->AskView({zoomTo, turnTo});
+                answer();
+                for (int i = 0; i < 200 && !render->ShowsCityView(); ++i) picture();
+                CHECK(render->ShowsCityView() && picture() == store.stored);
+                return store.frame;
+            };
+            const auto back = [&](int zoomTo, int turnTo) {   // asked for, and one picture before any step: whether that is a kept one
+                const int fars = store.fars;
+                render->AskView({zoomTo, turnTo});
+                picture();
+                const bool shown = store.fars > fars;   // else the city has what the old picture shows, until the step's take
+                CHECK(render->ShowsCityView() != shown && render->ViewWaits(false) && (render->ViewPlace().second == ~0u) == shown);
+                return shown;
+            };
+            const auto corner = [&] {   // the house's
+                std::array<int, 2> at{wide, high};
+                for (int i = 0; i < wide * high; ++i)
+                    if (store.frame[i] / kChanged % 4 == 1) at = {std::min(at[0], i % wide), std::min(at[1], i / wide)};
+                return at;
+            };
+            const cS3DVector3 target = control->ViewTarget();
+            enum { kBulldozed, kBuilt, kScrolled, kFarAway, kDataView, kNight };
+            for (const int away : {kBulldozed, kBuilt, kScrolled, kFarAway, kDataView, kNight}) {
+                const std::vector<int> far = go(0, 0);
+                go(2, 0);
+                if (away == kScrolled || away == kFarAway) away == kScrolled ? render->ScrollView(1.0f, 12.0f) : render->ScrollView(4.14f, 27.0f);
+                const int light = scenes;
+                step([&] {
+                    render->TakeCameraMail();
+                    if (away == kBuilt || away == kBulldozed) stands = away == kBuilt, render->RedrawPlace(house);
+                    if (away == kDataView) render->ForceFullRedraw();
+                    if (away == kNight) scenes = 1, render->RedrawForLight();
+                    publish();
+                });
+                CHECK(takes());
+                for (int i = 0; i < 80; ++i) picture();   // the near view has it
+                old = store.frame;
+                const bool fits = away <= kScrolled;
+                CHECK(back(0, 0) == fits && driver.frame.empty() == fits);   // nothing moves in it yet
+                CHECK(store.frame == (fits ? far : old) || away == kScrolled);
+                answer();
+                CHECK(!click() && !driver.frame.empty());
+                old = store.frame;
+                calls = driver.frame;
+                const std::array<int, 2> stood = corner();
+                still(2);
+                CHECK(whole() > 3 && click());
+                if (fits) CHECK(driver.frame.size() > calls.size() && std::equal(calls.rbegin(), calls.rend(), driver.frame.rbegin()));   // the same moved over it
+                if (away == kScrolled) CHECK(stood == corner() && (store.farAt[0] != 0 || store.farAt[1] != 0));
+                hand();
+                picture();
+                if (away != kNight) continue;
+                step([&] { scenes = light; render->RedrawForLight(); publish(); });
+                CHECK(takes());
+                for (int i = 0; i < 80; ++i) picture();
+            }
+            // The view itself waits for its models, but not for ever; then it is drawn once.
+            for (const bool come : {true, false}) {
+                go(2, 0);
+                step([&] { stands = !stands; render->RedrawPlace(house); publish(); });
+                CHECK(takes());
+                host.modelsIn = false;
+                CHECK(back(0, 0));
+                answer();
+                old = store.frame;
+                for (int i = 0; i < 5; ++i) CHECK(picture() == old && drawn == 0);
+                cSC43DRender::farLateMs = come ? 1.0e9 : 0.0;
+                host.modelsIn = come;
+                step(publish);
+                CHECK(takes());
+                CHECK(whole() > 3);
+                host.modelsIn = true, cSC43DRender::farLateMs = 1.0e9;
+            }
+            // Another view is asked for behind one, a kept one and a new one, and then the first again.
+            go(1, 0), go(2, 0);
+            CHECK(back(0, 0));
+            answer();
+            const std::vector<int> first = store.frame;
+            CHECK(back(1, 0) && store.frame != first && back(0, 0) && store.frame == first);
+            CHECK(back(0, 1) && store.frame == first);   // (it stays)
+            old = first;
+            answer();
+            calls = driver.frame;
+            still(3);
+            CHECK(whole() > 3);
+            // Five were left: the one that was left first is gone.
+            for (const int turn : {0, 1, 2, 3}) go(0, turn);
+            go(1, 0), go(2, 0);
+            CHECK(std::ranges::count(store.has, true) == store.kSeconds && !back(0, 0));
+            go(0, 0), go(2, 0);
+            CHECK(!back(0, 1) && back(0, 2) && back(0, 3) && back(1, 0) && back(0, 0));
+            go(2, 0);
+            city([&] { CHECK(render->CreateBackingStore()); }), store.width = 640;   // the window's size
+            CHECK(std::ranges::count(store.has.begin() + 1, store.has.end(), true) == 0);
+            store.seconds = false;
+            frame(true);
+            CHECK(!back(0, 0));
+            render->LookFreely(target);
+            go(1, 0);
+            cSC43DRender::farLateMs = farLate;
+            cSC43DRender::partsFromMs = std::numeric_limits<double>::infinity();
+            store.most = 1;
+            driver.pixels = nullptr;
             paint = nullptr;
             store.frame.clear();
             store.width = widthBefore;
@@ -2900,14 +3031,22 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             step(publish);
             CHECK(takes() && !frame(false).empty());
         }
-        // the city goes while one waits: nothing of it is drawn again
+        // the city goes while one waits: nothing of it is drawn again, nor is a picture of it kept
+        store.most = store.kSeconds;
+        for (const int zoomTo : {1, 2}) {
+            render->AskView({zoomTo, 0});
+            step([&] { render->TakeCameraMail(); render->TakeViewMail(); publish(); });
+            CHECK(takes() && !frame(false).empty());
+        }
+        CHECK(store.has[1] == withStore);
         step(publish);
         city([&] {
             cRZMessage2Standard shutdown;
             shutdown.SetType(0x26d31ec2);
             render->DoMessage(&shutdown);
-            CHECK(!render->TakesStep() && movers.out == 0 && !render->PictureKept());
+            CHECK(!render->TakesStep() && movers.out == 0 && !render->PictureKept() && !store.has[1]);
         });
+        store.most = 1;
         for (const bool made : {false, true}) {   // ... and so it does before the first picture after a load is made, or taken
             load();
             if (made) step(publish);

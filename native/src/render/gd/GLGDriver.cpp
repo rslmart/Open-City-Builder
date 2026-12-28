@@ -408,7 +408,8 @@ struct cGLGDriver::Impl {
     // ---- backing store: persistent colour + depth copies of the frame (IBackingStore: top-left origin) ----
     struct Store final : IBackingStore {
         Impl* m;
-        GLuint fbo = 0, color = 0, depth = 0, secondFbo = 0, secondColor = 0, secondDepth = 0;   // the two are of one size
+        GLuint fbo = 0, color = 0, depth = 0;
+        struct Second { GLuint fbo = 0, color = 0, depth = 0; } seconds[kSeconds];   // all are of one size
         std::uint32_t w = 0, h = 0;
         explicit Store(Impl* impl) : m(impl) {}
         bool Create(std::uint32_t width, std::uint32_t height) override {
@@ -420,37 +421,44 @@ struct cGLGDriver::Impl {
             return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
         }
         bool CanMakeSecond() const override { return Exists() && !m->contextGone; }
-        bool MakeSecond() override {
+        bool MakeSecond(int number, bool copies) override {
             if (!CanMakeSecond()) return false;
-            if (!secondFbo) {
-                m->MakeTarget(w, h, secondFbo, secondColor, secondDepth);
-                if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return DropSecond(), false;
+            Second& second = seconds[number];
+            if (!second.fbo) {
+                m->MakeTarget(w, h, second.fbo, second.color, second.depth);
+                if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+                    for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; ++i) {}   // no texture made after this is taken for the one that failed
+                    return DropSecond(number), false;
+                }
+                glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
             }
+            if (!copies) return true;
             m->Dirty();
             glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
-            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, secondFbo);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, second.fbo);
             glDisable(GL_SCISSOR_TEST);
             glBlitFramebuffer(0, 0, GLint(w), GLint(h), 0, 0, GLint(w), GLint(h), GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
             glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
             return true;
         }
-        void ExchangeSecond() override {
-            std::swap(fbo, secondFbo);
-            std::swap(color, secondColor);
-            std::swap(depth, secondDepth);
+        void ExchangeSecond(int number) override {
+            std::swap(fbo, seconds[number].fbo);
+            std::swap(color, seconds[number].color);
+            std::swap(depth, seconds[number].depth);
         }
-        void DropSecond() override {
-            if (secondFbo && !m->contextGone) {
+        void DropSecond(int number) override {
+            Second& second = seconds[number];
+            if (second.fbo && !m->contextGone) {
                 m->Dirty();
-                glDeleteFramebuffers(1, &secondFbo);
-                glDeleteTextures(1, &secondColor);
-                glDeleteTextures(1, &secondDepth);
+                glDeleteFramebuffers(1, &second.fbo);
+                glDeleteTextures(1, &second.color);
+                glDeleteTextures(1, &second.depth);
                 glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
             }
-            secondFbo = secondColor = secondDepth = 0;
+            second = {};
         }
         void Destroy() override {
-            DropSecond();
+            for (int i = 0; i < kSeconds; ++i) DropSecond(i);
             m->Dirty();
             if (m->contextGone) {
                 fbo = color = depth = 0;

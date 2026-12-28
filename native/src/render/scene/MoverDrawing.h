@@ -88,6 +88,8 @@ struct MoverPicture : PictureView {
     // The packets that this picture is made of besides this one, which is published last: the static view's mark, the ground's serial.
     std::uint64_t statics = 0, ground = 0;
     ViewKey key;
+    std::uint32_t looks = 0;                         // cSC43DRender::NoteLook's count
+    bool modelsIn = true;                            // the view's models were made
     std::int32_t x0 = 0, z0 = 0, x1 = -1, z1 = -1;   // the quadrants in view of the picture that is drawn,
     std::int32_t madeX0 = 0, madeZ0 = 0, madeX1 = -1, madeZ1 = -1;   // and those that the city's side looked at
     float pitch = 1.0f;                              // a quadrant's side

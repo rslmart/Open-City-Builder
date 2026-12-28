@@ -65,6 +65,7 @@ struct StubRender3D final : IRender3DHost {
     }
     void FinishViewModels() override { NativeModelLoaderFinishView(); }
     void FinishModelWalks() override { native::FinishModelWalks(); }
+    bool ViewModelsIn() override { return NativeModelLoaderViewCovered(); }
     bool TurnWaits() override { return CityModelMaker() && CityModelMaker()->TurnWaits(); }
     bool IsOldModel(s3d::cIS3DModelInstance* model) override {
         void* occupant = nullptr;

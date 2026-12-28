@@ -1,5 +1,5 @@
 // cGLGDriver's target of four samples (BeginFourSamples) over an OpenGL that keeps what is bound, enabled and alive: where the card does not give
-// one, all is as before it was asked for, and the frame is read as ever.
+// one, all is as before it was asked for, and the frame is read as ever. And the pictures beside its stored one, where there is no room for one.
 #include <epoxy/gl.h>
 
 #include <cstdio>
@@ -54,7 +54,8 @@ void TakeOver() {
     };
     glBindRenderbuffer = [](GLenum, GLuint name) { card.renderbuffer = name; };
     glRenderbufferStorageMultisample = [](GLenum, GLsizei, GLenum, GLsizei, GLsizei) { if (!card.memory) card.error = GL_OUT_OF_MEMORY; };
-    glCheckFramebufferStatus = [](GLenum) -> GLenum { return GL_FRAMEBUFFER_COMPLETE; };
+    glTexStorage2D = [](GLenum, GLsizei, GLenum, GLsizei, GLsizei) { if (!card.memory) card.error = GL_OUT_OF_MEMORY; };
+    glCheckFramebufferStatus = [](GLenum) -> GLenum { return card.memory ? GL_FRAMEBUFFER_COMPLETE : GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT; };
     glGetIntegerv = [](GLenum what, GLint* out) { *out = what == GL_SAMPLES ? 4 : 256; };
     glGetError = []() -> GLenum { return std::exchange(card.error, GLenum(GL_NO_ERROR)); };
     glEnable = [](GLenum what) { if (what == GL_SAMPLE_SHADING) card.shading = true; };
@@ -96,6 +97,23 @@ int main() {
     CHECK(card.readFrom == frame && card.draw == samples);   // read where the four are one, and drawn on where they are not
     CHECK((card.blit == std::vector<GLuint>{samples, frame, 0, 0, 64, 48, 0, 0, 64, 48, GL_COLOR_BUFFER_BIT}));   // the four made one: all of the picture, only its colour
     driver->EndFourSamples();
+    CHECK(asBefore());
+    void* extension = nullptr;
+    CHECK(driver->Punt(0x669565fe, &extension) && extension);
+    auto& store = *static_cast<gd::IBackingStore*>(extension);
+    CHECK(store.Create(64, 48) && store.MakeSecond());
+    const std::set<GLuint> two = card.framebuffers;
+    card.memory = false;
+    CHECK(!store.MakeSecond(1, false) && card.error == GL_NO_ERROR && card.framebuffers == two && card.draw == frame && card.read == frame);
+    card.memory = true;
+    const auto shown = [&] { return store.RestoreToFrame(0, 0, 64, 48, 0, 0), card.blit[0]; };
+    const GLuint stored = shown();
+    CHECK(store.MakeSecond(1, false) && store.MakeSecond(4, false) && card.framebuffers.size() == two.size() + 2 && card.draw == frame && shown() == stored);
+    store.ExchangeSecond(4);
+    const GLuint fourth = shown();
+    store.ExchangeSecond(4), store.ExchangeSecond(1);
+    CHECK(fourth != stored && shown() != stored && shown() != fourth);
+    store.Destroy();
     CHECK(asBefore());
     if (failures == 0) std::puts("gd_foursamples: all passed");
     return failures != 0;

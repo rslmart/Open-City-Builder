@@ -23,13 +23,14 @@ public:
     // not answer keep the logical path.
     virtual bool MovesByFramePixels() const { return false; }
     virtual void RestoreMovedByFramePixels(int moveX, int moveY) { (void)moveX; (void)moveY; }
-    // Port: a second picture beside the stored one, for what is made ready over several frames. MakeSecond makes it if it is not there, and
-    // copies the stored one into it; false: there is no room, or this driver has none. Exchange: the two change places. Destroy ends both.
-    // CanMakeSecond asks for nothing but that: whether it is worth trying.
+    // Port: more pictures beside the stored one, by number. 0 is for what is made ready over several frames, the others are kept. MakeSecond makes
+    // one if it is not there, and copies the stored one into it (copies); false: there is no room, or this driver has none. Exchange: it and the
+    // stored one change places. Destroy ends all. CanMakeSecond asks for nothing but that: whether it is worth trying.
+    static constexpr int kSeconds = 5;
     virtual bool CanMakeSecond() const { return false; }
-    virtual bool MakeSecond() { return false; }
-    virtual void ExchangeSecond() {}
-    virtual void DropSecond() {}
+    virtual bool MakeSecond(int number = 0, bool copies = true) { (void)number; (void)copies; return false; }
+    virtual void ExchangeSecond(int number = 0) { (void)number; }
+    virtual void DropSecond(int number = 0) { (void)number; }
 };
 
 }  // namespace gd

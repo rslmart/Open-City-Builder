@@ -152,6 +152,7 @@ CameraLook cSC4CameraControl::Look() const { return {zoom_, rotation_, magnifica
 void cSC4CameraControl::ShowLook(const CameraLook& look, float low, float high) {
     sceneZoom_ = SceneZoom();
     zoom_ = look.zoom;
+    rotation_ = look.rotation;
     magnification_ = look.magnification;
     pitch_ = look.pitch;
     tilted_ = look.tilted;

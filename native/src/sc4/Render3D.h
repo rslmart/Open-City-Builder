@@ -246,6 +246,7 @@ public:
     virtual void FinishModelWalks() {}
     // With the city: the old models of a turn are still being taken away in pieces; whether this is one of them.
     virtual bool TurnWaits() { return false; }
+    virtual bool ViewModelsIn() { return true; }   // ... whether the view's models are made
     virtual bool IsOldModel(s3d::cIS3DModelInstance*) { return false; }
     // Without the city, before every picture: what is drawn in it within the rows in view goes by the drawing's own view as it is now.
     virtual void FollowDrawnView(sc4::cSC43DRender&) {}
@@ -754,12 +755,12 @@ public:
     void TakeCameraMail();                              // the city's side: before what goes by the camera
     // Where the caller's view is on the screen (cSC4CameraControl::LevelOffset), and which one it is.
     // A zoom that is shown before it is made is none that the city has ever had: what is noted on it is on no place there.
-    std::pair<cS3DVector2, std::uint32_t> ViewPlace() const { return {ViewAt(), !Drawing() ? cityView_.load() : preview_ || storeStale_ || ShowsOldView() ? ~0u : shownView_.load()}; }
+    std::pair<cS3DVector2, std::uint32_t> ViewPlace() const { return {ViewAt(), !Drawing() ? cityView_.load() : preview_ || storeStale_ || ShowsOldView() || farShown_ ? ~0u : shownView_.load()}; }
     static inline double zoomAheadMs = 150.0;           // how long a zoom that was asked for may take before it is shown so (ShowAskedZoom)
     static inline double zoomAheadCostMs = 50.0;        // ... and what its picture may cost at most: the main thread draws all of the view for it
     void RedrawForLight();                              // the city's side: ForceFullRedraw for the daylight alone, which the drawing may take in parts
     bool RedrawSwept();                                 // the drawing's: the next picture draws all of the view, if parts of it were drawn for a new light
-    bool DrawsInParts() const { return sweep_ || keepsPicture_ || pictured_; }   // some of the view is still to come; a picture with the city ends it
+    bool DrawsInParts() const { return sweep_ || keepsPicture_ || pictured_ || farShown_; }   // some of the view is still to come; a picture with the city ends it
     static inline double partsFromMs = 50.0;            // what takes longer is drawn in parts, and the old picture stays until they are whole (BeginParts)
     static inline double partsPictureMs = 20.0;         // ... so much of it by a picture,
     static inline double sweepPictureMs = 4.0;          // ... or for a new light so much at least
@@ -768,6 +769,8 @@ public:
     static inline double sweepSoonMs = 1000.0;          // after so long twice that, and also in busier pictures
     static inline double sweepLateMs = 3000.0;          // all that is left at once after so long
     static inline double sweepRoomMs = 10000.0;         // the second store goes so long after the last one
+    static inline double farLateMs = 3000.0;            // a far view is there so long after the click, its models or not: until then a kept picture is shown (FarPicture)
+    void NoteLook() { ++looks_; }                       // the city's side: all of it looks different from now on (a data view, the snow)
     double wholeMs[5] = {};                             // per zoom, at magnification 1: what the last picture took that drew all of the view; 0: none yet
     std::vector<scene::MovingPlace> DrawnNear(int x, int y);   // the main thread's, for platform::ToolEvent::drawn
     // For the next three. Also where no picture is kept or no step brings the static view (a load, a save's region pictures): what is asked waits
@@ -1050,6 +1053,7 @@ private:
         CameraLook look;
         scene::Daylight to;                         // the new light; the shown store has storeLight_
         double begun = 0.0, since = 0.0;            // the second: since when the old view stands still
+        int far = 0;                                // a new view's: the far picture that stands for it meanwhile; 0: the second store's
         double expected = 0.0, most = 0.0;          // what all of the view would take at once; what one picture may take
         double pace = 0.0;                          // pixels in a ms, for the size of the next part
         std::vector<cRZRect> todo;                  // of the view, for the second store
@@ -1081,6 +1085,31 @@ private:
     bool DropParts(const char* by);
     bool KeepsPictureFirst();
     void KeepPicture();
+    // The two farthest zooms: when such a view is left its store changes places with one of these, the oldest. When it is asked for again and still
+    // looks about the same, that is shown at once, moved to where the view is now, until the view itself was drawn in parts behind it, once its models
+    // are in. Meanwhile it counts as asked for (held_). What moves is drawn over it as over any store, but not before the step's first picture.
+    struct FarPicture {
+        CameraLook look;
+        cS3DVector2 at{0.0f, 0.0f};                 // the store's own: storeAt_, storeLight_, storeLooks_
+        scene::Daylight light;
+        std::uint32_t looks = 0;
+        double since = 0.0;                         // 0: there is none, nor has the driver one
+    };
+    FarPicture far_[gd::IBackingStore::kSeconds];   // by the driver's numbers: the first is not used
+    int farShown_ = 0;                              // the one that is on the screen, or 0
+    cS3DVector2 farMove_{0.0f, 0.0f};               // ... and how far the view has gone since, in window pixels
+    bool farMade_ = false;                          // the driver has some
+    double farAfterMs_ = 0.0;                       // for the log: how long after the click it was shown,
+    const char* farWhy_ = "not asked";              // ... or why none was
+    std::uint32_t looks_ = 0, storeLooks_ = 0;      // the city's; those that all of the shown store has
+    bool ShowsFar(const CameraLook& look) const { return farShown_ != 0 && far_[farShown_].look == look; }
+    void KeepFar(const CameraLook& look);
+    void FindFar(const CameraLook& look, const cS3DVector2& at, double clickedAt);
+    void ShowFar(const CameraLook& asked, double clickedAt);
+    void DrawFar();
+    void FreeFar();
+    bool MakeSecondStore();
+    std::string FarNote(int zoom) const;
     void ShowAskedZoom(double now);
     static void NotePreview(const Preview& p, const char* by);   // the log's line (SC4_PERFLOG)
     void EndPreview(const char* by);
