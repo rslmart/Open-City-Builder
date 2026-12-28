@@ -667,22 +667,27 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
         table->GetUint32(tableVersion);
         table->GetUint32(classCount);
         table->GetUint32(objectCount);
-        if (tableVersion == 1) {
+        // the port's: a packed save's table is checked whole before anything is loaded by it
+        const bool packs = SaveVersionPacksLists(version);
+        const bool exact = !packs || table->GetRecord()->GetSize() == 12 + std::uint64_t{classCount} * 8;
+        std::uint64_t objects = 0;
+        if (tableVersion == 1 && exact) {
             for (std::uint32_t i = 0; i < classCount; ++i) {
                 std::uint32_t classId = 0;
                 table->GetUint32(classId);
                 cClassInfo& info = classes_[classId];
                 table->GetUint32(info.expected);
                 info.actual = 0;
+                objects += info.expected;
                 if (std::getenv("SC4_CLASSES")) std::fprintf(stderr, "class table: %08x x%u\n", classId, info.expected);
             }
         }
         const bool tableError = table->GetError();
         const bool closed = segment_->CloseIStream(table);
-        result = !tableError && tableVersion == 1 && closed;
+        result = !tableError && tableVersion == 1 && closed && exact && (!packs || (classes_.size() == classCount && objects == objectCount));
         if (!result && std::getenv("SC4_DEBUG")) std::fprintf(stderr, "LoadClassObjects: class table failed (version %u error %d closed %d)\n", tableVersion, int(tableError), int(closed));
         table->Release();
-        if (!result && SaveVersionPacksLists(version)) SetCityLoadFault("the class table cannot be read");
+        if (!result && packs) SetCityLoadFault("the class table is damaged");
 
         if (result) {
             // the debug switches, read once: getenv walks the whole environment, and a big city has hundreds of thousands of objects
@@ -696,16 +701,17 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                 const cGZPersistResourceKey key{classId, kClassObjectGroup, 0};
                 const double classStart = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
                 if (!segment_->OpenIStream(key, &stream)) {
-                    if (SaveVersionPacksLists(version)) {   // (an old save's class without a record is passed over, as ever)
+                    if (packs) {   // (an old save's class without a record is passed over, as ever)
                         SetCityLoadFault(ClassFault(classId, "there is no list"));
                         result = false;
                     }
                 } else {
-                    cSC4PackedListRecord* const packed = SaveVersionPacksLists(version) ? static_cast<cSC4DBSegmentIStream*>(stream)->Unpack() : nullptr;   // the only kind there is
+                    cSC4PackedListRecord* const packed = packs ? static_cast<cSC4DBSegmentIStream*>(stream)->Unpack() : nullptr;   // the only kind there is
                     const double classOpened = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;   // (the record is read and decompressed)
                     const std::uint32_t classBytes = platform::PerfLogOn() && stream->GetRecord() ? stream->GetRecord()->GetSize() : 0;
                     stream->SetUserData(versionRef.get());
                     cIGZPersistDBSerialRecord* record = stream->GetRecord();
+                    std::uint32_t loaded = 0, saidNo = 0, firstNo = 0;
                     if (packed && (!packed->Fault().empty() || packed->ObjectCount() != info.expected)) {
                         if (packed->Fault().empty()) SetCityLoadFault(ClassFault(classId, "not as many objects as the class table says"));
                         result = false;
@@ -741,6 +747,7 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                             }
                             cIGZSerializable* object = nullptr;
                             if (OnGetGZSerializable(&object, id, classId)) {
+                                ++loaded;
                                 std::string peek;   // SC4_DUMPFAIL: the first payload bytes, taken before the read can put the stream in error
                                 if (dumpFail) {
                                     const std::uint32_t at = record->GetPosition();
@@ -756,6 +763,7 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                                 }
                                 const bool refusedBefore = CityLoadRefused();
                                 const bool readOk = object->Read(*stream);
+                                if (!readOk && saidNo++ == 0) firstNo = info.expected - n;
                                 // port (load validation): the record whose read first refused the load (CellKey.h), by class
                                 if (!refusedBefore && CityLoadRefused()) std::fprintf(stderr, "city: load refused by a record of class %08x (object %u)\n", classId, info.expected - n);
                                 if (debug && (!readOk || stream->GetError() || record->GetPosition() != position + size))
@@ -782,7 +790,9 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                     }
                     const bool classClosed = segment_->CloseIStream(stream);
                     if (info.expected != info.actual && debug) std::fprintf(stderr, "LoadClassObjects: class %08x expected %u objects, created %u\n", classId, info.expected, info.actual);
-                    if (info.expected != info.actual) result = false;
+                    if (saidNo != 0) std::fprintf(stderr, "city: load: class %08x: the Read of %u objects said no, object %u first: passed over\n", classId, saidNo, firstNo);
+                    // packed: one that was refused in the save has no place in the count, but is made where another names it
+                    if (info.expected != (packed ? loaded : info.actual)) result = false;
                     if (!classClosed && debug) std::fprintf(stderr, "LoadClassObjects: class %08x stream close failed\n", classId);
                     if (!classClosed) result = false;
                     stream->Release();
@@ -800,8 +810,9 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
 }
 
 // A packed save: the object that was just written, alone in the block or, where it did not stay there, in the stream's record. It goes to its
-// class's list only now, if its Write said yes. Then block and record are empty for the next.
+// class's list only now, if its Write said yes, and is counted. Then block and record are empty for the next.
 bool cSC4COMSerializer::PackObject(cClassInfo& info, cSC4SaveBlock& block, cSC4DBSegmentOStream& stream, bool written, std::uint32_t& size) {
+    if (written) ++info.listed;
     if (stream.HasObject()) {
         if (written) size = block.GetPosition();   // it began at 0
         const bool added = !written || info.packed->Add(block.Bytes() + 8, size - 8);
@@ -846,6 +857,7 @@ bool cSC4COMSerializer::SaveClassObjects() {
     for (auto& [classId, info] : classes_) {
         info.written = 0;   // every registered object is pending
         info.packed.reset();
+        info.listed = 0;
     }
 
     std::int32_t savedCount = 0;
@@ -956,7 +968,7 @@ bool cSC4COMSerializer::SaveClassObjects() {
         table->SetSint32(savedCount);
         for (auto& [classId, info] : classes_) {
             table->SetUint32(classId);
-            table->SetUint32(info.actual);
+            table->SetUint32(pack ? info.listed : info.actual);   // packed: a refused object does not keep the city from loading
         }
         const bool closed = segment_->CloseOStream(table);
         ok = closed && !table->GetError();

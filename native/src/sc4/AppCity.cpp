@@ -492,7 +492,7 @@ bool cSC4App::LoadCity(const cRZString& path, cRZAutoRefCount<cISC4RegionalCity>
                     city_ = nullptr;
                 }
             }
-        }
+        } else sc4::SetCityLoadFault("the file cannot be opened");   // cut short, or no package
     }
     if (!result) UnregisterCityDBSegment();
     segment->Release();
@@ -909,7 +909,8 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
 // A test switch: before the real save the city, which stands, is written four times beside its file: directly, directly with every number by
 // itself, and held. The first and the held one are compared with the second, but for the header's two dates, then record by record. The first save of a
 // play can change the regional record, so the first of the three may differ there; between the last two nothing may.
-// A fourth is held with packed class records, whatever the city's size and the setting; unpacked they are the second's.
+// A fourth is held with packed class records, whatever the city's size and the setting; unpacked they are the second's. It is for comparing
+// only: its version record says what the setting says, so it need not fit the lists, and the file is not one to load.
 // They stay if any two differ.
 void cSC4App::SaveTwice(const cRZString& path, sc4::SavePictures pictures) {
     using Key = std::array<std::uint32_t, 3>;

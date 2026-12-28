@@ -238,10 +238,10 @@ bool cGZDBSegmentPackedFile::VerifyHeaderRecordIntegrity() {
         return false;
     std::uint32_t length = file_.Length();
     if (!(header_.indexOffset < length)) return false;
-    if (static_cast<std::uint32_t>(header_.indexSize + header_.indexOffset) > length) return false;
+    if (header_.indexSize > length - header_.indexOffset) return false;   // port: the original adds, which can pass 4 GB (here, below and in VerifyIndexRecordIntegrity)
     if (header_.holeCount >= 0x7ffffff) return false;
     if (!(header_.holeOffset < length)) return false;
-    return static_cast<std::uint32_t>(header_.holeSize + header_.holeOffset) <= length;
+    return header_.holeSize <= length - header_.holeOffset;
 }
 
 std::uint32_t cGZDBSegmentPackedFile::FindHeaderRecord() {
@@ -309,7 +309,7 @@ bool cGZDBSegmentPackedFile::VerifyIndexRecordIntegrity() {
     std::uint32_t length = file_.Length();
     for (const auto& [key, info] : *index_) {
         (void)key;
-        if (info.offset < 0x60 || length <= info.offset || length < info.offset + info.size) return false;
+        if (info.offset < 0x60 || length <= info.offset || length - info.offset < info.size) return false;
     }
     return true;
 }

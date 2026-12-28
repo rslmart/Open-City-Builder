@@ -328,6 +328,7 @@ private:
         std::vector<cNamed> named;
         std::size_t written = 0;
         std::unique_ptr<PackedListWriter> packed;   // a packed save: the class's record, over all rounds
+        std::uint32_t listed = 0;                   // and how many objects it has: those whose Write said yes
     };
     void Reset();
     bool PackObject(cClassInfo& info, cSC4SaveBlock& block, cSC4DBSegmentOStream& stream, bool written, std::uint32_t& size);

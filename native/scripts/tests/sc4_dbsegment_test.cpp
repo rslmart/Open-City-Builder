@@ -33,6 +33,7 @@ constexpr std::uint32_t kNodeClass = 0xaaaa0001;
 constexpr std::uint32_t kLeafClass = 0xaaaa0002;
 constexpr std::uint32_t kEarlyClass = 0xaaaa0000;   // sorts first: its record is written and closed before kNodeClass's
 
+constexpr std::uint32_t kReadsNo = 0xbad;   // the value of an object whose Read says no, with nothing wrong in the stream
 std::uint32_t g_readSum = 0;   // of the values that were read
 // A serializable with a value and an optional child reference written through the class-object layer.
 class Node final : public cIGZSerializable {
@@ -76,6 +77,7 @@ public:
         s.GetUint32(value);
         s.GetFloat32(weight);
         g_readSum += value;
+        if (value == kReadsNo) return false;
         void* p = nullptr;
         if (!SC4ReadGZSerializable(s, kGZIID_cIGZSerializable, &p, false)) return false;
         child = static_cast<Node*>(static_cast<cIGZSerializable*>(p));
@@ -402,12 +404,75 @@ void TestPackedSave(const std::string& path) {
             CHECK(lists[0].size() == lists[1].size() && lists[0].size() > 2);
             for (auto& [type, plain] : lists[0]) {
                 const std::vector<std::uint8_t>& packed = lists[1][type];
+                if (type == (kClassTableType ^ kClassObjectGroup)) {   // the same but for the counts: a packed save leaves the refused ones out
+                    CHECK(packed.size() == plain.size() && std::equal(packed.begin(), packed.begin() + 12, plain.begin()));
+                    std::uint32_t objects = 0, sum = 0;
+                    std::memcpy(&objects, packed.data() + 8, 4);
+                    for (std::size_t at = 12; at + 8 <= packed.size(); at += 8) {
+                        std::uint32_t count = 0;
+                        std::memcpy(&count, packed.data() + at + 4, 4);
+                        sum += count;
+                        CHECK(std::equal(packed.begin() + static_cast<std::ptrdiff_t>(at), packed.begin() + static_cast<std::ptrdiff_t>(at) + 4, plain.begin() + static_cast<std::ptrdiff_t>(at)));
+                    }
+                    CHECK(sum == objects);
+                    continue;
+                }
                 std::uint32_t behind = 1;   // a refused object at the end of a plain list: it has no size
                 if (plain.size() >= packed.size() + 4) std::memcpy(&behind, plain.data() + packed.size(), 4);
                 CHECK(!packed.empty() && (packed.size() == plain.size() || behind == 0));
                 CHECK(packed.size() <= plain.size() && std::equal(packed.begin(), packed.end(), plain.begin()));
             }
         }
+}
+
+// A packed save with refused objects loads, one of them named by another object, and so does one with a class of which all were refused; the
+// table counts what is there. An object whose Read says no is passed over, as in a plain save.
+void TestPackedRefusals(const std::string& path) {
+    Nodes nodes;
+    {
+        cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+        CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(false, true));
+        seg->PackLists(true);
+        cISC4DBSegmentOStream* os = nullptr;
+        CHECK(seg->OpenOStream(cGZPersistResourceKey{0x10101010, 0x20202020, 7}, &os, true));
+        for (std::uint32_t i = 0; i < 9; ++i) {   // 0..3 and 8: a mixed class, 1 and 2 refused; 4..6: all refused; 7 comes after both
+            nodes.push_back(std::make_unique<Node>(i < 4 || i == 8 ? kNodeClass : i < 7 ? kEarlyClass : kLeafClass));
+            nodes.back()->AddRef();
+            nodes.back()->value = i == 3 ? kReadsNo : 100 + i;
+            nodes.back()->fails = i == 1 || i == 2 || (i >= 4 && i < 7);
+            CHECK(SC4WriteGZSerializable(*os, nodes.back().get()));
+        }
+        nodes[7]->child = nodes[1].get();
+        CHECK(seg->CloseOStream(os));
+        os->Release();
+        CHECK(seg->SaveClassObjects() && seg->Close());
+    }
+    cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+    std::vector<std::uint8_t> table;
+    CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(true, false));
+    CHECK(SC4ReadBinaryRecord(seg.get(), {kClassTableType, kClassObjectGroup, 0}, table, 1000) && table.size() == 36);
+    std::uint32_t counts[9] = {};
+    std::memcpy(counts, table.data(), std::min(table.size(), sizeof counts));
+    CHECK(counts[1] == 3 && counts[2] == 4 && counts[4] == 0 && counts[6] == 3 && counts[8] == 1);
+    SetCityLoadRefused(false);
+    g_created = g_readSum = 0;
+    CHECK(seg->LoadClassObjects(kPackedWideVersion) && CityLoadFault().empty());
+    CHECK(g_created == 5 && g_readSum == 100 + kReadsNo + 108 + 107);   // the four, and an empty one for the one that 7 names
+    cISC4DBSegmentIStream* is = nullptr;
+    CHECK(seg->OpenIStream(cGZPersistResourceKey{0x10101010, 0x20202020, 7}, &is));
+    cRZAutoRefCount<cRZVariant> version(new cRZVariant(kPackedWideVersion));
+    is->SetUserData(version.get());
+    for (int i = 0; i < 9; ++i) {   // each reference is answered, those to refused ones too
+        void* raw = nullptr;
+        CHECK(SC4ReadGZSerializable(*is, kGZIID_cIGZSerializable, &raw, false) && raw);
+        auto* node = static_cast<Node*>(static_cast<cIGZSerializable*>(raw));
+        if (node && node->child) node->child->Release();   // Read's reference
+        if (node) node->Release();
+    }
+    CHECK(seg->CloseIStream(is));
+    is->Release();
+    CHECK(seg->Close());
+    unlink(path.c_str());
 }
 
 // A packed save loads back; a damaged one is refused, and the reason names the class and the block; a full disk fails the save.
@@ -463,7 +528,10 @@ void TestPackedLoad(const std::string& path) {
     CHECK(refused("class aaaa0001: block 0: its header is not the one in the index"));
     CHECK(save());
     change(table, [](auto& record) { ++record[16]; });   // one more object of the first class
-    CHECK(refused("not as many objects as the class table says"));
+    CHECK(refused("the class table is damaged") && g_created == 0);
+    CHECK(save());
+    change(table, [](auto& record) { --record[4]; });   // a class less: its list would not be missed
+    CHECK(refused("the class table is damaged") && g_created == 0);
     CHECK(save());
     CHECK(truncate(path.c_str(), 1000000) == 0 && !load());
     {
@@ -486,6 +554,7 @@ int main() {
     TestUnreadable(path + ".same");
     TestHeld(path + ".held");
     TestPackedSave(path + ".packed");
+    TestPackedRefusals(path + ".packed");
     TestPackedLoad(path + ".packed");
 
     std::uint32_t leafId = 0;

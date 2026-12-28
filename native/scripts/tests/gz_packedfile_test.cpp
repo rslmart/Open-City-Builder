@@ -258,6 +258,29 @@ static void ReadsSideBySide(const std::filesystem::path& root) {
     seg->Release();
 }
 
+// Lengths that pass 4 GB when they are added to their place: of a record, of the index, of the holes. The file is not opened.
+static void WrappedLengths(const std::filesystem::path& root) {
+    const std::string path = (root / "wrapped.dat").string();
+    for (const int which : {0, 1, 2, 3}) {   // 0: as it was written
+        auto* seg = NewSegment(path);
+        std::uint8_t bytes[200] = {1};
+        CHECK(seg->Open(false, true) && seg->WriteRecord({1, 2, 3}, bytes, sizeof bytes) && seg->Close());
+        std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
+        std::uint32_t header[24] = {};
+        file.read(reinterpret_cast<char*>(header), sizeof header);
+        CHECK(header[9] != 0);   // the record's entry is the first
+        const std::uint32_t at = which == 1 ? header[10] + 16 : which == 2 ? 0x2c : 0x38, length = 0xfffffff0;
+        if (which == 3) header[13] = 0x60, file.seekp(0x34), file.write(reinterpret_cast<const char*>(&header[13]), 4);
+        if (which != 0) file.seekp(at), file.write(reinterpret_cast<const char*>(&length), 4);
+        file.close();
+        CHECK(seg->Open(true, false) == (which == 0));
+        seg->Close();
+        seg->Shutdown();
+        seg->Release();
+        std::filesystem::remove(path);
+    }
+}
+
 #if !defined(_WIN32)   // Windows has no such limit
 // `writes` with no file allowed to grow over 1,000,000 bytes: a full disk.
 static void WithFileLimit(const std::function<void()>& writes) {
@@ -870,6 +893,7 @@ int main(int argc, char** argv) {
     }
 #endif
     ReadsSideBySide(dir / "side");
+    WrappedLengths(dir);
     HeldWrites(dir / "held");
     std::filesystem::remove_all(dir);
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
