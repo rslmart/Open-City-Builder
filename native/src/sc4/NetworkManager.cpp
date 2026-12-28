@@ -773,7 +773,7 @@ bool cSC4NetworkManager::DoMessage(cIGZMessage2* message) {
     case 0x6ab97795: {
         if (g_host != nullptr) {
             if (INetworkManagerOccupantManager* manager = g_host->OccupantManager()) {
-                manager->IterateOccupants(&cRefreshBridgeModels::Go, nullptr, kNetworkOccupantType);
+                manager->IterateOccupants(&cRefreshBridgeModels::Go, nullptr, kNetworkOccupantType, 0x40000);
             }
         }
         break;

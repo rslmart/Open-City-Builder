@@ -276,9 +276,11 @@ public:
         for (cISC4Occupant* occupant : list) occupant->Release();
         list.clear();
     }
-    void IterateOccupants(bool (*callback)(cISC4Occupant*, void*), void* context, std::uint32_t type) override {
+    std::uint32_t lastFlag = 0;
+    void IterateOccupants(bool (*callback)(cISC4Occupant*, void*), void* context, std::uint32_t type, std::uint32_t networkFlag) override {
         ++iterateCalls;
         lastType = type;
+        lastFlag = networkFlag;
         for (cISC4Occupant* occupant : iterated) {
             if (!callback(occupant, context)) break;
         }
@@ -802,7 +804,7 @@ int main() {
         CHECK(manager->DoMessage(bridges));
         bridges->Release();
         CHECK(host.occupants.iterateCalls == 1);
-        CHECK(host.occupants.lastType == kNetworkOccupantType);
+        CHECK(host.occupants.lastType == kNetworkOccupantType && host.occupants.lastFlag == 0x40000);
         CHECK(visibleFlagged->posted.size() == 1);
         CHECK(visibleFlagged->posted[0].first == 0x99ef1145);
         CHECK(invisible->posted.empty());

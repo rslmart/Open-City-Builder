@@ -96,6 +96,12 @@ bool cSC4ComplexViewOccupantFilter::IsOccupantIncluded(cISC4Occupant* occupant) 
     return false;
 }
 
+bool cSC4NetworkFlagFilter::IsOccupantIncluded(cISC4Occupant* occupant) {
+    if (!cSC4OccupantTypeFilter::IsOccupantIncluded(occupant)) return false;
+    const cSC4NetworkOccupant* piece = occupant->AsNetworkOccupant();
+    return !piece || piece->HasNetworkFlag(flag_);
+}
+
 // 0x0012ca8e: a surface network piece, a pipe connection, or a building the property test keeps.
 bool cSC4WaterOccupantFilter::IsOccupantIncluded(cISC4Occupant* occupant) {
     if (auto* network = occupant->AsNetworkOccupant(); network && (network->GetNetworkFlag() & kSurfaceNetworkMask) != 0)

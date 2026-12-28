@@ -77,4 +77,14 @@ public:
     static bool IsOccupantSubwayStation(cISC4Occupant* occupant);
 };
 
+// Port: the occupants of a type without the network pieces that lack a flag.
+class cSC4NetworkFlagFilter : public cSC4OccupantTypeFilter {
+public:
+    cSC4NetworkFlagFilter(std::uint32_t type, std::uint32_t flag) : flag_(flag) { SetType(type); }
+    bool IsOccupantIncluded(cISC4Occupant* occupant) override;
+
+private:
+    std::uint32_t flag_;
+};
+
 }  // namespace sc4

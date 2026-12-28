@@ -240,8 +240,10 @@ public:
             list.clear();
         }
     }
-    void IterateOccupants(bool (*callback)(sc4::cISC4Occupant*, void*), void* context, std::uint32_t type) override {
-        if (sc4::cISC4OccupantManager* manager = CityOccupants()) manager->IterateOccupants(callback, context, nullptr, nullptr, type);
+    void IterateOccupants(bool (*callback)(sc4::cISC4Occupant*, void*), void* context, std::uint32_t type, std::uint32_t networkFlag) override {
+        sc4::cSC4NetworkFlagFilter filter(type, networkFlag);
+        filter.AddRef();
+        if (sc4::cISC4OccupantManager* manager = CityOccupants()) manager->IterateOccupants(callback, context, nullptr, nullptr, &filter);
     }
     // GetOccupantsByStandardCityCells with a cSC4NetworkORFilter(mask): the network pieces carrying any of the flags.
     void GetNetworkOccupantsByCells(sc4::ilist<sc4::cISC4Occupant*>& out, const std::int32_t* minCell, const std::int32_t* maxCell,

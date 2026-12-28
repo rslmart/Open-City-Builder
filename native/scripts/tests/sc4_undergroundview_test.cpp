@@ -344,6 +344,45 @@ void TestFilterWork() {
     for (Building* building : buildings) building->Release();
 }
 
+// The network manager's walk for a changed water view goes over the pieces with a flag: the same ones, in the same order, as its callback
+// picks out of all network pieces, and whatever else has their type.
+void TestNetworkFlagFilter() {
+    struct Other final : cSC4Occupant {
+        explicit Other(std::uint32_t type) { type_ = type; }
+        void GetBoundingBox(float* lo, float* hi) override { for (int i = 0; i < 3; ++i) lo[i] = 100, hi[i] = 110; }
+    };
+    auto* manager = new cSC4OccupantManager();
+    manager->AddRef();
+    CHECK(manager->SetCitySize(1024, 1024));
+    CHECK(manager->Init());
+    std::vector<cSC4Occupant*> occupants;
+    for (int i = 0; i < 60; ++i) {
+        const float x = static_cast<float>(i * 37 % 64) * 16, z = static_cast<float>(i * 11 % 64) * 16, wide = i % 7 == 0 ? 80.0f : 16.0f;   // some lie on several cells
+        const float corners[4][3] = {{x, 0, z}, {x, 0, z + 16}, {x + wide, 0, z + 16}, {x + wide, 0, z}};
+        cSC4NetworkOccupant* piece = MakePiece(i % 3 == 0 ? kRoadFlag | 0x40000u : kRoadFlag);
+        piece->Init(corners);
+        occupants.push_back(piece);
+    }
+    for (std::uint32_t type : {0xc772bf98u, 0xa823821eu}) {
+        occupants.push_back(new Other(type));
+        occupants.back()->AddRef();
+    }
+    for (cSC4Occupant* occupant : occupants) CHECK(manager->InsertOccupant(occupant, 0));
+    std::vector<cISC4Occupant*> all, some;
+    manager->IterateOccupants([](cISC4Occupant* occupant, void* out) {
+        const cSC4NetworkOccupant* piece = occupant->AsNetworkOccupant();
+        if (!piece || piece->HasNetworkFlag(0x40000)) static_cast<std::vector<cISC4Occupant*>*>(out)->push_back(occupant);
+        return true;
+    }, &all, nullptr, nullptr, 0xc772bf98u);
+    cSC4NetworkFlagFilter filter(0xc772bf98u, 0x40000);
+    filter.AddRef();
+    manager->IterateOccupants([](cISC4Occupant* occupant, void* out) { static_cast<std::vector<cISC4Occupant*>*>(out)->push_back(occupant); return true; }, &some, nullptr, nullptr, &filter);
+    CHECK(all.size() == 21 && some == all);
+    manager->Shutdown();
+    manager->Release();
+    for (cSC4Occupant* occupant : occupants) occupant->Release();
+}
+
 void TestPipeTables() {
     cSC4PipeOccupant::StaticInit();
     const float* piece = cSC4PipeOccupant::sDiagonalPieceEdgeDistancePercentages;
@@ -448,6 +487,7 @@ int main() {
     TestUndergroundCustomView();
     TestSwitchWork();
     TestFilterWork();
+    TestNetworkFlagFilter();
     TestPipeTables();
     TestCreateUndergroundModel();
     if (g_failures) {

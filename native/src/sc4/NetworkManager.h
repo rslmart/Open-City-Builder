@@ -178,8 +178,9 @@ public:
     // +0x180: release every entry's reference and clear the list.
     virtual void ReleaseOccupantList(ilist<cISC4Occupant*>& list) = 0;
     // +0x160 (table index 0x2c): walk the occupants of one type; the callback returns false to stop.
+    // Port: network pieces without `networkFlag`, which the callback would pass over, are left out ahead of it.
     virtual void IterateOccupants(bool (*callback)(cISC4Occupant*, void*), void* context,
-                                  std::uint32_t type) = 0;
+                                  std::uint32_t type, std::uint32_t networkFlag) = 0;
     // +0xa4 (i386) GetOccupantsByStandardCityCells(out, min cell, max cell, cSC4NetworkORFilter(mask), -1): the network pieces of
     // the cell rectangle carrying any of the mask's flags, one reference each.
     virtual void GetNetworkOccupantsByCells(ilist<cISC4Occupant*>& out, const std::int32_t* minCell, const std::int32_t* maxCell,

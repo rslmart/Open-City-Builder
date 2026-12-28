@@ -23,7 +23,7 @@ constexpr std::uint8_t kUndergroundViewAlpha = 0x40;
 // The surface piece among an occupant's interfaces (the original asks for cISC4NetworkOccupant 0xa821ef94 and keeps
 // pieces of a surface network that are not lot connection nodes), with one reference, or null.
 cSC4NetworkOccupant* SurfacePiece(cISC4Occupant* occupant) {
-    auto* network = dynamic_cast<cSC4NetworkOccupant*>(occupant);
+    cSC4NetworkOccupant* network = occupant->AsNetworkOccupant();
     if (!network) return nullptr;
     const std::uint32_t flags = network->GetNetworkFlag();   // vslot 0x30
     if ((flags & kViewSurfaceNetworkMask) == 0 || (flags & kViewFlagConnectionNode) != 0) return nullptr;
