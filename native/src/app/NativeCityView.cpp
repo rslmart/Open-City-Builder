@@ -9,6 +9,8 @@
 #include "app/NativeDemolishTool.h"
 #include "app/NativeNetworkTool.h"
 #include "app/NativeAutomata.h"
+#include "app/NativeLotFill.h"
+#include "app/NativeMods.h"
 #include "app/NativeCitySystems.h"
 #include "app/NativeRuntimeWire.h"
 #include "app/NativeBudgetUi.h"
@@ -564,6 +566,7 @@ public:
         sc4::SetDBSegmentMessageServer(SL::spMS2);
         native::SetAutomataRenderer(g_cityRender, city);
         native::PostCityInitToAutomataManagers(city);
+        if (native::BuiltinModOn("lotfill")) native::OpenLotFill();
         return true;
     }
 

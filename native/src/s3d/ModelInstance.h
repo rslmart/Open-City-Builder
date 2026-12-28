@@ -64,6 +64,8 @@ public:
     virtual const RegPointTable* RegPoints() const { return nullptr; }
 };
 
+inline constexpr int kModelNotPicked = 0x200;   // port: a bit of a model's properties: the pointer goes through it (cSC43DRender::Pick)
+
 class cIS3DModelInstance : public cIGZUnknown {
 public:
     virtual cIGZUnknown* GetOwner() = 0;                                     // [3]

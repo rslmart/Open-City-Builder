@@ -153,6 +153,7 @@ src/app/NativeCredits.cpp
 src/app/NativeAutoSave.cpp
 src/app/NativeMods.cpp
 src/app/NativeCheetahSpeed.cpp
+src/app/NativeLotFill.cpp
 src/app/NativeNam.cpp
 src/app/NativeDllMods.cpp
 src/app/NativeLuaExtensions.cpp
@@ -179,6 +180,7 @@ src/sc4/Advisor.cpp
 src/sc4/AuraSimulator.cpp
 src/sc4/cSC4SimGrid.cpp
 src/sc4/Lot.cpp
+src/sc4/LotFill.cpp
 src/sc4/SCProperty.cpp
 src/sc4/SLString.cpp
 src/gz/BufferResource.cpp

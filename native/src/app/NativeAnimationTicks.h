@@ -17,6 +17,10 @@ void NoteFramePresented();                               // one frame went to th
 std::uint32_t TickAnimation(bool (*skip)(cIGZMessageTarget2*) = nullptr);
 // The windows (platform/MainSide.h, TicksWithoutCity), once in each frame of the simulation thread's mode.
 void TickWindows();
+// Called after each tick that reached the objects, on its thread, until StopAnimationTicks; null: nothing. For a decoration that must
+// not change the city: one more object in the manager's hashed lists changes the order in which the others tick, and with it who draws
+// which random number.
+void CallAfterTicks(void (*call)());
 cIGZMessageServer2* AnimationTickServerView();            // the manager seen as a message server (AddNotification = AddTickableObject)
 
 }  // namespace native

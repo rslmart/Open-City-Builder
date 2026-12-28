@@ -21,6 +21,7 @@
 namespace native {
 namespace {
 sc4::cSC4AnimationTickManager* g_atm = nullptr;
+void (*g_afterTicks)() = nullptr;   // the city's owner's
 }  // namespace
 
 sc4::cSC4AnimationTickManager* AnimationTickManager() {
@@ -44,6 +45,7 @@ bool StartAnimationTicks() {
 // The original's region screen and city view (0x100780c5c..0x100780c6c) shut their manager down and release it, and the next one makes
 // its own (0x1007865fe): Init and Shutdown keep the tick count and the buckets' last times, which only a new manager starts at 0.
 void StopAnimationTicks() {
+    g_afterTicks = nullptr;
     if (!g_atm) return;
     g_atm->Shutdown();
     g_atm->Release();
@@ -56,12 +58,15 @@ void NoteFramePresented() { g_presented.fetch_add(1, std::memory_order_relaxed);
 sc4::cSC4AnimationTickManager::Longest LongestAnimationTick() { return g_atm ? g_atm->LongestTick() : sc4::cSC4AnimationTickManager::Longest{}; }
 void TickWindows() { if (g_atm) g_atm->TickFree(platform::PerfNowMs()); }
 
+void CallAfterTicks(void (*call)()) { g_afterTicks = call; }
+
 std::uint32_t TickAnimation(bool (*skip)(cIGZMessageTarget2*)) {
     if (!g_atm) return 0;
     const bool noted = platform::CityHasSteps();   // for the pictures' rows (cMoverScene::WritePlaces)
     const double at = noted ? platform::PerfNowMs() : 0.0;
     const std::uint32_t result = g_atm->TickExcept(skip);
     if (noted && result != 0) scene::movingTicks = {scene::movingTicks.count + 1, at};
+    if (g_afterTicks && result != 0) g_afterTicks();
     static const bool trace = std::getenv("SC4_SIMDEBUG") != nullptr;
     if (trace) {   // the tick pace, once per 5 s: a tick that follows the last one by less than the manager's 2 ms floor is handed 2 ms
         static std::uint64_t ticks = 0, short_ = 0, presentedBefore = 0;

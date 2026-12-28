@@ -383,6 +383,11 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "after another. Traffic comes out a little different from the shipped game's. The game does not run faster for it, and a "
          "large city can stop for a moment while it searches. Takes effect when a city is opened.",
          kCity, {}, {}, nullptr, true},
+        {"lotfill", "Lots Filled In",
+         "Narrow open strips between lots and the edge of built-up land get lawns, trees, bushes and fences in the style of the "
+         "lots beside them. Only the picture changes: the city, its saves and your clicks know nothing of them. "
+         "Takes effect when a city is opened.",
+         kCity, {}, {}, nullptr, true},
         {"industryjobs", "Industry Jobs Multiplier",
          "Industrial buildings offer more jobs, and use power and water and pay taxes in proportion, so an industrial city "
          "balances as before (Jobs Doubler by Bones1, x2). Bulldoze and rebuild existing industry to use it. Realistic City's "
@@ -487,7 +492,8 @@ int ModSlot(const std::string& key) {
                                         "nopower", "nowater", "unlimitedmoney", "mayorterraform", "allrewards",
                                         "camdemand", "cambudget", "campolice", "camresidential", "camutilities", "camplaystyle",
                                         "fastcheetah", "giantcities", "smoothframes", "moderncamera", "hugegrowth",
-                                        "keptshadows", "simthread", "realistic", "busierstreets", "routebatches"};
+                                        "keptshadows", "simthread", "realistic", "busierstreets", "routebatches",
+                                        "lotfill"};
     for (int i = 0; i < static_cast<int>(std::size(slots)); ++i)
         if (key == slots[i]) return i;
     return -1;

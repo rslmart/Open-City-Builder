@@ -3,9 +3,11 @@
 // (cSC4ModelMakerUtility), the resource manager + the S3D resource, and the two helper objects. The occupant, the
 // placeable object, the model instance and the two managers are scripted fakes so the tests can watch every call.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <list>
@@ -14,10 +16,13 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
+#include "app/NativeLotFill.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
+#include "rz/cRZMessage2Standard.h"
 #include "rz/cRZVersion.h"
 #include "sc4/Lot.h"
 #include "sc4/ModelBackgroundLoader.h"
@@ -207,7 +212,9 @@ struct FakeOccupant final : cISC4Occupant {
     int refCount = 1;
 
     sc4::cISC4BuildingOccupant* asBuilding = nullptr;   // answered for 0x87dda3a9 when set (borrowed)
+    bool visualEffect = false;
     bool QueryInterface(std::uint32_t iid, void** out) override {
+        if (visualEffect && iid == sc4::kGZIID_cISC4PropOccupantVisualEffect) return *out = this, ++refCount;
         if (iid == sc4::kGZIID_cISC4BuildingOccupant && asBuilding) {
             *out = asBuilding;
             asBuilding->AddRef();
@@ -260,7 +267,8 @@ struct FakeOccupant final : cISC4Occupant {
     bool IsOccupantGroup(std::uint32_t) const override { return false; }
     void AddOccupantGroup(std::uint32_t) override {}
     bool GetOccupantGroups(std::set<std::uint32_t>&) const override { return false; }
-    bool GetOccupantManagerBBox(std::uint16_t*) const override { return false; }
+    std::uint16_t managed[4] = {};   // the manager's cells; none
+    bool GetOccupantManagerBBox(std::uint16_t* out) const override { return std::memcpy(out, managed, sizeof managed), managed[0] != 0; }
     void SetOccupantManagerBBox(const std::uint16_t*) override {}
     bool GetLotTag(std::uint32_t&) const override { return false; }
     void SetLotTag(std::uint32_t) override {}
@@ -3185,6 +3193,259 @@ int main() {
         maker->Release();
         viewFilter->Release();
         loader->Release();
+        sc4::SetModelMakerHost(nullptr);
+    }
+
+    // ---- built-in mod "lotfill": its pieces, in no manager (app/NativeLotFill.h) ---------------------------------
+    {
+        FakeHost host;
+        FakeOccupantManager occupants;   // empty
+        FakeResourceManager resources;
+        FakeResModel resource;
+        FakeUtility utility;
+        resources.resource = &resource;
+        host.occupantManager = &occupants;
+        host.resources = &resources;
+        auto* viewFilter = new FakeFilter();
+        host.viewFilter = viewFilter;
+        host.shadowQuality = 0;
+        host.focusX = 480.0f, host.focusZ = 640.0f;   // the cell 30, 40
+        sc4::SetModelMakerHost(&host);
+        sc4::SetModelMakerUtility(&utility);
+        SL::spRM = &resources;
+        auto* maker = new sc4::cSC4ModelMaker();
+        maker->Init();
+        maker->DoPostCityInit();
+        struct Drawn final : sc4::IPlaceableHost {   // the lawns in the renderer: only they are in the game's own placeable object here
+            int models = 0;
+            bool AddModelToRenderer(sc4::cIS3DModelInstance*) override { return ++models != 0; }
+            void RemoveModelFromRenderer(sc4::cIS3DModelInstance*) override { --models; }
+            void RemoveOverlay(std::uint32_t) override {}
+            void SetOverlayVisible(std::uint32_t, bool) override {}
+        } lawns;
+        sc4::SetPlaceableHost(&lawns);
+        FakeOccupant* made[3] = {};   // by the object's id: a tree, an animated prop, and a tree far from the middle
+        for (FakeOccupant*& one : made) {
+            one = new FakeOccupant();
+            one->type = sc4::kModelOccupantTypeBuilding;   // the type with models for one zoom and rotation
+            one->flags = sc4::kOccupantFlagVisible;
+            one->placeable = new FakePlaceable();
+        }
+        made[1]->hasProperties = true;
+        made[1]->properties.AddProperty(0xea123cef, std::uint32_t{1}, true);
+        const auto make = [&](const sc4::lotfill::Object& object, int x, int z) {
+            made[object.id]->cells = SC4CellRect{x, z, x, z};
+            made[object.id]->AddRef();
+            return static_cast<sc4::cISC4Occupant*>(made[object.id]);
+        };
+        const auto shown = [&](int which) { return made[which]->placeable->models.size(); };
+        native::LotFillPieces pieces;
+        for (int i = 0; i < 2; ++i) {
+            sc4::lotfill::FillCell plan;
+            plan.x = 33 - 3 * i, plan.z = 40, plan.lawn = i ? 0x1234 : 0;
+            plan.objects.resize(i + 1);
+            plan.objects[0].id = i ? 0 : 2;
+            if (i) plan.objects[1].id = 1;
+            pieces.Plan(std::move(plan), maker);
+        }
+        const native::LotFillPieces::Cells view{28, 38, 32, 42};
+        const auto inTime = [] { return false; };
+        const auto atOnceUp = [] { return true; };
+        pieces.Show(*maker, 1, 1, view, make, inTime);   // far out: nothing, so nothing in a save's region picture
+        CHECK(lawns.models == 0 && shown(0) == 0);
+        pieces.Show(*maker, 2, 1, view, make, atOnceUp);   // an object a tick, the middle of the view first
+        CHECK(lawns.models == 1 && shown(0) == 0 && shown(2) == 0);
+        pieces.Show(*maker, 2, 1, view, make, atOnceUp);
+        CHECK(shown(0) == 1 && shown(2) == 0);
+        pieces.Show(*maker, 2, 1, view, make, inTime);
+        CHECK(shown(2) == 1 && pieces.Waiting() == 0 && pieces.Count().models == 3);
+        CHECK(shown(0) == 1 && (made[0]->placeable->models[0]->GetProperties() & s3d::kModelNotPicked));   // a click goes through it
+        CHECK(shown(1) == 0 && made[1]->placeable->zooms == 0 && made[1]->refCount == 1);   // an animated one is left out, before it has a model
+        const auto nothingLeft = [&] { return lawns.models == 0 && shown(0) == 0 && shown(2) == 0 && made[0]->refCount == 1 && made[2]->refCount == 1; };
+        pieces.Heard(sc4::kMsgCameraZoomRotationChanged, maker);   // all of it goes with the message, before any tick
+        CHECK(nothingLeft());
+        pieces.Show(*maker, 3, 2, view, make, inTime);   // and comes back for the new zoom
+        CHECK(lawns.models == 1 && shown(0) == 1 && made[0]->placeable->zooms == 1u << 3 && made[0]->placeable->rotations == 1u << 2);
+        std::vector<std::uint8_t> preferences(0x1000);
+        const auto tick = [&](std::uint8_t detail) {   // City Detail, changed while the city is open
+            preferences[0xf16] = detail;
+            if (pieces.Allowed(preferences.data(), maker)) pieces.Show(*maker, 3, 2, view, make, inTime);
+        };
+        tick(1);
+        CHECK(nothingLeft());
+        tick(3);
+        CHECK(lawns.models == 1 && shown(0) == 1 && shown(2) == 1);
+        pieces.Clear(maker);
+        CHECK(nothingLeft() && pieces.places.empty());
+        for (FakeOccupant* one : made) {
+            one->placeable->Release();
+            one->Release();
+        }
+
+        // A cell that the power simulator's look-up names (a pole, a wire over it, a pylon) stays empty; the open strip goes on around it.
+        const auto filled = [](bool wired) {
+            sc4::lotfill::Map map;
+            map.width = map.depth = 16;
+            map.cells.resize(16 * 16);
+            map.heights.assign(17 * 17, 300.0f);
+            for (int i = 0; i < 16 * 16; ++i)
+                if (i % 16 != 8) map.cells[i] = {sc4::lotfill::Ground::Lot, sc4::lotfill::Kind::House2};
+            FakeOccupant occupant;
+            native::ReadOccupant(map, {0, 0, 15, 15}, occupant, [wired](sc4::cISC4Occupant*, int& x, int& z) { return x = 8, z = 5, wired; });
+            bool there = false, beside = false;
+            for (const sc4::lotfill::Piece& piece : sc4::lotfill::Fill(map))
+                for (const sc4::lotfill::FillCell& cell : piece.cells) (cell.z == 5 ? there : beside) |= cell.lawn || !cell.objects.empty();
+            return std::pair(there, beside);
+        };
+        CHECK(filled(false) == std::pair(true, true));
+        CHECK(filled(true) == std::pair(false, true));
+
+        // A prop leaves its cell empty; a visual effect does not: a building site's sparks fly to other cells and no message tells it.
+        for (const bool effect : {false, true}) {
+            sc4::lotfill::Map map;
+            map.width = map.depth = 4;
+            map.cells.resize(4 * 4);
+            FakeOccupant prop;
+            prop.type = sc4::kModelOccupantTypeProp;
+            prop.position[0] = prop.position[2] = 24.0f;
+            prop.visualEffect = effect;
+            native::ReadOccupant(map, {0, 0, 3, 3}, prop, [](sc4::cISC4Occupant*, int&, int&) { return false; });
+            CHECK(map.cells[1 * 4 + 1].planted == !effect && prop.refCount == 1);
+        }
+
+        // What the city's messages tell of is read again on the next tick, and laid out as a whole new fill would be; the rest stays as it stands.
+        {
+            sc4::lotfill::Map city;   // three rows of open land between rows of lots
+            city.width = city.depth = 48;
+            city.heights.assign(49 * 49, 300.0f);
+            for (int i = 0; i < 48 * 48; ++i) {
+                sc4::lotfill::Cell& cell = city.cells.emplace_back();
+                if (i / 48 != 20 && i / 48 != 24 && i / 48 != 40) cell = {sc4::lotfill::Ground::Lot, sc4::lotfill::Kind(1 + i / 3 % 10)};
+            }
+            const auto read = [&](sc4::lotfill::Map& map, const native::LotFillCells& cells) {
+                for (int z = cells.z0; z <= cells.z1; ++z)
+                    for (int x = cells.x0; x <= cells.x1; ++x) map.cells[z * 48 + x] = city.cells[z * 48 + x];
+                for (int z = cells.z0; z <= cells.z1 + 1; ++z)
+                    for (int x = cells.x0; x <= cells.x1 + 1; ++x) map.heights[z * 49 + x] = city.heights[z * 49 + x];
+            };
+            native::LotFillFollower follower(48, 48);
+            const auto tick = [&] {
+                CHECK(follower.Step(pieces, maker, read, inTime) && !follower.Busy());
+                std::size_t cells = 0;
+                for (const sc4::lotfill::Piece& piece : sc4::lotfill::Fill(city))
+                    for (const sc4::lotfill::FillCell& cell : piece.cells)
+                        if (cell.lawn || !cell.objects.empty()) CHECK((++cells && pieces.places.count({cell.z, cell.x}) && pieces.places[{cell.z, cell.x}].plan == cell));
+                CHECK(cells == pieces.places.size() && cells > 0);
+            };
+            for (int i = 0; i < 4; ++i) host.groundRect[i] = i < 2 ? 320.0f : 704.0f;   // the cells 20..44
+            maker->DoPostCityInit();
+            const auto show = [&] { pieces.Show(*maker, 3, 1, {20, 16, 44, 44}, [](const auto&, int, int) { return nullptr; }, inTime); };
+            const auto standing = [&](int z) {   // cells of a row that are as they were shown
+                int count = 0;
+                for (const auto& [at, place] : pieces.places) count += at.first == z && place.done > place.plan.objects.size();
+                return count;
+            };
+            tick();
+            show();
+            const int before[] = {standing(20), standing(24), standing(40)};
+            CHECK(before[0] > 10 && before[1] > 10 && before[2] > 10 && lawns.models > 0);
+
+            FakeOccupant building;   // in the first strip: cut in two, one part with another look
+            building.type = sc4::kModelOccupantTypeBuilding;
+            building.managed[0] = building.managed[2] = 0x40 + 30 / 4, building.managed[1] = building.managed[3] = 0x40 + 20 / 4;
+            cRZMessage2Standard message;
+            message.SetType(sc4::kMessageOccupantInserted);
+            message.SetVoid1(static_cast<sc4::cISC4Occupant*>(&building));
+            message.SetData3(building.type);
+            city.cells[20 * 48 + 30] = {sc4::lotfill::Ground::Taken};
+            follower.Hear(message);
+            CHECK(follower.Busy());
+            tick();
+            CHECK(pieces.places.count({20, 30}) == 0 && standing(20) < before[0] && standing(24) == before[1] && standing(40) == before[2]);
+            show();
+
+            auto zoned = sc4::SC4CellRegion<int>::Make({32, 24, 35, 24}, true);
+            message.SetType(native::LotFillFollower::kZonesChanged);
+            message.SetVoid2(&zoned);
+            for (int x = 32; x <= 35; ++x) city.cells[24 * 48 + x] = {sc4::lotfill::Ground::Taken};
+            follower.Hear(message);
+            tick();
+            for (int x = 32; x <= 35; ++x) CHECK(pieces.places.count({24, x}) == 0);
+            CHECK(standing(40) == before[2]);
+
+            message.SetType(native::LotFillFollower::kWaterChanged);   // erosion between the corners 33 and 39: its water reaches a corner farther
+            message.SetData1(33 << 16 | 39);
+            message.SetData2(41 << 16 | 41);
+            city.cells[40 * 48 + 31] = city.cells[40 * 48 + 40] = {sc4::lotfill::Ground::Water};
+            follower.Hear(message);
+            tick();
+
+            show();
+            CHECK(lawns.models > 0);   // the view goes elsewhere: all of it is taken away
+            pieces.Show(*maker, 3, 1, {20, 60, 44, 70}, [](const auto&, int, int) { return nullptr; }, inTime);
+            CHECK(lawns.models == 0);
+            pieces.Clear(maker);
+        }
+
+        // LOTFILL_TIMES=1: the longest tick at 1024 x 1024 cells, as a city opens and after one changed cell: rows of lots with a cell between
+        // two, roads and open fields; a strip three cells wide from end to end; and the longest strip there can be, up and down through the whole city.
+        for (const int kind : {0, 1, 2}) {
+            if (!std::getenv("LOTFILL_TIMES")) break;
+            constexpr int size = 1024;
+            sc4::lotfill::Map city;
+            city.width = city.depth = size;
+            city.cells.resize(size * size);
+            city.heights.resize((size + 1) * (size + 1), 300.0f);
+            for (int i = 0; i < size * size; ++i) {
+                const int x = i % size, z = i / size;
+                const bool open = kind == 0 ? x % 8 == 3 || z % 12 > 6 : kind == 1 ? z / 3 == 171 : z % 2 == 0 || x == z / 2 * 7 % size;
+                if (kind == 0 && (x % 8 == 7 || z % 12 == 6)) city.cells[i].ground = sc4::lotfill::Ground::Network;
+                else if (!open && (kind != 1 || z == 512 || z == 516)) city.cells[i] = {sc4::lotfill::Ground::Lot, sc4::lotfill::Kind(1 + i / 8 % 10)};
+            }
+            const auto read = [&](sc4::lotfill::Map& map, const native::LotFillCells& at) {
+                for (int z = at.z0; z <= at.z1; ++z) std::copy_n(&city.cells[z * size + at.x0], at.x1 - at.x0 + 1, &map.cells[z * size + at.x0]);
+                for (int z = at.z0; z <= at.z1 + 1; ++z) std::copy_n(&city.heights[z * (size + 1) + at.x0], at.x1 - at.x0 + 2, &map.heights[z * (size + 1) + at.x0]);
+            };
+            host.terrainX = host.terrainZ = size;
+            for (int i = 0; i < 4; ++i) host.groundRect[i] = 16.0f * (i < 2 ? 432 : 592);   // 160 x 160 cells, a large window at the farthest zoom with pieces
+            maker->DoPostCityInit();
+            native::LotFillPieces plan;
+            native::LotFillFollower follower(size, size);
+            const auto run = [&](const char* what) {
+                double longest = 0, laying = 0, all = 0;
+                int ticks = 0;
+                for (bool more = true; more; ++ticks) {
+                    const auto start = std::chrono::steady_clock::now();
+                    const auto ms = [start] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
+                    const auto up = [&] { return ms() >= 1.0; };
+                    const bool laid = follower.Step(plan, maker, read, up);
+                    laying = std::max(laying, ms());
+                    if (laid) plan.Show(*maker, 2, 1, {432, 432, 592, 592}, [](const auto&, int, int) { return nullptr; }, up);
+                    more = !laid || plan.Waiting() != 0;
+                    longest = std::max(longest, ms()), all += ms();
+                }
+                std::printf("lotfill times, city %d, %s: %zu cells with pieces, %d ticks, %.1f ms, longest %.2f ms, longest without the show pass %.2f ms\n",
+                            kind, what, plan.places.size(), ticks, all, longest, laying);
+            };
+            run("opened");
+            for (int i = 0; i < 3; ++i) {
+                const int x = 515 + 8 * i, z = kind == 0 ? 504 : 514;
+                auto cell = sc4::SC4CellRegion<int>::Make({x, z, x, z}, true);
+                city.cells[z * size + x] = {sc4::lotfill::Ground::Taken};
+                cRZMessage2Standard message;
+                message.SetType(native::LotFillFollower::kZonesChanged);
+                message.SetVoid2(&cell);
+                follower.Hear(message);
+                run("a changed cell");
+            }
+            plan.Clear(maker);
+        }
+        sc4::SetPlaceableHost(nullptr);
+        maker->Shutdown();
+        maker->Release();
+        viewFilter->Release();
+        SL::spRM = nullptr;
+        sc4::SetModelMakerUtility(nullptr);
         sc4::SetModelMakerHost(nullptr);
     }
 
