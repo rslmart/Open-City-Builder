@@ -96,6 +96,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #include "app/NativeAutoSave.h"
 #include "app/NativeCitySave.h"
 #include "app/NativeCheetahSpeed.h"
+#include "app/NativeLotFill.h"
 #include "app/NativeMods.h"
 #include "app/NativeNam.h"
 #include "app/NativeDllMods.h"
@@ -1901,6 +1902,7 @@ bool Boot() {
     native::InstallCustomBudgetDepartments();   // CustomBudgetDepartments.dll's departments, when the DLL is in a Plugins folder
     native::InstallNam();   // NAM.dll's behaviors, when the player put the DLL in a Plugins folder (city-init message)
     native::InstallCheetahSpeed();   // the Faster Cheetah mod's speed selector: its keys, arrows and readout (city-init message)
+    native::InstallLotFill();   // the Lots Filled In mod's layer in the city view
     // The framework's HookPostAppInit: the audio director reads the sound configuration and starts the game's sound services.
     if (native::BootFramework()) native::AudioPostAppInit(*native::BootFramework());
     if (cSC4App* app = native::BootApplication()) {
@@ -2608,7 +2610,7 @@ bool ScriptCityVerb(const std::string& command) {
     static const std::set<std::string> kVerbs = {
         "accidentcheck", "adlink", "advisorpopups", "alua", "bridgechoose", "brushtool", "cheat", "citydetail", "cmdtext", "command",
         "daynight", "defaultbrush", "demolish", "disaster", "disasterat", "dispatch", "dispatchat", "dispatchfigure", "establish", "floratool", "follow",
-        "funding", "globaleffect", "growtract", "hour", "hover", "ignite", "levelcells", "lua", "mysimchangehouse", "mysimmovein", "mysimpanel",
+        "funding", "globaleffect", "growtract", "hour", "hover", "ignite", "levelcells", "lotfill", "lua", "mysimchangehouse", "mysimmovein", "mysimpanel",
         "mysimtool", "netline", "netlotpothole", "netlotsverify", "netpreview", "open-city", "open-region", "pipeburst", "placelot",
         "plantwear", "polestyle", "powerfunding", "powerline", "puzzle", "querydump", "querymysim", "queryui", "redraw", "redrawcheck",
         "region-click", "regionview", "renderprop", "riot", "simpause", "simresume", "simspeed", "situations", "slua", "snow",
@@ -3158,6 +3160,10 @@ int RunScenario(const std::string& path) {
             int limit = 8;
             words >> limit;
             native::NativeAnimationReport(limit);
+        } else if (command == "lotfill") {   // lotfill [on|off]: the built-in mod's pieces shown or taken away, and their number
+            std::string word;
+            words >> word;
+            native::LotFillCommand(word);
         } else if (command == "simspeed") {   // simspeed N: the simulator's speed (0 turtle, 1 llama, 2 cheetah)
             int speed = 2;
             words >> speed;

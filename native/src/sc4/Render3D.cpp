@@ -5525,6 +5525,7 @@ bool cSC43DRender::Pick(int x, int y, const float* origin, const float* directio
     bool picked = false;
     for (SC43DGridElement* element : pickCandidates_) {
         s3d::cIS3DModelInstance* model = element->model;
+        if (model && (model->GetProperties() & s3d::kModelNotPicked)) model = nullptr;   // port (built-in mod "lotfill")
         bool test = model != nullptr && (filter || !platform::CitySimBeside() || model->GetOwner());   // port: without one it has been taken away, and waits in the queue
         if (test && filter) {   // the model's owner as an occupant (iid 0x26bb767e), then the filter's slot 3
             test = false;

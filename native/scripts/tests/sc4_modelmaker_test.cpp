@@ -16,6 +16,7 @@
 #include <thread>
 #include <vector>
 
+#include "app/NativeLotFill.h"
 #include "gz/cGZMessageServer2.h"
 #include "platform/CityLock.h"
 #include "rz/cRZVersion.h"
@@ -3185,6 +3186,65 @@ int main() {
         maker->Release();
         viewFilter->Release();
         loader->Release();
+        sc4::SetModelMakerHost(nullptr);
+    }
+
+    // ---- built-in mod "lotfill": its pieces, in no manager (app/NativeLotFill.h) ---------------------------------
+    {
+        FakeHost host;
+        FakeOccupantManager occupants;   // empty
+        FakeResourceManager resources;
+        FakeResModel resource;
+        FakeUtility utility;
+        resources.resource = &resource;
+        host.occupantManager = &occupants;
+        host.resources = &resources;
+        auto* viewFilter = new FakeFilter();
+        host.viewFilter = viewFilter;
+        host.shadowQuality = 0;
+        host.focusX = 480.0f, host.focusZ = 640.0f;   // the cell 30, 40
+        sc4::SetModelMakerHost(&host);
+        sc4::SetModelMakerUtility(&utility);
+        SL::spRM = &resources;
+        auto* maker = new sc4::cSC4ModelMaker();
+        maker->Init();
+        maker->DoPostCityInit();
+        auto* tree = new FakeOccupant();
+        tree->type = sc4::kModelOccupantTypeBuilding;   // the type with models for one zoom and rotation
+        tree->cells = SC4CellRect{30, 40, 30, 40};
+        tree->flags = sc4::kOccupantFlagVisible;
+        FakePlaceable &treeModels = *(tree->placeable = new FakePlaceable()), &lawnModels = *new FakePlaceable();
+        int lawnsMade = 0;
+        const auto makeLawn = [&](const sc4::LotBaseTextureSpecification&) {
+            ++lawnsMade;
+            return reinterpret_cast<sc4::cIS3DModelInstance*>(static_cast<s3d::cIS3DModelInstance*>(new FakeModel()));
+        };
+        native::LotFillPieces pieces;
+        pieces.occupants.emplace_back(tree);
+        pieces.lawns.resize(1);
+        pieces.ground = &lawnModels;
+        pieces.Show(*maker, 1, 1, makeLawn);   // far out: nothing, so nothing in a save's region picture
+        CHECK(pieces.ModelCount() == 0 && lawnsMade == 0);
+        pieces.Show(*maker, 2, 1, makeLawn);
+        CHECK(treeModels.models.size() == 1 && treeModels.visible && lawnModels.models.size() == 1 && lawnModels.visible && pieces.ModelCount() == 2);
+        CHECK(!treeModels.models.empty() && (treeModels.models[0]->GetProperties() & s3d::kModelNotPicked));   // a click goes through it
+        const int made = resource.created;
+        pieces.Show(*maker, 2, 1, makeLawn);   // the next ticks make nothing
+        CHECK(resource.created == made && lawnsMade == 1);
+        pieces.Hide(maker);   // a zoom: all of it goes at once, and comes back for the new one
+        CHECK(pieces.ModelCount() == 0 && treeModels.zooms == 0);
+        pieces.Show(*maker, 3, 2, makeLawn);
+        CHECK(pieces.ModelCount() == 2 && treeModels.zooms == 1u << 3 && treeModels.rotations == 1u << 2);
+        pieces.Clear(maker);   // the city goes: no model, and no reference kept
+        CHECK(treeModels.models.empty() && tree->refCount == 1 && lawnModels.refCount == 1 && lawnModels.models.empty() && pieces.occupants.empty());
+        lawnModels.Release();
+        treeModels.Release();
+        tree->Release();
+        maker->Shutdown();
+        maker->Release();
+        viewFilter->Release();
+        SL::spRM = nullptr;
+        sc4::SetModelMakerUtility(nullptr);
         sc4::SetModelMakerHost(nullptr);
     }
 

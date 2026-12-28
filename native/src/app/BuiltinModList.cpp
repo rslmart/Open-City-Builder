@@ -307,6 +307,11 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "depend on changed, where the port otherwise works them out for every frame. The picture is the same; large cities "
          "with many buildings in view run a little faster and use some more memory. Takes effect when a city is opened.",
          kCity, {}, {}, nullptr, true},
+        {"lotfill", "Lots Filled In",
+         "Narrow open strips between lots and the edge of built-up land get lawns, trees, bushes and fences in the style of the "
+         "lots beside them. Only the picture changes: the city, its saves and your clicks know nothing of them. In the making: "
+         "nothing is placed yet. Takes effect when a city is opened.",
+         kCity, {}, {}, nullptr, true},
         {"industryjobs", "Industry Jobs Multiplier",
          "Industrial buildings offer more jobs, and use power and water and pay taxes in proportion, so an industrial city "
          "balances as before (Jobs Doubler by Bones1, x2). Bulldoze and rebuild existing industry to use it.",
@@ -403,7 +408,7 @@ int ModSlot(const std::string& key) {
                                         "nopower", "nowater", "unlimitedmoney", "mayorterraform", "allrewards",
                                         "camdemand", "cambudget", "campolice", "camresidential", "camutilities", "camplaystyle",
                                         "fastcheetah", "giantcities", "smoothframes", "moderncamera", "hugegrowth",
-                                        "keptshadows", "simthread"};
+                                        "keptshadows", "simthread", "lotfill"};
     for (int i = 0; i < static_cast<int>(std::size(slots)); ++i)
         if (key == slots[i]) return i;
     return -1;

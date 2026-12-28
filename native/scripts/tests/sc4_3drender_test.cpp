@@ -3933,6 +3933,10 @@ int main() {
             CHECK(render->Pick(320, 240, origin, direction, nullptr, picked) && picked == &model);
             CHECK(model.picks == 2 && model.refs == refsBefore + 1);
             picked->Release();
+            picked = nullptr;
+            model.SetProperties(model.GetProperties() | s3d::kModelNotPicked);   // built-in mod "lotfill": the pointer goes through it
+            CHECK(!render->Pick(320, 240, origin, direction, nullptr, picked) && picked == nullptr && model.picks == 2 && (element->flags & 2) == 0);
+            model.SetProperties(model.GetProperties() & ~s3d::kModelNotPicked);
             // a filter only sees occupants: a model without an occupant owner is never asked
             struct AnyOccupant final : sc4::cISC4OccupantFilter {
                 bool QueryInterface(std::uint32_t, void**) override { return false; }
