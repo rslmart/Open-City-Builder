@@ -1,6 +1,7 @@
 #include "app/BuiltinModList.h"
 
 #include "app/CamRules.h"
+#include "app/RealisticRules.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -310,8 +311,9 @@ const std::vector<BuiltinMod>& BuiltinMods() {
         {"realistic", "Realistic City",
          "The Taxes window shows, for homes, shops and industry, the highest tax rate your city still accepts, and a rate "
          "you chose above it in red. Demand goes by your highest rate of the last months (90 days as shipped), so a lower "
-         "rate takes that long to count. It only shows this: nothing in the city changes. Takes effect when a city is opened.",
-         kCity, {}, {}, nullptr, true},
+         "rate takes that long to count. Schools, hospitals, landmarks, power plants and other placed buildings need "
+         "realistic numbers of workers, standing ones too after about a month. Takes effect when the game starts.",
+         kCity, {}, RealisticWorkforces()},
         {"industryjobs", "Industry Jobs Multiplier",
          "Industrial buildings offer more jobs, and use power and water and pay taxes in proportion, so an industrial city "
          "balances as before (Jobs Doubler by Bones1, x2). Bulldoze and rebuild existing industry to use it.",

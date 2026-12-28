@@ -35,7 +35,9 @@ struct Selector {
 };
 
 struct Rule {
-    enum Op { Set, Scale, Remove };   // Remove: the record loses the property (as a mod's record without it)
+    // Remove: the record loses the property (as a mod's record without it). SetPairs: of a list of (key, value) pairs,
+    // `values` being pairs too: those keys get those values, added where missing, and every other pair stays.
+    enum Op { Set, Scale, Remove, SetPairs };
     Selector select;
     std::uint32_t property = 0;
     Op op = Set;

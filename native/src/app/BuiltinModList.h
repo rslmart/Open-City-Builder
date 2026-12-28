@@ -22,7 +22,7 @@ struct BuiltinMod {
     Amount amount;          // a slider when Present()
     std::vector<Rule> rules;
     const char* with = nullptr;   // another mod this one shares the amount of, and needs on to have any effect
-    bool code = false;            // changes the game's code rather than exemplars (no rules; the code asks BuiltinModOn)
+    bool code = false;            // changes the game's code rather than exemplars (no rules; a mod with both has rules and no flag)
     bool counted = false;         // changes buildings' capacities, which a city keeps in saved totals: they follow the switch (CapacityChanges)
 };
 
