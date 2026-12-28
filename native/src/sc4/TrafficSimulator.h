@@ -835,6 +835,7 @@ private:
     // of travel types 7 and 8. Empty outside a pass.
     std::vector<std::array<std::uint16_t, 4>> mapDensities_;
     std::size_t mapBucket_ = 0, mapBuckets_ = 0;   // how far edgeDensities_ is read into it, of how many buckets
+    void DropMapDensities() { decltype(mapDensities_)().swap(mapDensities_); }   // the memory too, not only the entries
     cSC4SimGrid<std::uint8_t>* tripLengthMap_ = nullptr;    // 0x69d5c3bf
     std::array<cSC4SimGrid<float>*, 6> volume_{};           // 0x69d5c3e0 + n
     cSC4SimGrid<std::uint8_t>* congestionMap_ = nullptr;    // 0x69d5c402

@@ -1995,17 +1995,19 @@ int main() {
             city.SetLoadedCycleForTest(2, 0, 0, 0, 0);
             city.DoPostCityInit();
             auto began = std::chrono::steady_clock::now();
-            // up to 256 in slices, with a rehash after the first one; above, whole
-            platform::FixedStepClock& clock = platform::FixedStepState();
-            const bool wasOn = clock.on;
-            clock.on = size <= 256;
-            clock.owner = std::this_thread::get_id();
-            int slices = 0;
-            while (!city.WorkOnSimCycle(size <= 256 ? cSC4LimitTimer(1) : cSC4LimitTimer::Unlimited()))
-                if (++slices == 1)
-                    for (int i = 0; i < 200000; ++i) city.EdgeDensityEntry(i % 256, i / 256, 20, false);   // a type no map reads
-            clock.on = wasOn;
-            CHECK(city.CycleState() == 4 && (size > 256 || slices > 1));
+            // at 512 a 1 ms slice ends in the table read; more traffic then grows the hash table under it, so it starts over
+            if (size == 512 && scale < 1) {
+                CHECK(!city.WorkOnSimCycle(cSC4LimitTimer(1)));
+                const TrafficEdgeDensity* none = &city.GetTrafficEdgeDensity(0, 0, 100, false);
+                for (int x = 0; x < size; ++x)
+                    for (int z = 0; z < size; ++z) {
+                        if (&city.GetTrafficEdgeDensity(x, z, 1, false) != none) continue;   // empty cells: nothing read changes
+                        for (const int type : {1, 7})
+                            for (const bool evening : {false, true})
+                                city.EdgeDensityEntry(x, z, type, evening).density = std::uint16_t((draw() & 0xffff) >> (draw() % 16));
+                    }
+            }
+            CHECK(city.WorkOnSimCycle(cSC4LimitTimer::Unlimited()) && city.CycleState() == 4);
             const double passMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
             int differ = 0;
             began = std::chrono::steady_clock::now();

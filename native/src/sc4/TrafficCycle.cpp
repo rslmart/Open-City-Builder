@@ -347,6 +347,7 @@ bool cSC4TrafficSimulator::Shutdown() {
     initialized_ = false;
     sources_.clear();
     ShutdownWaterPathFinder();
+    DropMapDensities();
     for (cSC4PathFinder** pf : {&pf_, &pf2_})
         if (*pf) { (*pf)->Release(); *pf = nullptr; }
     auto drop = [](auto*& grid) { if (grid) { grid->Release(); grid = nullptr; } };
@@ -1290,7 +1291,7 @@ void cSC4TrafficSimulator::EnterState(std::uint32_t state) {
 // The scanning iterator the sliced states share (Windows +0x818; 0x0060c860 puts it at a cell): the city's cells row by
 // row. A walk that has not started hands out its own cell first.
 void cSC4TrafficSimulator::ResetScan() {
-    mapDensities_.clear();   // a pass starts, or goes on after a load
+    DropMapDensities();   // a pass starts, or goes on after a load
     scan_.rect.left = 0;
     scan_.rect.top = 0;
     scan_.rect.right = lastX_;
@@ -1861,6 +1862,8 @@ bool cSC4TrafficSimulator::CreateMaps(const cSC4LimitTimer& timer) {
     // port: each stored density is read once into a table, where the original looks up the 48 cells around every block, about
     // 480 look-ups a block. The read is sliced by the map's buckets; a rehash moves entries, so then it starts over.
     // A block's cells reach past the east edge; up to 256 cells the original's x wraps there (x & 0xff).
+    // A slice can end before the first block is written, and a block shows the roads as they are when it is written, as before
+    // (when that is has always depended on the clock).
     const bool wide = WideCells();
     const int tableX = wide ? cellsX_ + 5 : std::min(cellsX_ + 5, 256);
     if (mapDensities_.empty() || (mapBucket_ < mapBuckets_ && mapBuckets_ != edgeDensities_.bucket_count())) {
@@ -1964,7 +1967,7 @@ bool cSC4TrafficSimulator::CreateMaps(const cSC4LimitTimer& timer) {
         peakRatio_->SetTractValue(x, z, d);
     }
     // the walk is done: the sums become averages, the working rows are published and the cell counts replaced
-    decltype(mapDensities_)().swap(mapDensities_);   // the table's memory
+    DropMapDensities();
     for (std::size_t s = 0; s < statsWork_.size(); ++s) {
         TrafficStatsRow& row = statsWork_[s];
         if (statsCount_[s] != 0) row.average /= float(statsCount_[s]);
