@@ -419,8 +419,9 @@ struct cGLGDriver::Impl {
             m->MakeTarget(w, h, fbo, color, depth);
             return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
         }
+        bool CanMakeSecond() const override { return Exists() && !m->contextGone; }
         bool MakeSecond() override {
-            if (!Exists() || m->contextGone) return false;
+            if (!CanMakeSecond()) return false;
             if (!secondFbo) {
                 m->MakeTarget(w, h, secondFbo, secondColor, secondDepth);
                 if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return DropSecond(), false;

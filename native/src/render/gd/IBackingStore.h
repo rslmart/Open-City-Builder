@@ -25,6 +25,8 @@ public:
     virtual void RestoreMovedByFramePixels(int moveX, int moveY) { (void)moveX; (void)moveY; }
     // Port: a second picture beside the stored one, for what is made ready over several frames. MakeSecond makes it if it is not there, and
     // copies the stored one into it; false: there is no room, or this driver has none. Exchange: the two change places. Destroy ends both.
+    // CanMakeSecond asks for nothing but that: whether it is worth trying.
+    virtual bool CanMakeSecond() const { return false; }
     virtual bool MakeSecond() { return false; }
     virtual void ExchangeSecond() {}
     virtual void DropSecond() {}

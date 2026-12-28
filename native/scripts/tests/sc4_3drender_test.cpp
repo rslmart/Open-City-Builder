@@ -107,8 +107,11 @@ struct FakeStore final : gd::IBackingStore {
         restoreLog.push_back({from[0], from[1], w, h, to[0], to[1]});
     }
     bool room = true, seconds = false;        // for a second picture; there is one
+    int makes = 0;                            // calls of MakeSecond
+    bool CanMakeSecond() const override { return room; }
     std::function<void(bool exchange)> beside;
     bool MakeSecond() override {
+        ++makes;
         if (!room) return false;
         second = stored;
         if (beside) beside(false);
@@ -2276,6 +2279,207 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             }
             driver.parts = 0;
         }
+        if (withStore) {
+            // A new view that takes long is drawn in parts: the old picture stands still, with what moves in it, until the new one is whole. That is as if
+            // drawn at once, for all that was built, scrolled and asked for meanwhile. A pixel tells its view, light and place, and whether the house stands there.
+            constexpr int wide = 640, high = 480, kChanged = 1000000;
+            const int age = std::exchange(host.settings.dirtyMaxAge, 0);
+            const double busy = std::exchange(cSC43DRender::sweepBusyMs, 1.0e9), late = std::exchange(cSC43DRender::sweepLateMs, 1.0e9), soon = std::exchange(cSC43DRender::sweepSoonMs, 1.0e9),
+                         most = std::exchange(cSC43DRender::sweepPictureMs, 0.0), from = std::exchange(cSC43DRender::sweepFromMs, 0.0);   // however slow this is
+            int movedX = 0, movedY = 0, drawn = 0;   // as above
+            std::size_t restored = 0;
+            const auto moved = [&] {
+                for (std::size_t i = store.restoreLog.size(); i-- > restored;)
+                    if (const auto& r = store.restoreLog[i]; r[0] != r[4] || r[1] != r[5]) return std::array{movedX + r[4] - r[0], movedY + r[5] - r[1]};
+                return std::array{movedX, movedY};
+            };
+            const std::uint32_t widthBefore = std::exchange(store.width, 640);
+            store.frame.assign(wide * high, 0);
+            store.stored = store.frame;
+            const cS3DBoundingBox house{{2010.0f, 0.0f, 2010.0f}, {2080.0f, 30.0f, 2080.0f}};
+            bool stands = true;
+            int lotView = -1;
+            std::array<int, 4> lot{};   // the house's in that view
+            const auto viewOf = [](const sc4::cSC4CameraControl& of) { return of.GetVirtualZoom() * 4 + of.Rotation(); };
+            paint = [&](SC4DrawContext& context) {
+                context.SetSelfLitShade({0.0f, 0.0f, 0.0f});
+                context.ResetShade();
+                const int now = static_cast<int>(std::lround(1.0f / driver.colour[1])) % 16, view = viewOf(*render->GetCameraControl());
+                const std::array<int, 2> by = moved();
+                if (std::exchange(lotView, view) != view) {
+                    render->GetViewUtilities()->ProjectBoundingBoxToViewportRectangle(house.min, house.max, &lot[0], &lot[2]);
+                    for (int i = 0; i < 4; ++i) lot[i] += (i < 2 ? 3 : -3) - by[i % 2];
+                }
+                for (int y = driver.clip[1]; y < driver.clip[3]; ++y)
+                    for (int x = driver.clip[0]; x < driver.clip[2]; ++x) {
+                        const int atX = x - by[0], atY = y - by[1];
+                        const bool in = stands && atX >= lot[0] && atY >= lot[1] && atX < lot[2] && atY < lot[3];
+                        store.frame[y * wide + x] = now * 100000000 + view * 4000000 + in * kChanged + (atX & 511) * 512 + (atY & 511);
+                    }
+            };
+            const auto picture = [&] {
+                restored = store.restoreLog.size();
+                const int before = terrainDraws;
+                frame(false);
+                drawn = terrainDraws - before;
+                const std::array<int, 2> by = moved();
+                movedX = by[0], movedY = by[1];
+                return store.frame;
+            };
+            std::vector<int> old;
+            std::vector<std::string> calls;   // what moves is in these
+            const auto still = [&](int count) {
+                for (int i = 0; i < count; ++i) CHECK(picture() == old && driver.frame == calls && !render->ShowsCityView() && render->ViewWaits(false));
+            };
+            const auto ask = [&](int zoomTo, int turnTo) {
+                render->AskView({zoomTo, turnTo});
+                step([&] { render->TakeCameraMail(); render->TakeViewMail(); publish(); });
+            };
+            const auto begin = [&](int zoomTo, int turnTo) {   // the step's picture waits for one more of the old view
+                old = picture();
+                cSC43DRender::partsFromMs = 0.0;
+                ask(zoomTo, turnTo);
+                CHECK(!takes() && picture() == old);
+                calls = driver.frame;
+                CHECK(takes());
+                still(3);
+                CHECK(drawn == 1);
+            };
+            const auto builds = [&](bool there) {   // or bulldozes it
+                cSC43DRender::partsFromMs = std::numeric_limits<double>::infinity();   // (a small place)
+                step([&] { stands = there; render->RedrawPlace(house); publish(); });
+                CHECK(takes());
+            };
+            const auto whole = [&](float scroll = 0.0f) {   // the pictures until the new one, which is as one drawn at once
+                int count = 1;
+                for (; picture() == old && count < 100; ++count) {
+                    CHECK(!render->ShowsCityView());
+                    if (scroll > 0.0f) render->ScrollView(2.0f, scroll);
+                }
+                const std::vector<int> inParts = store.frame;
+                CHECK(!render->ShowsCityView());   // this picture is not on the screen yet
+                CHECK(count < 100 && std::ranges::any_of(inParts, [&](int p) { return p / kChanged % 4 == 1; }) == stands);
+                CHECK(picture() == inParts && drawn == 0 && render->ShowsCityView() && !render->ViewWaits(false));
+                const double fromMs = std::exchange(cSC43DRender::partsFromMs, std::numeric_limits<double>::infinity());
+                CHECK(render->RedrawSwept() && picture() == inParts && drawn == 1);
+                cSC43DRender::partsFromMs = fromMs;
+                return count;
+            };
+            platform::ToolEvents& events = platform::ToolEventQueue();
+            const auto click = [&] {   // in the middle of the house
+                return events.Push({.kind = platform::ToolEventKind::DownL, .x = (lot[0] + lot[2]) / 2 + movedX, .y = (lot[1] + lot[3]) / 2 + movedY}, [&] { return render->ShowsCityView(); });
+            };
+            int clicks = 0;
+            const auto hand = [&] {
+                step([&] {
+                    events.Drain([&](const platform::ToolEvent& e) {
+                        ++clicks;
+                        const int seen = store.frame[e.y * wide + e.x];
+                        CHECK(seen / 4000000 % 25 == viewOf(*control) && (seen / kChanged % 4 == 1) == stands);   // the city has what the picture shows there
+                    });
+                    publish();
+                });
+                CHECK(takes());
+            };
+            ask(1, 0);
+            CHECK(takes());
+            picture();
+            step(redraws);
+            CHECK(takes());
+            picture();
+            begin(2, 0);
+            still(17);
+            builds(false);   // its part has been drawn
+            still(1);
+            CHECK(drawn == 2 && !click());
+            for (const float way : {0.0f, 1.5f, 3.0f, 4.5f}) {
+                const int wasX = movedX, wasY = movedY;
+                render->ScrollView(way, 0.2f);
+                still(1);
+                CHECK(movedX != wasX || movedY != wasY);
+            }
+            CHECK(!click() && whole() > 3 && click());
+            hand();
+            CHECK(clicks == 1);
+            // a second zoom and turn in the middle begins again, from the same old picture; it is built anew where nothing is drawn yet, and scrolled
+            begin(0, 0);
+            cSC43DRender::partsFromMs = 0.0;
+            ask(1, 1);
+            CHECK(takes());
+            still(4);
+            builds(true);
+            still(1);
+            CHECK(drawn == 1);   // with its part
+            render->ScrollView(2.0f, 0.3f);
+            still(14);
+            CHECK(whole() > 3 && click());
+            hand();
+            CHECK(clicks == 2);
+            // a scroll that goes on in every picture does not hold the new view up; the second store is there, and nothing is copied into it first
+            const int makes = store.makes, atX = movedX, atY = movedY;
+            begin(2, 0);
+            const int count = whole(0.05f);
+            CHECK(count > 15 && count < 40 && std::abs(movedX - atX) + std::abs(movedY - atY) > count && store.makes == makes);
+            // a new light in the middle comes after it, in parts of its own
+            begin(1, 1);
+            const int was = store.frame[0] / 100000000, next = (scenes + 1) % 16;
+            step([&] { ++scenes; render->RedrawForLight(); publish(); });
+            CHECK(takes());
+            std::vector<int> inOld = old;
+            for (int i = 0; i < 60 && inOld == old; ++i) inOld = picture();
+            CHECK(inOld != old && inOld[0] / 100000000 == was);
+            for (int i = 0; i < 60 && picture() == inOld; ++i) {}
+            inOld = store.frame;
+            CHECK(inOld[0] / 100000000 == next && render->RedrawSwept() && picture() == inOld);
+            // Places that take long, and all of the same view: they come together, and clicks need not wait.
+            for (const bool all : {false, true}) {
+                old = picture();
+                cSC43DRender::partsFromMs = 0.0;
+                step([&] { stands = !stands; all ? render->ForceFullRedraw() : render->RedrawPlace({{1500.0f, 0.0f, 1500.0f}, {2600.0f, 60.0f, 2600.0f}}); publish(); });
+                CHECK(takes() && picture() == old && drawn == 1 && render->ShowsCityView());
+                int count = 1;
+                while (picture() == old && count < 100) ++count;
+                const std::vector<int> inParts = store.frame;
+                CHECK(count > 5 && count < 100 && render->RedrawSwept() && picture() == inParts && inParts != old);
+            }
+            // The main thread takes the city by a name (a save, a data view), or the store is another one (the window's size): at once, as ever.
+            for (const bool size : {false, true}) {
+                begin(size ? 1 : 2, 0);
+                CHECK(render->DrawsInParts());
+                if (size) city([&] { CHECK(render->CreateBackingStore()); }), store.width = 640, store.seconds = false;
+                restored = store.restoreLog.size();
+                frame(true);
+                const std::vector<int> atOnce = store.frame;
+                CHECK(atOnce != old && render->ShowsCityView() && picture() == atOnce && drawn == 0 && !render->RedrawSwept());
+                city([&] { render->ForceFullRedraw(); });   // the script's word redrawcheck: all of it, in one picture
+                store.frame.assign(wide * high, 0);
+                store.stored = store.frame;
+                frame(true);
+                CHECK(store.frame == atOnce && !render->DrawsInParts());
+            }
+            // without room for a second store (Vulkan and Metal have none), and a view that costs little: with the step's first picture, as ever
+            const double room = std::exchange(cSC43DRender::sweepRoomMs, 0.0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            old = picture();
+            CHECK(!store.seconds);
+            store.room = false;
+            const int asked = store.makes;
+            ask(2, 0);
+            CHECK(takes() && picture() != old && drawn == 1);
+            step([&] { render->RedrawPlace({{1500.0f, 0.0f, 1500.0f}, {2600.0f, 60.0f, 2600.0f}}); publish(); });
+            CHECK(takes() && picture() == store.stored && drawn == 1 && store.makes == asked);   // it is not even tried
+            cSC43DRender::sweepRoomMs = room;
+            old = store.frame;
+            store.room = true;
+            cSC43DRender::partsFromMs = std::numeric_limits<double>::infinity();
+            ask(1, 0);
+            CHECK(takes() && picture() != old && drawn == 1);
+            paint = nullptr;
+            store.frame.clear();
+            store.width = widthBefore;
+            host.settings.dirtyMaxAge = age;
+            cSC43DRender::sweepBusyMs = busy, cSC43DRender::sweepLateMs = late, cSC43DRender::sweepSoonMs = soon, cSC43DRender::sweepPictureMs = most, cSC43DRender::sweepFromMs = from;
+        }
         // the simulation thread asks for one itself (a key that came with the tools' events)
         step([&] {
             CHECK(render->AsksFreely());
@@ -2754,6 +2958,7 @@ int main() {
     setenv("SC4_PERFLOG", "/dev/null", 1);   // the waits are counted (the stall tests)
     const double aheadMs = std::exchange(cSC43DRender::zoomAheadMs, 1.0e9);   // however long a test takes to its step
     CHECK(aheadMs == 150.0 && std::exchange(cSC43DRender::zoomAheadCostMs, 1.0e9) == 50.0);   // nor how long its pictures take
+    CHECK(std::exchange(cSC43DRender::partsFromMs, std::numeric_limits<double>::infinity()) == 50.0 && std::exchange(cSC43DRender::partsPictureMs, 0.0) == 20.0);   // only where a test asks for parts: one a picture
     // ---- construction defaults -----------------------------------------------------------------
     {
         FakeHost host;

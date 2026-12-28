@@ -3622,11 +3622,22 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
                 const std::int64_t before = std::exchange(host.shownView, std::int64_t{~0u});
                 cGZMessage press{kGZMsgMouseDownL, 52, 60, 0};
                 mgr.capture = self;
-                CHECK(view.PressWaits(press, 0.0));
+                CHECK(view.PressWaits(press, 5000.0));
                 view.CameraControl()->SetViewTargetPosition({});
                 part(7, [&] { return view.GZOnMouseMove(62, 60, 0x10) && view.GZOnMouseUpL(72, 60, 0) && key(0x42, true); });
                 CHECK(zoomLog.heard == "s:down s:up s:miss s:key " && view.CameraControl()->ViewTarget().x == 0.0f);
-                host.shownView = before, host.showsCityView = true, host.viewWaits = false;
+                host.shownView = before, host.showsCityView = true;
+                // Only asked for, and it does not come: after five seconds the press is given up. No tool hears it, the next one is heard again.
+                zoomLog.heard.clear();
+                mgr.capture = self;
+                CHECK(view.PressWaits(press, 5000.0) && !view.PressWaits(press, 5001.0));
+                mgr.capture = nullptr;
+                const auto pressed = [&] { return view.GZOnMouseDownL(52, 60, 0x10) && view.GZOnMouseUpL(52, 60, 0); };
+                part(7, pressed);
+                CHECK(zoomLog.heard.empty());
+                host.viewWaits = false;
+                part(7, pressed);
+                CHECK(zoomLog.heard == "s:down s:up s:hit ");
             }
             // The right click right after a scroll: the city's owner centres on what is under the shown point. Not on another view, nor by a drag.
             // So does its key (to: 0), on what is under the pointer.
