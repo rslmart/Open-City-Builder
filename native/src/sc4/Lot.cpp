@@ -565,9 +565,12 @@ void cSC4Lot::ResetTravelPopulation() {
 void cSC4Lot::UpdateJobs() {
     ILotHost* host = g_lotHost;
     if (!host) return;
+    // Port: in a city whose jobs a built-in mod changes, each kind compares with its own slot: against kind 0 a kind within a tenth of
+    // it is never written, and the mod's jobs stay in kinds 1 and 2 once the mod is off.
+    const bool ownSlots = host->ModsChangeJobs();
     for (int kind = 0; kind < 3; ++kind) {
         const std::int32_t wanted = static_cast<std::int32_t>(std::nearbyint(jobs_[kind]));
-        std::int32_t current = host->TrafficJobs(*this, 0);       // the original always reads kind 0
+        std::int32_t current = host->TrafficJobs(*this, ownSlots ? kind : 0);       // the original always reads kind 0
         const std::int32_t diff = wanted - current;
         if (diff == 0) continue;
         if (current <= wanted) current = wanted;

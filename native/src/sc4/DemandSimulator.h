@@ -389,6 +389,8 @@ public:
     static std::map<std::uint32_t, std::list<DemandAgentEffect>>& ConnectionEffectMap();
     static void ResetStaticStateForTest();
 
+    // Port: the loaded city was saved with a built-in mod that changes what buildings count for (cSC4Demand::ShareTakenOff).
+    bool ModShareWasTakenOff() const { return modShareWasTakenOff_; }
     // Port: the demand GetDemand(id, 0x20000) gives, without its Init.
     const cSC4Demand* CityDemand(std::uint32_t id) const { const auto it = demands_.find(id + 0x20000); return it == demands_.end() ? nullptr : it->second; }
 
@@ -434,6 +436,7 @@ private:
 
     IDemandSimulatorHost* host_ = nullptr;
     bool readFromStream_ = false;        // +0x18
+    bool modShareWasTakenOff_ = false;
     std::vector<std::pair<cSC4Demand*, cIGZSerializable*>> pendingDemandObjects_;   // read references, copied in Init
     bool initialized_ = false;           // +0x19
     std::uint32_t refCount_ = 0;         // +0x1c

@@ -263,6 +263,7 @@ bool cSC4DemandSimulator::Init() {
 
     initialized_ = true;
     if (readFromStream_) {
+        for (const auto& [id, demand] : demands_) modShareWasTakenOff_ |= demand && demand->ShareTakenOff();
         for (const auto& [id, share] : ModShares()) {
             cSC4Demand* demand = DemandAt(id);
             if (!demand) continue;

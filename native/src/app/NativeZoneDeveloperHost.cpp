@@ -29,6 +29,7 @@
 #include "app/NativeLotConstruction.h"
 #include "app/NativeLotSerial.h"
 #include "app/NativeModelMaker.h"
+#include "app/NativeMods.h"
 #include "app/NativeZoneOverlay.h"
 #include "platform/Unwired.h"
 #include "rz/cRZMessage2Standard.h"
@@ -490,6 +491,10 @@ struct LotHost final : ILotHost {
     }
     void SetTrafficJobs(const cSC4Lot& lot, int kind, std::int32_t jobs) override {
         cSC4TrafficSimulator::SetMaxTripCapacity(&const_cast<cSC4Lot&>(lot).Properties(), std::uint32_t(kind), std::uint32_t(jobs));
+    }
+    bool ModsChangeJobs() override {
+        auto* demand = Component<cSC4DemandSimulator>(CityComponent::DemandSimulator, kGZCLSID_cSC4DemandSimulator);
+        return NativeModsChangePairs() || (demand && demand->ModShareWasTakenOff());
     }
     float ResidentialTravelFactor(int x, int z) override { return NativeResidentialWorkforcePercent(x, z); }   // residential slot 30
     float TravelVolumeFactor() override { return NativeTrafficFreightScaling(); }                             // traffic slot 27

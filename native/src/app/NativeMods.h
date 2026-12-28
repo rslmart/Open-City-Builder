@@ -34,7 +34,8 @@ const BuildingCheats& ChosenBuildingCheats();
 
 // Whether a built-in mod that is on changes the pairs a city's saved totals count buildings by (mods::PairChanges); and those of
 // one property of a building exemplar without such mods.
-// False: none changes this building (a player's plugin may supply its numbers).
+// False: none changes this building (a player's plugin may supply its numbers). Known limit: a player's plugin for a building that is
+// added, exchanged or removed between two loads leaves the building's old contribution in the totals.
 bool NativeModsChangePairs();
 bool NativePairsWithoutMods(const cGZPersistResourceKey& key, std::uint32_t property, std::vector<std::uint32_t>& pairs);
 

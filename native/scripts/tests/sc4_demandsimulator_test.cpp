@@ -383,6 +383,7 @@ void CheckModSwitches() {
         if (from == 1) CHECK(saved == city.Save(true));   // without a mod: what every build writes
         setStrength(to);
         loaded.Load(saved, city);
+        CHECK(loaded.sim->ModShareWasTakenOff() == (from != 1));
         build(control);
         loaded.CheckSame(control);
         if (from == to) CHECK(loaded.Save() == saved);
