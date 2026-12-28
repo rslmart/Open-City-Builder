@@ -64,6 +64,14 @@ constexpr std::uint32_t kTrafficMessageStrikeAverted = 0x69247dc3, kTrafficMessa
 // exemplar property holding the 12 trip-capacity counters of a lot (16-bit array, widened on overflow)
 constexpr std::uint32_t kTripCapacityProperty = 0x8a0b4100;
 
+// Port (mod "realistic"): what a highway cell is, by its piece's lanes (SetHighwayCell). Two ramps: one lane each, no side shared.
+enum class HighwayCell : std::uint8_t { None, Ramp, TwoRamps, Merge, Exit, Bridge };
+// One level of a bridge cell: the cars on it, and capacity and road type of its own piece of road.
+struct BridgeLevel {
+    float volume = 0.0f, inverseCapacity = 0.0f;
+    std::uint8_t pieceType = 0;
+};
+
 // Per-cell, per-network-type traffic data (the original chains these per cell).
 // `networkType` is the record's key: the transit network n (0 pedestrian, 1 car, 2 train, 3 subway, 4 el-train, 5 monorail);
 // `pieceType` is the network type 0..12 of the piece that carries it (traffic-network.md §2.2).
@@ -74,6 +82,7 @@ struct NetworkInfo {
     std::uint8_t flag7 = 0;         // +7: bit 0 = a piece here has network flag 0x40000 (the bridge statistics row)
     float potholePenalty = 0.0f;    // +8: the extra step cost, set while the cell has a pothole
     std::uint8_t pieceType = 0;
+    HighwayCell highway = HighwayCell::None;   // port (mod "realistic"), on road records
     std::array<std::uint16_t, 4> subnetwork{};   // +0xc: flood-fill subnetwork id per lane group (0 = unassigned)
 };
 
@@ -292,7 +301,7 @@ public:
     virtual void SetBudgetIncome(bool massTransit, int line, std::int64_t amount) { (void)massTransit; (void)line; (void)amount; }
     virtual void RecordHistory(std::uint32_t id, std::uint32_t value) { (void)id; (void)value; }   // history warehouse slot 12
     virtual bool OrdinanceOn(std::uint32_t id) { (void)id; return false; }                         // carpool 0xa2bf1ddc
-    virtual bool RealisticJunctions() { return false; }   // port: the mod "realistic", asked when a city is opened
+    virtual bool RealisticJunctions() { return false; }   // port: the mod "realistic" (highways too), asked when a city is opened
     virtual void PostTrafficMapChanged() {}                                                         // 0x69247dc7
     // CheckForAccident: the view utilities' visible terrain rectangle (i386 +0x3ec..+0x3f8: min x, min z, max x, max z; false
     // without a view); an accident on the network piece at a cell (SL::spCity vslot 0xac's CreateAccident(the traffic map tile's
@@ -397,6 +406,8 @@ public:
     TrafficTunables& MutableTunables() { return tunables_; }
     cSC4ResponseCurve& CongestionToInverseSpeedCurve() { return congestionToInverseSpeed_; }
     cSC4ResponseCurve& FundingCurve() { return fundingCurve_; }
+    cSC4ResponseCurve& AccidentByCongestionCurve() { return accidentByCongestion_; }
+    cSC4ResponseCurve& AccidentByCapacityCurve() { return accidentByCapacity_; }
 
     // ---- network info grid ----
     void InitGrid(int cellsX, int cellsZ);                       // sets +0x40/+0x44 and clears the grid
@@ -656,6 +667,9 @@ public:
     void UpdateIntersectionData();                                 // 0x0071B9A0
     bool RealisticJunctions() const { return realisticJunctions_; }
     bool Roundabout(int x, int z) const;                           // port (mod "realistic"); false with the mod off
+    // port (mod "realistic"): the levels of a bridge cell, west-east and north-south; null on every other cell
+    const std::array<BridgeLevel, 2>* BridgeLevels(int x, int z) const;
+    std::string HighwayKind(int x, int z) const;                   // "Highway ramp, 1 lane, 1,200" and the like; else ""
     bool ConfirmRoute(const std::vector<std::uint8_t>& route) const;   // 0x0070E320
     class HomeGraph;
     // 0x00719910: mode 0 outbound, 1 return leg, 2 both directions. With `own` (a home in a batch) the cars and the jobs go into that
@@ -817,6 +831,12 @@ private:
     std::uint64_t insertionPoint_ = 0;
     bool intersectionDirty_ = false;
     bool realisticJunctions_ = false;   // port: ITrafficHost::RealisticJunctions, not saved
+    // port (mod "realistic"): highway ramps and bridges. The levels' cars are not saved: SumBridge finds them again.
+    bool highwayRules_ = false;
+    std::unordered_map<std::uint32_t, std::array<BridgeLevel, 2>> bridges_;   // by CellKey
+    float RoadInverseCapacity(const NetworkInfo& info) const;
+    void SetHighwayCell(cSC4NetworkOccupant& piece, int x, int z, NetworkInfo& info);
+    void SumBridge(int x, int z, std::array<BridgeLevel, 2>& levels) const;
     int dirtyX0_ = 0, dirtyZ0_ = 0, dirtyX1_ = 0, dirtyZ1_ = 0;
 
     // neighbour connections: the four border tables, the pool map and its default pool

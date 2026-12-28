@@ -3161,8 +3161,8 @@ void cSC4ViewInputControlQuery::GetNetworkOccupantTrafficInfo(cRZString& title, 
         break;
     }
     if (StringLength(&text) == 0) host->LoadString(kStringGroup, kStrNoTraffic, text);
-    // port (mod "realistic"): the junction's kind above the numbers, on road pieces (network types 0, 3, 6, 10, 11, 12)
-    if ((piece.types & 0x1c49u) == 0) return;
+    // port (mod "realistic"): the junction's kind above the numbers, on road pieces (network types 0, 2, 3, 6, 10, 11, 12)
+    if ((piece.types & 0x1c4du) == 0) return;
     if (const std::string kind = routes->JunctionKind(piece.rect[0], piece.rect[1]); !kind.empty())
         text.AssignFromCString((kind + "\n" + text.ToChar()).c_str());
 }

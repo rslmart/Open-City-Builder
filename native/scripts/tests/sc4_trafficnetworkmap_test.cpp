@@ -505,6 +505,10 @@ int main() {
         piece.pathInfo.stopPoints = 1;
         piece.types = 1u << 0 | 1u << 1;   // the game's third kind, a rail crossing: said without a road junction too
         CHECK(kinds.JunctionKind(3, 1, both, false) == "Rail crossing");
+        piece.types = 1u << 0 | 1u << 2;   // a road under an elevated highway has its text, the highway alone none
+        CHECK(kinds.JunctionKind(3, 1, both, true) == "Mixed: traffic lights, stop sign");
+        piece.types = piece.flags = 1u << 2;
+        CHECK(kinds.JunctionKind(3, 1, both, true).empty());
     }
 
     // ---- UpdateIntersectionTiming (i386 0x001ed25c): a lone stoplight intersection; densities 30 on axis A (entries 0..3 and

@@ -156,6 +156,12 @@ public:
         (void)n; (void)x; (void)z; (void)inverseCapacity; (void)type; (void)extraCost; return false;
     }
     virtual float Volume(int n, int x, int z) { (void)n; (void)x; (void)z; return 0.0f; }
+    // port (mod "realistic"): CellNetwork marks the road of a bridge cell with this bit of the type; the level entered through `side` has
+    // its own capacity and type, and this is its volume.
+    static constexpr std::uint8_t kTwoLevels = 0x80;
+    virtual float LevelVolume(int x, int z, int side, float& inverseCapacity, std::uint8_t& type) {
+        (void)x; (void)z; (void)side; (void)inverseCapacity; (void)type; return 0.0f;
+    }
     virtual std::uint32_t TransitSwitchId(int x, int z) { (void)x; (void)z; return 0; }
     virtual float TransitSwitchCost(std::uint32_t id) { (void)id; return 0.0f; }
     // The destination bitmask map, [x + 1][z + 1] (off-map ring included), and the free destination counts per type.

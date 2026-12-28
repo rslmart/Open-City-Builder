@@ -65,6 +65,19 @@ bool Debug() {
 // The time for the log only: not the clock a fixed-step run counts, and not read at all without the log.
 std::chrono::steady_clock::time_point LogClock() { return Debug() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}; }
 
+// The road type of a piece on transit network n (traffic-network.md §4.4), -1 for none; with `sides`, of its roads at one of those sides.
+int RoadTypeOf(const cSC4NetworkOccupant& piece, int n, std::uint32_t sides = 0) {
+    int type = -1;
+    for (int k = 0; k < 13; ++k) {
+        if (!((TransitMaskOf(k) >> n) & 1) || !piece.IsOfType(std::uint32_t(k))) continue;
+        if (sides && !(piece.GetActiveEdgesForTypeNoGroup(std::uint8_t(k)) & sides)) continue;
+        if (k == 3 && type != -1) continue;
+        if (k == 0 && type == 2) continue;
+        type = k;
+    }
+    return type;
+}
+
 // round(v): the 1.5 * 2^23 idiom, round half to even
 inline std::uint32_t RoundHalfEven(float v) { return std::uint32_t(std::lrintf(v)); }
 
@@ -195,13 +208,21 @@ public:
         const NetworkInfo* info = s_.GetNetworkInfo(n, x, z);
         if (!info) return false;
         inverse = info->inverseCapacity;
-        type = info->pieceType;
+        type = info->highway == HighwayCell::Bridge ? std::uint8_t(info->pieceType | kTwoLevels) : info->pieceType;
         extra = info->potholePenalty;
         return true;
     }
+    static constexpr int kLevelSums = 6;   // after the six networks: the volume of a bridge cell's level 0, then 1
     float Volume(int n, int x, int z) override {
-        cSC4SimGrid<float>* grid = s_.GetVolumeMap(n);
-        return grid && InCity(x, z) ? grid->GetCellValue(x, z) : 0.0f;
+        if (cSC4SimGrid<float>* grid = s_.GetVolumeMap(n); grid && InCity(x, z)) return grid->GetCellValue(x, z);
+        const auto* levels = n >= kLevelSums ? s_.BridgeLevels(x, z) : nullptr;
+        return levels ? (*levels)[std::size_t(n - kLevelSums)].volume : 0.0f;
+    }
+    float LevelVolume(int x, int z, int side, float& inverse, std::uint8_t& type) override {
+        const BridgeLevel& level = (*s_.BridgeLevels(x, z))[std::size_t(side & 1)];
+        inverse = level.inverseCapacity;
+        type = level.pieceType;
+        return Volume(kLevelSums + (side & 1), x, z);
     }
     std::uint32_t TransitSwitchId(int x, int z) override { return s_.SwitchIdAt(x, z); }
     float TransitSwitchCost(std::uint32_t id) override { return s_.TransitSwitchEntryCost(id); }
@@ -358,7 +379,7 @@ private:
         return it == s_.transitSwitches_.end() ? none : it->second;
     }
     HomeSearch* home_ = nullptr;
-    std::vector<std::uint8_t> own_;                        // per cell, bit n: cars_ has the cell for network n
+    std::vector<std::uint8_t> own_;                        // per cell, bit n: cars_ has the cell for network n (6, 7: a bridge's levels)
     std::unordered_map<std::uint32_t, float> cars_, loads_;   // by cell * 8 + n; by switch
     std::unordered_map<std::uint32_t, std::uint8_t> gone_;    // bits of the job map this home no longer sees
 };
@@ -543,6 +564,7 @@ void cSC4TrafficSimulator::DoConnectionsChanged(int x1, int z1, int x2, int z2) 
         for (int z = r.z0; z <= r.z1; ++z) {
             grid_[std::size_t(x)][std::size_t(z)].clear();
             CellConnections(x, z) = TrafficCellConnections{};
+            if (!bridges_.empty()) bridges_.erase(CellKey(x, z));
         }
     std::vector<cSC4NetworkOccupant*> occupants;
     host_->NetworkOccupantsInRect(r.x0, r.z0, r.x1, r.z1, occupants);
@@ -658,6 +680,7 @@ void cSC4TrafficSimulator::DoConnectionsChanged(int x1, int z1, int x2, int z2) 
                     if ((count & 0xffff) == 0) continue;
                     std::vector<NetworkInfo>& cell = grid_[std::size_t(cx)][std::size_t(cz)];
                     NetworkInfo* info = FindNetworkInfo(n, cx, cz);
+                    const bool only = !info;
                     if (!info) {
                         if (!cell.empty()) cell.back().flag7 = 0;   // creation quirk: the old tail's flags are cleared
                         cell.push_back(NetworkInfo{});
@@ -667,15 +690,12 @@ void cSC4TrafficSimulator::DoConnectionsChanged(int x1, int z1, int x2, int z2) 
                     info->connectionCount = std::uint8_t(count);
                     info->potholePenalty = n == 1 && IsRoadDamaged(cx, cz) ? tunables_.potholePenalty : 0.0f;
                     if (occupant->HasAnyNetworkFlag(kNetworkFlagBridge)) info->flag7 |= 1;
-                    int type = -1;
-                    for (int k = 0; k < 13; ++k) {
-                        if (!((TransitMaskOf(k) >> n) & 1) || !occupant->IsOfType(std::uint32_t(k))) continue;
-                        if (k == 3 && type != -1) continue;
-                        if (k == 0 && type == 2) continue;
-                        type = k;
-                    }
+                    const int type = RoadTypeOf(*occupant, n);
                     info->pieceType = std::uint8_t(type < 0 ? 0 : type);
                     info->inverseCapacity = type < 0 ? 1.0f : tunables_.inverse_e58[std::size_t(type)];
+                    info->highway = HighwayCell::None;   // of a cell with one road piece only
+                    if (n == 1 && highwayRules_ && only) SetHighwayCell(*occupant, cx, cz, *info);
+                    else if (n == 1 && !only) bridges_.erase(CellKey(cx, cz));
                     for (int t = 0; t < 9; ++t) {
                         if (kNetworkOfType[t] != n) continue;
                         edgeDensities_.try_emplace(EdgeDensityKey(cx, cz, t, false));
@@ -941,9 +961,114 @@ bool cSC4TrafficSimulator::Roundabout(int x, int z) const {
     return false;
 }
 
+// ---- port (mod "realistic"): highway ramps and bridges ------------------------------------------------------------------------------
+//
+// A one-lane ramp carries 1,200 cars (2,000 an hour, where the game's 4,000 stand for three lanes), not the 4,000 of its road type. On
+// a bridge cell each level has its own cars, capacity and speed, where the game adds both up on the wider road. Both come from the
+// lanes of the piece. Only with the shipped highway capacity: the Network Addon Mod and other traffic mods count in other units. Nor with
+// a tuning that keeps part of the cars from pass to pass: a level's share of those is in no count.
+
+constexpr float kShippedHighwayCapacity = 4000.0f, kRampInverseCapacity = 1.0f / 1200.0f;
+
+const std::array<BridgeLevel, 2>* cSC4TrafficSimulator::BridgeLevels(int x, int z) const {
+    const auto it = bridges_.find(CellKey(x, z));
+    return it == bridges_.end() ? nullptr : &it->second;
+}
+
+float cSC4TrafficSimulator::RoadInverseCapacity(const NetworkInfo& info) const {
+    if (info.highway == HighwayCell::Ramp) return kRampInverseCapacity;
+    if (info.highway == HighwayCell::TwoRamps) return kRampInverseCapacity / 2;
+    return tunables_.inverse_e58[info.pieceType];
+}
+
+std::string cSC4TrafficSimulator::HighwayKind(int x, int z) const {
+    static constexpr const char* kKinds[] = {"", "Highway ramp, 1 lane, ", "2 highway ramps, 1 lane each, ", "Highway merge", "Highway exit",
+                                             "Bridge, each level with its own traffic"};
+    const NetworkInfo* info = GetNetworkInfo(1, x, z);
+    std::string kind = kKinds[info ? std::size_t(info->highway) : 0];
+    if (info && (info->highway == HighwayCell::Ramp || info->highway == HighwayCell::TwoRamps)) {   // as it is: less near an intersection
+        const std::string cars = std::to_string(std::lround(1.0f / info->inverseCapacity));
+        kind += cars.size() > 3 ? cars.substr(0, cars.size() - 3) + "," + cars.substr(cars.size() - 3) : cars;
+    }
+    return kind;
+}
+
+void cSC4TrafficSimulator::SetHighwayCell(cSC4NetworkOccupant& piece, int x, int z, NetworkInfo& info) {
+    constexpr std::uint32_t kPartOfIntersection = 0x100000;   // set on the pieces of the highway intersection rules
+    cISC4PathInfo* paths = piece.GetPathInfo();
+    if (!paths || (!piece.IsOfType(2) && !piece.IsOfType(12))) return;
+    struct Axis { float low = FLT_MAX, high = -FLT_MAX; int lanes = 0; } axes[2];   // by the side entered through: west-east, north-south
+    bool straight = true;
+    int links = 0, fewest = INT32_MAX, most = 0;
+    unsigned entries = 0, exits = 0;   // the sides used
+    for (int e = 0; e < 4; ++e) {
+        std::vector<std::uint32_t> keys;
+        paths->GetPathsFromEntryEdge(1, std::uint8_t(e), keys);
+        for (std::uint32_t key : keys)
+            if (const tPath* path = paths->GetPath(key, nullptr))
+                for (const cS3DVector3& point : path->points) {
+                    axes[e & 1].low = std::min(axes[e & 1].low, point.y);
+                    axes[e & 1].high = std::max(axes[e & 1].high, point.y);
+                }
+        for (int o = 0; o < 4; ++o) {
+            const int lanes = paths->GetLaneCount(1, std::uint8_t(e), std::uint8_t(o));
+            if (lanes == 0) continue;
+            ++links;
+            entries |= 1u << e;
+            exits |= 1u << o;
+            straight = straight && (o == (e ^ 2) || o == e);   // back out of its own side stays on its road too
+            axes[e & 1].lanes = std::max(axes[e & 1].lanes, lanes);
+            fewest = std::min(fewest, lanes);
+            most = std::max(most, lanes);
+        }
+    }
+    const bool intersection = piece.HasNetworkFlag(kPartOfIntersection);
+    // A bridge: both roads straight, no turn from one to the other, no stop, and at least 2 m from one to the other all over the cell
+    if (straight && axes[0].lanes && axes[1].lanes && !paths->IsIntersection(1) &&
+        std::max(axes[0].low - axes[1].high, axes[1].low - axes[0].high) >= 2.0f) {
+        std::array<BridgeLevel, 2> levels;
+        for (int a = 0; a < 2; ++a) {   // an intersection's own ramps have no road type at their sides
+            const int type = RoadTypeOf(piece, 1, 5u << a);
+            if (type < 0 && !(intersection && axes[a].lanes == 1)) return;
+            levels[std::size_t(a)].pieceType = type < 0 ? info.pieceType : std::uint8_t(type);
+            levels[std::size_t(a)].inverseCapacity = type < 0 ? kRampInverseCapacity : tunables_.inverse_e58[std::size_t(type)];
+        }
+        SumBridge(x, z, levels);
+        bridges_[CellKey(x, z)] = levels;
+        info.highway = HighwayCell::Bridge;
+        return;
+    }
+    if (!intersection || links == 0) return;
+    const auto two = [](unsigned sides) { return (sides & (sides - 1)) != 0; };   // two ramps: neither starts nor ends together
+    if (most == 1) info.highway = links == 2 && two(entries) && two(exits) ? HighwayCell::TwoRamps : HighwayCell::Ramp;
+    else if (links == 2 && fewest == 1 && (exits & (exits - 1)) == 0) info.highway = HighwayCell::Merge;
+    else if (links == 2 && fewest == 1 && (entries & (entries - 1)) == 0) info.highway = HighwayCell::Exit;
+    info.inverseCapacity = RoadInverseCapacity(info);
+}
+
+// The cars on each level, from the counts by side of this pass (an exact sum below 65,535 a turn). Between its cell's turn in state 2,
+// which empties the volume, and state 6, which clears the counts, the counts are no longer in the volume. What the volume holds
+// beyond them, the background traffic, is on both levels.
+void cSC4TrafficSimulator::SumBridge(int x, int z, std::array<BridgeLevel, 2>& levels) const {
+    bool counted = (cycleState_ < 3 || cycleState_ > 7) && cycleState_ != 11;
+    if (cycleState_ == 2) counted = scan_.state == 0 || (scan_.state == 1 && (z > scan_.z || (z == scan_.z && x > scan_.x)));
+    float rest = volume_[1] ? volume_[1]->GetCellValue(x, z) : 0.0f;
+    levels[0].volume = levels[1].volume = 0.0f;
+    for (int t = 0; t < 9 && counted; ++t) {
+        if (kNetworkOfType[t] != 1 || !tunables_.travelTypeEnabled[std::size_t(t)]) continue;
+        for (const bool evening : {false, true}) {
+            const TrafficEdgeDensity& density = GetTrafficEdgeDensity(x, z, t, evening);
+            for (std::size_t k = 0; k < 16; ++k) levels[(k >> 2) & 1].volume += float(density.current[k]);
+        }
+    }
+    rest = std::max(rest - levels[0].volume - levels[1].volume, 0.0f);
+    for (BridgeLevel& level : levels) level.volume += rest;
+}
+
 // §4.6: car capacity falls near intersections (the tuned factors 0.7 / 0.8 / 0.9 at 0 / 1 / 2 cells).
 // Port (mod "realistic"): a roundabout's cells are no intersections. A changed road reaches the ring's other cells (2) and
-// their approaches (n - 1 = 2); the dirty rectangle, DoConnectionsChanged's 2 cells and n more, covers both.
+// their approaches (n - 1 = 2); the dirty rectangle, DoConnectionsChanged's 2 cells and n more, covers both. A bridge's levels do
+// not meet either: no intersection, and as on every elevated piece none near it counts.
 void cSC4TrafficSimulator::UpdateIntersectionData() {
     if (!IntersectionDirty() || cellsX_ <= 0) return;
     const int n = tunables_.count_ec0;
@@ -953,11 +1078,11 @@ void cSC4TrafficSimulator::UpdateIntersectionData() {
     x1 = std::min(x1 + n, cellsX_ - 1); z1 = std::min(z1 + n, cellsZ_ - 1);
     intersectionDirty_ = false;
     struct Frame { int x, z, depth, side; };
-    const auto junction = [this](const NetworkInfo& at, int x, int z) { return at.connectionCount > 2 && !Roundabout(x, z); };
+    const auto junction = [this](const NetworkInfo& at, int x, int z) { return at.connectionCount > 2 && at.highway != HighwayCell::Bridge && !Roundabout(x, z); };
     for (int x = x0; x <= x1; ++x)
         for (int z = z0; z <= z1; ++z) {
             NetworkInfo* info = FindNetworkInfo(1, x, z);
-            if (!info || info->pieceType == 2) continue;
+            if (!info || info->pieceType == 2 || info->highway == HighwayCell::Bridge) continue;
             int best = n + 1;
             if (junction(*info, x, z)) best = 0;
             else {
@@ -979,7 +1104,7 @@ void cSC4TrafficSimulator::UpdateIntersectionData() {
                         stack.push_back({nx, nz, f.depth + 1, 0});
                 }
             }
-            info->inverseCapacity = tunables_.inverse_e58[info->pieceType];
+            info->inverseCapacity = RoadInverseCapacity(*info);
             if (best < n && std::size_t(best) < tunables_.inverse_ec8.size())
                 info->inverseCapacity = info->inverseCapacity * tunables_.inverse_ec8[std::size_t(best)];
         }
@@ -1275,6 +1400,8 @@ void cSC4TrafficSimulator::DoPostCityInit() {
                          loaded_.switches.size());
     }
     realisticJunctions_ = host_->RealisticJunctions();
+    const auto shipped = [this](int k) { return std::fabs(tunables_.inverse_e58[std::size_t(k)] * kShippedHighwayCapacity - 1.0f) < 1e-4f; };
+    highwayRules_ = realisticJunctions_ && !native::NamOn() && shipped(2) && shipped(12) && tunables_.value_bd4 == 0.0f;
     DoConnectionsChanged(0, 0, cellsX_ - 1, cellsZ_ - 1);
     // register the neighbour connections (an Add for each, in list order), then one pool sweep (traffic-network.md §2.7.2)
     std::vector<void*> connections;
@@ -1339,6 +1466,7 @@ void cSC4TrafficSimulator::DoPostCityInit() {
                      loaded_.edgeDensities.size(), switchTraffic);
     }
     ResumeLoadedCycle();
+    for (auto& [cell, levels] : bridges_) SumBridge(CellKeyX(cell), CellKeyZ(cell), levels);   // the saved place in the cycle is known now
     // the record's densities are in edgeDensities_ now: the read buffer (84 MB in a 512 city) is not kept for the city's life
     decltype(loaded_.edgeDensities)().swap(loaded_.edgeDensities);
     // strategy buckets from the lots, in list order
@@ -2287,14 +2415,19 @@ bool cSC4TrafficSimulator::CreateMaps(const cSC4LimitTimer& timer) {
             any = true;
             float& vol = volume_[std::size_t(n)]->GetGridData()[std::size_t(x)][std::size_t(z)];
             if (n != 2 && n != 3) b = std::max(b, vol);
-            const float r = vol * info.inverseCapacity;
+            const auto bridge = n == 1 && info.highway == HighwayCell::Bridge ? bridges_.find(CellKey(x, z)) : bridges_.end();
+            BridgeLevel road{vol, info.inverseCapacity};
+            if (bridge != bridges_.end())   // port: the fuller level
+                for (const BridgeLevel& level : bridge->second)
+                    if (&level == &bridge->second[0] || level.volume * level.inverseCapacity > road.volume * road.inverseCapacity) road = level;
+            const float r = road.volume * road.inverseCapacity;
             d = std::max(d, r);
             // a road or street cell joining more than three pieces is accident prone with the chance
             // accidentByCongestion(volume / capacity) x accidentByCapacity(capacity)
             if (std::uint32_t(n - 1) < 2u && info.connectionCount > 3) {
                 const float byCongestion = accidentByCongestion_.GetOutputValue(r);
                 if (0.0f < byCongestion) {
-                    const float chance = accidentByCapacity_.GetOutputValue(1.0f / info.inverseCapacity) * byCongestion;
+                    const float chance = accidentByCapacity_.GetOutputValue(1.0f / road.inverseCapacity) * byCongestion;
                     if (0.0f < chance) AddIntersectionToAccidentProneList(x, z, chance);
                 }
             }
@@ -2313,6 +2446,8 @@ bool cSC4TrafficSimulator::CreateMaps(const cSC4LimitTimer& timer) {
             ++row.records;
             vol = vol * tunables_.value_bd4;
             if (n == 1) vol += GetBackgroundTraffic(x, z);
+            if (bridge != bridges_.end())
+                for (BridgeLevel& level : bridge->second) level.volume = vol;   // the background alone
         }
         bool switchHere = false;
         if (const std::uint32_t id = SwitchIdAt(x, z)) {
@@ -2766,12 +2901,21 @@ void cSC4TrafficSimulator::ApplyRoute(const std::vector<std::uint8_t>& route, st
         const float q = t == 1 ? nCar : n;
         const std::uint32_t qi = RoundHalfEven(q);
         if (unsigned(rec.x) < unsigned(cellsX_) && unsigned(rec.z) < unsigned(cellsZ_)) {
+            int e = rec.entry, o = rec.exit;
+            if (i == 0) e = rec.x < r.x0 ? 2 : rec.x > r.x1 ? 0 : rec.z < r.z0 ? 3 : 1;
             // 1. volume
-            if (GetNetworkInfo(kNetworkOfType[t], rec.x, rec.z) && tunables_.travelTypeEnabled[std::size_t(t)]) {
+            if (const NetworkInfo* info = GetNetworkInfo(kNetworkOfType[t], rec.x, rec.z); info && tunables_.travelTypeEnabled[std::size_t(t)]) {
                 float& vol = own ? own->Cars(kNetworkOfType[t], rec.x, rec.z)
                                  : volume_[std::size_t(kNetworkOfType[t])]->GetGridData()[std::size_t(rec.x)][std::size_t(rec.z)];
                 vol += q;
                 if (mode == 2) vol += q;
+                const auto bridge = info->highway == HighwayCell::Bridge ? bridges_.find(CellKey(rec.x, rec.z)) : bridges_.end();
+                if (bridge != bridges_.end())   // port: its level too (a route with no known side here: both)
+                    for (int a = 0; a < 2; ++a) {
+                        if (e >= 0 && a != (e & 1)) continue;
+                        float& level = own ? own->Cars(PathGraph::kLevelSums + a, rec.x, rec.z) : bridge->second[std::size_t(a)].volume;
+                        level += mode == 2 ? q + q : q;
+                    }
             }
             // 2. transit switch: its load and fee, unless the route passes under it by subway
             if (const std::uint32_t id = SwitchIdAt(rec.x, rec.z); id != lastSwitch) {
@@ -2786,8 +2930,6 @@ void cSC4TrafficSimulator::ApplyRoute(const std::vector<std::uint8_t>& route, st
                 lastSwitch = id;
             }
             // 3. edge density
-            int e = rec.entry, o = rec.exit;
-            if (i == 0) e = rec.x < r.x0 ? 2 : rec.x > r.x1 ? 0 : rec.z < r.z0 ? 3 : 1;
             const bool last = i + 1 == records.size();
             if (last) {
                 if (mode == 1) {

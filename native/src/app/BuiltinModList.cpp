@@ -371,9 +371,10 @@ const std::vector<BuiltinMod>& BuiltinMods() {
         {"realistic", "Realistic City",
          "The Taxes window shows, for homes, shops and industry, the highest tax rate your city still accepts, and a rate "
          "you chose above it in red. Demand goes by your highest rate of the last months (90 days as shipped), so a lower "
-         "rate takes that long to count. A small one-way roundabout (2x2 or 3x3) loses no road capacity as other junctions do, "
-         "and pointing at a road names its junction. Schools, hospitals, landmarks, power plants and other placed buildings offer "
-         "jobs in realistic numbers, and every building's jobs of each wealth reach the commute. The slider does the same for zoned "
+         "rate takes that long to count. A small one-way roundabout (2x2 or 3x3) loses no road capacity as other junctions do. "
+         "A highway ramp of one lane carries 1,200 cars instead of 4,000, and where a highway crosses a road on a bridge each has its "
+         "own traffic, for routes and jams; the figures shown there are for both. Pointing at a road names its junction. Schools, "
+         "hospitals, landmarks, power plants and other placed buildings offer jobs in realistic numbers, and every building's jobs of each wealth reach the commute. The slider does the same for zoned "
          "buildings by their size: fewer people in low- and medium-wealth homes, more jobs in offices and industry; above 0% it "
          "replaces the Industry Jobs Multiplier. Standing buildings follow after about a month. Takes effect when the game starts.",
          kCity, MakeAmount("People and jobs", "%.0f%%", 0, 100, 10, 0, 0, 100), RealisticCity(), nullptr, false, true},
