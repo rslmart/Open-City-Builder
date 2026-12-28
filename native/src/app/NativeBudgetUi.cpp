@@ -124,6 +124,10 @@ public:
     bool WindowManagerIsModal() override { WinMgr* manager = ActiveWinMgr(); return manager && manager->IsModal(); }   // RZ::WM() vslot 0x150
     sc4::cSC4BudgetSimulator* Budget() override { return Component<sc4::cSC4BudgetSimulator>(sc4::CityComponent::BudgetSimulator, sc4::kGZCLSID_cSC4BudgetSimulator); }
     int HighestAcceptedTax(int taxType) override { return native::HighestAcceptedTax(taxType); }
+    int TaxHistoryDays() override {
+        auto* demand = Component<sc4::cSC4DemandSimulator>(sc4::CityComponent::DemandSimulator, sc4::kGZCLSID_cSC4DemandSimulator);
+        return demand ? static_cast<int>(demand->HistoryDays()) : 0;
+    }
     sc4::IOrdinanceBudgetApi* Ordinances() override { return &ordinances_; }
     sc4::INeighborsBudgetApi* Neighbors() override { return CityNeighborsSimulator() ? &neighbors_ : nullptr; }
     cIGZMessageServer2* Messages() override { return SL::spMS2; }

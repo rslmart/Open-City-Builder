@@ -655,12 +655,12 @@ void cSC4BudgetUIWinProc::SetTaxes() {
         total += static_cast<std::uint32_t>(income * factor);
     }
     SetFormattedAmountInTextControl(0x502, total);
-    ShowTaxLimits();
+    ShowTaxLimits(*budget);
 }
 
-void cSC4BudgetUIWinProc::ShowTaxLimits() {
-    cSC4BudgetSimulator* const budget = CityBudget();
-    if (!budget || !Control(kBudgetUITaxLimitIds[0])) return;   // without the mod the dialog has no lines for them
+// Known limits: with a plugin's curve that rises somewhere, a rate under the limit can fail; the words are English in every language.
+void cSC4BudgetUIWinProc::ShowTaxLimits(cSC4BudgetSimulator& budget) {
+    if (!Control(kBudgetUITaxLimitIds[0])) return;   // without the mod the dialog has no lines for them
     static const char* const kTags[kBudgetUITaxCount] = {
         "R-\xc2\xa7", "\xc2\xa7\xc2\xa7", "\xc2\xa7\xc2\xa7\xc2\xa7",
         "CS-\xc2\xa7", "\xc2\xa7\xc2\xa7", "\xc2\xa7\xc2\xa7\xc2\xa7", "CO-\xc2\xa7\xc2\xa7", "\xc2\xa7\xc2\xa7\xc2\xa7",
@@ -680,10 +680,16 @@ void cSC4BudgetUIWinProc::ShowTaxLimits() {
             if (Controls()->GetChildAsRecursive(kBudgetUITaxEditBase + static_cast<std::uint32_t>(type), gz::kGZIID_cIGZWinTextEdit,
                                                 reinterpret_cast<void**>(&edit))) {
                 // packed RGB: the panel's red, or the script's own green
-                edit->SetColor(gz::cIGZWinTextEdit::kColorText, TenthsFromRate(budget->GetTaxRate(type)) > limit ? 0xff770000u : 0xff006600u);
+                edit->SetColor(gz::cIGZWinTextEdit::kColorText, TenthsFromRate(budget.GetTaxRate(type)) > limit ? 0xff770000u : 0xff006600u);
                 edit->AsIGZWin()->InvalidateSelfAndParents();
                 edit->Release();
             }
+        }
+        // the demand takes the highest rate of the recent days, so a rate just lowered does not count yet
+        if (const int days = block == 0 ? g_host->TaxHistoryDays() : 0; days > 0) {
+            cRZString wait;
+            wait.Sprintf("      lower  rates  count  after  %d  days", days);
+            line.AppendString(wait);
         }
         SetCaptionById(kBudgetUITaxLimitIds[block], line);
     }

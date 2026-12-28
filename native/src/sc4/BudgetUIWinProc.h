@@ -261,6 +261,8 @@ public:
     virtual ~IBudgetUIWinProcHost() = default;
     // Port (mod "realistic"): cSC4DemandSimulator::HighestAcceptedTax of the city.
     virtual int HighestAcceptedTax(int taxType) { return -1; }
+    // The days of tax history whose highest rate the demand takes (the live tuning's); 0 when not known.
+    virtual int TaxHistoryDays() { return 0; }
     virtual cIGZWin* ViewWindow() = 0;                          // SL::spView3D vslot 0x18 (cISC4View3DWin::AsIGZWin)
     // SC4CreateWindowFromScript(key, parent, id, iid, out) @ 0x100039bf7; one reference on success.
     virtual bool CreateWindowFromScript(const cGZPersistResourceKey& key, cIGZWin* parent, std::uint32_t id,
@@ -323,7 +325,7 @@ public:
     void SetFormattedAmountInTextControl(std::uint32_t id, std::int64_t amount);   // @ 0x1002e58bc
     void PrintPercentageString(int whole, int fraction, cRZString& out);          // @ 0x1002e59b2
     void SetTaxes();                         // @ 0x1002e5a70
-    void ShowTaxLimits();                    // port: the accepted rates, and the chosen ones above them in red
+    void ShowTaxLimits(cSC4BudgetSimulator& budget);   // port: the accepted rates, and the chosen ones above them in red
     void UpdateBalanceSheetInfo();           // @ 0x1002e5b7e
     void CalculateValues();                  // @ 0x1002e8674
 

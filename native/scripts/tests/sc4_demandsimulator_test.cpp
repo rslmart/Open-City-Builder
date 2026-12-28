@@ -788,6 +788,7 @@ int main() {
                 const cSC4Demand* demand = sim->GetDemand(kDemandChannels[type].demandId, 0);
                 return demand->GetTaxModifier() + demand->GetEconomyModifier();
             };
+            CHECK(modifierAt(limit - 1) >= 0.0f);
             CHECK(modifierAt(limit) >= 0.0f);
             CHECK(modifierAt(limit + 1) < 0.0f);
         }
