@@ -1133,7 +1133,7 @@ public:
     void RunGraphicOptionsDialog() override {
         native::RunGraphicOptionsDialog([] { return BootApplication() ? BootApplication()->GetPreferences() : nullptr; });
     }
-    void FormatNumber(int value, cRZString& out) override {
+    void FormatNumber(std::int64_t value, cRZString& out) override {
         // thousands separated by commas, as the English language utility makes them
         std::string digits = std::to_string(value < 0 ? -value : value);
         for (int i = int(digits.size()) - 3; i > 0; i -= 3) digits.insert(std::size_t(i), ",");

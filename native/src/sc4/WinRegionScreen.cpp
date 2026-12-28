@@ -1085,7 +1085,7 @@ void cSC4WinRegionScreen::SetUserPreferencesToCurrentPosition() {   // @ 0x10023
 }
 
 void cSC4WinRegionScreen::UpdatePopulation() {   // @ 0x10023c54c
-    int total = 0;
+    std::int64_t total = 0;   // port: a region of large cities has more than 2^31 people
     for (const RegionViewCity& city : cities_) {
         RegionCityRef* cityRef = GetOrCreateRegionalCity(city, false);
         if (cityRef && cityRef->get()) total += cityRef->get()->GetPopulation();

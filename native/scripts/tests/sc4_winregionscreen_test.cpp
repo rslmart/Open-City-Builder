@@ -299,7 +299,7 @@ struct FakeHost final : IRegionScreenHost {
     std::uint8_t opacityFirst = 0, opacitySecond = 0;
     std::uint32_t erosion[3] = {0, 0, 0};
     std::uint32_t regionHeights[2] = {0, 0};
-    int formatted = -1;
+    std::int64_t formatted = -1;
     int quitFlag = -1;
 
     cIGZMessageServer2* MessageServer2() override { return &messages; }
@@ -387,7 +387,7 @@ struct FakeHost final : IRegionScreenHost {
         regionHeights[0] = first; regionHeights[1] = second;
     }
     void ActivatePanelButton(cIGZWin*, cIGZWin*) override { log.push_back("activatePanel"); }
-    void FormatNumber(int value, cRZString& out) override {
+    void FormatNumber(std::int64_t value, cRZString& out) override {
         formatted = value;
         const std::string text = std::to_string(value);
         out.AssignFromCString(text.c_str());
@@ -752,6 +752,13 @@ int main() {
         screen->UpdatePopulation();
         CHECK(host.formatted == 12);
         CHECK(std::strcmp(populationWindow->GetCaption().ToChar(), "12") == 0);
+        // port: more people than 32 bits hold, as a large region of large cities has
+        cityA->population = 2000000000;
+        cityB->population = 200000000;
+        screen->UpdatePopulation();
+        CHECK(std::strcmp(populationWindow->GetCaption().ToChar(), "2200000000") == 0);
+        cityA->population = 5;
+        cityB->population = 7;
     }
 
     // --- LaunchCity / LaunchRegionalCity
