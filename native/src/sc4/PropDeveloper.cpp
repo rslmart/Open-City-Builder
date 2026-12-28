@@ -1,3 +1,4 @@
+#include "platform/CityLock.h"
 #include "platform/CrtRand.h"
 #include "platform/SimClock.h"
 #include "sc4/CellKey.h"
@@ -709,15 +710,20 @@ void cSC4PropDeveloper::DoIdle(std::uint32_t elapsed) {
 
 // @ 0x1001243ae. The night power sweep: every 200 accumulated seconds, update one eighth of the state props.
 void cSC4PropDeveloper::DoAnimationTick(std::uint32_t seconds) {
+    // Port (mod "simthread"): a step that does an eighth of a big city at once is long, so each animation tick (up to 30 a second)
+    // does the share of its own time instead. The batch, which is saved, stays.
+    const bool spread = platform::CityWorkerExists() && platform::CityLockData().mode == platform::SimThreadMode::Normal;
     animationSeconds_ += seconds;
-    if (animationSeconds_ <= kPropAnimationStepSeconds) return;
+    if (spread ? seconds == 0 : animationSeconds_ <= kPropAnimationStepSeconds) return;
     animationSeconds_ = 0;
     const std::int32_t mode = animationMode_;
     const float cellX = g_host->City()->CellSizeX();   // city vslot 0x2d8
     const float cellZ = g_host->City()->CellSizeZ();   // city vslot 0x2e0
     std::uint32_t index = animationIndex_;
     const std::uint32_t count = static_cast<std::uint32_t>(stateProps_.size());
-    std::uint32_t end = animationBatch_ + index;
+    std::uint32_t portion = animationBatch_;
+    if (spread) portion = std::max(1u, portion * std::min(seconds, kPropAnimationStepSeconds) / kPropAnimationStepSeconds);
+    std::uint32_t end = portion + index;
     if (static_cast<std::int32_t>(count) < static_cast<std::int32_t>(end)) {
         animationMode_ = 0;
         end = count;

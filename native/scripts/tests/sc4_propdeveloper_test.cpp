@@ -11,6 +11,7 @@
 // cSC4LotConfigurationObject records, the network lot is a real cSC4NetworkLot and the prop occupants are
 // fakes implementing cISC4PropOccupant / cISC4Occupant (the two recovered classes are not linked here).
 
+#include "platform/CityLock.h"
 #include "sc4/PropDeveloper.h"
 
 #include <cmath>
@@ -61,6 +62,7 @@ struct FakeProp final : cISC4PropOccupant {
     std::uint32_t datePropType = 0, dateSpan = 0;
     std::uint8_t dateMonth = 0, dateDay = 0;
     int dateTicks = 0;
+    int stateSets = 0;
     int refs = 1;
 
     bool QueryInterface(std::uint32_t iid, void** out) override {
@@ -79,7 +81,7 @@ struct FakeProp final : cISC4PropOccupant {
     void SetPropType(std::uint32_t type) override { propType = type; }
     std::int32_t GetOrientation() const override { return 0; }
     bool SetOrientation(std::int32_t) override { return true; }
-    void SetState(std::uint32_t value) override { state = value; }
+    void SetState(std::uint32_t value) override { state = value; ++stateSets; }
     std::uint32_t GetState() const override { return state; }
     void SetTimeOfDayRange(float start, float end) override { timeStart = start; timeEnd = end; }
     void GetTimeOfDayRange(float& start, float& end) const override { start = timeStart; end = timeEnd; }
@@ -1008,6 +1010,50 @@ void TestDayTickAndAnimation() {
     fixture.Drop(developer);
 }
 
+// Mod "simthread": each tick takes the batch's share of its time; a sweep may pass from one way to the other and back.
+void TestAnimationWithSimThread() {
+    Fixture fixture;
+    auto* developer = fixture.MakeDeveloper();
+    CHECK(developer->Init());
+    std::vector<FakeOccupant*> props;
+    for (int i = 0; i < 64; ++i) {
+        props.push_back(fixture.MakeProp(0x2977aa47, 16.0f * (i % 8), 0.0f, 16.0f * (i / 8)));
+        AddByte(props.back()->holder, kPropPropertyNightState, 1);
+        developer->HandleInsertOccupant(props.back());
+    }
+    cRZMessage2Standard lightsOff;
+    lightsOff.SetType(kPropMessageLightsOff);
+    CHECK(developer->DoMessage(&lightsOff));
+    CHECK(developer->AnimationBatch() == 8);
+    for (FakeOccupant* prop : props) prop->prop.state = 1, prop->prop.stateSets = 0;
+    const auto tick = [&](std::uint32_t milliseconds) {
+        const auto sets = [&] {
+            int n = 0;
+            for (FakeOccupant* prop : props) n += prop->prop.stateSets;
+            return n;
+        };
+        const int before = sets();
+        developer->DoAnimationTick(milliseconds);
+        return sets() - before;
+    };
+    const auto thread = [](bool on) {
+        platform::CityLockData().mode = platform::SimThreadMode::Normal;
+        platform::CityLockData().worker = on;
+    };
+    CHECK(tick(150) == 0 && tick(100) == 8);
+    thread(true);
+    CHECK(tick(0) == 0 && tick(50) == 2 && tick(50) == 2);   // a quarter at 50 ms
+    CHECK(tick(500) == 8);                                  // never more than the batch
+    thread(false);
+    CHECK(tick(150) == 0 && tick(100) == 8);
+    thread(true);
+    while (developer->AnimationMode() != 0) tick(50);
+    thread(false);
+    for (FakeOccupant* prop : props) CHECK(prop->prop.stateSets == 1 && prop->prop.state == 0);
+    CHECK(developer->AnimationBatch() == 8);
+    fixture.Drop(developer);
+}
+
 void TestLotStateAndPower() {
     Fixture fixture;
     fixture.host.city.cellX = 16.0f;
@@ -1548,6 +1594,7 @@ int main() {
     TestOccupantInsertAndRemove();
     TestMinuteChanged();
     TestDayTickAndAnimation();
+    TestAnimationWithSimThread();
     TestLotStateAndPower();
     TestSigns();
     TestTractWalk();
