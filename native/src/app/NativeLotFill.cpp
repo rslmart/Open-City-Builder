@@ -11,6 +11,7 @@
 #include "app/NativeFlora.h"
 #include "app/NativeModelMaker.h"
 #include "app/NativeMods.h"
+#include "app/NativePower.h"
 #include "app/NativeZoneDeveloperHost.h"
 #include "gz/cIGZMessage2.h"
 #include "platform/PerfLog.h"
@@ -21,6 +22,7 @@
 #include "sc4/FloraOccupant.h"
 #include "sc4/FloraSimulator.h"
 #include "sc4/Lot.h"
+#include "sc4/PowerSimulator.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/cSC4City.h"
 #include "sc4/cSC4ZoneManager.h"
@@ -72,7 +74,8 @@ struct CityReader {
         const int block[2] = {blockX + 0x40, blockZ + 0x40};
         OccupantList found;
         occupants->GetOccupantsByOccupantManagerCells(found, block, block, static_cast<cISC4OccupantFilter*>(nullptr), 0xffffffffu);
-        for (cISC4Occupant* occupant : found) ReadOccupant(map, *occupant);
+        for (cISC4Occupant* occupant : found)
+            ReadOccupant(map, *occupant, [](cISC4Occupant* one, int& x, int& z) { return NativePowerHost()->WireCell(one, x, z); });
         occupants->ReleaseOccupantList(found);
     }
 
@@ -109,7 +112,8 @@ public:
         const double start = platform::PerfNowMs();
         switch (message->GetType()) {
             case kAnimationTickMessage:
-                reading_ ? Read(start) : Show(start);
+                if (cSC4App* app = BootApplication(); pieces_.Allowed(app ? app->GetPreferences() : nullptr, CityModelMaker()))
+                    reading_ ? Read(start) : Show(start);
                 longestTick_ = std::max(longestTick_, platform::PerfNowMs() - start);
                 break;
             case kMsgCityInitDone: Open(); break;
@@ -141,9 +145,7 @@ private:
     void Open() {
         Close();
         cSC4City* city = HostCity();
-        cSC4App* app = BootApplication();
-        const std::uint8_t* preferences = app ? app->GetPreferences() : nullptr;
-        if (!city || !BuiltinModOn("lotfill") || (preferences && preferences[0xf16] == 1)) return;   // City Detail (app/NativeCityDetail.cpp): low
+        if (!city || !BuiltinModOn("lotfill")) return;
         const CityReader reader;
         if (!reader.terrain || !reader.zones || !reader.occupants) return;
         reading_ = std::make_unique<Reading>();

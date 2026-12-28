@@ -3,9 +3,11 @@
 // (cSC4ModelMakerUtility), the resource manager + the S3D resource, and the two helper objects. The occupant, the
 // placeable object, the model instance and the two managers are scripted fakes so the tests can watch every call.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <list>
@@ -14,6 +16,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "app/NativeLotFill.h"
@@ -3258,16 +3261,24 @@ int main() {
         CHECK(nothingLeft());
         pieces.Show(*maker, 3, 2, view, make, inTime);   // and comes back for the new zoom
         CHECK(lawns.models == 1 && shown(0) == 1 && made[0]->placeable->zooms == 1u << 3 && made[0]->placeable->rotations == 1u << 2);
+        std::vector<std::uint8_t> preferences(0x1000);
+        const auto tick = [&](std::uint8_t detail) {   // City Detail, changed while the city is open
+            preferences[0xf16] = detail;
+            if (pieces.Allowed(preferences.data(), maker)) pieces.Show(*maker, 3, 2, view, make, inTime);
+        };
+        tick(1);
+        CHECK(nothingLeft());
+        tick(3);
+        CHECK(lawns.models == 1 && shown(0) == 1 && shown(2) == 1);
         pieces.Clear(maker);
         CHECK(nothingLeft() && pieces.places.empty());
         for (FakeOccupant* one : made) {
             one->placeable->Release();
             one->Release();
         }
-        sc4::SetPlaceableHost(nullptr);
 
-        // A cell with a power pole in it or a wire over it stays empty, though the open strip between the lots goes on around it.
-        const auto filled = [](std::uint32_t type) {
+        // A cell that the power simulator's look-up names (a pole, a wire over it, a pylon) stays empty; the open strip goes on around it.
+        const auto filled = [](bool wired) {
             sc4::lotfill::Map map;
             map.width = map.depth = 16;
             map.cells.resize(16 * 16);
@@ -3275,21 +3286,61 @@ int main() {
             for (int i = 0; i < 16 * 16; ++i)
                 if (i % 16 != 8) map.cells[i] = {sc4::lotfill::Ground::Lot, sc4::lotfill::Kind::House2};
             FakeOccupant occupant;
-            occupant.type = type;
-            occupant.position[0] = 8.5f * 16, occupant.position[2] = 5.5f * 16;
-            native::ReadOccupant(map, occupant);
+            native::ReadOccupant(map, occupant, [wired](sc4::cISC4Occupant*, int& x, int& z) { return x = 8, z = 5, wired; });
             bool there = false, beside = false;
             for (const sc4::lotfill::Piece& piece : sc4::lotfill::Fill(map))
-                for (const sc4::lotfill::FillCell& cell : piece.cells) {
-                    const bool any = cell.lawn || !cell.objects.empty();
-                    (cell.z == 5 ? there : beside) |= any;
-                }
+                for (const sc4::lotfill::FillCell& cell : piece.cells) (cell.z == 5 ? there : beside) |= cell.lawn || !cell.objects.empty();
             return std::pair(there, beside);
         };
-        CHECK(filled(0) == std::pair(true, true));   // nothing the reader knows
-        CHECK(filled(sc4::kModelOccupantTypeNetworkShadow) == std::pair(false, true));
-        CHECK(filled(sc4::kOccupantTypePowerLine) == std::pair(false, true));
+        CHECK(filled(false) == std::pair(true, true));
+        CHECK(filled(true) == std::pair(false, true));
 
+        // LOTFILL_TIMES=1: the steps that are not cut into ticks, on a dense made-up city (rows of lots with a cell between two, roads, open fields).
+        for (const int size : {256, 1024}) {
+            if (!std::getenv("LOTFILL_TIMES")) break;
+            auto last = std::chrono::steady_clock::now();
+            const auto ms = [&last] {
+                const auto now = std::chrono::steady_clock::now();
+                return std::chrono::duration<double, std::milli>(now - std::exchange(last, now)).count();
+            };
+            sc4::lotfill::Map map;
+            map.width = map.depth = size;
+            map.cells.resize(std::size_t(size) * size);
+            map.heights.resize(std::size_t(size + 1) * (size + 1), 300.0f);
+            const double open = ms();
+            for (int i = 0; i < size * size; ++i) {
+                const int x = i % size % 8, z = i / size % 12;
+                if (x == 7 || z == 6) map.cells[i].ground = sc4::lotfill::Ground::Network;
+                else if (x != 3 && z < 6) map.cells[i] = {sc4::lotfill::Ground::Lot, sc4::lotfill::Kind(1 + i / 8 % 10)};
+            }
+            ms();
+            sc4::lotfill::Filling filling(map);
+            const double rule = ms();
+            native::LotFillPieces city;
+            int strips = 0, edges = 0;
+            double longest = 0, all = 0;
+            for (sc4::lotfill::Piece piece; filling.Next(piece);) {
+                ++(piece.edge ? edges : strips);
+                for (sc4::lotfill::FillCell& cell : piece.cells)
+                    if (cell.lawn || !cell.objects.empty()) city.places.push_back({std::move(cell)});
+                const double one = ms();
+                longest = std::max(longest, one), all += one;
+            }
+            host.terrainX = host.terrainZ = size;
+            maker->DoPostCityInit();
+            double scan[8];
+            for (int i = 0; i < 8; ++i) {   // the view moves on by a cell: 160 x 160 cells, a large window at the farthest zoom with pieces
+                host.groundRect[0] = host.groundRect[1] = 16.0f * (40 + i), host.groundRect[2] = host.groundRect[3] = 16.0f * (200 + i);
+                maker->UpdateModelLoadRect();
+                ms();
+                city.Show(*maker, 2, 1, {40 + i, 40 + i, 200 + i, 200 + i}, [](const auto&, int, int) { return nullptr; }, atOnceUp);
+                scan[i] = ms();
+            }
+            std::printf("lotfill times, %d: %d strips, %d edge pieces, %zu cells with pieces; open %.2f ms, rule %.2f ms, longest piece %.3f ms (all %.1f), "
+                        "queue after a move %.2f..%.2f ms (%zu waiting)\n", size, strips, edges, city.places.size(), open, rule, longest, all,
+                        *std::min_element(scan, scan + 8), *std::max_element(scan, scan + 8), city.Waiting());
+        }
+        sc4::SetPlaceableHost(nullptr);
         maker->Shutdown();
         maker->Release();
         viewFilter->Release();

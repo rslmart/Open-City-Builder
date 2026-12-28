@@ -20,16 +20,18 @@
 #include "sc4/NetworkOccupant.h"
 #include "sc4/NetworkTool.h"
 #include "sc4/PlaceableObject.h"
-#include "sc4/PowerLineOccupant.h"
 #include "sc4/PropManager.h"
 #include "sc4/PropOccupantInterface.h"
 
 namespace native {
 
-// What stands on open land, into the map's cells: by the box, with the inset of the occupant manager's query for city cells.
-inline void ReadOccupant(sc4::lotfill::Map& map, sc4::cISC4Occupant& occupant) {
+// What stands on open land, into the map's cells: by the box, with the inset of the occupant manager's query for city cells. A power pole,
+// a wire over a cell and a network's pylon: the cell that `wire` tells (the power simulator's look-up, IPowerHost::WireCell).
+template <class Wire>
+void ReadOccupant(sc4::lotfill::Map& map, sc4::cISC4Occupant& occupant, Wire wire) {
     using namespace sc4;
     using lotfill::Ground;
+    if (int x = 0, z = 0; wire(&occupant, x, z) && x >= 0 && z >= 0 && x < map.width && z < map.depth) map.cells[std::size_t(z) * map.width + x].planted = true;
     float low[3], high[3];
     occupant.GetBoundingBox(low, high);
     Ground ground = Ground::Open;   // a plant or the like: the cell stays open, and empty
@@ -42,11 +44,6 @@ inline void ReadOccupant(sc4::lotfill::Map& map, sc4::cISC4Occupant& occupant) {
                 const float x = (low[0] + high[0]) / 2, z = (low[2] + high[2]) / 2, w = (high[0] - low[0]) / 2, d = (high[2] - low[2]) / 2;
                 low[0] = x - d, high[0] = x + d, low[2] = z - w, high[2] = z + w;
             }
-            break;
-        case kModelOccupantTypeNetworkShadow:   // a power pole; its box is that of all its wires, and they have an occupant in each cell they cross
-        case kOccupantTypePowerLine:
-            occupant.GetPosition(low);
-            std::copy(low, low + 3, high);
             break;
         case kModelOccupantTypeNetwork: {
             constexpr auto bit = [](eNetworkType type) { return kFlagForNetworkType[type]; };
@@ -103,7 +100,14 @@ public:
             if (timeIsUp()) return;
         }
     }
+    // City Detail (the preferences' byte 0xf16, app/NativeCityDetail.cpp) on Low takes all of it away; back on High it is made again.
+    bool Allowed(const std::uint8_t* preferences, sc4::cSC4ModelMaker* maker) {
+        if (!preferences || preferences[0xf16] != 1) return true;
+        Hide(maker);
+        return false;
+    }
     void Hide(sc4::cSC4ModelMaker* maker) {
+        if (made_.x0 == kNone.x0) return;   // nothing was made
         for (Place& place : places) TakeAway(place, maker);
         queue_.clear();
         made_ = kNone;
