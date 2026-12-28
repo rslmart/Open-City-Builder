@@ -233,6 +233,17 @@ void TestDefaults() {
     array.refCount = 0;
 }
 
+// Every model instance counts its meshes' arrays, and a big city has more than 65,535 instances of one model.
+void TestManyUsersOfOneArray() {
+    std::vector<s3d::cS3DVertexArray*> users(70000, nullptr);
+    auto* array = new s3d::cS3DVertexArray();
+    array->data.assign(0x14, 7);
+    for (s3d::cS3DVertexArray*& user : users) s3d::AssignMeshVertexArray(user, array);
+    for (std::size_t i = 1; i < users.size(); ++i) s3d::AssignMeshVertexArray(users[i], nullptr);
+    CHECK(array->refCount == 1 && array->data == std::vector<std::uint8_t>(0x14, 7));
+    s3d::AssignMeshVertexArray(users[0], nullptr);   // the last one: the address check catches a second or an early free
+}
+
 void TestSetModelConvertsMeshes() {
     MeshFixture fixture({TriangleSpec()});
     s3d::cS3DVertexArray* original = fixture.originals[0];
@@ -746,6 +757,7 @@ void TestReleaseModel() {
 
 int main() {
     TestDefaults();
+    TestManyUsersOfOneArray();
     TestSetModelConvertsMeshes();
     TestDestructorRestoresArrays();
     TestSetModelReplacesModel();
