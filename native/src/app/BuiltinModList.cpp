@@ -328,7 +328,8 @@ const std::vector<BuiltinMod>& BuiltinMods() {
         {"realistic", "Realistic City",
          "The Taxes window shows, for homes, shops and industry, the highest tax rate your city still accepts, and a rate "
          "you chose above it in red. Demand goes by your highest rate of the last months (90 days as shipped), so a lower "
-         "rate takes that long to count. It only shows this: nothing in the city changes. Takes effect when a city is opened.",
+         "rate takes that long to count; the tax lines change nothing in the city. A small one-way roundabout (2x2 or 3x3) loses "
+         "no road capacity as other junctions do, and pointing at a road names its junction. Takes effect when a city is opened.",
          kCity, {}, {}, nullptr, true},
         {"industryjobs", "Industry Jobs Multiplier",
          "Industrial buildings offer more jobs, and use power and water and pay taxes in proportion, so an industrial city "

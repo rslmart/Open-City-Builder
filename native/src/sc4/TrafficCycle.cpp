@@ -771,7 +771,47 @@ void cSC4TrafficSimulator::ApplyTransitSwitches(const SC4RectInt32& r1) {
         }
 }
 
+// port (mod "realistic"): a roundabout is the edge of a 2x2 or 3x3 square of local road (road, street, one-way, dirt road)
+// that cars can drive all the way round one way and never the other. Not one: a cell of it with road on all four sides (a road
+// goes through) or with a link off the map. Known limit: a one-way block of that size that other roads only meet at T joins
+// looks the same.
+bool cSC4TrafficSimulator::Roundabout(int x, int z) const {
+    constexpr std::uint32_t kLocalRoad = 1u << 0 | 1u << 3 | 1u << 10 | 1u << 11;   // network types
+    if (!realisticJunctions_) return false;
+    // the edge of `span` + 1 cells from (cx, cz), walked clockwise, driven clockwise or (`against`) the other way
+    const auto ring = [this](int cx, int cz, int span, bool against) {
+        for (int i = 0; i < 4 * span; ++i) {
+            if (unsigned(cx) >= unsigned(cellsX_) || unsigned(cz) >= unsigned(cellsZ_)) return false;
+            const NetworkInfo* info = FindNetworkInfo(1, cx, cz);
+            if (!info || !((kLocalRoad >> info->pieceType) & 1)) return false;
+            const int ahead = (2 + i / span) & 3;                      // the side the walk leaves through: E, S, W, N
+            const int behind = (ahead + (i % span ? 2 : 1)) & 3;       // and came in through (a corner turns)
+            const int from = against ? ahead : behind, to = against ? behind : ahead;
+            const unsigned mask = CellConnections(cx, cz).masks[1];
+            if (!((mask >> (to + 4 * from)) & 1) || (mask & (0x1111u << from))) return false;
+            int roads = 0;
+            for (int side = 0; side < 4; ++side) {
+                if (!((mask >> (4 * side)) & 0xf) && !(mask & (0x1111u << side))) continue;
+                ++roads;
+                if (unsigned(cx + kSideX[side]) >= unsigned(cellsX_) || unsigned(cz + kSideZ[side]) >= unsigned(cellsZ_)) return false;
+            }
+            if (roads == 4) return false;
+            cx += kSideX[ahead];
+            cz += kSideZ[ahead];
+        }
+        return true;
+    };
+    for (int span = 1; span <= 2; ++span)
+        for (int x0 = x - span; x0 <= x; ++x0)
+            for (int z0 = z - span; z0 <= z; ++z0)
+                if ((x == x0 || x == x0 + span || z == z0 || z == z0 + span) && (ring(x0, z0, span, false) || ring(x0, z0, span, true)))
+                    return true;
+    return false;
+}
+
 // §4.6: car capacity falls near intersections (the tuned factors 0.7 / 0.8 / 0.9 at 0 / 1 / 2 cells).
+// Port (mod "realistic"): a roundabout's cells are no intersections. A changed road reaches the ring's other cells (2) and
+// their approaches (n - 1 = 2); the dirty rectangle, DoConnectionsChanged's 2 cells and n more, covers both.
 void cSC4TrafficSimulator::UpdateIntersectionData() {
     if (!IntersectionDirty() || cellsX_ <= 0) return;
     const int n = tunables_.count_ec0;
@@ -781,19 +821,20 @@ void cSC4TrafficSimulator::UpdateIntersectionData() {
     x1 = std::min(x1 + n, cellsX_ - 1); z1 = std::min(z1 + n, cellsZ_ - 1);
     intersectionDirty_ = false;
     struct Frame { int x, z, depth, side; };
+    const auto junction = [this](const NetworkInfo& at, int x, int z) { return at.connectionCount > 2 && !Roundabout(x, z); };
     for (int x = x0; x <= x1; ++x)
         for (int z = z0; z <= z1; ++z) {
             NetworkInfo* info = FindNetworkInfo(1, x, z);
             if (!info || info->pieceType == 2) continue;
             int best = n + 1;
-            if (info->connectionCount > 2) best = 0;
+            if (junction(*info, x, z)) best = 0;
             else {
                 std::vector<Frame> stack{{x, z, 0, 0}};
                 while (!stack.empty()) {
                     Frame& f = stack.back();
                     if (f.side == 0) {   // entering the cell
                         const NetworkInfo* here = FindNetworkInfo(1, f.x, f.z);
-                        if (f.depth > 0 && here && here->connectionCount > 2) best = std::min(best, f.depth);
+                        if (f.depth > 0 && here && junction(*here, f.x, f.z)) best = std::min(best, f.depth);
                         if (!here || f.depth >= best || (CellConnections(f.x, f.z).wormhole & 2)) { stack.pop_back(); continue; }
                     }
                     if (f.side >= 4) { stack.pop_back(); continue; }
@@ -1101,6 +1142,7 @@ void cSC4TrafficSimulator::DoPostCityInit() {
             std::fprintf(stderr, "traffic: %zu transit switches from %zu lots, %zu of %zu saved loads restored\n", transitSwitches_.size(), lots.size(), restored,
                          loaded_.switches.size());
     }
+    realisticJunctions_ = host_->RealisticJunctions();
     DoConnectionsChanged(0, 0, cellsX_ - 1, cellsZ_ - 1);
     // register the neighbour connections (an Add for each, in list order), then one pool sweep (traffic-network.md §2.7.2)
     std::vector<void*> connections;
