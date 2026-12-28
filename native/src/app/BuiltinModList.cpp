@@ -182,7 +182,9 @@ std::vector<Rule> LowerBridges() {
 std::vector<Rule> BusierStreets() {
     constexpr std::uint32_t kAutomataGroup = 0xa998d30b;
     std::vector<Rule> rules = {Set(kAutomataGroup, 1, 0x4998c89f, kUint32, false, {1000}),
-                               Set(kAutomataGroup, 1, 0x4998c904, kUint32, false, {2048})};
+                               Set(kAutomataGroup, 1, 0x4998c904, kUint32, false, {2048}),
+                               // boats at every zoom (stored plus one; shipped 2); cars: cSC4VehicleManager
+                               Fixed(Set(kAutomataGroup, 1, 0x4998c91b, kUint8, false, {1}))};
     for (Rule r : {Set(kAutomataGroup, 1, 0x8a441c9c, kUint8, true, {5, 15}), Set(kAutomataGroup, 1, 0xea441c97, kUint8, true, {9, 25}),
                    Set(kAutomataGroup, 1, 0x4998c90b, kUint32, false, {100})}) {
         r.upToModded = true;
@@ -372,7 +374,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
         {"busierstreets", "Busier Streets",
          "More cars and people in the streets: at x4 up to 1,000 cars and 2,048 people instead of 250 and 512. Also longer "
          "trains and room for 100 boats instead of 20 (no more of either past x4). The city's traffic and commutes are "
-         "figured as before. A plugin with its own automata settings replaces these. After it is "
+         "figured as before. Cars, trains and boats show at every zoom. A plugin with its own automata settings replaces these. After it is "
          "turned off, the extra cars go away little by little. Takes effect when the game starts.",
          kTransportation, MakeAmount("Traffic shown", "x%.0f", 1, 8, 1, 4, 1, 4), BusierStreets()},
         {"nopower", "No Power Needed",
