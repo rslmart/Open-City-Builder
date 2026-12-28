@@ -1031,7 +1031,7 @@ public:
         cRZString path;
         Concrete(holder->get())->GetCitySaveFilePath(path);
         dbpf::Package package;
-        if (!package.Open(path.ToChar())) {
+        if (!package.Open(path.ToChar(), false)) {   // a large city's save has hundreds of MB; the pictures are a few
             if (std::getenv("SC4_DEBUG")) std::printf("region: city %d,%d cannot open %s\n", x, z, path.ToChar());
             return false;
         }
