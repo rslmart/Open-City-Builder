@@ -25,6 +25,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "platform/SimClock.h"
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/LotConfiguration.h"
@@ -1647,8 +1648,12 @@ GrowRecord GrowMixedTract(bool cache) {
 }
 
 void TestNetworkCellCache() {
+    // Two plays in one program: their lots and configurations lie at other addresses, and outside a fixed-step run the
+    // developer walks them by address. Fixed-step walks them by cell and id, so only the cache differs between the two.
+    platform::FixedStepState().on = true;
     const GrowRecord uncached = GrowMixedTract(false);
     const GrowRecord cached = GrowMixedTract(true);
+    platform::FixedStepState().on = false;
     CHECK(cached == uncached);
     CHECK(!uncached.candidateNetworks.empty());
     CHECK(uncached.constructions > 0);
