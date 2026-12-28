@@ -1,0 +1,260 @@
+// The interface's own look (app/UiLook.h, app/UiKit.h, gz/FinePicture.h): a picture of ours answers its old size and is drawn at the
+// screen's own pixels at every scale; every recipe has the old picture's size and lets clicks through where the old one did (read
+// from the player's own game files, SC4_TEST_GAME_DIR); a pack's picture wins; the setting survives the others.
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <png.h>
+
+#include "app/NativeGraphics.h"
+#include "app/NativeUi.h"
+#include "app/UiLook.h"
+#include "dbpf/DBPFReader.h"
+#include "gz/RZDraw.h"
+#include "platform/MainThread.h"
+#include "render/gd/GDriverBase.h"
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
+
+using native::UiLook;
+using native::uikit::Canvas;
+using native::uikit::Path;
+using native::uikit::Rgb;
+
+namespace native {
+std::string g_settings;
+std::string SettingsDirectory() { return g_settings; }
+}  // namespace native
+
+namespace {
+struct Driver final : gd::cGDriverBase {};
+constexpr std::uint32_t kKey = 0xff00ff;
+
+// a bar with straight edges and a disc, per state of a button; and a frame as the windows have them, a grid of 3 x 3 tiles
+constexpr native::uikit::Recipe kStrip{1, 1, 20, 16, 4, 1, false, [](Canvas& c, int state, int) {
+    c.Fill(Path().Box(3, 2, 7, 14, 0), Rgb(0x204060u * unsigned(state) + 0x101010u));
+    c.Fill(Path().Ellipse(13, 8, 5, 5), Rgb(0xffffff));
+}};
+constexpr native::uikit::Recipe kFrame{1, 2, 48, 48, 1, 1, true, [](Canvas& c, int, int) {
+    c.Fill(Path().Box(1, 1, 47, 47, 8), Rgb(0x5f7c91));
+    c.Fill(Path().Box(3, 3, 45, 45, 6), Rgb(0xf3f7f9));
+}};
+
+struct Shot {
+    int w = 0, h = 0;
+    std::vector<std::uint32_t> pixels;
+    std::uint32_t At(int x, int y) const { return pixels[std::size_t(y * w + x)]; }
+    bool operator==(const Shot&) const = default;
+};
+template <class Draw>
+Shot Window(native::Graphics& graphics, float scale, int width, int height, Draw&& draw) {
+    graphics.SetDetailScale(scale, scale);
+    auto* window = static_cast<native::Buffer*>(graphics.DrawSystemCreateBuffer(width, height));
+    window->Fill(0xff000000u, {0, 0, width, height});
+    draw(window->QueryDrawTarget()->LockContext());
+    window->QueryDrawTarget()->UnlockContext();
+    Shot shot{int(window->Pixels()->Width()), int(window->Pixels()->Height()), {}};
+    for (int y = 0; y < shot.h; ++y)
+        for (int x = 0; x < shot.w; ++x) shot.pixels.push_back(window->Pixels()->GetPixel(std::uint32_t(x), std::uint32_t(y)));
+    window->Release();
+    return shot;
+}
+int Edge(float v, float scale) { return gz::DetailEdge(v, scale); }
+
+void TestFine(native::Graphics& graphics) {
+    cGZBuffer* strip = native::uikit::MakePicture(kStrip);
+    cGZBuffer* frame = native::uikit::MakePicture(kFrame);
+    CHECK(strip->Width() == 80 && strip->Height() == 16 && frame->Width() == 48 && frame->Height() == 48);
+    const auto* fine = dynamic_cast<const gz::IFinePicture*>(strip);
+    const auto button = [&](float scale, int state) {
+        return Window(graphics, scale, 30, 20, [&](gz::cIGZDrawContext* c) { c->Blt(strip, {state * 20, 0, state * 20 + 20, 16}, {5, 3, 25, 19}); });
+    };
+    std::vector<Shot> first;
+    for (const float scale : {1.0f, 4.0f / 3.0f, 2.0f, 1.0f, 4.0f / 3.0f, 2.0f}) {   // the same pictures while the scale changes, and back
+        for (int state = 0; state < 4; ++state) {
+            const Shot shot = button(scale, state);
+            first.push_back(shot);
+            if (first.size() > 12) CHECK(shot == first[first.size() - 13]);
+            // exactly what the picture draws for these pixels, inside the old rectangle, and nothing around it
+            const int l = Edge(5, scale), t = Edge(3, scale), r = Edge(25, scale), b = Edge(19, scale);
+            std::vector<std::uint32_t> wanted(std::size_t((r - l) * (b - t)));
+            fine->Paint({r - l, b - t, l / double(scale) - 5 + state * 20, t / double(scale) - 3, 1 / double(scale), 1 / double(scale)}, wanted.data(), std::uint32_t(r - l) * 4);
+            int different = 0, outside = 0;
+            for (int y = 0; y < shot.h; ++y)
+                for (int x = 0; x < shot.w; ++x)
+                    if (x >= l && x < r && y >= t && y < b) different += shot.At(x, y) != wanted[std::size_t((y - t) * (r - l) + x - l)];
+                    else outside += shot.At(x, y) != 0xff000000u;
+            CHECK(different == 0 && outside == 0);
+            // sharp: the bar is as wide as its share of the screen, with at most one mixed pixel at an edge
+            const int row = Edge(3 + 8, scale);
+            int full = 0, mixed = 0;
+            for (int x = l; x < Edge(5 + 7.6f, scale); ++x) {
+                const std::uint32_t a = shot.At(x, row) >> 24;
+                full += a == 255;
+                mixed += a != 0 && a != 255;
+            }
+            CHECK(mixed <= 2 && std::fabs(float(full) + float(mixed) / 2 - 4 * scale) <= 1.01f);
+        }
+    }
+    CHECK(first[1] != first[2]);
+    {   // at twice the size the disc has finer steps than doubled pixels
+        const Shot shot = button(2, 1);
+        int finer = 0;
+        for (int y = 0; y + 1 < shot.h; y += 2)
+            for (int x = 0; x + 1 < shot.w; x += 2) finer += shot.At(x, y) != shot.At(x + 1, y) || shot.At(x, y) != shot.At(x, y + 1);
+        CHECK(finer > 20);
+    }
+    for (const float scale : {1.0f, 4.0f / 3.0f, 2.0f}) {   // the frame round a window of 100 x 70: no seam between its tiles
+        const Shot shot = Window(graphics, scale, 100, 70, [&](gz::cIGZDrawContext* c) { RZDrawBltEdge(c, frame, {0, 0, 16, 16}, {0, 0, 100, 70}, true); });
+        int seams = 0;
+        for (int y = 0; y < shot.h; ++y)
+            for (int x = Edge(16, scale); x < Edge(84, scale); ++x) seams += shot.At(x, y) != shot.At(shot.w / 2, y);
+        for (int y = Edge(16, scale); y < Edge(54, scale); ++y)
+            for (int x = 0; x < shot.w; ++x) seams += shot.At(x, y) != shot.At(x, shot.h / 2);
+        CHECK(seams == 0);
+        CHECK(shot.At(0, 0) == 0xff000000u && shot.At(shot.w / 2, shot.h / 2) == 0xfff3f7f9u && shot.At(shot.w / 2, Edge(2, scale)) == 0xff5f7c91u);
+    }
+    strip->Release();
+    frame->Release();
+}
+
+struct Old { int w = 0, h = 0; std::vector<std::uint8_t> bgra; bool Key(int x, int y) const { const auto* p = &bgra[std::size_t(y * w + x) * 4]; return p[0] == 255 && p[1] == 0 && p[2] == 255; } };
+bool ReadOld(const dbpf::Package& game, std::uint32_t group, std::uint32_t instance, Old& out) {
+    const dbpf::Entry* entry = game.Find(0x856ddbac, group, instance);
+    std::vector<std::uint8_t> bytes;
+    png_image image{};
+    image.version = PNG_IMAGE_VERSION;
+    if (!entry || !game.Read(*entry, bytes) || !png_image_begin_read_from_memory(&image, bytes.data(), bytes.size())) return false;
+    image.format = PNG_FORMAT_BGRA;
+    out.w = int(image.width);
+    out.h = int(image.height);
+    out.bgra.resize(PNG_IMAGE_SIZE(image));
+    return png_image_finish_read(&image, nullptr, out.bgra.data(), 0, nullptr) != 0;
+}
+
+void TestRecipes() {
+    const char* dir = std::getenv("SC4_TEST_GAME_DIR");
+    dbpf::Package game;
+    const bool there = dir && game.Open(std::string(dir) + "/SimCity_1.dat", false);
+    if (!there) std::printf("app_uilook: no game files, the old pictures are not compared\n");
+    for (const native::uikit::Recipe& recipe : native::UiLookRecipes()) {
+        cGZBuffer* ours = native::uikit::MakePicture(recipe);
+        const int w = int(ours->Width()), h = int(ours->Height());
+        const auto cell = [&](int column) {
+            std::vector<std::uint32_t> pixels;
+            for (int y = 0; y < recipe.cellHeight; ++y)
+                for (int x = 0; x < recipe.cellWidth; ++x) pixels.push_back(ours->GetPixel(std::uint32_t(x + column * recipe.cellWidth), std::uint32_t(y)));
+            return pixels;
+        };
+        for (int column = 1; column < recipe.columns; ++column) CHECK(cell(column) != cell(column - 1));   // every state looks different
+        Old old;
+        if (there) {
+            CHECK(ReadOld(game, recipe.group, recipe.instance, old) && old.w == w && old.h == h);
+            int moved = 0, wrong = 0;
+            for (int y = 0; y < std::min(h, old.h); ++y)
+                for (int x = 0; x < std::min(w, old.w); ++x) {
+                    const bool clear = ours->IsPixelTransparent(std::uint32_t(x), std::uint32_t(y)), was = old.Key(x, y);
+                    if (clear == was) continue;
+                    ++moved;   // only on the old outline: next to a pixel of the other kind
+                    const bool edge = (x > 0 && old.Key(x - 1, y) == clear) || (x + 1 < w && old.Key(x + 1, y) == clear) ||
+                                      (y > 0 && old.Key(x, y - 1) == clear) || (y + 1 < h && old.Key(x, y + 1) == clear);
+                    if (!edge) { ++wrong; std::printf("  %08x at %d,%d: clear %d, was %d\n", recipe.instance, x, y, clear, was); }
+                }
+            if (moved) std::printf("app_uilook: %08x: %d of %d pixels at the outline answer a click otherwise\n", recipe.instance, moved, w * h);
+            CHECK(wrong == 0 && moved <= (recipe.instance == 0x13d14ca0 ? 20 : 0));   // the panel: single pixels on its curve, 17 now
+        }
+        ours->Release();
+    }
+}
+
+void TestDoors() {
+    const std::string data = "/games/SimCity 4/", own = data + "SimCity_1.dat", script =
+        "<LEGACY clsid=GZWinBtn winflag_alphablend=no image={46a006b0,13d14c60} >\r\n<LEGACY clsid=GZWinBtn winflag_alphablend=no image={46a006b0,144161eb} >\r\n"
+        "<LEGACY clsid=GZWinText winflag_alphablend=no >\n<LEGACY clsid=GZWinBMP winflag_alphablend=no image={1abe787d,13d14ca3} >";
+    const auto shown = [&](std::uint32_t instance, const std::string& file) {
+        cGZBuffer* picture = native::UiLookPicture(0x46a006b0, instance, file, data);
+        if (picture) picture->Release();
+        return picture != nullptr;
+    };
+    std::string text = script;
+    CHECK(!shown(0x13d14ca0, own) && !native::UiLookScript(text) && text == script);   // Original: nothing is ours
+    native::SetSessionUiLook(UiLook::Faithful);
+    CHECK(shown(0x13d14ca0, own) && shown(0x13d14ca0, "") && shown(0x13d14ca0, "/Games/SimCity 4\\simcity_1.DAT") && !shown(0x144161eb, own));
+    for (const char* pack : {"/home/me/Plugins/SimCity_1.dat", "/games/SimCity 4/Plugins/simcity ui.dat", "/games/SimCity 4/dark ui.dat", "/home/me/builtin-mods.dat"})
+        CHECK(!shown(0x13d14ca0, pack));
+    CHECK(native::UiLookScript(text));
+    CHECK(text.find("winflag_alphablend=yes image={46a006b0,13d14c60}") != std::string::npos && text.find("winflag_alphablend=no image={46a006b0,144161eb}") != std::string::npos &&
+          text.find("winflag_alphablend=no >") != std::string::npos && text.ends_with("winflag_alphablend=no image={1abe787d,13d14ca3} >"));
+    native::SetSessionUiLook(UiLook::Original);
+}
+
+void TestSetting() {
+    const char* tmp = std::getenv("TMPDIR");
+    native::g_settings = std::string(tmp && *tmp ? tmp : "/tmp") + "/uilook-settings";
+    const std::string file = native::g_settings + "/display.conf";
+    const auto text = [&] { std::ifstream in(file); std::stringstream s; s << in.rdbuf(); return s.str(); };
+    std::filesystem::remove_all(native::g_settings);
+    CHECK(native::LoadDisplaySettings().look == UiLook::Original);
+    native::SaveDisplayHeight(900);
+    CHECK(text().find("\ninterface=") == std::string::npos);   // Original writes nothing new
+    native::DisplaySettings settings = native::LoadDisplaySettings();
+    settings.look = UiLook::Faithful;
+    native::SaveDisplaySettings(settings);
+    native::SaveDisplayHeight(1080);   // another display change
+    settings = native::LoadDisplaySettings();
+    CHECK(settings.look == UiLook::Faithful && settings.gameHeight == 1080 && native::SessionUiLook() == UiLook::Original);   // from the next start
+    std::ofstream(file) << "game-height=720\ninterface=baroque\n";
+    CHECK(native::LoadDisplaySettings().look == UiLook::Original && native::LoadDisplaySettings().gameHeight == 720);
+    std::filesystem::remove_all(native::g_settings);
+}
+
+// UILOOK_SHEET=file.png: every recipe at three times its size on a plain ground, to look at
+void Sheet(const char* path) {
+    constexpr int kScale = 3, kWidth = 820;
+    std::vector<std::uint32_t> all;
+    int height = 0;
+    for (const native::uikit::Recipe& recipe : native::UiLookRecipes()) {
+        cGZBuffer* picture = native::uikit::MakePicture(recipe);
+        const int w = std::min(kWidth, int(picture->Width()) * kScale), h = int(picture->Height()) * kScale;
+        std::vector<std::uint32_t> pixels(std::size_t(w * h));
+        dynamic_cast<const gz::IFinePicture*>(picture)->Paint({w, h, 0, 0, 1.0 / kScale, 1.0 / kScale}, pixels.data(), std::uint32_t(w) * 4);
+        all.resize(std::size_t(kWidth) * std::size_t(height + h + 6), 0xff303030u);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const std::uint32_t p = pixels[std::size_t(y * w + x)], a = (p & 0xffffff) == kKey ? 0 : p >> 24;
+                std::uint32_t out = 0xff000000u;
+                for (int shift = 0; shift < 24; shift += 8) out |= ((p >> shift & 255) * a + (0x9cb0a0u >> shift & 255) * (255 - a)) / 255 << shift;
+                all[std::size_t((height + y) * kWidth + x)] = out;
+            }
+        height += h + 6;
+        picture->Release();
+    }
+    png_image image{};
+    image.version = PNG_IMAGE_VERSION;
+    image.width = kWidth;
+    image.height = std::uint32_t(height);
+    image.format = PNG_FORMAT_BGRA;
+    png_image_write_to_file(&image, path, 0, all.data(), 0, nullptr);
+}
+}  // namespace
+
+int main() {
+    platform::MarkMainThread();
+    Driver driver;
+    native::Graphics graphics(&driver, 640, 480);
+    TestFine(graphics);
+    TestRecipes();
+    TestDoors();
+    TestSetting();
+    if (const char* sheet = std::getenv("UILOOK_SHEET")) Sheet(sheet);
+    std::printf(failures ? "%d failures\n" : "app_uilook: all passed\n", failures);
+    return failures ? 1 : 0;
+}

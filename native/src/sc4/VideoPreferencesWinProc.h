@@ -55,6 +55,9 @@ struct VideoPreferencesServices {
     // 4 color grading, 8 bloom) and the change, applied at once on Accept and kept. Unset: the group is not there.
     platform::Hook<"VideoPreferencesServices::viewEffects", int()> viewEffects;
     platform::Hook<"VideoPreferencesServices::applyViewEffects", void(int bits)> applyViewEffects;
+    // The Interface row (a port addition): the look chosen for the next start (0 Original, 1 Faithful) and a new choice.
+    platform::Hook<"VideoPreferencesServices::look", int()> look;
+    platform::Hook<"VideoPreferencesServices::applyLook", void(int look)> applyLook;
 };
 // The Display group's controls (port ids in the Graphic Options script, laid out by the host's script patch).
 constexpr std::uint32_t kDisplayHeadingId = 0x4f43b500;
@@ -67,6 +70,10 @@ constexpr std::uint32_t kRendererOpenGLId = 0x4f43b508, kRendererOpenGLLabelId =
 constexpr std::uint32_t kEffectsHeadingId = 0x4f43b510;
 constexpr std::uint32_t kEffectIds[4] = {0x4f43b511, 0x4f43b512, 0x4f43b513, 0x4f43b514};
 constexpr std::uint32_t kEffectLabelIds[4] = {0x4f43b515, 0x4f43b516, 0x4f43b517, 0x4f43b518};
+// The Interface row: its caption, the two radio buttons (Original, Faithful) and their captions.
+constexpr std::uint32_t kLookHeadingId = 0x4f43b520;
+constexpr std::uint32_t kLookIds[2] = {0x4f43b521, 0x4f43b522};
+constexpr std::uint32_t kLookLabelIds[2] = {0x4f43b523, 0x4f43b524};
 VideoPreferencesServices& GetVideoPreferencesServices();
 
 class cSC4VideoPreferencesWinProc final : public gz::cIGZWinProc {
@@ -97,6 +104,7 @@ private:
     int displayMode_ = -1, displaySize_ = -1;                    // as the dialog opened (-1: no Display group)
     int renderer_ = 0;                                           // the hardware choice shown as the dialog opened (0: no OpenGL row)
     int effects_ = -1;                                           // the effects on as the dialog opened (-1: no Effects group)
+    int look_ = -1;                                              // the look chosen as the dialog opened (-1: no Interface row)
 };
 
 }  // namespace sc4

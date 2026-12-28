@@ -1189,6 +1189,12 @@ void RunGraphicOptionsDialog(std::function<std::uint8_t*()> preferences) {
             settings.effects = gd::FormatViewEffects(e);
             SaveDisplaySettings(settings);
         };
+        services.look = [] { return static_cast<int>(LoadDisplaySettings().look); };
+        services.applyLook = [](int look) {
+            DisplaySettings settings = LoadDisplaySettings();
+            settings.look = static_cast<UiLook>(look);
+            SaveDisplaySettings(settings);
+        };
         // Display (phase 15): the platform's modes; the choice is kept in display.conf for the next start.
         if (GetDisplayModeHost().apply) {
             static std::vector<FullscreenSize> sizes;
