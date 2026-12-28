@@ -7,6 +7,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <csignal>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #include "jobs/ParallelFor.h"
@@ -54,6 +56,13 @@ public:
             if (!segment->WriteRecord({0x30303030, 1, classId_}, bytes, sizeof bytes)) return false;
         }
         for (const Node* n : more) SC4WriteGZSerializable(s, n);
+        for (std::uint32_t i = 0; i < words; ++i) s.SetUint32(i * 2654435761u + value);
+        if (!text.empty()) {
+            s.SetRZCharStr(text.c_str());
+            static_cast<cISC4DBSegmentOStream&>(s).WriteVariant(cRZVariant(cRZString(text.c_str())));
+            s.SetVoid(text.data(), static_cast<std::uint32_t>(text.size()));
+        }
+        if (ownField) static_cast<cISC4DBSegmentOStream&>(s).GetRecord()->SetFieldUint32(ownField);
         if (unreadable) return static_cast<cISC4DBSegmentOStream&>(s).GetRecord()->SeekRelative(4);
         return SC4WriteGZSerializable(s, child) && !s.GetError() && !fails;
     }
@@ -73,6 +82,9 @@ public:
     std::vector<const Node*> more;   // borrowed, null ones too: written before the child, never read back
     bool fails = false;              // its Write says no when all is written
     bool ownRecord = false;
+    std::uint32_t words = 0;         // then so many numbers,
+    std::string text;                // this in three forms,
+    std::uint32_t ownField = 0;      // and this through the record itself
     bool unreadable = false;         // it ends behind what it wrote: what lies between cannot be read back
     mutable int writes = 0;
     std::uint32_t Refs() const { return refs_; }
@@ -186,6 +198,59 @@ void TestSameFile(const std::string& path) {
     if (failures) std::printf("the file: %zu bytes, checksum %08x\n", bytes.size(), sum);
 }
 
+// What a save collects in blocks of 1 MB is the file that writing each number to its record made: size and checksum are those of the file which
+// commit 03601968 wrote for these objects. full: the disk takes no file over 2.5 MB, and the save says so.
+void TestBlocks(const std::string& path) {
+    constexpr std::uint32_t kBlock = 1 << 20, kEmpty = 24;   // an object without words
+    struct Made { std::uint32_t classId, bytes; bool fails; std::uint32_t text, ownField; };
+    const std::vector<Made> list{
+        {kEarlyClass, 900000, false, 0, 0}, {kEarlyClass, 1060000, true, 0, 0},   // refused, larger than a block, and the record stays below 2,000,000
+        {kEarlyClass, 700000, false, 0, 0}, {kEarlyClass, 700000, false, 0, 0},   // over what it left, past the 2,000,000: a temporary file
+        {kEarlyClass, 1300000, false, 0, 0}, {kEarlyClass, 3000000, true, 0, 0}, {kEarlyClass, 40, false, 0, 0},   // the last one's bytes stay behind this
+        {kNodeClass, 1000, false, 0, 0}, {kNodeClass, kBlock - 1000, false, 0, 0},   // the block is full to the last byte
+        {kNodeClass, kBlock - 100, false, 0, 0}, {kNodeClass, 40, false, 90, 0},     // a text over its end
+        {kNodeClass, kBlock - 32, false, 90, 0},                                     // and in an object that is larger than a block by it
+        {kNodeClass, kBlock - 1000, false, 0, 0}, {kNodeClass, 5000, true, 0, 0}, {kNodeClass, 40, false, 0, 0},   // refused over its end, a short one last
+        {kLeafClass, 400, false, 0, 0}, {kLeafClass, 400, false, 30, 77}, {kLeafClass, 60, false, 0, 0}, {kLeafClass, 400, true, 0, 0}};
+    std::vector<std::unique_ptr<Node>> nodes;
+    for (const Made& made : list) {
+        nodes.push_back(std::make_unique<Node>(made.classId));
+        Node& n = *nodes.back();
+        n.AddRef();
+        n.value = static_cast<std::uint32_t>(nodes.size());
+        n.words = (made.bytes - kEmpty) / 4;
+        n.fails = made.fails;
+        n.text = std::string(made.text, 'x');
+        n.ownField = made.ownField;
+    }
+    for (const bool full : {false, true}) {
+        if (full)   // without those larger than a block: they are read back for their checksum, which notices by itself
+            for (const auto& n : nodes)
+                if (n->words > kBlock / 4 - 20) n->words = 0;
+        cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+        CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(false, true));
+        cISC4DBSegmentOStream* os = nullptr;
+        CHECK(seg->OpenOStream(cGZPersistResourceKey{0x10101010, 0x20202020, 7}, &os, true));
+        for (const auto& n : nodes) CHECK(SC4WriteGZSerializable(*os, n.get()));
+        CHECK(seg->CloseOStream(os));
+        os->Release();
+        rlimit limit{};
+        CHECK(getrlimit(RLIMIT_FSIZE, &limit) == 0);
+        const rlimit low{2500000, limit.rlim_max};
+        const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+        CHECK(!full || setrlimit(RLIMIT_FSIZE, &low) == 0);
+        CHECK(seg->SaveClassObjects() == !full);
+        CHECK(seg->Close() == !full);
+        CHECK(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+        std::signal(SIGXFSZ, handler);
+        if (full) { unlink(path.c_str()); break; }
+        const std::vector<unsigned char> bytes = TakeFile(path);
+        const std::uint32_t sum = PlainCRC32(bytes.data(), bytes.size());
+        CHECK(bytes.size() == 10800201 && sum == 0xe1942fa8u);
+        if (failures) std::printf("the blocks: %zu bytes, checksum %08x\n", bytes.size(), sum);
+    }
+}
+
 // An object that cannot be read back for its checksum fails the save.
 void TestUnreadable(const std::string& path) {
     for (const bool unreadable : {false, true}) {
@@ -245,6 +310,7 @@ int main() {
     const cGZPersistResourceKey rootKey{0x10101010, 0x20202020, 7};
     TestChecksum();
     TestSameFile(path + ".same");
+    TestBlocks(path + ".same");
     TestUnreadable(path + ".same");
     TestHeld(path + ".held");
 
