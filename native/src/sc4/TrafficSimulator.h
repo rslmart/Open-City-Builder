@@ -700,7 +700,7 @@ public:
     // One statistics row (§4.9): average volume/capacity, congested cells, the busiest cell and its ratio, records counted.
     struct TrafficStatsRow { float average = 0; std::uint32_t congested = 0; int maxX = 0, maxZ = 0; float max = 0; std::uint16_t records = 0; };
     const std::array<TrafficStatsRow, 14>& PublishedStats() const { return statsPublished_; }
-    // port: the road cells of the last whole pass since the city was opened, and those above 1, 1.5, 2 and 3 times capacity (not saved)
+    // port: the road cells of the last whole pass since the city was opened, and those above 1, 1.5, 2 and 3 times capacity (not saved; zeros without the mod "realistic")
     const std::array<std::uint32_t, 5>& RoadLoads() const { return roadLoads_; }
     // The statistics of the transit switches by kind (bit k of the switch's flags: 0 bus, 1 train, 2 subway, 3 elevated,
     // 4 monorail, ...): the switch cells counted, their average share of capacity in use and the cell using the least.

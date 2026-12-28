@@ -2481,7 +2481,7 @@ bool cSC4TrafficSimulator::CreateMaps(const cSC4LimitTimer& timer) {
                     if (&level == &bridge->second[0] || level.volume * level.inverseCapacity > road.volume * road.inverseCapacity) road = level;
             const float r = road.volume * road.inverseCapacity;
             d = std::max(d, r);
-            if (n == 1)   // port: for RoadLoads; every cell is above -1
+            if (n == 1 && keptCongestion_.PointCount())   // port: for RoadLoads, with the mod "realistic" only; every cell is above -1
                 for (std::size_t k = 0; const float times : {-1.0f, 1.0f, 1.5f, 2.0f, 3.0f}) roadLoadsWork_[k++] += r > times;
             // a road or street cell joining more than three pieces is accident prone with the chance
             // accidentByCongestion(volume / capacity) x accidentByCapacity(capacity)

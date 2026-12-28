@@ -966,7 +966,7 @@ void TestRoadCurve() {
             for (int z = 0; z < 16; ++z) column.push_back(city.sim.GetCongestionMap()->GetTractValue(x, z));
         }
         CHECK(maps[arm][6][8] == 157 && maps[arm][8][6] == 1 && maps[arm] == maps[0]);   // heavy and light, in today's colours
-        CHECK((city.sim.RoadLoads() == std::array<std::uint32_t, 5>{17, 9, 9, 9, 0}));
+        CHECK((city.sim.RoadLoads() == (arm == 0 ? std::array<std::uint32_t, 5>{} : std::array<std::uint32_t, 5>{17, 9, 9, 9, 0})));   // counted with the mod only
     }
 }
 
