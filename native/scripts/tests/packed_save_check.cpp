@@ -28,10 +28,10 @@ int main(int argc, char** argv) {
             const double start = Seconds();
             if (!PackObjectList(list.data(), list.size(), packed)) { std::printf("list %08x: not framed as expected\n", type); bad = true; other += entry.size; continue; }
             const double middle = Seconds();
-            const bool ok = UnpackObjectList(packed.data(), packed.size(), back, error);
+            const bool ok = UnpackObjectList(packed.data(), packed.size(), UINT32_MAX, back, error);
             unpacking += Seconds() - middle;
             packing += middle - start;
-            if (!ok || back != list || !opened.Open(packed.data(), packed.size(), error)) { std::printf("list %08x: NOT EQUAL %s\n", type, error.c_str()); bad = true; }
+            if (!ok || back != list || !opened.Open(packed.data(), packed.size(), UINT32_MAX, error)) { std::printf("list %08x: NOT EQUAL %s\n", type, error.c_str()); bad = true; }
             ++lists;
             blocks += opened.BlockCount();
             objects += opened.ObjectCount();

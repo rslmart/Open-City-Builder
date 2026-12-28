@@ -1,6 +1,7 @@
 #include "gz/PackedObjectList.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <unordered_map>
 #include <utility>
@@ -14,6 +15,7 @@ namespace {
 using Header = PackedBlockHeader;
 using Bytes = std::vector<std::uint8_t>;
 constexpr std::uint32_t kFrame = 8, kSmallestObject = 12, kEnd = 12;   // size and checksum; those and the id; a list's end
+static_assert(std::endian::native == std::endian::little);   // headers and numbers are copied as they are
 
 std::uint32_t Get32(const std::uint8_t* p) {
     std::uint32_t value;
@@ -149,7 +151,7 @@ bool PackObjectList(const std::uint8_t* list, std::size_t length, std::vector<st
     return true;
 }
 
-bool PackedObjectList::Open(const std::uint8_t* record, std::size_t length, std::string& error) {
+bool PackedObjectList::Open(const std::uint8_t* record, std::size_t length, std::uint32_t mostPlain, std::string& error) {
     blocks_.clear();
     plainSize_ = objects_ = 0;
     const auto refuse = [&](const std::string& why) {
@@ -183,7 +185,7 @@ bool PackedObjectList::Open(const std::uint8_t* record, std::size_t length, std:
         if (!objectsFit || (i != 0 && blocks_.back().header.kind == Header::kFirstPiece && h.kind != Header::kNextPiece)) return refuseBlock("impossible objects");
         // a zlib stream grows to at most 1032 times its size: made-up sizes ask for no more memory than that
         if (ContentsSize(h) / 1100 > h.stored) return refuseBlock("more than its bytes can hold");
-        if (place + h.plain > UINT32_MAX) return refuseBlock("the list is too long");
+        if (place + h.plain > mostPlain) return refuseBlock("the list is too long");
         blocks_.push_back({h, record + at + sizeof(Header), static_cast<std::uint32_t>(place), 0});
         at += sizeof(Header) + h.stored;
         place += h.plain;
@@ -234,10 +236,10 @@ bool PackedObjectList::Unpack(std::uint32_t block, std::uint8_t* out, std::strin
     return true;
 }
 
-bool UnpackObjectList(const std::uint8_t* record, std::size_t length, std::vector<std::uint8_t>& list, std::string& error) {
+bool UnpackObjectList(const std::uint8_t* record, std::size_t length, std::uint32_t mostPlain, std::vector<std::uint8_t>& list, std::string& error) {
     list.clear();
     PackedObjectList packed;
-    if (!packed.Open(record, length, error)) return false;
+    if (!packed.Open(record, length, mostPlain, error)) return false;
     Bytes out(packed.PlainSize());
     for (std::uint32_t i = 0; i < packed.BlockCount(); ++i)
         if (!packed.Unpack(i, out.data() + packed.BlockPlace(i), error)) return false;

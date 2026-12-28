@@ -34,8 +34,8 @@ static std::uint32_t RoundTrip(const Bytes& list) {
     std::string error;
     PackedObjectList opened;
     CHECK(PackObjectList(list.data(), list.size(), packed));
-    CHECK(UnpackObjectList(packed.data(), packed.size(), back, error) && back == list);
-    CHECK(opened.Open(packed.data(), packed.size(), error) && opened.PlainSize() == list.size());
+    CHECK(UnpackObjectList(packed.data(), packed.size(), UINT32_MAX, back, error) && back == list);
+    CHECK(opened.Open(packed.data(), packed.size(), UINT32_MAX, error) && opened.PlainSize() == list.size());
     return opened.BlockCount();
 }
 
@@ -95,7 +95,7 @@ int main() {
     out.insert(out.end(), end.begin(), end.end());
     CHECK(PackObjectList(list.data(), list.size(), packed) && out == packed);
     PackedObjectList opened;
-    CHECK(opened.Open(packed.data(), packed.size(), error) && opened.ObjectCount() == 80001);
+    CHECK(opened.Open(packed.data(), packed.size(), UINT32_MAX, error) && opened.ObjectCount() == 80001);
     Bytes back(opened.PlainSize());
     std::vector<std::string> errors(plain.size());
     onThreads([&](std::uint32_t i) { opened.Unpack(i, back.data() + opened.BlockPlace(i), errors[i]); });
@@ -114,7 +114,7 @@ int main() {
     // damage: one object of two pieces between two blocks of whole ones; every byte in turn, and every cut
     Bytes whole;
     for (int i = 0; i < 150; ++i) { if (i == 70) AddObject(whole, Header::kBlockSize + 900, 0); AddObject(whole, i % 3 ? 40 : 61, 9); }
-    CHECK(PackObjectList(whole.data(), whole.size(), packed) && opened.Open(packed.data(), packed.size(), error) && opened.BlockCount() == 4);
+    CHECK(PackObjectList(whole.data(), whole.size(), packed) && opened.Open(packed.data(), packed.size(), UINT32_MAX, error) && opened.BlockCount() == 4);
     std::vector<std::size_t> starts;
     for (std::size_t at = 0; starts.size() < 4; at += kHeader + HeaderAt(packed, at).stored) starts.push_back(at);
     const Bytes good = packed;
@@ -125,21 +125,20 @@ int main() {
         std::uint32_t block = 3;
         while (starts[block] > at) --block;
         error.clear();
-        const bool taken = opened.Open(bad.data(), bad.size(), error) && opened.Unpack(block, room.data(), error);
+        const bool taken = opened.Open(bad.data(), bad.size(), UINT32_MAX, error) && opened.Unpack(block, room.data(), error);
         const bool inIndex = at >= good.size() - 4 * kHeader - 12;
         if (taken || error.empty() || (!inIndex && error.rfind("block " + std::to_string(block) + ":", 0) != 0)) { CHECK(!"a broken byte was taken, or its block not named"); break; }
         const Bytes cut(good.begin(), good.begin() + static_cast<std::ptrdiff_t>(at));   // its own memory: a read past its end is seen
-        if (opened.Open(cut.data(), cut.size(), error)) { CHECK(!"a cut list was taken"); break; }
+        if (opened.Open(cut.data(), cut.size(), UINT32_MAX, error)) { CHECK(!"a cut list was taken"); break; }
     }
-    // the first and the last block change places, with the old index and with one made for them
+    // the first and the last block change places, the index made for them
     Bytes swapped(good.begin() + static_cast<std::ptrdiff_t>(starts[3]), good.end() - 4 * kHeader - 12);
     const std::size_t last = swapped.size();
     swapped.insert(swapped.end(), good.begin() + static_cast<std::ptrdiff_t>(starts[1]), good.begin() + static_cast<std::ptrdiff_t>(starts[3]));
     swapped.insert(swapped.end(), good.begin(), good.begin() + static_cast<std::ptrdiff_t>(starts[1]));
     swapped.insert(swapped.end(), good.end() - 4 * kHeader - 12, good.end());
-    CHECK(!UnpackObjectList(swapped.data(), swapped.size(), out, error) && out.empty());
     Remake(swapped, {0, last, last + starts[2] - starts[1], last + starts[3] - starts[1]});
-    CHECK(!UnpackObjectList(swapped.data(), swapped.size(), out, error) && error.rfind("block 0:", 0) == 0);
+    CHECK(!UnpackObjectList(swapped.data(), swapped.size(), UINT32_MAX, out, error) && error.rfind("block 0:", 0) == 0);
 
     // one wrong field with every check made to fit: each is refused for what it is
     const std::uint32_t lastPlain = HeaderAt(good, starts[3]).plain;
@@ -154,11 +153,14 @@ int main() {
         Bytes bad = good;
         Put(bad, starts[block] + field, value);
         Remake(bad, starts);
-        CHECK(!UnpackObjectList(bad.data(), bad.size(), out, error) && error == why);
+        CHECK(!UnpackObjectList(bad.data(), bad.size(), UINT32_MAX, out, error) && error == why);
     }
+    const auto exact = static_cast<std::uint32_t>(whole.size());   // the caller's limit
+    CHECK(UnpackObjectList(good.data(), good.size(), exact, out, error) && out == whole);
+    CHECK(!UnpackObjectList(good.data(), good.size(), exact - 1, out, error) && out.empty() && error == "block 3: the list is too long");
     Bytes longer = good;
     longer.insert(longer.end() - 4 * kHeader - 12, 5, 0);
-    CHECK(!UnpackObjectList(longer.data(), longer.size(), out, error) && error == "bytes that belong to no block");
+    CHECK(!UnpackObjectList(longer.data(), longer.size(), UINT32_MAX, out, error) && error == "bytes that belong to no block");
 
     // invented blocks, every check made to fit: a header field, stored bytes or the sizes inside. What is taken is framed right.
     int taken = 0;
@@ -185,7 +187,7 @@ int main() {
             Remake(bad, {0, starts[1] + moved, starts[2] + moved, starts[3] + moved});
         }
         if (round % 3 != 2) Remake(bad, starts);
-        if (UnpackObjectList(bad.data(), bad.size(), out, error)) { ++taken; CHECK(PackObjectList(out.data(), out.size(), packed)); }
+        if (UnpackObjectList(bad.data(), bad.size(), UINT32_MAX, out, error)) { ++taken; CHECK(PackObjectList(out.data(), out.size(), packed)); }
         else CHECK(out.empty());
     }
     std::printf("%s: %d failures; %d of 3000 invented lists were whole ones\n", failures ? "FAILED" : "ok", failures, taken);

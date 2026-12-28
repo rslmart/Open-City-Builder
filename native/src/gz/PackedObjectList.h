@@ -10,7 +10,7 @@
 //   kFirstPiece     the first kBlockSize bytes of a large object, as they are; pieces of kBlockSize follow, the last may be shorter
 //   kNextPiece      the object goes on
 // The checksums of whole objects are left out and made again. Nothing is shared between blocks: any thread packs or unpacks any one.
-// An empty list is only the end. No list begins like a compressed record (0x10 0xfb at byte 4), nor with a size that fits an object.
+// An empty list is only the end. Another layout needs another kListMagic and kBlockMagic. No list begins like a compressed record (0x10 0xfb at byte 4), nor with a size that fits an object.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -49,7 +49,7 @@ public:
     using Sink = std::function<bool(PlainBlock&&)>;   // gets each block when it is full
     explicit ObjectBlocks(Sink sink) : sink_(std::move(sink)) {}
     // The next object, given by its body; size and checksum are made here. False: the sink failed, or (nothing is added) the body has
-    // no id or the list would pass 4 GB.
+    // no id or the list would pass 4 GB. After a failed sink the list is lost: its block is gone, so do not go on with it.
     bool Add(const std::uint8_t* body, std::size_t length);
     bool Finish() { return open_.bytes.empty() || Send(); }   // hands out the last block
 
@@ -78,8 +78,9 @@ bool PackObjectList(const std::uint8_t* list, std::size_t length, std::vector<st
 // Unpacking. The record must stay in memory. Every failure leaves a text in `error`, with the block's number where one is at fault.
 class PackedObjectList {
 public:
-    // Checks the end, the index and every block's header, sizes and place; not yet the contents.
-    bool Open(const std::uint8_t* record, std::size_t length, std::string& error);
+    // Checks the end, the index and every block's header, sizes and place; not yet the contents. A plain list of more than `mostPlain`
+    // bytes is refused: a made-up record of a few MB can stand for 4 GB of zeros.
+    bool Open(const std::uint8_t* record, std::size_t length, std::uint32_t mostPlain, std::string& error);
     std::uint32_t BlockCount() const { return static_cast<std::uint32_t>(blocks_.size()); }
     std::uint32_t PlainSize() const { return plainSize_; }
     std::uint32_t ObjectCount() const { return objects_; }
@@ -99,4 +100,5 @@ private:
     std::uint32_t plainSize_ = 0, objects_ = 0;
 };
 
-bool UnpackObjectList(const std::uint8_t* record, std::size_t length, std::vector<std::uint8_t>& list, std::string& error);   // false: `list` empty
+// False: `list` is empty.
+bool UnpackObjectList(const std::uint8_t* record, std::size_t length, std::uint32_t mostPlain, std::vector<std::uint8_t>& list, std::string& error);
