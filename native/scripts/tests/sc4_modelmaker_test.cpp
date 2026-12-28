@@ -3209,37 +3209,87 @@ int main() {
         auto* maker = new sc4::cSC4ModelMaker();
         maker->Init();
         maker->DoPostCityInit();
-        auto* tree = new FakeOccupant();
-        tree->type = sc4::kModelOccupantTypeBuilding;   // the type with models for one zoom and rotation
-        tree->cells = SC4CellRect{30, 40, 30, 40};
-        tree->flags = sc4::kOccupantFlagVisible;
-        FakePlaceable &treeModels = *(tree->placeable = new FakePlaceable()), &lawnModels = *new FakePlaceable();
-        int lawnsMade = 0;
-        const auto makeLawn = [&](const sc4::LotBaseTextureSpecification&) {
-            ++lawnsMade;
-            return reinterpret_cast<sc4::cIS3DModelInstance*>(static_cast<s3d::cIS3DModelInstance*>(new FakeModel()));
+        struct Drawn final : sc4::IPlaceableHost {   // the lawns in the renderer: only they are in the game's own placeable object here
+            int models = 0;
+            bool AddModelToRenderer(sc4::cIS3DModelInstance*) override { return ++models != 0; }
+            void RemoveModelFromRenderer(sc4::cIS3DModelInstance*) override { --models; }
+            void RemoveOverlay(std::uint32_t) override {}
+            void SetOverlayVisible(std::uint32_t, bool) override {}
+        } lawns;
+        sc4::SetPlaceableHost(&lawns);
+        FakeOccupant* made[3] = {};   // by the object's id: a tree, an animated prop, and a tree far from the middle
+        for (FakeOccupant*& one : made) {
+            one = new FakeOccupant();
+            one->type = sc4::kModelOccupantTypeBuilding;   // the type with models for one zoom and rotation
+            one->flags = sc4::kOccupantFlagVisible;
+            one->placeable = new FakePlaceable();
+        }
+        made[1]->hasProperties = true;
+        made[1]->properties.AddProperty(0xea123cef, std::uint32_t{1}, true);
+        const auto make = [&](const sc4::lotfill::Object& object, int x, int z) {
+            made[object.id]->cells = SC4CellRect{x, z, x, z};
+            made[object.id]->AddRef();
+            return static_cast<sc4::cISC4Occupant*>(made[object.id]);
         };
+        const auto shown = [&](int which) { return made[which]->placeable->models.size(); };
         native::LotFillPieces pieces;
-        pieces.occupants.emplace_back(tree);
-        pieces.lawns.resize(1);
-        pieces.ground = &lawnModels;
-        pieces.Show(*maker, 1, 1, makeLawn);   // far out: nothing, so nothing in a save's region picture
-        CHECK(pieces.ModelCount() == 0 && lawnsMade == 0);
-        pieces.Show(*maker, 2, 1, makeLawn);
-        CHECK(treeModels.models.size() == 1 && treeModels.visible && lawnModels.models.size() == 1 && lawnModels.visible && pieces.ModelCount() == 2);
-        CHECK(!treeModels.models.empty() && (treeModels.models[0]->GetProperties() & s3d::kModelNotPicked));   // a click goes through it
-        const int made = resource.created;
-        pieces.Show(*maker, 2, 1, makeLawn);   // the next ticks make nothing
-        CHECK(resource.created == made && lawnsMade == 1);
-        pieces.Hide(maker);   // a zoom: all of it goes at once, and comes back for the new one
-        CHECK(pieces.ModelCount() == 0 && treeModels.zooms == 0);
-        pieces.Show(*maker, 3, 2, makeLawn);
-        CHECK(pieces.ModelCount() == 2 && treeModels.zooms == 1u << 3 && treeModels.rotations == 1u << 2);
-        pieces.Clear(maker);   // the city goes: no model, and no reference kept
-        CHECK(treeModels.models.empty() && tree->refCount == 1 && lawnModels.refCount == 1 && lawnModels.models.empty() && pieces.occupants.empty());
-        lawnModels.Release();
-        treeModels.Release();
-        tree->Release();
+        pieces.places.resize(2);
+        for (int i = 0; i < 2; ++i) {
+            sc4::lotfill::FillCell& plan = pieces.places[i].plan;
+            plan.x = 33 - 3 * i, plan.z = 40, plan.lawn = i ? 0x1234 : 0;
+            plan.objects.resize(i + 1);
+        }
+        pieces.places[0].plan.objects[0].id = 2, pieces.places[1].plan.objects[0].id = 0, pieces.places[1].plan.objects[1].id = 1;
+        const native::LotFillPieces::Cells view{28, 38, 32, 42};
+        const auto inTime = [] { return false; };
+        const auto atOnceUp = [] { return true; };
+        pieces.Show(*maker, 1, 1, view, make, inTime);   // far out: nothing, so nothing in a save's region picture
+        CHECK(lawns.models == 0 && shown(0) == 0);
+        pieces.Show(*maker, 2, 1, view, make, atOnceUp);   // an object a tick, the middle of the view first
+        CHECK(lawns.models == 1 && shown(0) == 0 && shown(2) == 0);
+        pieces.Show(*maker, 2, 1, view, make, atOnceUp);
+        CHECK(shown(0) == 1 && shown(2) == 0);
+        pieces.Show(*maker, 2, 1, view, make, inTime);
+        CHECK(shown(2) == 1 && pieces.Waiting() == 0 && pieces.Count().models == 3);
+        CHECK(shown(0) == 1 && (made[0]->placeable->models[0]->GetProperties() & s3d::kModelNotPicked));   // a click goes through it
+        CHECK(shown(1) == 0 && made[1]->placeable->zooms == 0 && made[1]->refCount == 1);   // an animated one is left out, before it has a model
+        const auto nothingLeft = [&] { return lawns.models == 0 && shown(0) == 0 && shown(2) == 0 && made[0]->refCount == 1 && made[2]->refCount == 1; };
+        pieces.Heard(sc4::kMsgCameraZoomRotationChanged, maker);   // all of it goes with the message, before any tick
+        CHECK(nothingLeft());
+        pieces.Show(*maker, 3, 2, view, make, inTime);   // and comes back for the new zoom
+        CHECK(lawns.models == 1 && shown(0) == 1 && made[0]->placeable->zooms == 1u << 3 && made[0]->placeable->rotations == 1u << 2);
+        pieces.Clear(maker);
+        CHECK(nothingLeft() && pieces.places.empty());
+        for (FakeOccupant* one : made) {
+            one->placeable->Release();
+            one->Release();
+        }
+        sc4::SetPlaceableHost(nullptr);
+
+        // A cell with a power pole in it or a wire over it stays empty, though the open strip between the lots goes on around it.
+        const auto filled = [](std::uint32_t type) {
+            sc4::lotfill::Map map;
+            map.width = map.depth = 16;
+            map.cells.resize(16 * 16);
+            map.heights.assign(17 * 17, 300.0f);
+            for (int i = 0; i < 16 * 16; ++i)
+                if (i % 16 != 8) map.cells[i] = {sc4::lotfill::Ground::Lot, sc4::lotfill::Kind::House2};
+            FakeOccupant occupant;
+            occupant.type = type;
+            occupant.position[0] = 8.5f * 16, occupant.position[2] = 5.5f * 16;
+            native::ReadOccupant(map, occupant);
+            bool there = false, beside = false;
+            for (const sc4::lotfill::Piece& piece : sc4::lotfill::Fill(map))
+                for (const sc4::lotfill::FillCell& cell : piece.cells) {
+                    const bool any = cell.lawn || !cell.objects.empty();
+                    (cell.z == 5 ? there : beside) |= any;
+                }
+            return std::pair(there, beside);
+        };
+        CHECK(filled(0) == std::pair(true, true));   // nothing the reader knows
+        CHECK(filled(sc4::kModelOccupantTypeNetworkShadow) == std::pair(false, true));
+        CHECK(filled(sc4::kOccupantTypePowerLine) == std::pair(false, true));
+
         maker->Shutdown();
         maker->Release();
         viewFilter->Release();

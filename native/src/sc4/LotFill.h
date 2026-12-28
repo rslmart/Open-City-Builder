@@ -7,6 +7,8 @@
 // the one with the lowest number of its place, leads: the kind of the lot beside it picks the set the piece is filled from.
 #pragma once
 #include <cstdint>
+#include <map>
+#include <utility>
 #include <vector>
 
 namespace sc4::lotfill {
@@ -66,5 +68,18 @@ struct Piece {
 
 // The strips (in the order of their first cells), then, with `edge`, the edge pieces (square by square).
 std::vector<Piece> Fill(const Map& map, bool edge = true);
+// The same a piece at a time. `map` stays as it is, and where it is, until the last.
+class Filling {
+public:
+    explicit Filling(const Map& map, bool edge = true);
+    bool Next(Piece& out);   // false: there is no more
+
+private:
+    const Map& map_;
+    std::vector<std::uint8_t> classes_;
+    std::vector<char> seen_;                                     // strip cells
+    int first_ = 0;                                              // the strips begin here or behind
+    std::map<std::pair<int, int>, std::vector<int>> squares_;   // the edge cells to come, by (z / 8, x / 8)
+};
 
 }  // namespace sc4::lotfill

@@ -3,9 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <map>
 #include <tuple>
-#include <utility>
 
 namespace sc4::lotfill {
 namespace {
@@ -333,26 +331,35 @@ Kind KindOfBuilding(std::uint32_t purpose, std::uint32_t wealth) {
     }
 }
 
-std::vector<Piece> Fill(const Map& m, bool edge) {
-    const std::vector<std::uint8_t> cls = Classify(m, edge);
-    std::vector<Piece> out;
-    std::vector<char> seen(m.cells.size(), 0);
-    for (int first = 0; first < int(m.cells.size()); ++first) {
-        if (cls[first] != kStrip || seen[first]) continue;
-        std::vector<int> cells{first};
-        seen[first] = 1;
+Filling::Filling(const Map& map, bool edge) : map_(map), classes_(Classify(map, edge)), seen_(map.cells.size(), 0) {
+    for (int i = 0; i < int(classes_.size()); ++i)
+        if (classes_[i] == kEdge) squares_[{i / map.width / 8, i % map.width / 8}].push_back(i);
+}
+
+bool Filling::Next(Piece& out) {
+    for (; first_ < int(classes_.size()); ++first_) {
+        if (classes_[first_] != kStrip || seen_[first_]) continue;
+        std::vector<int> cells{first_};
+        seen_[first_] = 1;
         for (std::size_t i = 0; i < cells.size(); ++i)
             for (int side = 0; side < 4; ++side) {
-                const int x = cells[i] % m.width + kDx[side], z = cells[i] / m.width + kDz[side], at = z * m.width + x;
-                if (Inside(m, x, z) && cls[at] == kStrip && !seen[at]) seen[at] = 1, cells.push_back(at);
+                const int x = cells[i] % map_.width + kDx[side], z = cells[i] / map_.width + kDz[side], at = z * map_.width + x;
+                if (Inside(map_, x, z) && classes_[at] == kStrip && !seen_[at]) seen_[at] = 1, cells.push_back(at);
             }
         std::sort(cells.begin(), cells.end());
-        out.push_back(MakePiece(m, cls, cells, false));
+        out = MakePiece(map_, classes_, cells, false);
+        return true;
     }
-    std::map<std::pair<int, int>, std::vector<int>> squares;   // (z / 8, x / 8)
-    for (int i = 0; i < int(m.cells.size()); ++i)
-        if (cls[i] == kEdge) squares[{i / m.width / 8, i % m.width / 8}].push_back(i);
-    for (const auto& [square, cells] : squares) out.push_back(MakePiece(m, cls, cells, true));
+    if (squares_.empty()) return false;
+    out = MakePiece(map_, classes_, squares_.begin()->second, true);
+    squares_.erase(squares_.begin());
+    return true;
+}
+
+std::vector<Piece> Fill(const Map& m, bool edge) {
+    std::vector<Piece> out;
+    Filling filling(m, edge);
+    for (Piece piece; filling.Next(piece);) out.push_back(std::move(piece));
     return out;
 }
 
