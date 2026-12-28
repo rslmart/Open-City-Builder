@@ -260,8 +260,9 @@ bool cSC4DemandSimulator::Init() {
             if (!demand) continue;
             // only the industrial capacities were changed by a mod (the jobs multiplier) before saves left the share out
             const bool older = id == 0x4100 || id == 0x4200 || id == 0x4300 || id == 0x4400;
-            const float added = older ? ModShareToAdd(share.changed, share.whole, demand->QuerySupplyValue(), demand->QueryNewSupply())
-                                      : share.changed;
+            const float added = older && !demand->ShareTakenOff()
+                                    ? ModShareToAdd(share.changed, share.whole, demand->QuerySupplyValue() + demand->QueryNewSupply())
+                                    : share.changed;
             if (std::getenv("SC4_DEMANDDEBUG"))
                 std::fprintf(stderr, "demand: %05x mod share %g of %g, saved supply %g%+g, added %g\n", id, share.changed, share.whole,
                              demand->QuerySupplyValue(), demand->QueryNewSupply(), added);
@@ -1432,11 +1433,12 @@ bool cSC4DemandSimulator::Write(cIGZOStream& stream) const {
     void* dbStream = nullptr;
     const bool references = stream.QueryInterface(kGZIID_cISC4DBSegmentOStream, &dbStream) && dbStream;
     if (dbStream) static_cast<cIGZUnknown*>(dbStream)->Release();
-    std::map<std::uint32_t, ModShare> shares = ModShares();   // empty while no built-in mod changes capacities
+    const std::map<std::uint32_t, ModShare> shares = ModShares();   // empty while no built-in mod changes capacities
     for (const auto& entry : demands_) {
         stream.SetUint32(entry.first);
         if (!entry.second) return false;
-        const float share = shares[entry.first].changed;
+        const auto it = shares.find(entry.first);
+        const float share = it == shares.end() ? 0.0f : it->second.changed;
         if (references) {   // a city file: each demand is its own object, referenced here (as Read reads it)
             cRZAutoRefCount<cIGZSerializable> view(new DemandSerializable(entry.second, share));
             if (!SC4WriteGZSerializable(stream, view.get())) return false;

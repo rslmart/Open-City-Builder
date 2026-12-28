@@ -392,8 +392,20 @@ void CheckModSwitches() {
         setStrength(2);
         city.Change(kFactory, true);
         city.sim->DoDemandIndexLinks();
+        city.Change(kFactory, true);   // built on the day of the save: still pending in it
         loaded.Load(city.Save(true), city);
-        CHECK_NEAR(loaded.sim->GetDemand(0x4100, 0)->QuerySupplyValue(), 400.0);
+        loaded.sim->DoDemandIndexLinks();
+        CHECK_NEAR(loaded.sim->GetDemand(0x4100, 0)->QuerySupplyValue(), 600.0);
+    }
+    // supply that is not the buildings' (a tuning plugin's) stays, load after load
+    {
+        ModCity city(host), loaded(host), again(host);
+        build(city);
+        city.sim->GetDemand(0x4100, 0)->AddToSupplyValue(50.0f);
+        city.sim->DoDemandIndexLinks();
+        loaded.Load(city.Save(), city);
+        again.Load(loaded.Save(), loaded);
+        again.CheckSame(city);
     }
     SetDemandSimulatorHost(nullptr);
 }

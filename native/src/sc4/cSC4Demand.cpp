@@ -102,36 +102,30 @@ void cSC4Demand::CalculateActiveDemand(bool smooth) {
     if (host_) host_->PostMessage(kDemandChangedMessage, id_, rounded);
 }
 
-bool cSC4Demand::Write(cIGZOStream& s) const {
+bool cSC4Demand::Write(cIGZOStream& s) const { return WriteWithout(s, 0.0f); }
+
+bool cSC4Demand::WriteWithout(cIGZOStream& s, float share) const {
     s.SetUint16(2);
     s.SetUint32(id_);
     s.SetFloat32(supply_);
     s.SetFloat32(demand_);
-    s.SetFloat32(newSupply_);
+    s.SetFloat32(newSupply_ - share);
     s.SetFloat32(newDemand_);
     s.SetFloat32(extraA_);
     s.SetFloat32(extraB_);
     s.SetFloat32(activeMin_);
     s.SetFloat32(activeMax_);
     s.SetFloat32(active_);
-    s.SetUint8(dirty_ ? 1 : 0);                 // the byte between the nine values and the two modifiers (+0x40)
+    // the byte between the nine values and the two modifiers (+0x40): the original reads it as "not 0"; bit 1 is the port's ShareTakenOff
+    s.SetUint8((dirty_ ? 1 : 0) | (share != 0.0f ? 2 : 0));
     s.SetFloat32(economyModifier_);
     s.SetFloat32(taxModifier_);
     s.SetFloat32(demandCap_);
     return !s.GetError();
 }
 
-bool cSC4Demand::WriteWithout(cIGZOStream& s, float share) const {
-    cSC4Demand saved(*this);
-    saved.newSupply_ -= share;
-    return saved.Write(s);
-}
-
-float ModShareToAdd(float share, float whole, float total, float pending) {
-    if (share == 0.0f) return 0.0f;
-    const float missing = whole - (total + pending);
-    if (pending != 0.0f && missing / share > 0.5f) return share;   // the save took its share off
-    return share > 0.0f ? std::clamp(missing, 0.0f, share) : std::clamp(missing, share, 0.0f);
+float ModShareToAdd(float share, float whole, float total) {
+    return std::clamp(whole - total, std::min(share, 0.0f), std::max(share, 0.0f));
 }
 
 bool cSC4Demand::Read(cIGZIStream& s) {
@@ -151,7 +145,8 @@ bool cSC4Demand::Read(cIGZIStream& s) {
     s.GetFloat32(active_);
     std::uint8_t dirty = 0;
     s.GetUint8(dirty);                          // +0x40
-    dirty_ = dirty != 0;
+    dirty_ = (dirty & ~2u) != 0;
+    shareTakenOff_ = (dirty & 2) != 0;
     s.GetFloat32(economyModifier_);
     s.GetFloat32(taxModifier_);
     if (version == 1) {
