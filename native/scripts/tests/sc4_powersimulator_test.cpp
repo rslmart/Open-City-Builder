@@ -400,6 +400,10 @@ int main() {
         CHECK(grid->GetMonthlyDemand() == 15 && grid->GetPoweredConsumerCount() == 2);
         grid->UpdatePowerGrid(200, 39);   // an unwired seed (a neighbour connection) beside the wire stays unwired
         CHECK(grid->IsMarked(340, 80) && !grid->IsWired(200, 39));
+        grid->SetWireBits({500, 1022, 500, 1022});   // the last row but one, wired on only to the row below it
+        grid->SetWireBits({500, 1023, 600, 1023});
+        grid->UpdatePowerGrid(500, 1022);
+        CHECK(grid->IsMarked(600, 1023));
         CHECK(grid->Shutdown());
         grid->Release();
     }

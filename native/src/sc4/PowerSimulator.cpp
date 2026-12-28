@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 
 #include "gz/cIGZIStream.h"
 #include "gz/cIGZOStream.h"
@@ -584,12 +585,27 @@ void cSC4PowerSimulator::UpdatePowerGrid(int x, int z) {
     Bit1_Clear(markBits_, size);
     SetMarkBit(x, z);
     int zMin = z, zMax = z + 1;
-    // The original's 600 rounds reach across its largest city, 256 cells. A larger one: until nothing changes. The seed may be
-    // unwired (a neighbour connection), and Bit1_SelectionGrow counts a selected cell outside its mask as a change every round.
-    const bool addSeed = size > 256 && !IsWired(x, z);
-    if (addSeed) SetWireBits({x, z, x, z});
-    Bit1_SelectionGrow(markBits_, wireBits_, size, size > 256 ? size * size : 600, &zMin, &zMax);
-    if (addSeed) ResetWireBits({x, z, x, z});
+    // The original's 600 rounds reach across its largest city, 256 cells. A larger one is walked cell by cell to the grid's end.
+    if (size <= 256) {
+        Bit1_SelectionGrow(markBits_, wireBits_, size, 600, &zMin, &zMax);
+    } else {
+        std::deque<std::pair<int, int>> queue{{x, z}};
+        const auto follow = [&](int nx, int nz) {
+            if (!IsWired(nx, nz) || IsMarked(nx, nz)) return;
+            SetMarkBit(nx, nz);
+            zMin = std::min(zMin, nz);
+            zMax = std::max(zMax, nz + 1);
+            queue.push_back({nx, nz});
+        };
+        while (!queue.empty()) {
+            const auto [cx, cz] = queue.front();
+            queue.pop_front();
+            if (cx != 0) follow(cx - 1, cz);
+            if (cx < size - 1) follow(cx + 1, cz);
+            if (cz != 0) follow(cx, cz - 1);
+            if (cz < size - 1) follow(cx, cz + 1);
+        }
+    }
     if (zMax < zMin) { zMin = z; zMax = z + 1; }
     if (host_->CityCellsZ() <= zMax) zMax = host_->CityCellsZ() - 1;
 
