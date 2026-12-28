@@ -2,7 +2,8 @@
 // (jobs/ParallelFor.h) work ahead. Whatever the number of helpers, and without a pool, the owner gets the same: when it wants a result
 // that nobody has begun, it makes it itself, so it never waits for a pool that is busy elsewhere.
 // The work runs on another thread by the rules of ParallelFor. What it uses must live until its result is taken or the InOrder goes:
-// ~InOrder drops what has not begun and waits for the rest.
+// ~InOrder drops what has not begun and waits for the rest. The pool must outlast every InOrder. Push may throw (out of memory); after that
+// only ~InOrder may follow.
 #pragma once
 #include <algorithm>
 #include <condition_variable>

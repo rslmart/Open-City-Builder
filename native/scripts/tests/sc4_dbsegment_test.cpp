@@ -26,11 +26,13 @@
 #include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
 
-// Large pieces of memory asked for by other threads than the main one: from the g_mostLarge-th on they are refused.
+// Large pieces of memory asked for by other threads than the main one: from the g_mostLarge-th on they are refused. With g_ownToo it is one
+// piece only, the g_mostLarge-th, whoever asks.
 static std::atomic<int> g_large{0}, g_mostLarge{INT_MAX};
 static std::thread::id g_main;
+static bool g_ownToo = false;
 void* operator new(std::size_t bytes) {
-    if (bytes > 1000000 && std::this_thread::get_id() != g_main && g_large++ >= g_mostLarge) throw std::bad_alloc();
+    if (bytes > 1000000 && (g_ownToo ? g_large++ == g_mostLarge : std::this_thread::get_id() != g_main && g_large++ >= g_mostLarge)) throw std::bad_alloc();
     if (void* const p = std::malloc(bytes ? bytes : 1)) return p;
     throw std::bad_alloc();
 }
@@ -523,6 +525,14 @@ void TestPackedHelpers(const std::string& path) {
     };
     CHECK(save(false));
     const std::vector<unsigned char> alone = TakeFile(path);
+    g_ownToo = true;   // the thread that collects finds no memory itself: for a block or for a list
+    for (const int first : {1, 8, 20}) {
+        g_mostLarge = g_large + first;
+        CHECK(!save(false));
+        g_mostLarge = INT_MAX;
+        unlink(path.c_str());
+    }
+    g_ownToo = false;
     for (const std::size_t helpers : {1u, 2u, 6u})
         for (int round = 0; round < 3; ++round) {
             jobs::JobSystem pool(helpers);
@@ -579,6 +589,11 @@ void TestPackedLoad(const std::string& path) {
     };
     const auto refused = [&](const char* why) { return !load() && CityLoadFault().find(why) != std::string::npos; };
     CHECK(save() && load() && CityLoadFault().empty() && g_created == 300 && g_readSum == sum);
+    g_ownToo = true;
+    g_mostLarge = g_large + 2;   // (the record's own bytes are asked for first)
+    CHECK(refused("there is not enough memory"));
+    g_mostLarge = INT_MAX;
+    g_ownToo = false;
     change(list, [](auto& record) { record.resize(record.size() - 100); });
     CHECK(refused("class aaaa0001: the packed list has no end") && g_created <= 5);   // nothing of it was used
     CHECK(save());

@@ -10,6 +10,7 @@
 #include "platform/SimProfile.h"
 
 #include <algorithm>
+#include <new>
 
 #include "gz/cGZDBRecords.h"
 #include "rz/cRZMessage2Standard.h"
@@ -50,7 +51,7 @@ cSC4PackedListRecord::cSC4PackedListRecord(const cGZPersistResourceKey& key, std
     list_.Open(bytes_.data(), bytes_.size(), UINT32_MAX, fault_);
 }
 
-bool cSC4PackedListRecord::Show(std::uint32_t block) {
+bool cSC4PackedListRecord::Show(std::uint32_t block) try {
     if (!fault_.empty()) return false;
     if (checked_ != 0 && shown_ == block) return true;
     for (std::uint32_t next = std::min(checked_, block); next <= block; ++next) {
@@ -68,6 +69,9 @@ bool cSC4PackedListRecord::Show(std::uint32_t block) {
         checked_ = std::max(checked_, next + 1);
     }
     return true;
+} catch (const std::bad_alloc&) {
+    fault_ = "there is not enough memory";
+    return false;
 }
 
 cSC4PackedListRecord::Unpacked cSC4PackedListRecord::Unpack(std::uint32_t block) const {
@@ -824,7 +828,7 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
 
 // A packed save: the object that was just written, alone in the block or, where it did not stay there, in the stream's record. It goes to its
 // class's list only now, if its Write said yes, and is counted. Then block and record are empty for the next.
-bool cSC4COMSerializer::PackObject(cClassInfo& info, cSC4SaveBlock& block, cSC4DBSegmentOStream& stream, bool written, std::uint32_t& size) {
+bool cSC4COMSerializer::PackObject(cClassInfo& info, cSC4SaveBlock& block, cSC4DBSegmentOStream& stream, bool written, std::uint32_t& size) try {
     if (written) ++info.listed;
     if (stream.HasObject()) {
         if (written) size = block.GetPosition();   // it began at 0
@@ -839,9 +843,12 @@ bool cSC4COMSerializer::PackObject(cClassInfo& info, cSC4SaveBlock& block, cSC4D
         if (!record->FlushTemporaryFile() || !record->SeekAbsolute(8) || !record->GetFieldVoid(body.data(), size - 8) || !info.packed->Add(body.data(), body.size())) return false;
     }
     return record->SetSize(0) && record->SeekAbsolute(0);
+} catch (const std::bad_alloc&) {   // the save fails, not the game
+    block.Empty();
+    return false;
 }
 
-bool cSC4COMSerializer::WritePackedLists(BlockPacker& packer) {
+bool cSC4COMSerializer::WritePackedLists(BlockPacker& packer) try {
     for (auto& [classId, info] : classes_)
         if (!info.packed || !info.packed->SendLast()) return false;   // (each has an object)
     for (auto& [classId, info] : classes_) {
@@ -852,6 +859,8 @@ bool cSC4COMSerializer::WritePackedLists(BlockPacker& packer) {
         parts_.packedBytes += record.size();
     }
     return true;
+} catch (const std::bad_alloc&) {
+    return false;
 }
 
 bool cSC4COMSerializer::SaveClassObjects() {
