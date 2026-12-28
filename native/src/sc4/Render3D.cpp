@@ -1126,6 +1126,11 @@ void cSC43DRender::ShowStepView() {
     if (pictured_ || ShowsOldView()) held_ = true;
     keepsPicture_ = false;
     clickedAt_ = mail_.Last().takenAt;
+    if (ShowsFar(stepView_->control.Look()) && !ShowsOldView()) {   // the old view's picture, should the kept one not fit any more (ShowFar)
+        const bool whole = kept_ && keptStored_ && backingStoreValid_ && !storeStale_;
+        DropParts("a new view");
+        if (whole && MakeSecondStore()) pictured_ = second_ = true;
+    }
     if (!preview_) KeepFar(drawnControl_->Look());
     if (farShown_ && !ShowsFar(stepView_->control.Look())) {
         if (!pictured_ && DropParts("a new view")) storeLit_ = false;   // neither store has a whole picture
@@ -1466,6 +1471,7 @@ bool cSC43DRender::BeginParts(PartsFor what) {
     // While the player tilts or magnifies on and on, each step's view is another one: after a while one is shown.
     if (view && stands && !far && look.zoom == sweep_->look.zoom && look.rotation == sweep_->look.rotation && now - since > sweepSoonMs) return false;
     if (!far && !(view && (stands || pictured_)) && !MakeSecondStore()) return false;
+    const bool old = !far || pictured_ || (stands && sweep_->old);
     DropParts("another view");
     second_ |= !far;
     ground_->HoldDaylight(nullptr);
@@ -1473,6 +1479,7 @@ bool cSC43DRender::BeginParts(PartsFor what) {
     sweep_->what = what;
     sweep_->look = look;
     sweep_->far = far;
+    sweep_->old = old;
     sweep_->to = what == PartsFor::Places ? storeLight_ : ground_->Day();
     sweep_->begun = now, sweep_->since = since;
     sweep_->expected = expected;
@@ -1515,8 +1522,9 @@ bool cSC43DRender::DrawParts(double since) {
     if (!sweep_ || !stepsStatics_ || storeStale_ || !backingStoreValid_) return false;
     Sweep& sweep = *sweep_;
     const bool view = ShowsOldView(), light = sweep.what == PartsFor::Light;
-    if (sweep.far && sweep.parts == 0 && !movers_->drawing.link.Current().body.modelsIn &&   // else it would be drawn again and again as they come
-        begin - (clickedAt_ > 0.0 ? clickedAt_ : sweep.begun) < farLateMs - 2.0 * sweep.expected) return false;
+    const double waited = begin - (clickedAt_ > 0.0 ? clickedAt_ : sweep.since);
+    if (sweep.far && sweep.parts == 0 && !movers_->drawing.link.Current().body.modelsIn && waited < farLateMs - 2.0 * sweep.expected) return false;   // else it would be drawn again and again as they come
+    const bool late = view && waited > farLateMs;
     const bool soon = !view && begin - sweep.begun > sweepSoonMs;   // it is to be over before the next light
     if (!view && begin - since > (soon ? 2.5 : 1.0) * sweepBusyMs) return false;   // a long picture gets no longer
     ground_->HoldDaylight(&sweep.to);
@@ -1545,7 +1553,7 @@ bool cSC43DRender::DrawParts(double since) {
         else sweep.todo.insert(sweep.todo.begin(), rect);   // behind what is older, which is taken from the end: a scroll that goes on holds nothing up
     }
     // As much as the time allows, by what the part before took for its pixels, or all of the view: the city's middle takes longer than its edge.
-    const double most = light && soon ? 2.0 * sweep.most : sweep.most, from = view ? since : begin, fair = viewportWidth_ * viewportHeight_ / sweep.expected;
+    const double most = late ? farLatePictureMs : light && soon ? 2.0 * sweep.most : sweep.most, from = view && !late ? since : begin, fair = viewportWidth_ * viewportHeight_ / sweep.expected;
     for (bool more = true; more && !sweep.todo.empty(); more = now - from < 0.75 * most) {
         const cRZRect part = sweep.Next(viewportWidth_, (most - (now - from)) * sweep.pace);
         const double took = draw(part);
@@ -1634,44 +1642,54 @@ void cSC43DRender::KeepFar(const CameraLook& look) {
     backingStoreValid_ = storeLit_ = false;
 }
 
-// The one of this view, which is at that place now.
-void cSC43DRender::FindFar(const CameraLook& look, const cS3DVector2& at, double clickedAt) {
+// Why it is not to be shown for its view, which has gone so far since; null: it is.
+const char* cSC43DRender::Unfit(const FarPicture& far, const cS3DVector2& moved) const {
     constexpr float kLightStep = 0.06f, kCovers = 0.6f;   // the daylight's steps are 0.03 to 0.06; of the window
-    farWhy_ = "none of this view";
-    for (int i = 1; i < gd::IBackingStore::kSeconds; ++i) {
-        const FarPicture& far = far_[i];
-        if (far.since == 0.0 || far.look != look) continue;
-        const cS3DVector3 &was = far.light.global, &is = ground_->Day().global;
-        const cS3DVector2 moved = Pixels(far.at, at);
-        const float scale = cSC4CameraControl::DevicePixelScale(), width = static_cast<float>(viewportWidth_) * scale, height = static_cast<float>(viewportHeight_) * scale;
-        if (far.looks != movers_->drawing.link.Current().body.looks) farWhy_ = "another data view or snow";
-        else if (std::max({std::fabs(was.x - is.x), std::fabs(was.y - is.y), std::fabs(was.z - is.z)}) > kLightStep) farWhy_ = "another light";
-        else if (std::max(0.0f, width - std::fabs(moved.x)) * std::max(0.0f, height - std::fabs(moved.y)) < kCovers * width * height) farWhy_ = "too far away";
-        else farWhy_ = nullptr, farShown_ = i, farAfterMs_ = clickedAt > 0.0 ? platform::PerfNowMs() - clickedAt : 0.0;
-        return;
-    }
+    const cS3DVector3 &was = far.light.global, &is = ground_->Day().global;
+    const float scale = cSC4CameraControl::DevicePixelScale(), width = static_cast<float>(viewportWidth_) * scale, height = static_cast<float>(viewportHeight_) * scale;
+    if (far.looks != movers_->drawing.link.Current().body.looks) return "another data view or snow";
+    if (std::max({std::fabs(was.x - is.x), std::fabs(was.y - is.y), std::fabs(was.z - is.z)}) > kLightStep) return "another light";
+    return std::max(0.0f, width - std::fabs(moved.x)) * std::max(0.0f, height - std::fabs(moved.y)) < kCovers * width * height ? "too far away" : nullptr;
 }
 
-// Before a picture without the city: the far picture for the view that is asked for, if that is not on the screen itself. Once shown it stays; where
-// none fits and another view is asked for, what is shown stays.
+// Before a picture without the city: the far picture for the view that is asked for, if that is not on the screen itself, and as long as it fits. Where
+// none does and another view is asked for, one that is shown stays, too. Else it is as if there were none: the old view's picture, or if that was not
+// kept (BeginParts) all of the view at once.
 void cSC43DRender::ShowFar(const CameraLook& asked, double clickedAt) {
     const CameraLook drawn = drawnControl_->Look();
-    if (asked == drawn && (preview_ || !(ShowsOldView() || clickedAt_ >= 0.0 || farShown_))) return void(farShown_ = 0);   // (it is)
-    if (asked != drawn && (asked.zoom > 1 || !farMade_)) return;
-    cS3DVector2 at = storeStale_ || !backingStoreValid_ ? ViewAt() : storeAt_;
-    if (asked != drawn) {   // where it will be: the camera goes there and back
-        float low = 0.0f, high = 0.0f;
-        if (!ground_ || !Render3DHost()->TerrainHeights(low, high)) return;
-        const cS3DVector3 was = drawnControl_->ViewTarget();
-        if (preview_ && !Differ(was, preview_->target)) drawnControl_->SetViewTargetPosition(preview_->at);
-        drawnControl_->ShowLook(asked, low, high);
-        at = ViewAt();
-        drawnControl_->ShowLook(drawn, low, high);
-        drawnControl_->SetViewTargetPosition(was);
+    if (!ground_ || (asked == drawn && (preview_ || !(ShowsOldView() || clickedAt_ >= 0.0 || farShown_)))) return void(farShown_ = 0);   // (it is)
+    float low = 0.0f, high = 0.0f;
+    if (asked == drawn || (asked.zoom <= 1 && farMade_ && Render3DHost()->TerrainHeights(low, high))) {
+        cS3DVector2 at = ViewAt();
+        if (asked != drawn) {   // where it will be: the camera goes there and back
+            const cS3DVector3 was = drawnControl_->ViewTarget();
+            if (preview_ && !Differ(was, preview_->target)) drawnControl_->SetViewTargetPosition(preview_->at);
+            drawnControl_->ShowLook(asked, low, high);
+            at = ViewAt();
+            drawnControl_->ShowLook(drawn, low, high);
+            drawnControl_->SetViewTargetPosition(was);
+        } else if (!ShowsFar(asked)) {
+            farShown_ = 0;
+        }
+        farWhy_ = "none of this view";
+        for (int i = 1; i < gd::IBackingStore::kSeconds; ++i) {
+            if (far_[i].since == 0.0 || far_[i].look != asked) continue;
+            const cS3DVector2 moved = Pixels(far_[i].at, at);
+            farWhy_ = Unfit(far_[i], moved);
+            if (farWhy_) {
+                if (farShown_ == i) farShown_ = 0;
+                break;
+            }
+            farMove_ = moved;
+            if (std::exchange(farShown_, i) == i) break;
+            keepsPicture_ = false;   // (of the old view; ShowStepView has it)
+            if (clickedAt <= 0.0) clickedAt = clickedAt_;
+            farAfterMs_ = clickedAt > 0.0 ? platform::PerfNowMs() - clickedAt : 0.0;
+        }
     }
-    if (!ShowsFar(asked)) FindFar(asked, at, clickedAt > 0.0 ? clickedAt : clickedAt_);
-    if (asked == drawn && !ShowsFar(asked)) farShown_ = sweep_ ? sweep_->far : 0;
-    if (ShowsFar(asked)) farMove_ = Pixels(far_[farShown_].at, at);
+    if (farShown_ && !ShowsFar(asked) && Unfit(far_[farShown_], farMove_)) farShown_ = 0;
+    if (farShown_ || !ShowsOldView() || !std::exchange(sweep_->far, 0) || sweep_->old) return;
+    atOnce_ = storeStale_ = true;
 }
 
 void cSC43DRender::DrawFar() {
@@ -1696,8 +1714,8 @@ std::string cSC43DRender::FarNote(int zoom) const {
     const double scale = cSC4CameraControl::DevicePixelScale(), each = viewportWidth_ * scale * viewportHeight_ * scale * 8.0 / 1048576.0;   // colour and depth
     char text[160] = "";
     if (zoom > 1) return text;
-    if (farWhy_) std::snprintf(text, sizeof text, ", no kept picture shown (%s), %d kept, %.0f MB", farWhy_, static_cast<int>(kept), static_cast<double>(kept) * each);
-    else std::snprintf(text, sizeof text, ", kept picture shown %.0f ms after the click, %d kept, %.0f MB", farAfterMs_, static_cast<int>(kept), static_cast<double>(kept) * each);
+    if (farWhy_) std::snprintf(text, sizeof text, ", no kept picture shown (%s), %d kept, these alone %.0f MB", farWhy_, static_cast<int>(kept), static_cast<double>(kept) * each);
+    else std::snprintf(text, sizeof text, ", kept picture shown %.0f ms after the click, %d kept, these alone %.0f MB", farAfterMs_, static_cast<int>(kept), static_cast<double>(kept) * each);
     return text;
 }
 

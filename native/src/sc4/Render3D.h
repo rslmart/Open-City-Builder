@@ -769,7 +769,8 @@ public:
     static inline double sweepSoonMs = 1000.0;          // after so long twice that, and also in busier pictures
     static inline double sweepLateMs = 3000.0;          // all that is left at once after so long
     static inline double sweepRoomMs = 10000.0;         // the second store goes so long after the last one
-    static inline double farLateMs = 3000.0;            // a far view is there so long after the click, its models or not: until then a kept picture is shown (FarPicture)
+    static inline double farLateMs = 3000.0;            // a new view is there so long after the click, its models or not: until then a kept picture is shown (FarPicture)
+    static inline double farLatePictureMs = 150.0;      // ... or soon after: from then on a picture draws so much of a new view, not all at once, which may take a second
     void NoteLook() { ++looks_; }                       // the city's side: all of it looks different from now on (a data view, the snow)
     double wholeMs[5] = {};                             // per zoom, at magnification 1: what the last picture took that drew all of the view; 0: none yet
     std::vector<scene::MovingPlace> DrawnNear(int x, int y);   // the main thread's, for platform::ToolEvent::drawn
@@ -1054,6 +1055,7 @@ private:
         scene::Daylight to;                         // the new light; the shown store has storeLight_
         double begun = 0.0, since = 0.0;            // the second: since when the old view stands still
         int far = 0;                                // a new view's: the far picture that stands for it meanwhile; 0: the second store's
+        bool old = true;                            // that one has the old view's picture
         double expected = 0.0, most = 0.0;          // what all of the view would take at once; what one picture may take
         double pace = 0.0;                          // pixels in a ms, for the size of the next part
         std::vector<cRZRect> todo;                  // of the view, for the second store
@@ -1104,7 +1106,7 @@ private:
     std::uint32_t looks_ = 0, storeLooks_ = 0;      // the city's; those that all of the shown store has
     bool ShowsFar(const CameraLook& look) const { return farShown_ != 0 && far_[farShown_].look == look; }
     void KeepFar(const CameraLook& look);
-    void FindFar(const CameraLook& look, const cS3DVector2& at, double clickedAt);
+    const char* Unfit(const FarPicture& far, const cS3DVector2& moved) const;
     void ShowFar(const CameraLook& asked, double clickedAt);
     void DrawFar();
     void FreeFar();

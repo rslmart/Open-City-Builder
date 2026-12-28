@@ -2558,23 +2558,69 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 CHECK(takes());
                 for (int i = 0; i < 80; ++i) picture();
             }
-            // The view itself waits for its models, but not for ever; then it is drawn once.
-            for (const bool come : {true, false}) {
+            // The view itself waits for its models, but not for ever; then it is drawn once. And it ends: what is left at the limit goes in large parts.
+            const double latePicture = std::exchange(cSC43DRender::farLatePictureMs, 1.0e9);
+            enum { kModelsCome, kLimit, kLimitAmid };
+            for (const int how : {kModelsCome, kLimit, kLimitAmid}) {
                 go(2, 0);
                 step([&] { stands = !stands; render->RedrawPlace(house); publish(); });
                 CHECK(takes());
-                host.modelsIn = false;
+                host.modelsIn = how == kLimitAmid;
                 CHECK(back(0, 0));
                 answer();
                 old = store.frame;
-                for (int i = 0; i < 5; ++i) CHECK(picture() == old && drawn == 0);
-                cSC43DRender::farLateMs = come ? 1.0e9 : 0.0;
-                host.modelsIn = come;
+                for (int i = 0; i < 5; ++i) CHECK(picture() == old && drawn == (how == kLimitAmid));
+                cSC43DRender::farLateMs = how == kModelsCome ? 1.0e9 : 0.0;
+                host.modelsIn = how != kLimit;
                 step(publish);
                 CHECK(takes());
-                CHECK(whole() > 3);
+                const int count = whole();
+                CHECK(how == kModelsCome ? count > 3 : count == 1);
                 host.modelsIn = true, cSC43DRender::farLateMs = 1.0e9;
             }
+            cSC43DRender::farLatePictureMs = latePicture;
+            // One that is on the screen goes when it no longer fits, before the step's picture or behind it: as if there had been none.
+            for (const bool answered : {false, true})
+                for (const int change : {kDataView, kNight, kFarAway}) {
+                    if (change == kFarAway && !answered) continue;   // (the near view would not reach there)
+                    go(0, 0);
+                    const std::vector<int> near = go(2, 0);
+                    const int light = scenes;
+                    CHECK(back(0, 0));
+                    if (answered) answer();
+                    CHECK(store.frame != near);
+                    if (change == kFarAway) {
+                        render->ScrollView(1.0f, 27.0f);
+                    } else {
+                        step([&] {
+                            if (change == kDataView) render->ForceFullRedraw();
+                            else scenes = 1, render->RedrawForLight();
+                            publish();
+                        });
+                        CHECK(takes());
+                    }
+                    const int fars = store.fars;
+                    picture();
+                    CHECK(store.fars == fars && render->ShowsCityView() != answered && (!answered || store.frame == near));
+                    if (!answered) answer();
+                    int count = 0;
+                    while ((picture(), !render->ShowsCityView() || drawn > 0) && count < 200) ++count;   // what changed amid the parts comes after them
+                    const std::vector<int> inParts = store.frame;
+                    cSC43DRender::partsFromMs = std::numeric_limits<double>::infinity();
+                    CHECK(count > 3 && count < 200 && store.fars == fars && render->RedrawSwept() && picture() == inParts && drawn == 1);
+                    cSC43DRender::partsFromMs = 0.0;
+                    if (change != kNight) continue;
+                    step([&] { scenes = light; render->RedrawForLight(); publish(); });
+                    CHECK(takes());
+                    for (int i = 0; i < 80; ++i) picture();
+                }
+            go(2, 0);   // the same without room for the old picture: all of the view at once
+            store.most = 0;
+            CHECK(back(0, 0));
+            answer();
+            step([&] { render->ForceFullRedraw(); publish(); });
+            CHECK(takes() && picture() == store.stored && drawn == 1 && picture() == store.stored && drawn == 0 && render->ShowsCityView());
+            store.most = store.kSeconds;
             // Another view is asked for behind one, a kept one and a new one, and then the first again.
             go(1, 0), go(2, 0);
             CHECK(back(0, 0));
