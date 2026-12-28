@@ -2,8 +2,10 @@
 #include "sc4/TrafficSimulator.h"
 
 #include <algorithm>
+#include <bit>
 #include <cfloat>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -163,6 +165,12 @@ bool cSC4TrafficSimulator::Write(cIGZOStream& stream) const {
         const auto& [key, record] = *entry;
         if (WideCells()) stream.SetUint64(key);   // port: a 512-cell city's key does not fit the original's 32 bits
         else stream.SetUint32(std::uint32_t(key));
+        if (!g_saveNumberByNumber) {   // port: its 33 numbers lie in memory as in the file
+            static_assert(sizeof record == 66 && offsetof(TrafficEdgeDensity, last) == 0 && offsetof(TrafficEdgeDensity, density) == 32 &&
+                          offsetof(TrafficEdgeDensity, current) == 34 && std::endian::native == std::endian::little);
+            stream.SetVoid(&record, sizeof record);
+            continue;
+        }
         for (std::uint16_t v : record.last) stream.SetUint16(v);
         stream.SetUint16(record.density);
         for (std::uint16_t v : record.current) stream.SetUint16(v);

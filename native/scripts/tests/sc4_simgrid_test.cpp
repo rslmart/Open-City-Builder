@@ -14,9 +14,27 @@ struct TestCity final : sc4::ISimGridCity {
     float CellSizeZMeters() const override { return 16.0f; }
 };
 
+// The columns are written as they lie: the bytes are those of every number by itself.
+template <class T>
+static void TestColumns() {
+    sc4::cSC4SimGrid<T> grid;
+    grid.SetTractSize(4);
+    for (int x = 0; x < 16; ++x)
+        for (int z = 0; z < 32; ++z) grid.SetTractValue(x, z, static_cast<T>((x * 32 + z) * std::int64_t{1234567}));
+    PortMemoryOStream columns, numbers;
+    CHECK(grid.Write(columns));
+    g_saveNumberByNumber = true;
+    CHECK(grid.Write(numbers));
+    g_saveNumberByNumber = false;
+    CHECK(columns.bytes() == numbers.bytes() && columns.bytes().size() == 43 + 16 * 32 * sizeof(T));
+}
+
 int main() {
     TestCity city;
     sc4::SetSimGridCity(&city);
+    TestColumns<std::int16_t>();
+    TestColumns<std::uint32_t>();
+    TestColumns<float>();
 
     auto* grid = new sc4::cSC4SimGrid<float>();
     grid->AddRef();

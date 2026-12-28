@@ -313,7 +313,16 @@ private:
     // made a cycle when the packed file's compaction reopened the segment inside Close, leaking the segment per save.
     cISC4DBSegment* segment_ = nullptr;
     std::vector<unsigned char> crcBuffer_;          // +0x68
-    std::unordered_map<const cIGZSerializable*, std::uint32_t> writeIds_;   // the port's save ids (see WriteIdOf); looked up, never walked
+    // The port's save ids (see WriteIdOf); looked up, never walked. An object has the first free place from the one its address gives; the
+    // places are a power of two, at most three quarters taken.
+    struct cWriteId {
+        const cIGZSerializable* object = nullptr;
+        std::uint32_t id = 0;
+    };
+    static cWriteId& PlaceOf(std::vector<cWriteId>& places, const cIGZSerializable* object);   // its own, or the free one
+    std::vector<cWriteId> writeIds_;
+    std::uint32_t lastId_ = 0;
+    std::unordered_map<const cIGZSerializable*, std::uint32_t> plainIds_;   // the same, for g_saveNumberByNumber
     ISerializableFactory* factory_;
     std::uint32_t refCount_ = 0;
 };

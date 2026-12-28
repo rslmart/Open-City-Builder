@@ -386,16 +386,39 @@ void cSC4COMSerializer::Reset() {
     saved_ = false;
     mode_ = 0;
     segment_ = nullptr;
-    writeIds_.clear();
+    writeIds_ = {};
+    lastId_ = 0;
+    plainIds_.clear();
+}
+
+cSC4COMSerializer::cWriteId& cSC4COMSerializer::PlaceOf(std::vector<cWriteId>& places, const cIGZSerializable* object) {
+    std::size_t at = static_cast<std::size_t>((reinterpret_cast<std::uintptr_t>(object) * std::uint64_t{0x9e3779b97f4a7c15}) >> 32);
+    for (;; ++at) {
+        cWriteId& place = places[at & (places.size() - 1)];
+        if (!place.object || place.object == object) return place;
+    }
 }
 
 std::uint32_t cSC4COMSerializer::WriteIdOf(const cIGZSerializable* object, bool& added) {
     added = false;
     if (!object) return 0;
-    const auto [it, inserted] = writeIds_.try_emplace(object, static_cast<std::uint32_t>(writeIds_.size() + 1));
-    added = inserted;
-    if (added && platform::DetTraceOn()) platform::DetTrace("saveid", (std::uint64_t(object->GetGZCLSID()) << 32) | it->second);
-    return it->second;
+    std::uint32_t* id = nullptr;
+    if (g_saveNumberByNumber) id = &plainIds_[object];
+    else {
+        if (lastId_ >= writeIds_.size() / 4 * 3) {
+            std::vector<cWriteId> larger(std::max<std::size_t>(writeIds_.size() * 2, 64));
+            for (const cWriteId& place : writeIds_)
+                if (place.object) PlaceOf(larger, place.object) = place;
+            writeIds_.swap(larger);
+        }
+        cWriteId& place = PlaceOf(writeIds_, object);
+        place.object = object;
+        id = &place.id;
+    }
+    added = *id == 0;
+    if (added) *id = ++lastId_;
+    if (added && platform::DetTraceOn()) platform::DetTrace("saveid", (std::uint64_t(object->GetGZCLSID()) << 32) | *id);
+    return *id;
 }
 
 bool cSC4COMSerializer::Open(cISC4DBSegment* segment, int mode) {

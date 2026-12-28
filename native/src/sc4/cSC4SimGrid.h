@@ -19,6 +19,7 @@
 // The city geometry the original reads from the global city object (SL::spCity) is injected
 // through ISimGridCity.
 #pragma once
+#include <bit>
 #include <memory>
 #include <type_traits>
 #include <cstdint>
@@ -195,6 +196,7 @@ void cSC4SimGrid<T>::SetTractSize(std::int32_t size) {
 
 template <class T>
 bool cSC4SimGrid<T>::Write(cIGZOStream& s) const {
+    static_assert(std::endian::native == std::endian::little);
     s.SetUint16(1);
     s.SetUint8(initialized_ ? 1 : 0);
     s.SetUint32(classId_);
@@ -208,7 +210,9 @@ bool cSC4SimGrid<T>::Write(cIGZOStream& s) const {
     s.SetFloat32(invWidthX_);
     s.SetFloat32(invWidthZ_);
     for (std::int32_t x = 0; x < countX_; ++x)
-        for (std::int32_t z = 0; z < countZ_; ++z) SimGridTraits<T>::Write(s, data_[x][z]);
+        if (g_saveNumberByNumber)
+            for (std::int32_t z = 0; z < countZ_; ++z) SimGridTraits<T>::Write(s, data_[x][z]);
+        else s.SetVoid(data_[x].data(), static_cast<std::uint32_t>(countZ_ * sizeof(T)));   // port: the column as it lies; the same bytes
     return true;
 }
 
