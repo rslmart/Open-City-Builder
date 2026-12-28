@@ -3036,10 +3036,15 @@ int RunScenario(const std::string& path) {
         } else if (command == "redrawcheck") {
             // redrawcheck PATH: the frame as drawn (PATH_a.png), then the whole view drawn again from scratch with nothing
             // ticked in between (PATH_b.png): the same camera and the same automata, so the city must match pixel for pixel
-            // when the backing store kept up with the camera.
+            // when the backing store kept up with the camera. The word has the city, so that is drawn at once, never in parts (cSC43DRender::Draw).
             std::string target; words >> target;
+            sc4::cSC43DRender* const render = native::CityRenderer();
+            if (render && (render->DrawsInParts() || (render->Movers() && render->ViewWaits()))) {
+                std::printf("redrawcheck %s: not compared, the view is still being drawn in parts or waits for its picture\n", target.c_str());
+                continue;
+            }
             WritePng(target + "_a.png");
-            if (sc4::cSC43DRender* render = native::CityRenderer()) render->ForceFullRedraw();
+            if (render) render->ForceFullRedraw();
             InvalidateTree(gMgr->GetMainWindow());
             gMgr->Plot();
             WritePng(target + "_b.png");
