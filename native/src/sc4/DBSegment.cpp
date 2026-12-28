@@ -758,10 +758,13 @@ bool cSC4COMSerializer::SaveClassObjects() {
                 stream->SetUint32(id);   // Windows 0x005d3de0: a 32-bit id
                 const bool written = object->Write(*stream);
                 std::uint32_t size = 0;
-                if (stream->HasObject()) {
+                const bool collected = stream->HasObject();
+                if (!collected) stream->GetRecord();   // it is in the record, at least in part: all of it now
+                if (stream->GetError()) break;         // whatever Write says: the object may lack even its size, checksum and number
+                if (collected) {
                     if (written) size = block.Finish();
                     else block.Refuse();
-                } else if (stream->GetRecord(); !written) {   // it is in the record, at least in part: all of it now
+                } else if (!written) {
                     record->SeekAbsolute(start);
                 } else {
                     const std::uint32_t end = record->GetPosition();

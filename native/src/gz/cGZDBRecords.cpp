@@ -315,11 +315,11 @@ bool cGZDBWriteRecordPackedFile::SetFieldVoid(const void* source, std::uint32_t 
     if (static_cast<std::int32_t>(position_ + byteCount) >= static_cast<std::int32_t>(kWriteSpillSize) &&
         !triedSpill_) {
         if (SpillToTemporaryFile()) {
-            if (position_ != buffer_.size()) tempFile_->SeekToPosition(position_);   // port: a refused object can have left bytes behind this place
-            tempFile_->Write(source, byteCount);
+            // port: a refused object can have left bytes behind this place; and a write that fails is said (the original does not look)
+            const bool there = position_ == buffer_.size() || tempFile_->Seek(static_cast<int>(position_), 0) == position_;
             buffer_.clear();
             position_ = 0;
-            return true;
+            return there && tempFile_->Write(source, byteCount);
         }
     }
     const auto* bytes = static_cast<const std::uint8_t*>(source);

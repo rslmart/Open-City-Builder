@@ -30,6 +30,6 @@ public:
 };
 
 // The port's, for SC4_SAVETWICE alone: a save hands every number to its record by itself, as before it collected them in blocks.
-inline bool g_saveNumberByNumber = false;
+inline thread_local bool g_saveNumberByNumber = false;   // of the thread that saves: every Write of a save is its own
 
 constexpr std::uint32_t kGZIID_cIGZOStream = 0xc51b11cb;

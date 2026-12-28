@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -64,7 +65,7 @@ public:
         }
         if (ownField) static_cast<cISC4DBSegmentOStream&>(s).GetRecord()->SetFieldUint32(ownField);
         if (unreadable) return static_cast<cISC4DBSegmentOStream&>(s).GetRecord()->SeekRelative(4);
-        return SC4WriteGZSerializable(s, child) && !s.GetError() && !fails;
+        return (SC4WriteGZSerializable(s, child) && !s.GetError() && !fails) || blind;
     }
     bool Read(cIGZIStream& s) override {
         s.GetUint32(value);
@@ -81,6 +82,7 @@ public:
     Node* child = nullptr;   // borrowed
     std::vector<const Node*> more;   // borrowed, null ones too: written before the child, never read back
     bool fails = false;              // its Write says no when all is written
+    bool blind = false;              // its Write says yes, also when the stream has an error, as a grid's does
     bool ownRecord = false;
     std::uint32_t words = 0;         // then so many numbers,
     std::string text;                // this in three forms,
@@ -198,8 +200,22 @@ void TestSameFile(const std::string& path) {
     if (failures) std::printf("the file: %zu bytes, checksum %08x\n", bytes.size(), sum);
 }
 
+struct FullDisk {   // while it lives no file gets larger than 2.5 MB
+    rlimit was{};
+    void (*handler)(int) = std::signal(SIGXFSZ, SIG_IGN);
+    FullDisk() {
+        CHECK(getrlimit(RLIMIT_FSIZE, &was) == 0);
+        const rlimit low{2500000, was.rlim_max};
+        CHECK(setrlimit(RLIMIT_FSIZE, &low) == 0);
+    }
+    ~FullDisk() {
+        CHECK(setrlimit(RLIMIT_FSIZE, &was) == 0);
+        std::signal(SIGXFSZ, handler);
+    }
+};
+
 // What a save collects in blocks of 1 MB is the file that writing each number to its record made: size and checksum are those of the file which
-// commit 03601968 wrote for these objects. full: the disk takes no file over 2.5 MB, and the save says so.
+// commit 03601968 wrote for these objects. full: on a full disk the save says so.
 void TestBlocks(const std::string& path) {
     constexpr std::uint32_t kBlock = 1 << 20, kEmpty = 24;   // an object without words
     struct Made { std::uint32_t classId, bytes; bool fails; std::uint32_t text, ownField; };
@@ -234,21 +250,42 @@ void TestBlocks(const std::string& path) {
         for (const auto& n : nodes) CHECK(SC4WriteGZSerializable(*os, n.get()));
         CHECK(seg->CloseOStream(os));
         os->Release();
-        rlimit limit{};
-        CHECK(getrlimit(RLIMIT_FSIZE, &limit) == 0);
-        const rlimit low{2500000, limit.rlim_max};
-        const auto handler = std::signal(SIGXFSZ, SIG_IGN);
-        CHECK(!full || setrlimit(RLIMIT_FSIZE, &low) == 0);
+        std::optional<FullDisk> disk;
+        if (full) disk.emplace();
         CHECK(seg->SaveClassObjects() == !full);
         CHECK(seg->Close() == !full);
-        CHECK(setrlimit(RLIMIT_FSIZE, &limit) == 0);
-        std::signal(SIGXFSZ, handler);
+        disk.reset();
         if (full) { unlink(path.c_str()); break; }
         const std::vector<unsigned char> bytes = TakeFile(path);
         const std::uint32_t sum = PlainCRC32(bytes.data(), bytes.size());
         CHECK(bytes.size() == 10800201 && sum == 0xe1942fa8u);
         if (failures) std::printf("the blocks: %zu bytes, checksum %08x\n", bytes.size(), sum);
     }
+}
+
+// Three objects fill a block each to its last byte. The fourth's first number finds no room, and the disk refuses the third: the fourth has
+// nothing in the block, though its Write says yes. The save fails, and the block is not touched behind its end (the address check).
+void TestFullAtHeader(const std::string& path) {
+    cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+    CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(false, true));
+    std::vector<std::unique_ptr<Node>> nodes;
+    cISC4DBSegmentOStream* os = nullptr;
+    CHECK(seg->OpenOStream(cGZPersistResourceKey{0x10101010, 0x20202020, 7}, &os, true));
+    for (int i = 0; i < 4; ++i) {
+        nodes.push_back(std::make_unique<Node>(kNodeClass));
+        nodes.back()->AddRef();
+        nodes.back()->words = i < 3 ? ((1 << 20) - 24) / 4 : 0;
+        nodes.back()->blind = i == 3;
+        CHECK(SC4WriteGZSerializable(*os, nodes.back().get()));
+    }
+    CHECK(seg->CloseOStream(os));
+    os->Release();
+    {
+        const FullDisk disk;
+        CHECK(!seg->SaveClassObjects() && nodes.back()->writes == 1);
+        CHECK(!seg->Close());
+    }
+    unlink(path.c_str());
 }
 
 // An object that cannot be read back for its checksum fails the save.
@@ -311,6 +348,7 @@ int main() {
     TestChecksum();
     TestSameFile(path + ".same");
     TestBlocks(path + ".same");
+    TestFullAtHeader(path + ".same");
     TestUnreadable(path + ".same");
     TestHeld(path + ".held");
 
