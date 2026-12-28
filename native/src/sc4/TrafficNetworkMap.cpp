@@ -966,7 +966,7 @@ std::string cSC4TrafficNetworkMap::JunctionKind(int x, int z, unsigned entries, 
         TrafficTileInfo* tile = GetTileInfoAtNeighborEdge(piece, edge, false, 0);
         found |= 1u << ApproachControl(piece, tile ? tile->occupant : nullptr, edge);
     }
-    if (!junction && !((found >> kApproachRail) & 1)) return {};
+    if (!junction) found &= ~(1u << kApproachFree);   // an ordinary piece of road; an avenue's half of a crossing has two movements, but its lights
     static constexpr const char* kNames[4] = {"free flow", "stop sign", "traffic lights", "rail crossing"};
     std::string text;
     for (const int control : {kApproachLight, kApproachStop, kApproachRail, kApproachFree})

@@ -488,13 +488,14 @@ int main() {
         CHECK(kinds.HandleNetworkOccupantUsable(&piece, false) && kinds.HandleNetworkOccupantUsable(&west, false));
         const unsigned both = 1u << 0 | 1u << 2;   // cars come in from the west and the east
         CHECK(kinds.JunctionKind(3, 1, both, true) == "Traffic lights");
-        CHECK(kinds.JunctionKind(3, 1, both, false).empty());   // no junction
+        CHECK(kinds.JunctionKind(3, 1, both, false) == "Traffic lights");   // an avenue's half of a crossing: two movements only
         CHECK(kinds.JunctionKind(5, 1, both, true).empty());    // no road piece
         west.types = 1u << 3;   // an approach from a street: a stop sign over that edge
         CHECK(kinds.JunctionKind(3, 1, both, true) == "Mixed: traffic lights, stop sign");
         CHECK(kinds.JunctionKind(3, 1, 1u << 0, true) == "Stop sign");
         piece.pathInfo.stopPoints = 0;
         CHECK(kinds.JunctionKind(3, 1, both, true) == "Free flow");
+        CHECK(kinds.JunctionKind(3, 1, both, false).empty());   // no junction
         piece.pathInfo.stopPoints = 1;
         piece.types = 1u << 0 | 1u << 1;   // the game's third kind, a rail crossing: said without a road junction too
         CHECK(kinds.JunctionKind(3, 1, both, false) == "Rail crossing");
