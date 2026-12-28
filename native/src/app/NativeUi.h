@@ -24,9 +24,8 @@ void SetPngDecoder(PngDecoder decoder);
 
 // A bitmap resource {0x856ddbac, group, instance} of the game data as a CPU buffer (ARGB8888), one counted reference; null when no
 // package has it. The same decoder serves files (DecodeFunction).
-// The bytes of one resource from the game's .dat packages (false when none has it). `from`: the file that had it (empty before the
-// game's resource manager is up: a shipped package).
-bool LoadResourceBytes(std::uint32_t type, std::uint32_t group, std::uint32_t instance, std::vector<std::uint8_t>& bytes, std::string* from = nullptr);
+// The bytes of one resource from the game's .dat packages (false when none has it).
+bool LoadResourceBytes(std::uint32_t type, std::uint32_t group, std::uint32_t instance, std::vector<std::uint8_t>& bytes);
 // A string resource (type 0x2026960b, LTEXT) as UTF-8; false when there is none.
 bool LoadLocalizedString(std::uint32_t group, std::uint32_t instance, cIGZString& out);
 // SC4LoadExemplarString (Mac i386 0x000d5d94): the string the exemplar's resource-key property points at, run through

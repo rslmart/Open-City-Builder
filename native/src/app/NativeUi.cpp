@@ -104,16 +104,11 @@ std::string FindDataFile(const std::string& relative) {
 // A record's bytes (decompressed). Once the game's resource manager is up it answers, the way every resource of the
 // original is found: the segments in their registration order, so a plugin's record replaces the shipped one (and loose
 // plugin records are found at all). Before that (early start-up) the shipped packages are read directly.
-bool LoadResourceBytes(std::uint32_t type, std::uint32_t group, std::uint32_t instance, std::vector<std::uint8_t>& bytes, std::string* from) {
+bool LoadResourceBytes(std::uint32_t type, std::uint32_t group, std::uint32_t instance, std::vector<std::uint8_t>& bytes) {
     if (SL::spRM) {
         const cGZPersistResourceKey key{type, group, instance};
         cIGZPersistDBSegment* segment = nullptr;
         if (!SL::spRM->FindDBSegment(key, &segment) || !segment) return false;
-        if (from) {
-            cRZString path;
-            segment->GetPath(path);
-            *from = path.ToChar();
-        }
         bool ok = false;
         cIGZPersistDBRecord* record = nullptr;
         if (segment->OpenRecord(key, &record, 1) && record) {
@@ -160,11 +155,9 @@ bool LoadResourceBytes(std::uint32_t type, std::uint32_t group, std::uint32_t in
 
 cGZBuffer* LoadBitmapResource(std::uint32_t group, std::uint32_t instance) {
     if (!g_decodePng) return nullptr;
+    if (cGZBuffer* ours = UiLookPicture(group, instance)) return ours;   // the interface's own look
     std::vector<std::uint8_t> bytes;
-    const bool original = SessionUiLook() == UiLook::Original;
-    std::string from;
-    if (!LoadResourceBytes(0x856ddbac, group, instance, bytes, original ? nullptr : &from)) return nullptr;
-    if (cGZBuffer* ours = original ? nullptr : UiLookPicture(group, instance, from, GameDataDir())) return ours;   // the interface's own look
+    if (!LoadResourceBytes(0x856ddbac, group, instance, bytes)) return nullptr;
     return g_decodePng(bytes);
 }
 

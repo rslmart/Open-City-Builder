@@ -4,7 +4,15 @@
 #include <atomic>
 #include <cctype>
 #include <cstdio>
+#include <filesystem>
+#include <set>
 #include <utility>
+
+#include "gz/cIGZPersistDBSegment.h"
+#include "gz/cIGZPersistResourceManager.h"
+#include "platform/GameDataPath.h"
+#include "rz/cRZString.h"
+#include "sc4/ServiceLocator.h"
 
 namespace native {
 
@@ -176,31 +184,33 @@ const std::vector<Recipe>& UiLookRecipes() {
 namespace {
 std::atomic<UiLook> g_look{UiLook::Original};
 
-const Recipe* Find(std::uint32_t group, std::uint32_t instance) {
-    for (const Recipe& recipe : UiLookRecipes())
-        if (recipe.group == group && recipe.instance == instance) return &recipe;
-    return nullptr;
-}
-
-// One of the packages the game came with: SimCity_1.dat and its like in the game's folder. A file of the player's there or in the
-// folder's Plugins is a pack as any other.
-bool IsGameFile(std::string file, std::string gameData) {
-    if (file.empty()) return true;
-    for (std::string* path : {&file, &gameData})
-        for (char& c : *path) c = c == '\\' ? '/' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    if (!file.starts_with(gameData) || file.starts_with(gameData + "plugins/")) return false;
-    const std::string name = file.substr(file.rfind('/') + 1);
-    return name.starts_with("simcity") || name == "ep1.dat";
+// The recipe for a picture that the game's own packages give: SimCity_1.dat and its like, right in the game's folder. Any other file
+// that has it (a pack in a Plugins folder or next to the packages, a mod, another language) wins, picture and script alike.
+const Recipe* Ours(std::uint32_t group, std::uint32_t instance) {
+    const auto& all = UiLookRecipes();
+    const auto recipe = std::find_if(all.begin(), all.end(), [&](const Recipe& r) { return r.group == group && r.instance == instance; });
+    if (recipe == all.end()) return nullptr;
+    if (!SL::spRM) return &*recipe;   // early start: only the shipped packages are read (LoadResourceBytes)
+    cIGZPersistDBSegment* segment = nullptr;
+    if (!SL::spRM->FindDBSegment({0x856ddbac, group, instance}, &segment) || !segment) return nullptr;
+    cRZString path;
+    segment->GetPath(path);
+    segment->Release();
+    const std::filesystem::path file(path.ToChar());
+    std::string name = file.filename().string();
+    for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    static const std::set<std::string> kShipped{"simcity_1.dat", "simcity_2.dat", "simcity_3.dat", "simcity_4.dat", "simcity_5.dat", "ep1.dat"};
+    return kShipped.contains(name) && file.parent_path() == std::filesystem::path(platform::GameDataDir()).parent_path() ? &*recipe : nullptr;
 }
 }  // namespace
 
 UiLook SessionUiLook() { return g_look; }
 void SetSessionUiLook(UiLook look) { g_look = look; }
 
-cGZBuffer* UiLookPicture(std::uint32_t group, std::uint32_t instance, const std::string& file, const std::string& gameData) {
+cGZBuffer* UiLookPicture(std::uint32_t group, std::uint32_t instance) {
     if (SessionUiLook() == UiLook::Original) return nullptr;
-    const Recipe* recipe = Find(group, instance);
-    return recipe && IsGameFile(file, gameData) ? uikit::MakePicture(*recipe) : nullptr;
+    const Recipe* recipe = Ours(group, instance);
+    return recipe ? uikit::MakePicture(*recipe) : nullptr;
 }
 
 bool UiLookScript(std::string& text) {
@@ -211,7 +221,7 @@ bool UiLookScript(std::string& text) {
     for (std::size_t from = 0; from < text.size();) {
         const std::size_t end = std::min(text.find('\n', from), text.size()), image = text.find(kImage, from), flag = text.find(kNo, from);
         unsigned group = 0, instance = 0;
-        const Recipe* recipe = image < end && flag < end && std::sscanf(text.c_str() + image + kImage.size(), "%x,%x", &group, &instance) == 2 ? Find(group, instance) : nullptr;
+        const Recipe* recipe = image < end && flag < end && std::sscanf(text.c_str() + image + kImage.size(), "%x,%x", &group, &instance) == 2 ? Ours(group, instance) : nullptr;
         if (recipe && !recipe->clickThrough) {
             text.replace(flag, kNo.size(), " winflag_alphablend=yes");
             changed = true;

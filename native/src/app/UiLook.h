@@ -16,10 +16,8 @@ enum class UiLook { Original = 0, Faithful = 1 };   // display.conf: interface= 
 UiLook SessionUiLook();
 void SetSessionUiLook(UiLook look);
 
-// Our picture for {group, instance}, one counted reference, or null: the caller shows the one it found. `file` is where that one
-// is (empty: the shipped packages, read before the game's resource manager is up), `gameData` the folder of the game's own files,
-// with its last slash.
-cGZBuffer* UiLookPicture(std::uint32_t group, std::uint32_t instance, const std::string& file, const std::string& gameData);
+// Our picture for {group, instance}, one counted reference, or null: the caller shows the game's or the pack's.
+cGZBuffer* UiLookPicture(std::uint32_t group, std::uint32_t instance);
 
 // A window script about to be read: the buttons that show one of our pictures blend its smooth edges with what is under them.
 bool UiLookScript(std::string& text);

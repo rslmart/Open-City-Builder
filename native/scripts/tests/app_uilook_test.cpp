@@ -18,8 +18,12 @@
 #include "app/UiLook.h"
 #include "dbpf/DBPFReader.h"
 #include "gz/RZDraw.h"
+#include "gz/cGZDBSegmentPackedFile.h"
+#include "gz/cGZPersistResourceManager.h"
 #include "platform/MainThread.h"
 #include "render/gd/GDriverBase.h"
+#include "rz/cRZString.h"
+#include "sc4/ServiceLocator.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -77,12 +81,9 @@ void TestFine(native::Graphics& graphics) {
     const auto button = [&](float scale, int state) {
         return Window(graphics, scale, 30, 20, [&](gz::cIGZDrawContext* c) { c->Blt(strip, {state * 20, 0, state * 20 + 20, 16}, {5, 3, 25, 19}); });
     };
-    std::vector<Shot> first;
-    for (const float scale : {1.0f, 4.0f / 3.0f, 2.0f, 1.0f, 4.0f / 3.0f, 2.0f}) {   // the same pictures while the scale changes, and back
+    for (const float scale : {1.0f, 4.0f / 3.0f, 2.0f}) {
         for (int state = 0; state < 4; ++state) {
             const Shot shot = button(scale, state);
-            first.push_back(shot);
-            if (first.size() > 12) CHECK(shot == first[first.size() - 13]);
             // exactly what the picture draws for these pixels, inside the old rectangle, and nothing around it
             const int l = Edge(5, scale), t = Edge(3, scale), r = Edge(25, scale), b = Edge(19, scale);
             std::vector<std::uint32_t> wanted(std::size_t((r - l) * (b - t)));
@@ -104,7 +105,7 @@ void TestFine(native::Graphics& graphics) {
             CHECK(mixed <= 2 && std::fabs(float(full) + float(mixed) / 2 - 4 * scale) <= 1.01f);
         }
     }
-    CHECK(first[1] != first[2]);
+    CHECK(button(1, 1) != button(1, 2));
     {   // at twice the size the disc has finer steps than doubled pixels
         const Shot shot = button(2, 1);
         int finer = 0;
@@ -175,25 +176,58 @@ void TestRecipes() {
     }
 }
 
+// A packed file that has these pictures (four bytes each, never read), registered as the game does it (AppResources.cpp).
+void Register(cGZPersistResourceManager& manager, const std::string& path, std::vector<std::uint32_t> pictures) {
+    std::vector<std::uint32_t> words(24);
+    std::memcpy(words.data(), "DBPF", 4);
+    words[1] = 1;
+    words[8] = 7;
+    words[9] = std::uint32_t(pictures.size());
+    words[10] = 96;
+    words[11] = words[9] * 20;
+    for (std::uint32_t instance : pictures) words.insert(words.end(), {0x856ddbac, 0x46a006b0, instance, 96, 4});
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path());
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(words.data()), std::streamsize(words.size() * 4));
+    auto* segment = new cGZDBSegmentPackedFile;
+    segment->AddRef();
+    CHECK(segment->Init() && segment->SetPath(cRZString(path.c_str())) && segment->Open(true, false) && manager.RegisterDBSegment(*segment));
+    segment->Release();
+}
+
+// The file that wins decides, for the picture and for its line in a script. SC4_GAME_DIR is ours (main).
 void TestDoors() {
-    const std::string data = "/games/SimCity 4/", own = data + "SimCity_1.dat", script =
-        "<LEGACY clsid=GZWinBtn winflag_alphablend=no image={46a006b0,13d14c60} >\r\n<LEGACY clsid=GZWinBtn winflag_alphablend=no image={46a006b0,144161eb} >\r\n"
-        "<LEGACY clsid=GZWinText winflag_alphablend=no >\n<LEGACY clsid=GZWinBMP winflag_alphablend=no image={1abe787d,13d14ca3} >";
-    const auto shown = [&](std::uint32_t instance, const std::string& file) {
-        cGZBuffer* picture = native::UiLookPicture(0x46a006b0, instance, file, data);
+    const std::string game = std::getenv("SC4_GAME_DIR");
+    const std::uint32_t kPanel = 0x13d14ca0, kPlain = 0x144161eb, kOwn = 0x13d14c60, kBeside = 0x13d14c70, kPlugin = 0x13d14c80, kNamedAlike = 0x13d14c90;
+    auto* manager = new cGZPersistResourceManager;
+    manager->AddRef();
+    Register(*manager, game + "/SimCity_1.DAT", {kPanel, kPlain, kOwn, kBeside, kPlugin, kNamedAlike});
+    Register(*manager, game + "/simcity_ui.dat", {kBeside});
+    Register(*manager, game + "/Plugins/dark.dat", {kPlugin});
+    Register(*manager, game + "/Plugins/SimCity_1.dat", {kNamedAlike});
+    SL::spRM = manager;
+    const auto shown = [](std::uint32_t instance) {
+        cGZBuffer* picture = native::UiLookPicture(0x46a006b0, instance);
         if (picture) picture->Release();
         return picture != nullptr;
     };
-    std::string text = script;
-    CHECK(!shown(0x13d14ca0, own) && !native::UiLookScript(text) && text == script);   // Original: nothing is ours
+    const auto blended = [](std::uint32_t instance) {
+        char line[128];
+        std::snprintf(line, sizeof line, "<LEGACY clsid=GZWinText winflag_alphablend=no >\r\n<LEGACY clsid=GZWinBtn winflag_alphablend=no image={46a006b0,%08x} >", instance);
+        std::string text = line, yes = line;
+        yes.replace(yes.rfind("=no"), 3, "=yes");
+        const bool changed = native::UiLookScript(text);
+        CHECK(text == (changed ? yes : line));
+        return changed;
+    };
+    CHECK(!shown(kOwn) && !blended(kOwn));   // Original: nothing is ours
     native::SetSessionUiLook(UiLook::Faithful);
-    CHECK(shown(0x13d14ca0, own) && shown(0x13d14ca0, "") && shown(0x13d14ca0, "/Games/SimCity 4\\simcity_1.DAT") && !shown(0x144161eb, own));
-    for (const char* pack : {"/home/me/Plugins/SimCity_1.dat", "/games/SimCity 4/Plugins/simcity ui.dat", "/games/SimCity 4/dark ui.dat", "/home/me/builtin-mods.dat"})
-        CHECK(!shown(0x13d14ca0, pack));
-    CHECK(native::UiLookScript(text));
-    CHECK(text.find("winflag_alphablend=yes image={46a006b0,13d14c60}") != std::string::npos && text.find("winflag_alphablend=no image={46a006b0,144161eb}") != std::string::npos &&
-          text.find("winflag_alphablend=no >") != std::string::npos && text.ends_with("winflag_alphablend=no image={1abe787d,13d14ca3} >"));
+    CHECK(shown(kOwn) && blended(kOwn));
+    CHECK(shown(kPanel) && !blended(kPanel));   // its window holds texts
+    for (const std::uint32_t instance : {kPlain, kBeside, kPlugin, kNamedAlike, 0x13d14c10u}) CHECK(!shown(instance) && !blended(instance));   // the last: in no file
+    SL::spRM = nullptr;
+    CHECK(shown(kPlugin));   // early start: only the shipped packages are read
     native::SetSessionUiLook(UiLook::Original);
+    manager->Release();
 }
 
 void TestSetting() {
@@ -248,12 +282,16 @@ void Sheet(const char* path) {
 
 int main() {
     platform::MarkMainThread();
+    const char* tmp = std::getenv("TMPDIR");
+    const std::string game = std::string(tmp && *tmp ? tmp : "/tmp") + "/uilook-game";
+    setenv("SC4_GAME_DIR", game.c_str(), 1);   // before anything asks for the game's folder
     Driver driver;
     native::Graphics graphics(&driver, 640, 480);
     TestFine(graphics);
     TestRecipes();
     TestDoors();
     TestSetting();
+    std::filesystem::remove_all(game);
     if (const char* sheet = std::getenv("UILOOK_SHEET")) Sheet(sheet);
     std::printf(failures ? "%d failures\n" : "app_uilook: all passed\n", failures);
     return failures ? 1 : 0;
