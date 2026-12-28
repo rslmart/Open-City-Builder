@@ -1,4 +1,5 @@
 #include "platform/CityLock.h"
+#include "platform/StableOrder.h"
 #include "sc4/NetworkManager.h"
 
 #include "sc4/Lot.h"
@@ -413,14 +414,16 @@ void cSC4NetworkManager::DestroyNetworkOccupants(const ilist<cISC4Occupant*>& oc
 // 0x10016eaee. Turns the queue on/off; turning it off drains it: sort by pointer, release the duplicates
 // (every queued entry owns one reference), let DestroyNetworkOccupants run the tools and hand the list to the
 // occupant manager so it releases the entries' references and the occupants leave the city.
+// The order reaches saved data (the traffic simulator's road cells, the network lots, the street props' random numbers): a
+// fixed-step run takes the pieces as they were queued (platform/StableOrder.h).
 void cSC4NetworkManager::QueueRemovals(bool queue) {
     if (removalQueueActive_ == queue) return;
     removalQueueActive_ = queue;
     if (queue) return;
     if (removalQueue_.empty()) return;
-    std::sort(removalQueue_.begin(), removalQueue_.end(), [](cISC4Occupant* a, cISC4Occupant* b) {
-        return reinterpret_cast<std::uintptr_t>(a) < reinterpret_cast<std::uintptr_t>(b);
-    });
+    platform::StableRanks ranks;
+    for (cISC4Occupant* occupant : removalQueue_) ranks.Add(occupant);
+    std::sort(removalQueue_.begin(), removalQueue_.end(), [&ranks](cISC4Occupant* a, cISC4Occupant* b) { return ranks.Less(a, b); });
     ilist<cISC4Occupant*> unique;
     cISC4Occupant* previous = nullptr;
     for (cISC4Occupant* occupant : removalQueue_) {

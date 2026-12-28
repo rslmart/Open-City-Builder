@@ -5,6 +5,7 @@
 // resource, the tool factory, the occupant manager queries, the pipe/subway statics, the serializable
 // helpers and the 24-hour clock. The occupant and tool neighbours are small fakes; the remap tables are read
 // from a real temporary ini file through the recovered cRZIniFile, exactly like the game does.
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -17,6 +18,7 @@
 #include <unistd.h>
 
 #include "gz/cIGZMessage2.h"
+#include "platform/SimClock.h"
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/NetworkManager.h"
@@ -677,6 +679,33 @@ int main() {
         CHECK(host.destroyedBy(0)[0] == static_cast<INetworkManagerOccupant*>(road));
         CHECK(host.destroyedBy(4)[0] == static_cast<INetworkManagerOccupant*>(pipe));
         CHECK(host.destroyedBy(7)[0] == static_cast<INetworkManagerOccupant*>(subway));
+
+        // The queue's order: by address; a fixed-step run keeps the order queued (given here against the address order).
+        {
+            std::vector<NmFakeOccupant*> roads{NewOccupant(), NewOccupant(), NewOccupant()};
+            std::sort(roads.begin(), roads.end(), [](cISC4Occupant* a, cISC4Occupant* b) { return std::less<cISC4Occupant*>()(b, a); });
+            ilist<cISC4Occupant*> given;
+            std::vector<INetworkManagerOccupant*> queued;
+            for (NmFakeOccupant* piece : roads) {
+                piece->networkFlags = 0x0001;
+                given.push_back(piece);
+                queued.push_back(piece);
+            }
+            for (const bool fixedStep : {true, false}) {
+                platform::FixedStepState().on = fixedStep;
+                manager->QueueRemovals(true);
+                manager->DestroyNetworkOccupants(given);
+                manager->DestroyNetworkOccupants(given);
+                manager->QueueRemovals(false);
+                platform::FixedStepState().on = false;
+                CHECK(host.destroyedBy(0) == (fixedStep ? queued : std::vector<INetworkManagerOccupant*>(queued.rbegin(), queued.rend())));
+            }
+            for (NmFakeOccupant* piece : roads) {
+                CHECK(piece->refs == 1);
+                piece->Release();
+            }
+            host.occupants.releaseListCalls = 1;
+        }
 
         // QueueRemovals(false) on an empty queue does nothing.
         manager->QueueRemovals(false);
