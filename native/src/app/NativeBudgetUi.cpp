@@ -19,6 +19,7 @@
 #include "sc4/BudgetSimulator.h"
 #include "sc4/BudgetUIWinProc.h"
 #include "sc4/CameraControl.h"
+#include "sc4/DemandSimulator.h"
 #include "sc4/Occupant.h"
 #include "gz/Buffer.h"
 #include "gz/WinBMP.h"
@@ -122,6 +123,7 @@ public:
     cIGZWinMgr* WindowManager() override { return g_view ? g_view->GetWindowManager() : nullptr; }
     bool WindowManagerIsModal() override { WinMgr* manager = ActiveWinMgr(); return manager && manager->IsModal(); }   // RZ::WM() vslot 0x150
     sc4::cSC4BudgetSimulator* Budget() override { return Component<sc4::cSC4BudgetSimulator>(sc4::CityComponent::BudgetSimulator, sc4::kGZCLSID_cSC4BudgetSimulator); }
+    int HighestAcceptedTax(int taxType) override { return native::HighestAcceptedTax(taxType); }
     sc4::IOrdinanceBudgetApi* Ordinances() override { return &ordinances_; }
     sc4::INeighborsBudgetApi* Neighbors() override { return CityNeighborsSimulator() ? &neighbors_ : nullptr; }
     cIGZMessageServer2* Messages() override { return SL::spMS2; }
@@ -372,6 +374,11 @@ private:
 }  // namespace
 
 void SetBudgetViewWindow(cIGZWin* view) { g_view = view; }
+
+int HighestAcceptedTax(int taxType) {
+    auto* demand = Component<sc4::cSC4DemandSimulator>(sc4::CityComponent::DemandSimulator, sc4::kGZCLSID_cSC4DemandSimulator);
+    return demand ? demand->HighestAcceptedTax(taxType) : -1;
+}
 
 void InstallLanguageFormatter() {
     static LanguageFormatter formatter;

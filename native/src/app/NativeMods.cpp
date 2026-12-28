@@ -32,6 +32,7 @@
 #include "gz/cGZPersistResourceManager.h"
 #include "rz/cRZString.h"
 #include "sc4/AppResources.h"
+#include "sc4/BudgetUIWinProc.h"
 #include "sc4/Exemplar.h"
 #include "sc4/SCProperty.h"
 #include "sc4/DialogWinProcs.h"
@@ -586,6 +587,22 @@ bool PatchGraphicOptionsScript(std::uint32_t group, std::string& text) {
     return true;
 }
 
+// The budget script with the Realistic City mod on: under the homes', the shops' and the industry rows of the Taxes dialog,
+// in the blank band over the next heading or the buttons, a line for the accepted rates (the R-$ label's line, no text).
+bool PatchTaxesScript(std::string& text) {
+    std::vector<std::string> lines = Lines(text);
+    const int label = FindLine(lines, "captionres={6a3ff01c,cc05b999}");
+    if (label < 0 || FindLine(lines, Hex(sc4::kBudgetUITaxLimitIds[0])) >= 0) return false;
+    static constexpr int kTops[3] = {122, 270, 399};
+    const std::string model = DropKey(SetKey(lines[std::size_t(label)], "caption", "\"\""), "captionres");
+    std::vector<std::string> added;
+    for (int i = 0; i < 3; ++i)
+        added.push_back(SetKey(SetKey(model, "id", Hex(sc4::kBudgetUITaxLimitIds[i])), "area", Area(28, kTops[i], 496, kTops[i] + 16)));
+    lines.insert(lines.begin() + label + 1, added.begin(), added.end());
+    text = Join(lines);
+    return true;
+}
+
 bool ScriptSource(std::uint32_t type, std::uint32_t group, std::uint32_t instance, bool found, std::string& text) {
     if (type != 0) return false;
     if (instance == kGraphicOptionsScript && found) {
@@ -595,6 +612,7 @@ bool ScriptSource(std::uint32_t type, std::uint32_t group, std::uint32_t instanc
         }
         return patched;
     }
+    if (instance == sc4::kBudgetUIWindowScript && found && BuiltinModOn("realistic")) return PatchTaxesScript(text);
     if (instance == kNewRegionScript && found && BuiltinModOn("hugecities")) return PatchNewRegionScript(text);
     if ((instance == kSignpostEmptyScript || instance == kSignpostCityScript) && found && BuiltinModOn("hugecities"))
         return PatchSignpostScript(group, text);

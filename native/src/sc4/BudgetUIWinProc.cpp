@@ -655,6 +655,38 @@ void cSC4BudgetUIWinProc::SetTaxes() {
         total += static_cast<std::uint32_t>(income * factor);
     }
     SetFormattedAmountInTextControl(0x502, total);
+    ShowTaxLimits();
+}
+
+void cSC4BudgetUIWinProc::ShowTaxLimits() {
+    cSC4BudgetSimulator* const budget = CityBudget();
+    if (!budget || !Control(kBudgetUITaxLimitIds[0])) return;   // without the mod the dialog has no lines for them
+    static const char* const kTags[kBudgetUITaxCount] = {
+        "R-\xc2\xa7", "\xc2\xa7\xc2\xa7", "\xc2\xa7\xc2\xa7\xc2\xa7",
+        "CS-\xc2\xa7", "\xc2\xa7\xc2\xa7", "\xc2\xa7\xc2\xa7\xc2\xa7", "CO-\xc2\xa7\xc2\xa7", "\xc2\xa7\xc2\xa7\xc2\xa7",
+        "I-Ag", "D", "M", "HT"};
+    static constexpr int kFirstType[4] = {0, 3, 8, 12};
+    for (int block = 0; block < 3; ++block) {
+        // two spaces a word break: the shipped fonts draw a single one barely wider than the gap between letters
+        cRZString line("Accepted  up  to,  %:");
+        for (int type = kFirstType[block]; type < kFirstType[block + 1]; ++type) {
+            const int limit = g_host->HighestAcceptedTax(type);
+            cRZString rate("none");
+            if (limit >= 0) PrintPercentageString(limit / 10, limit % 10, rate);
+            cRZString part;
+            part.Sprintf("    %s  %s", kTags[type], rate.ToChar());
+            line.AppendString(part);
+            gz::cIGZWinTextEdit* edit = nullptr;
+            if (Controls()->GetChildAsRecursive(kBudgetUITaxEditBase + static_cast<std::uint32_t>(type), gz::kGZIID_cIGZWinTextEdit,
+                                                reinterpret_cast<void**>(&edit))) {
+                // packed RGB: the panel's red, or the script's own green
+                edit->SetColor(gz::cIGZWinTextEdit::kColorText, TenthsFromRate(budget->GetTaxRate(type)) > limit ? 0xff770000u : 0xff006600u);
+                edit->AsIGZWin()->InvalidateSelfAndParents();
+                edit->Release();
+            }
+        }
+        SetCaptionById(kBudgetUITaxLimitIds[block], line);
+    }
 }
 
 // @ 0x1002e5b7e. Port (mod "simthread"): without the city the figures are asked for and shown when they come, and a sheet that was only

@@ -163,6 +163,9 @@ constexpr std::uint32_t kBudgetUIBondText = 0xaa3ac12a;
 constexpr std::uint32_t kBudgetUITaxSpinnerBase = 0x200;
 constexpr std::uint32_t kBudgetUITaxEditBase = 0x100;
 constexpr std::uint32_t kBudgetUITaxCount = 12;
+// Port (mod "realistic"): the lines for the accepted rates under the homes', the shops' and the industry rows of the taxes
+// dialog. Only the script patched with the mod on has them (app/NativeMods.cpp).
+constexpr std::uint32_t kBudgetUITaxLimitIds[3] = {0x0c5a1001, 0x0c5a1002, 0x0c5a1003};
 
 // The loan dialog controls.
 constexpr std::uint32_t kBudgetUILoanAmountText = 0xa4c3409;      // pending amount (set by Init from the spinner)
@@ -256,6 +259,8 @@ public:
 class IBudgetUIWinProcHost {
 public:
     virtual ~IBudgetUIWinProcHost() = default;
+    // Port (mod "realistic"): cSC4DemandSimulator::HighestAcceptedTax of the city.
+    virtual int HighestAcceptedTax(int taxType) { return -1; }
     virtual cIGZWin* ViewWindow() = 0;                          // SL::spView3D vslot 0x18 (cISC4View3DWin::AsIGZWin)
     // SC4CreateWindowFromScript(key, parent, id, iid, out) @ 0x100039bf7; one reference on success.
     virtual bool CreateWindowFromScript(const cGZPersistResourceKey& key, cIGZWin* parent, std::uint32_t id,
@@ -318,6 +323,7 @@ public:
     void SetFormattedAmountInTextControl(std::uint32_t id, std::int64_t amount);   // @ 0x1002e58bc
     void PrintPercentageString(int whole, int fraction, cRZString& out);          // @ 0x1002e59b2
     void SetTaxes();                         // @ 0x1002e5a70
+    void ShowTaxLimits();                    // port: the accepted rates, and the chosen ones above them in red
     void UpdateBalanceSheetInfo();           // @ 0x1002e5b7e
     void CalculateValues();                  // @ 0x1002e8674
 

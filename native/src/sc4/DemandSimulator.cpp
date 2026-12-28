@@ -601,6 +601,32 @@ float cSC4DemandSimulator::GetNeutralTaxRate() {
     return taxCurve_->GetOutputValue((c + r) + i);
 }
 
+float cSC4DemandSimulator::TaxModifierAt(float tenths, float neutralTax, float ordinance) const {
+    float taxBase = 0.1f;
+    if (0.1f <= neutralTax) taxBase = neutralTax;
+    const float curveValue = economyCurve_ ? economyCurve_->GetOutputValue((tenths * 0.1f) / taxBase) : 0.0f;
+    return curveValue + ordinance + -1.0f;
+}
+
+float cSC4DemandSimulator::EconomyModifierOf(const DemandChannel& channel) {
+    float economy = host()->NationDemandModifier(channel.purpose);
+    if (channel.extraEconomy == 1) economy = value128_ + economy;
+    else if (channel.extraEconomy == 2) economy = value12c_ + economy;
+    return economy;
+}
+
+int cSC4DemandSimulator::HighestAcceptedTax(int taxType) {
+    IDemandSimulatorHost* h = host();
+    if (!h || taxType < 0 || taxType >= 12) return -1;
+    const DemandChannel& channel = kDemandChannels[taxType];   // channel i takes tax type i's history (0xaabaaa9f + i)
+    const float neutralTax = GetNeutralTaxRate();
+    const float ordinance = h->OrdinanceFactor(channel.ordinanceProp, 0);
+    const float economy = EconomyModifierOf(channel);
+    for (int tenths = kHighestTaxTenths; tenths >= 0; --tenths)
+        if (TaxModifierAt(static_cast<float>(tenths), neutralTax, ordinance) + economy >= 0.0f) return tenths;
+    return -1;
+}
+
 void cSC4DemandSimulator::UpdateTaxAndEconomyModifiers() {
     IDemandSimulatorHost* h = host();
     if (!h) return;
@@ -611,18 +637,13 @@ void cSC4DemandSimulator::UpdateTaxAndEconomyModifiers() {
     for (const DemandChannel& channel : kDemandChannels) {
         float minimum = 0.0f, maximum = 0.0f, average = 0.0f;
         h->HistoryMinMaxAverage(channel.taxHistory, fromDay, today, minimum, maximum, average);
-        float taxBase = 0.1f;
-        if (0.1f <= neutralTax) taxBase = neutralTax;
-        const float curveValue = economyCurve_ ? economyCurve_->GetOutputValue((maximum * 0.1f) / taxBase) : 0.0f;
         cSC4Demand* demand = DemandAt(channel.demandId);
         if (!demand) continue;
         const float ordinance = h->OrdinanceFactor(channel.ordinanceProp, 0);
-        demand->SetTaxModifier(curveValue + ordinance + -1.0f);
+        demand->SetTaxModifier(TaxModifierAt(maximum, neutralTax, ordinance));
         static const bool traceOrdinance = std::getenv("SC4_DEMANDDEBUG") != nullptr;
         if (traceOrdinance) std::fprintf(stderr, "demand: ordinance %05x property %08x factor %g\n", channel.demandId, channel.ordinanceProp, ordinance);
-        float economy = h->NationDemandModifier(channel.purpose);
-        if (channel.extraEconomy == 1) economy = value128_ + economy;
-        else if (channel.extraEconomy == 2) economy = value12c_ + economy;
+        const float economy = EconomyModifierOf(channel);
         demand->SetEconomyModifier(economy);
         static const bool trace = std::getenv("SC4_DEMANDDEBUG") != nullptr;
         if (trace) std::fprintf(stderr, "demand: economy %05x purpose %04x nation %g -> %g\n", channel.demandId, channel.purpose,

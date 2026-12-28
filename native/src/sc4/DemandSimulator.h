@@ -151,6 +151,7 @@ struct DemandChannel {
     int extraEconomy;             // 0 none, 1 value128, 2 value12c
 };
 extern const DemandChannel kDemandChannels[12];
+constexpr int kHighestTaxTenths = 200;   // port: the Taxes window's spinners go from 0.0 to 20.0 percent
 
 // ---------------------------------------------------------------------------------------------------------
 // The engine neighbours, one interface per original object, with the original vtable slots.
@@ -362,6 +363,9 @@ public:
     void ExportDemand();                                                               // @ 0x100228f18
     void PerformCensus(int x, int z);                                                  // @ 0x100227bfe
     void UpdateTaxAndEconomyModifiers();                                               // @ 0x10022718a
+    // Port (mod "realistic"): the highest rate in tenths of a percent at which a tax type's modifiers, with the city as it
+    // is, add up to 0 or more (below 0 the demand is cut); -1 when no rate does. Changes nothing.
+    int HighestAcceptedTax(int taxType);
     void UpdateCapacity(std::uint32_t buildingType, std::uint32_t wealth, bool add);    // @ 0x100226fd6
     void AddAgentEffect(std::uint32_t type, bool add, const SC4Percentage& scale);      // @ 0x100226ed2
     bool CreateNewDemand(std::uint32_t id, std::uint32_t iid, cSC4Demand** out);       // @ 0x100229458
@@ -399,6 +403,9 @@ public:
     const std::int32_t* SalaryWeights() const { return salaryWeights_; }
 
 private:
+    // the two parts of UpdateTaxAndEconomyModifiers that HighestAcceptedTax needs too; the rate is in tenths of a percent
+    float TaxModifierAt(float tenths, float neutralTax, float ordinance) const;
+    float EconomyModifierOf(const DemandChannel& channel);
     IDemandSimulatorHost* host() const { return host_ ? host_ : DemandSimulatorHost(); }
     struct CensusInfo {
         std::uint8_t state = 0;      // +0x00

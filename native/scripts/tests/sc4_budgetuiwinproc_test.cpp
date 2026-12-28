@@ -332,6 +332,9 @@ struct TestHost final : sc4::IBudgetUIWinProcHost {
     bool WindowManagerIsModal() override { return modal; }
     sc4::cSC4BudgetSimulator* Budget() override { CHECK(!platform::tShowing && platform::OwnsCityLock()); ++asked; return budget; }
     int asked = 0;
+    int limits[12] = {90, 88, -1, 70, 87, 86, 85, 84, 83, 82, 81, 200};
+    int limitsAsked = 0;
+    int HighestAcceptedTax(int type) override { CHECK(!platform::tShowing && platform::OwnsCityLock()); ++limitsAsked; return limits[type]; }
     sc4::IOrdinanceBudgetApi* Ordinances() override { return ordinances; }
     sc4::INeighborsBudgetApi* Neighbors() override { return neighbors; }
     cIGZMessageServer2* Messages() override { return messages; }
@@ -712,6 +715,25 @@ int main() {
         CHECK(budget->GetTaxRate(3) > 7.49f && budget->GetTaxRate(3) < 7.51f);
         CHECK(rig.Edit(0x103)->GetCaption().IsEqualToStringRef(cRZString("7.5"), true));
         CHECK_EQ(host.decimalCalls, 1);
+        // Mod "realistic": a dialog without the three lines (the script as shipped) asks for no limit; with them, each block
+        // gets its line ("none" for a group no rate satisfies) and a rate above its limit is red.
+        CHECK_EQ(host.limitsAsked, 0);
+        for (std::uint32_t id : sc4::kBudgetUITaxLimitIds) addText(id, rig.taxesWindow);
+        const auto textColor = [&](std::uint32_t id) {
+            std::uint32_t color = 0;
+            rig.Edit(id)->GetColor(gz::cIGZWinTextEdit::kColorText, color);
+            return color & 0xffffffu;
+        };
+        CHECK(!winProc->DoWinProcMessage(rig.budgetWindow, message));
+        CHECK_EQ(host.limitsAsked, 12);
+        CHECK(rig.Text(sc4::kBudgetUITaxLimitIds[0])->GetCaption().IsEqualToStringRef(cRZString(
+            "Accepted  up  to,  %:    R-\xc2\xa7  9.0    \xc2\xa7\xc2\xa7  8.8    \xc2\xa7\xc2\xa7\xc2\xa7  none"), true));
+        CHECK_EQ(textColor(0x103), 0x770000u);   // CS-$ at 7.5, limit 7.0
+        CHECK_EQ(textColor(0x102), 0x770000u);   // no rate is accepted
+        cGZMessage atLimit = SpinnerMessage(0x203, 70);
+        CHECK(!winProc->DoWinProcMessage(rig.budgetWindow, atLimit));
+        CHECK_EQ(textColor(0x103), 0x006600u);   // at the limit
+        CHECK(!winProc->DoWinProcMessage(rig.budgetWindow, message));
         // The tax totals went through SetTaxes (factor 1 in the monthly period).
         {
             const cRZString expected(std::to_string(static_cast<int>(budget->GetTaxIncome(3))).c_str());

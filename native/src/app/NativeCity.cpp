@@ -28,6 +28,7 @@
 #include "app/NativeProps.h"
 #include "app/NativeCityView.h"
 #include "app/NativeBoot.h"
+#include "app/NativeBudgetUi.h"
 #include "app/NativeFlora.h"
 #include "app/NativeLotSerial.h"
 #include "app/NativeModelMaker.h"
@@ -741,7 +742,10 @@ void TaxesCommand(const std::string& family, float rate) {
         const bool set = !report && type >= first && type <= last;
         if (set) budget->SetTaxRate(type, std::nearbyint(rate * 10.0f) / 10.0f);   // tenths, as the window's spinner (value / 10)
         if (set) std::printf("taxes %s: type %d %s %.1f%% -> %.1f%%\n", family.c_str(), type, kNames[type], before, budget->GetTaxRate(type));
-        else if (report) std::printf("taxes report: type %d %s %.1f%%\n", type, kNames[type], before);
+        else if (report) {
+            const int limit = HighestAcceptedTax(type);
+            std::printf("taxes report: type %d %s %.1f%% accepts %.1f%%\n", type, kNames[type], before, limit / 10.0);   // -0.1: no rate
+        }
     }
 }
 

@@ -762,6 +762,39 @@ int main() {
     CHECK(!copy->Read(badStream));
     copy->Release();   // read but never initialised: its destructor frees the demands it read
 
+    // ---- the highest tax rate a type still accepts (mod "realistic") ---------------------------------
+    // The shipped curves' shape: the modifier is 0 at the neutral rate, +0.3 at 0.2 times it, -3.5 at 5 times it.
+    cSCPropertyHelp::SetPropertyValue(&tuning.holder, kDemandTunePropTaxCurve,
+                                      std::vector<float>{0.0f, 9.0f, 1200000.0f, 8.5f, 3000000.0f, 7.5f});
+    cSCPropertyHelp::SetPropertyValue(&tuning.holder, kDemandTunePropEconomyCurve,
+                                      std::vector<float>{0.2f, 0.3f, 1.0f, 0.0f, 5.0f, -3.5f});
+    sim->ReadSimulatorTunableValues();
+    host.nation.clear();
+    for (std::uint32_t purpose : {0x1010u, 0x1020u, 0x1030u}) host.ordinance[0x2a650000u + purpose] = 1.0f;
+    host.nation[0x1020] = 0.05f;                  // R$$ has a bonus,
+    host.nation[0x1030] = -0.047f;                // R$$$ a penalty: the curve's flatter side
+    for (const std::uint32_t id : {0x3001u, 0x4001u}) sim->GetDemand(id, 0)->SetSupplyValue(0.0f);
+    const int expected[3][3] = {{90, 95, 78}, {85, 89, 74}, {75, 79, 65}};
+    const float sizes[3] = {0.0f, 1200000.0f, 3000000.0f};
+    for (int size = 0; size < 3; ++size) {
+        sim->GetDemand(0x1001, 0)->SetSupplyValue(sizes[size]);
+        for (int type = 0; type < 3; ++type) {
+            const int limit = sim->HighestAcceptedTax(type);
+            CHECK(limit == expected[size][type]);
+            // the monthly update itself, with the history at the limit and a tenth above it
+            const auto modifierAt = [&](int tenths) {
+                host.historyCalls.assign(1, FakeHistory{0.0f, static_cast<float>(tenths), 0.0f});
+                sim->UpdateTaxAndEconomyModifiers();
+                const cSC4Demand* demand = sim->GetDemand(kDemandChannels[type].demandId, 0);
+                return demand->GetTaxModifier() + demand->GetEconomyModifier();
+            };
+            CHECK(modifierAt(limit) >= 0.0f);
+            CHECK(modifierAt(limit + 1) < 0.0f);
+        }
+    }
+    host.nation[0x1010] = -0.5f;                  // more than the lowest rate makes up for
+    CHECK(sim->HighestAcceptedTax(0) == -1);
+
     // ---- shutdown ----------------------------------------------------------------------------------
     CHECK(sim->Shutdown());
     CHECK(!sim->IsInitialised());
