@@ -90,7 +90,7 @@ struct FakeBase : cISC4Occupant {
 
 struct FakePathInfo : ITrafficNetworkMapPathInfo {
     bool intersections[8] = {};
-    int stopPoints = 1;
+    int stopPoints = 1, freeEdge = -1;   // the edge without one
     std::vector<std::uint32_t> junctionKeys;
     std::uint8_t junctionEntry = 3;
     bool IsIntersection(std::uint32_t type) override { return type < 8 && intersections[type]; }
@@ -98,7 +98,7 @@ struct FakePathInfo : ITrafficNetworkMapPathInfo {
         point.y = 42.0f;
         return 0;
     }
-    int GetStopPointCount(std::uint32_t, std::uint8_t, std::uint8_t, std::uint8_t) override { return stopPoints; }
+    int GetStopPointCount(std::uint32_t, std::uint8_t edge, std::uint8_t, std::uint8_t) override { return edge == freeEdge ? 0 : stopPoints; }
     bool GetJunctionKeys(std::uint32_t pathType, std::uint8_t, std::vector<std::uint32_t>& keys) override {
         if ((pathType != 3 && pathType != 7) || junctionKeys.empty()) return false;
         keys = junctionKeys;
@@ -490,6 +490,12 @@ int main() {
         CHECK(kinds.JunctionKind(3, 1, both, true) == "Traffic lights");
         CHECK(kinds.JunctionKind(3, 1, both, false) == "Traffic lights");   // an avenue's half of a crossing: two movements only
         CHECK(kinds.JunctionKind(5, 1, both, true).empty());    // no road piece
+        piece.pathInfo.freeEdge = 2;
+        CHECK(kinds.JunctionKind(3, 1, both, true) == "Mixed: traffic lights, free flow");
+        piece.types = 1u << 6;   // an avenue: that edge is its other half, where the cars have stopped already
+        CHECK(kinds.JunctionKind(3, 1, both, true) == "Traffic lights");
+        piece.types = 1u << 0;
+        piece.pathInfo.freeEdge = -1;
         west.types = 1u << 3;   // an approach from a street: a stop sign over that edge
         CHECK(kinds.JunctionKind(3, 1, both, true) == "Mixed: traffic lights, stop sign");
         CHECK(kinds.JunctionKind(3, 1, 1u << 0, true) == "Stop sign");
