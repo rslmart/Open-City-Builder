@@ -373,6 +373,7 @@ int main() {
         const auto changes = PairChanges(on, placed.Source(), out);   // the saved totals follow the jobs of all six, the added list too
         CHECK(changes.size() == 6 && changes.at({bare, kJobs}).without.empty() && changes.at({bare, kJobs}).with.size() == 6 &&
               changes.at({Key{kExemplarType, five[0].group, five[0].instance}, kJobs}).without == (std::vector<double>{6160, 40, 8224, 5, 8208, 9}));
+        for (const auto& [at, change] : changes) CHECK(at.second == kJobs);   // the slider at 0: jobs still count as changed, no capacity does
         // a private school keeps its staff by the funding sliders (33 jobs as shipped, 135 with this mod)
         FakeData school;
         const Key key{kExemplarType, 0x8a3858d8, 0x03180000};
@@ -404,7 +405,7 @@ int main() {
         std::map<Key, Record> half = BuildRecords(choices, zoned.Source());
         CHECK(half.size() == 4 && Values(half, home, kCapacity) == (std::vector<double>{0x1010, 170, 0x1020, 85}));
         CHECK(Values(half, office, kCapacity) == (std::vector<double>{0x3320, 950, 0x3330, 380}));
-        CHECK(Values(half, factory, kCapacity) == (std::vector<double>{0x4300, 70}) && Values(half, cohort, kCapacity) == (std::vector<double>{0x4400, 25}));
+        CHECK(Values(half, factory, kCapacity) == (std::vector<double>{0x4300, 70}) && Values(half, cohort, kCapacity) == (std::vector<double>{0x4400, 24}));
         choices.amounts["realistic"] = 100;
         std::map<Key, Record> full = BuildRecords(choices, zoned.Source());
         CHECK(full.size() == 4 && !full.count(shop));   // shops keep the game's numbers
@@ -459,15 +460,19 @@ int main() {
         game.list = [&groups](std::uint32_t type, std::uint32_t group) { return groups[type ^ group]; };
         on.amounts["realistic"] = 100;
         std::map<double, int> buildings;
+        double largestClaim = 0;   // a building claims builders for its own wealth's number
         for (auto& [key, record] : BuildRecords(on, game)) {
             if (out.count(key)) continue;
             const Property* p = record.Find(0x27812834);
             CHECK(p && p->values.size() >= 2);
             if (!p || p->values.size() < 2) continue;
-            for (std::size_t i = 1; i < p->values.size(); i += 2) CHECK(p->values[i] >= 1 && p->values[i] <= 65535);
-            CHECK(p->values.back() <= 20480);
-            ++buildings[p->values[p->values.size() - 2]];
+            std::map<double, double> numbers;
+            for (std::size_t i = 0; i + 1 < p->values.size(); i += 2) numbers[p->values[i]] = p->values[i + 1];
+            for (const auto& [id, count] : numbers) CHECK(count >= 1 && count <= 65535);
+            largestClaim = std::max(largestClaim, numbers.rbegin()->second);
+            ++buildings[numbers.rbegin()->first];
         }
+        CHECK(largestClaim == 20009);   // of the 20,480 a month gives at most
         CHECK(buildings == (std::map<double, int>{{0x1010, 89}, {0x1020, 68}, {0x3320, 60}, {0x3330, 64}, {0x4200, 35}, {0x4300, 25}, {0x4400, 27}}));
     } else {
         std::printf("app_modrules: SC4_TEST_GAME_DIR not set, the rules were not checked against the game's data\n");

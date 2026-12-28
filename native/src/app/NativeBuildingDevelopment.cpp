@@ -7,6 +7,7 @@
 // maintenance cost and localized names, the lot configurations behind the zone capacity map.
 #include "platform/SimClock.h"
 #include "app/NativeMods.h"
+#include "app/NativeZoneDeveloperHost.h"
 #include "app/NativeBuildingDevelopment.h"
 
 #include <cstdio>
@@ -476,6 +477,7 @@ public:
     }
     IConstructionResources* CreateConstructionResources() override { return new ConstructionResources(); }
     void DestroyConstructionResources(IConstructionResources* resources) override { delete resources; }
+    void ConstructionModShare(float& changed, float& whole) override { NativeConstructionModShare(changed, whole); }
     float DemandChannelSupply(std::uint32_t type) override {
         cSC4DemandSimulator* demand = CityComponent<cSC4DemandSimulator>(sc4::CityComponent::DemandSimulator, kGZCLSID_cSC4DemandSimulator);
         cSC4Demand* channel = demand ? demand->GetDemand(type, 0) : nullptr;
@@ -633,7 +635,7 @@ void NativeBuildingsInFamily(std::uint32_t family, std::vector<std::uint32_t>& o
 std::uint16_t NativeFreeConstructionResources() { auto* s = CityBuildingDevelopment(); return s ? s->GetFreeConstructionResources() : 0; }
 bool NativeClaimConstructionResources(std::uint16_t amount) { auto* s = CityBuildingDevelopment(); return s && s->ClaimConstructionResources(amount); }
 void NativeReleaseConstructionResources(std::uint16_t amount) { if (auto* s = CityBuildingDevelopment()) s->ReleaseConstructionResources(amount); }
-void NativeRecountConstructionResources(const std::vector<std::uint32_t>& types) { if (auto* s = CityBuildingDevelopment()) s->RecountConstructionResources(types); }
+void NativeAddConstructionModShare() { if (auto* s = CityBuildingDevelopment()) s->AddConstructionModShare(); }
 bool NativeBuildingCheat(int which) {
     auto* s = CityBuildingDevelopment();
     if (!s) return false;

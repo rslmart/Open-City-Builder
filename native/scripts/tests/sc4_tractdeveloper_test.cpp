@@ -145,11 +145,15 @@ struct FakeLotDeveloper : ITractLotDeveloperApi {
     cSC4Lot* lastLot = nullptr;
     cSC4LotConfiguration* lastConfiguration = nullptr;
     std::uint32_t lastBuilding = 0;
+    bool starts = false;   // the lot goes under construction too
     void StartConstruction(cSC4Lot* lot, cSC4LotConfiguration* configuration, std::uint32_t building, bool) override {
         ++constructions;
         lastLot = lot;
         lastConfiguration = configuration;
         lastBuilding = building;
+        if (!starts) return;
+        lot->SetBuildingType(building);                     // as the real one (LotDeveloper.cpp)
+        lot->SetState(kLotStateUnderConstruction, 0, 0);
     }
     float GetAreaSlope(const std::int32_t*, bool) override { return 0.0f; }
     void AbandonBuilding(cSC4Lot* lot, int reason) override { abandoned.push_back({lot, reason}); }
@@ -261,7 +265,8 @@ struct FakeLotHost : ILotHost {
     std::uint32_t DeveloperType(std::uint32_t purpose, std::int32_t wealth) override {
         return purpose * 0x100 + static_cast<std::uint32_t>(wealth);
     }
-    void OnDeveloperLotAbandoned(std::uint16_t) override {}
+    int givenBack = 0;
+    void OnDeveloperLotAbandoned(std::uint16_t capacity) override { givenBack += capacity; }
     std::uint8_t LandValueAt(int, int) override { return 0; }
     std::uint32_t RandomPercent() override { return 0; }
     cISC4LotConfigurationRef* LotConfigurationById(std::uint32_t) override { return nullptr; }
@@ -1456,6 +1461,9 @@ void TestBuildFarm() {
     FakeHost host;
     FakeLotHost lotHost;
     lotHost.zone = 5;
+    host.lotDeveloper.starts = true;
+    lotHost.profile.purpose = 5;
+    lotHost.profile.capacity = 1;                           // as every shipped field (cohort 0x4100)
     lotHost.roadLots = {{4, 4}};                            // only the farm's own lot is on a road; fields need none
     host.zoneManager.zone = 5;
     SetTractDeveloperHost(&host);
@@ -1495,6 +1503,7 @@ void TestBuildFarm() {
     for (const auto& [cell, lot] : host.lotManager.lots)
         if (seen.insert(lot).second && lot->GetState() == 3) ++fields;
     CHECK(fields == 24);
+    CHECK(lotHost.givenBack == 24);                         // the builders it claimed for them, one each, are free again
 
     // a 3x3 block only has 8 lots around the farm: nothing is built
     FakeHost small;

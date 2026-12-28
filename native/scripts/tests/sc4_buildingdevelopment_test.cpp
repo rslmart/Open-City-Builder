@@ -58,6 +58,8 @@ public:
     float DemandChannelSupply(std::uint32_t type) override { return channels.count(type) ? channels[type] : 0.0f; }
     ITractDeveloperRef* tract = nullptr;
     ITractDeveloperRef* TractDeveloper() override { return tract; }
+    float modShare = 0, modWhole = 0;
+    void ConstructionModShare(float& changed, float& whole) override { changed = modShare; whole = modWhole; }
     IConstructionResources* constructionResources = nullptr;   // what Init gets as its new construction node
     IConstructionResources* CreateConstructionResources() override { return constructionResources; }
     std::uint32_t RandomBelow(std::uint32_t) override { return 0; }
@@ -416,12 +418,6 @@ int main() {
     CHECK(!sim->ClaimConstructionResources(41));
     sim->ReleaseConstructionResources(10);
     CHECK(sim->GetFreeConstructionResources() == 50);
-    // counted again after a load by today's numbers (0x1001 holds 40): what is released later is what was counted
-    sim->RecountConstructionResources({0x1001, 0x1001, 0x7777});
-    CHECK(resources.used == 80);
-    for (int i = 0; i < 2; ++i) sim->ReleaseConstructionResources(sim->GetBuildingProfile(0x1001).capacity);
-    CHECK(resources.used == 0);
-    sim->ClaimConstructionResources(50);
 
     // growth marks and persisted state
     sim->MarkTract(0x1010, 4, 5);
@@ -1135,6 +1131,28 @@ int main() {
             save(loadedCity, pathB);
             auto* reloaded = load(pathB, node2, services2);
             CHECK(node2.demand.QuerySupplyValue() == 8192.0f && node2.demand.QueryDemandValue() == 120.0f);
+            // an office of 500 under construction, with a mod 1,300 or 300: the mod comes on, stays, changes and goes off again. Each load
+            // changes the ledger by the difference alone (another 120 claimed meanwhile stay), and the office gives back what it holds
+            reloaded->ReleaseConstructionResources(120);
+            CHECK(reloaded->ClaimConstructionResources(500));
+            save(reloaded, pathA);
+            float other = 0;
+            for (float changed : {800.0f, 800.0f, -200.0f, 0.0f}) {
+                NodeResources node;
+                SerialServices services;
+                host.modShare = changed;
+                host.modWhole = 500 + changed;
+                auto* next = load(pathA, node, services);
+                next->AddConstructionModShare();
+                CHECK(node.Used() == 500 + changed + other);
+                if (other == 0) CHECK(next->ClaimConstructionResources(120));
+                other = 120;
+                save(next, pathA);
+                next->ReleaseConstructionResources(static_cast<std::uint16_t>(500 + changed));
+                CHECK(node.Used() == other);
+                next->Release();
+            }
+            host.modShare = host.modWhole = 0;
             reloaded->Release();
             loadedCity->Release();
             city->Release();

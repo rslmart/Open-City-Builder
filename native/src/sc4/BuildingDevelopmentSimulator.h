@@ -125,6 +125,8 @@ public:
     virtual void UnregisterMessageTarget(cSC4BuildingDevelopmentSimulator* simulator) { (void)simulator; }
     virtual IBuildingPlacementServices* PlacementServices() { return nullptr; }
     virtual IConstructionResources* CreateConstructionResources() { return nullptr; }   // new cSC4Demand, one reference
+    // native: what the lots under construction will give back: all of it, and how much of that a built-in mod makes
+    virtual void ConstructionModShare(float& changed, float& whole) { (void)changed; (void)whole; }
     virtual void DestroyConstructionResources(IConstructionResources* resources) { (void)resources; }   // the simulator is going: what Create made
     // SL::spDemandSim vslot 0x30 GetDemand(type, 0) -> vslot 0x40: a demand channel's supply value
     virtual float DemandChannelSupply(std::uint32_t type) { (void)type; return 0.0f; }
@@ -443,7 +445,7 @@ public:
     std::uint16_t GetTotalConstructionResources() const;
     bool ClaimConstructionResources(std::uint16_t amount);
     void ReleaseConstructionResources(std::uint16_t amount);
-    void RecountConstructionResources(const std::vector<std::uint32_t>& underConstruction);   // native: what these buildings will release
+    void AddConstructionModShare();   // native: once, after a load
     float GetStagePopulationMultiplier(int stage) const { return stageMultipliers_[stage]; }
     int StagePopulationMultiplierCount() const { return static_cast<int>(stageMultipliers_.size()); }
     void SetStagePopulationMultipliers(const std::vector<float>& values) { stageMultipliers_ = values; }

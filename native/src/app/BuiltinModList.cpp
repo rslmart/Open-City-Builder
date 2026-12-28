@@ -126,22 +126,23 @@ std::vector<Rule> IndustryJobs() {
 }
 
 // Realistic City: the workforces, and its slider's people and jobs of zoned buildings. A factor is the group's median box area per
-// head as shipped (base area x floors) x 0.8 usable, over the real usable area per head. All wealth levels a building can hold are
+// head as shipped (over all shipped buildings of that own wealth: 89, 68, 60, 64, 35, 25 and 26; base area x whole floors of 3.5 m, in
+// industry 6 m) x 0.8 usable, over the real usable area per head. All wealth levels a building can hold are
 // scaled alike: they are alternatives, and a lot's free room is figured from their shares (sc4/Lot.cpp GetAvailableCapacity).
 // Homes: 37 m2 a person (English Housing Survey, Floor Space in English Homes, table 8.1: UK and France 37, Germany 35). Jobs:
 // Homes and Communities Agency, Employment Density Guide, 3rd edition 2015. Left as shipped: R$$$ (roomy in life too), shops
 // (inside the guide's range) and farms (their jobs go by land). Power, water, taxes, garbage and pollution stay per building: the
-// building itself is no larger, and their totals are saved in the city.
+// building itself is no larger, and their totals are saved in the city. A plugin's building in another exemplar group keeps its own numbers.
 std::vector<Rule> RealisticCity() {
     struct Group { std::uint32_t group, topPair; double factor; };
     const Group groups[] = {
         {kResidentialGroup, 0x1010, 0.35},   // R$: 16.0 m2 as shipped
-        {kResidentialGroup, 0x1020, 0.7},    // R$$: 32.6
-        {kCommercialGroup, 0x3320, 2.6},     // Co$$: 39.2, offices 12 m2 a job
-        {kCommercialGroup, 0x3330, 2.8},     // Co$$$: 56.0, 12; held so that the largest tower (7,146 jobs) can still be built in a month
+        {kResidentialGroup, 0x1020, 0.7},    // R$$: 32.5
+        {kCommercialGroup, 0x3320, 2.6},     // Co$$: 38.0, offices 12 m2 a job
+        {kCommercialGroup, 0x3330, 2.8},     // Co$$$: 55.7, 12; held so that the largest tower (7,146 jobs) can still be built in a month
         {kIndustryGroup, 0x4200, 1.4},       // I-D: 62.4, industrial and manufacturing 36
         {kIndustryGroup, 0x4300, 1.8},       // I-M: 81.7, 36
-        {kIndustryGroup, 0x4400, 1.5},       // I-HT: 86.2, light industrial 47
+        {kIndustryGroup, 0x4400, 1.35},      // I-HT: 79.4, light industrial 47
     };
     std::vector<Rule> rules = RealisticWorkforces();
     for (const Group& g : groups)
@@ -344,7 +345,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "The Taxes window shows, for homes, shops and industry, the highest tax rate your city still accepts, and a rate "
          "you chose above it in red. Demand goes by your highest rate of the last months (90 days as shipped), so a lower "
          "rate takes that long to count. Schools, hospitals, landmarks, power plants and other placed buildings offer "
-         "jobs in realistic numbers. The slider does the same for zoned buildings by their size: fewer people in small and "
+         "jobs in realistic numbers. The slider does the same for zoned buildings by their size: fewer people in low- and "
          "medium-wealth homes, more jobs in offices and industry; above 0% it replaces the Industry Jobs Multiplier. Standing "
          "buildings follow after about a month. Takes effect when the game starts.",
          kCity, MakeAmount("People and jobs", "%.0f%%", 0, 100, 10, 0, 0, 100), RealisticCity(), nullptr, false, true},

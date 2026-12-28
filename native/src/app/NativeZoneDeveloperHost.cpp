@@ -812,17 +812,37 @@ bool InstallZoneDeveloperHost(sc4::cSC4City* city) {
     return ok;
 }
 
-// The growth developers' capacity maps and the construction resources in use are saved sums of buildings' numbers. In a city a mod
-// changes, or changed when it was saved, they are counted again by the numbers in force, as the demand totals are
-// (DemandSimulator.h); every other city is left as it is.
-void ModsPostCityInit() {
+void NativeConstructionModShare(float& changed, float& whole) {
     cSC4ZoneDeveloper* developer = Developer();
-    if (!developer || !g_lotHost.ModsChangeJobs()) return;
-    std::vector<std::uint32_t> underConstruction;
-    for (const cSC4Lot* lot : developer->Lots())
-        if (lot->GetState() == kLotStateUnderConstruction) underConstruction.push_back(lot->GetBuildingType(false));
-    NativeRecountConstructionResources(underConstruction);
-    for (void* growth : AllGrowthDevelopers()) static_cast<cSC4GrowthDeveloper*>(growth)->RecountCapacity(developer->Lots());
+    if (!developer || !NativeModsChangeCapacities()) return;
+    for (const cSC4Lot* lot : developer->Lots()) {
+        const std::uint32_t type = lot->GetState() == kLotStateUnderConstruction ? lot->GetBuildingType(false) : 0;
+        const BuildingProfile* profile = type ? NativeBuildingProfile(type) : nullptr;
+        if (!profile || profile->purpose == 0) continue;   // such a lot gives nothing back (Lot.cpp SetState)
+        whole += profile->capacity;
+        cGZPersistResourceKey key;
+        std::vector<std::uint32_t> pairs;
+        if (!NativeBuildingKeyFromType(type, key) || !NativePairsWithoutMods(key, 0x27812834, pairs)) continue;
+        const std::uint32_t own = NativeDeveloperType(profile->purpose, static_cast<std::int32_t>(profile->wealth));
+        changed += profile->capacity;
+        for (std::size_t i = 0; i + 1 < pairs.size(); i += 2)
+            if (pairs[i] == own) changed -= static_cast<float>(pairs[i + 1]);
+    }
+}
+
+// The builders' ledger and the growth developers' capacity maps are saved sums of buildings' numbers. A developer's map is counted again
+// where a mod changes capacities now (the Industry Jobs Multiplier too), or did when the city was saved: then its demand's supply bears the
+// mark (DemandSimulator.h). A mod that changes only placed buildings' jobs marks other demands, and no map is touched.
+void ModsPostCityInit() {
+    NativeAddConstructionModShare();
+    auto* demand = Component<cSC4DemandSimulator>(CityComponent::DemandSimulator, kGZCLSID_cSC4DemandSimulator);
+    cSC4ZoneDeveloper* developer = Developer();
+    if (!developer) return;
+    for (void* each : AllGrowthDevelopers()) {
+        auto* growth = static_cast<cSC4GrowthDeveloper*>(each);
+        if (NativeModsChangeCapacities() || (demand && demand->ModShareWasTakenOff(static_cast<std::uint32_t>(growth->GetSubType()))))
+            growth->RecountCapacity(developer->Lots());
+    }
 }
 
 bool NativeRealisticOccupant(sc4::cISC4Occupant* occupant) {

@@ -5,6 +5,7 @@
 namespace sc4 { class cSC4City; class cSC4Lot; class cISC4Occupant; class IZoneManagerHost; }
 
 namespace native {
+void NativeConstructionModShare(float& changed, float& whole);   // IBuildingDevelopmentSimHost::ConstructionModShare
 
 // Installs both on the loaded city and initialises its zone developer; true when it came up.
 // The zone developer's and the lots' services (before the city initializes its components).

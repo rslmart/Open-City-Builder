@@ -421,6 +421,18 @@ void CheckModSwitches() {
         CHECK(empty.sim->Init());
         offAgain.CheckSame(empty);
     }
+    // a mod that changes only placed buildings marks their jobs, not the capacities (ModsPostCityInit counts no map again)
+    {
+        setStrength(2);
+        ModCity city(host), loaded(host), again(host);
+        CHECK(city.sim->Init());
+        city.Change(kSchool, true);
+        loaded.Load(city.Save(), city);
+        CHECK(loaded.sim->ModShareWasTakenOff(0x2010) && !loaded.sim->ModShareWasTakenOff(0x4100));
+        city.Change(kFactory, true);
+        again.Load(city.Save(), city);
+        CHECK(again.sim->ModShareWasTakenOff(0x4100));
+    }
     // a save an older build made with the mod on: every factory counted with the mod's jobs, or only the last one
     for (std::uint16_t before : {2, 1}) {
         setStrength(before);

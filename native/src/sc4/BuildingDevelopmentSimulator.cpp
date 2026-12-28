@@ -433,14 +433,16 @@ void cSC4BuildingDevelopmentSimulator::ReleaseConstructionResources(std::uint16_
     resources_->Update();
 }
 
-// native: a city saves what its lots under construction claimed, and each releases today's number when it is done (Lot.cpp SetState):
-// where a mod changes the numbers, a loaded city's claims are counted again.
-void cSC4BuildingDevelopmentSimulator::RecountConstructionResources(const std::vector<std::uint32_t>& underConstruction) {
-    if (!resources_) return;
-    float used = 0;
-    for (std::uint32_t type : underConstruction)
-        if (const BuildingProfile* profile = GetBuildingProfilePtr(type); profile && profile->purpose != 0) used += static_cast<float>(profile->capacity);
-    resources_->SetUsed(used);
+// native: every claim stays in the ledger until its own lot leaves construction and gives today's number back (Lot.cpp SetState; a farm's
+// fields at once, TractDeveloper.cpp BuildFarm): nothing clears it by the month or at a load, and it is saved. As with the demand totals
+// (cSC4Demand.h ModShareToAdd), a save leaves out what a mod makes of the lots under construction and a loaded city adds today's.
+void cSC4BuildingDevelopmentSimulator::AddConstructionModShare() {
+    cSC4Demand* node = resources_ ? resources_->Demand() : nullptr;
+    if (!node || !g_host) return;
+    float changed = 0, whole = 0;
+    g_host->ConstructionModShare(changed, whole);
+    if (changed == 0.0f && !node->ShareTakenOff()) return;
+    resources_->Add(node->ShareTakenOff() ? changed : ModShareToAdd(changed, whole, resources_->Used()));
     resources_->Update();
 }
 
@@ -924,7 +926,7 @@ namespace {
 // save, and the simulator (which owns the counter) outlives the save.
 class ConstructionNodeView final : public cIGZSerializable {
 public:
-    explicit ConstructionNodeView(cSC4Demand* demand) : demand_(demand) {}
+    explicit ConstructionNodeView(cSC4Demand* demand, float modShare = 0.0f) : demand_(demand), modShare_(modShare) {}
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid == kGZIID_cIGZUnknown || iid == kGZIID_cIGZSerializable) { *out = static_cast<cIGZSerializable*>(this); AddRef(); return true; }
         if (iid == kGZIID_PlainObject) { *out = demand_; return true; }
@@ -933,11 +935,12 @@ public:
     }
     std::uint32_t AddRef() override { return ++refs_; }
     std::uint32_t Release() override { if (--refs_ == 0) { delete this; return 0; } return refs_; }
-    bool Write(cIGZOStream& stream) const override { return demand_->Write(stream); }
+    bool Write(cIGZOStream& stream) const override { return demand_->WriteWithout(stream, 0.0f, modShare_); }
     bool Read(cIGZIStream& stream) override { return demand_->Read(stream); }
     std::uint32_t GetGZCLSID() const override { return kDemandClassId; }
 private:
     cSC4Demand* demand_;
+    float modShare_;
     std::uint32_t refs_ = 0;
 };
 }  // namespace
@@ -989,7 +992,9 @@ bool cSC4BuildingDevelopmentSimulator::WriteFreshCityRecord(cIGZOStream& stream)
 // the node the city record brought, if any.
 void cSC4BuildingDevelopmentSimulator::WriteConstructionNode(cIGZOStream& stream) const {
     if (cSC4Demand* node = resources_ ? resources_->Demand() : nullptr) {
-        cRZAutoRefCount<cIGZSerializable> view(new ConstructionNodeView(node));
+        float changed = 0, whole = 0;
+        if (g_host) g_host->ConstructionModShare(changed, whole);
+        cRZAutoRefCount<cIGZSerializable> view(new ConstructionNodeView(node, changed));
         SC4WriteGZSerializable(stream, view.get());
     } else {
         loadedNode_.Write(stream);

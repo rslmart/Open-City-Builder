@@ -858,6 +858,9 @@ const BuildingCheats& ChosenBuildingCheats() {
 }
 
 bool NativeModsChangePairs() { return !gPairChanges.empty(); }
+bool NativeModsChangeCapacities() {
+    return std::any_of(gPairChanges.begin(), gPairChanges.end(), [](const auto& change) { return change.first.second == 0x27812834; });
+}
 
 bool NativePairsWithoutMods(const cGZPersistResourceKey& key, std::uint32_t property, std::vector<std::uint32_t>& pairs) {
     void* raw = nullptr;
