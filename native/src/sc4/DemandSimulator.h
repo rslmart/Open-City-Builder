@@ -58,7 +58,6 @@
 #include "gz/cIGZOStream.h"
 #include "gz/cIGZMessage2.h"
 #include "gz/cIGZSerializable.h"
-#include "sc4/SCProperty.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/cSC4Demand.h"
 #include "sc4/cSC4ResponseCurve.h"
@@ -105,7 +104,6 @@ constexpr std::uint32_t kDemandJobsProperty = 0x47bb3f30;
 
 // building exemplar property the lot-state message reads
 constexpr std::uint32_t kDemandPropBuildingIgnoreCapacity = 0x27812844;
-constexpr std::uint32_t kDemandPropBuildingCapacities = 0x27812834;
 
 // tunable exemplar {0x6534284a, 0xe7e2c2db, 0x4a1f3ce6}
 constexpr std::uint32_t kDemandTuningType = 0x6534284a;
@@ -288,10 +286,10 @@ public:
     virtual void Developers(std::vector<IDemandDeveloper*>& out) = 0;                      // +0x110
     virtual void AllBuildingTypes(std::vector<std::uint32_t>& out) = 0;                     // +0x50
     virtual bool BuildingKeyFromType(std::uint32_t type, cGZPersistResourceKey& key) = 0;   // +0x68
-    // native: the building types and wealths of the lots counted in the totals (states 2 and 3), needed only while a built-in mod
-    // changes buildings' numbers; and a building's numbers without those mods (false: they do not change it).
+    // native: the building types and wealths of the lots whose capacity the totals hold (none while no built-in mod changes
+    // capacities), and a building's capacity pairs without those mods (false: they do not change it).
     virtual void CountedBuildings(std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) { out.clear(); }
-    virtual bool ExemplarWithoutMods(const cGZPersistResourceKey&, cSCPropertyHolder&) { return false; }
+    virtual bool CapacitiesWithoutMods(const cGZPersistResourceKey&, std::vector<std::uint32_t>&) { return false; }
     virtual std::int32_t DayOfLastSuccessfulBuild(std::uint32_t developerType) = 0;         // +0x1a0
     virtual IDemandLot* LotAt(int x, int z, int ignore) = 0;                                // lot manager +0x28
     // residential simulator
@@ -311,9 +309,6 @@ struct DemandAgentEffect {
     float supply = 0.0f;      // value at +0x14 of the original node (added to the target's supply)
     float demand = 0.0f;      // value at +0x18 (added to the target's demand)
 };
-
-// Port: a building's capacity (property 0x27812834, pairs of developer type and count) for one developer type.
-std::int32_t DemandCapacityOf(const cISCPropertyHolder& building, std::uint32_t developerType);
 
 // One economy link of a demand channel (the multimap value of mEconomyLinkMap at +0xb0).
 struct DemandEconomyLink {
@@ -424,8 +419,8 @@ private:
     void RecordChannelHistory();
     void ApplyCensusDeltas();
     bool CapacityOf(std::uint32_t buildingType, std::uint32_t wealth, std::uint32_t& developerType, std::int32_t& total) const;
-    // Port: what the built-in mods' numbers add to each demand's totals (ModShareToAdd), and the whole capacity counted there.
-    struct ModShare { float supply = 0.0f, demand = 0.0f, capacity = 0.0f; };
+    // Port: how much of each developer type's supply the built-in mods' capacities make (ModShareToAdd), and the whole of it today.
+    struct ModShare { float changed = 0.0f, whole = 0.0f; };
     std::map<std::uint32_t, ModShare> ModShares() const;
 
     IDemandSimulatorHost* host_ = nullptr;

@@ -74,8 +74,8 @@ public:
     void CopyStateFrom(const cSC4Demand& other) { IDemandHost* host = host_; *this = other; host_ = host; }
     bool Write(cIGZOStream& stream) const;
     bool Read(cIGZIStream& stream);      // accepts versions 1 and 2 (and 0)
-    // Port: the record with a built-in mod's share of the totals taken off as a pending change (ModShareToAdd).
-    bool WriteWithout(cIGZOStream& stream, float supply, float demand) const;
+    // Port: the record with a built-in mod's share of the supply taken off as a pending change (ModShareToAdd).
+    bool WriteWithout(cIGZOStream& stream, float share) const;
     std::uint32_t GetGZCLSID() const { return kDemandClassId; }
 
 private:
@@ -92,10 +92,11 @@ private:
     std::int32_t regionUse_ = 0;
 };
 
-// Port: a built-in mod's share of a saved total is what the standing buildings' numbers differ by with and without the mod. A save
-// takes the share off as a pending change (the total itself stays) and a loaded city adds today's share, so the total follows the
-// numbers of the day and later take-offs match. This gives the amount to add for a total that builds from before the repair may
-// have saved with the mod's numbers already in it: at most what is missing from `all`, the buildings' whole numbers today.
-float ModShareToAdd(float share, float all, float total, float pending);
+// Port: a built-in mod's share of a saved supply is the standing buildings' capacities with the mod less those without it. A save takes
+// the share off as a pending change (the total itself stays) and a loaded city adds today's, so the total follows the numbers of the
+// day and later take-offs match. This gives the amount to add where builds from before this may have saved the total with the mod's
+// numbers in it and no share taken off: at most what is missing from `whole`, the buildings' capacities today.
+// Known limit: a total such a build left too high (the same fault, a mod switched there) is smoothed by up to the share.
+float ModShareToAdd(float share, float whole, float total, float pending);
 
 }  // namespace sc4

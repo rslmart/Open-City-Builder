@@ -121,16 +121,15 @@ bool cSC4Demand::Write(cIGZOStream& s) const {
     return !s.GetError();
 }
 
-bool cSC4Demand::WriteWithout(cIGZOStream& s, float supply, float demand) const {
+bool cSC4Demand::WriteWithout(cIGZOStream& s, float share) const {
     cSC4Demand saved(*this);
-    saved.newSupply_ -= supply;
-    saved.newDemand_ -= demand;
+    saved.newSupply_ -= share;
     return saved.Write(s);
 }
 
-float ModShareToAdd(float share, float all, float total, float pending) {
+float ModShareToAdd(float share, float whole, float total, float pending) {
     if (share == 0.0f) return 0.0f;
-    const float missing = all - (total + pending);
+    const float missing = whole - (total + pending);
     if (pending != 0.0f && missing / share > 0.5f) return share;   // the save took its share off
     return share > 0.0f ? std::clamp(missing, 0.0f, share) : std::clamp(missing, share, 0.0f);
 }

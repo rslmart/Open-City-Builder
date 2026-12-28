@@ -472,23 +472,20 @@ std::map<Key, Record> BuildRecords(const Choices& choices, const RecordSource& s
     return records;
 }
 
-std::map<Key, std::map<std::uint32_t, CountedChange>> CountedChanges(const Choices& choices, const RecordSource& source,
-                                                                     std::map<Key, Record>& records) {
-    std::map<Key, std::map<std::uint32_t, CountedChange>> changes;
+std::map<Key, CapacityChange> CapacityChanges(const Choices& choices, const RecordSource& source, std::map<Key, Record>& records) {
+    std::map<Key, CapacityChange> changes;
     Choices others = choices;
     for (const BuiltinMod& mod : BuiltinMods())
         if (mod.counted) others.on.erase(mod.key);
     if (others.on == choices.on) return changes;
     std::map<Key, Record> before = BuildRecords(others, source);
     for (auto& [key, record] : records) {
+        const Property* with = record.Find(kCapacities);
         std::vector<std::uint8_t> bytes;
-        if (!before.count(key) && !(source.load(key, bytes) && Parse(bytes, before[key]))) continue;
-        for (std::uint32_t id : kCountedNumbers) {
-            const Property* with = record.Find(id);
-            const Property* without = before[key].Find(id);
-            if (with && (!without || without->values != with->values))
-                changes[key][id] = {without ? without->values : std::vector<double>{}, with->values};
-        }
+        if (!with || (!before.count(key) && !(source.load(key, bytes) && Parse(bytes, before[key])))) continue;
+        const Property* without = before[key].Find(kCapacities);
+        if (!without) changes[key] = {{}, with->values};
+        else if (without->values != with->values) changes[key] = {without->values, with->values};
     }
     return changes;
 }

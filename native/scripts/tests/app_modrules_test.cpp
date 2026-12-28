@@ -315,14 +315,9 @@ int main() {
         std::map<Key, Record> out = BuildRecords(both, industry.Source());
         CHECK(Values(out, factoryB, 0x27812834) == (std::vector<double>{16896, 15}));
         CHECK(Values(out, factoryB, 0x27812851) == (std::vector<double>{-3, 12, 7, 0}));   // the shared amount: x3
-        // what the counted mods change in the numbers a city keeps in saved totals: the jobs, not the pollution
-        auto counted = CountedChanges(both, industry.Source(), out);
-        CHECK(counted.size() == 1 && counted[factoryB].size() == 1);
-        CHECK(counted[factoryB][0x27812834].without == (std::vector<double>{16896, 5}));
-        CHECK(counted[factoryB][0x27812834].with == (std::vector<double>{16896, 15}));
-        both.on = {"hippotankdemand", "nokickout"};                        // no counted mod: nothing
-        out = BuildRecords(both, source);
-        CHECK(CountedChanges(both, source, out).empty());
+        const auto changes = CapacityChanges(both, industry.Source(), out);   // what a city's saved totals must follow: the jobs
+        CHECK(changes.size() == 1 && changes.at(factoryB).without == (std::vector<double>{16896, 5}) &&
+              changes.at(factoryB).with == (std::vector<double>{16896, 15}));
         Choices none;
         CHECK(BuildRecords(none, source).empty());                         // retail: every mod off, nothing patched
         // the private school funding row takes its size from the Private School Fix's amount

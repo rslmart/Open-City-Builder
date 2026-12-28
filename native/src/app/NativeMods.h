@@ -6,10 +6,9 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 #include "gz/cGZPersistResourceKey.h"
-
-namespace sc4 { class cSCPropertyHolder; }
 
 namespace native {
 
@@ -33,11 +32,10 @@ struct BuildingCheats {
 };
 const BuildingCheats& ChosenBuildingCheats();
 
-// A building exemplar's numbers that go into saved totals (mods::kCountedNumbers) as they are without the built-in mods that change
-// them. False: no such mod changes this building (none is on, or a player's plugin supplies its numbers). NativeModsChangeCounts:
-// whether any does.
-bool NativeExemplarWithoutMods(const cGZPersistResourceKey& key, sc4::cSCPropertyHolder& out);
-bool NativeModsChangeCounts();
+// Whether a built-in mod that is on changes buildings' capacities; and a building exemplar's capacity pairs without such mods.
+// False: none changes this building (a player's plugin may supply its numbers).
+bool NativeModsChangeCapacities();
+bool NativeCapacitiesWithoutMods(const cGZPersistResourceKey& key, std::vector<std::uint32_t>& pairs);
 
 // Kit verb exemplarprop GROUP INSTANCE PROPERTY: the values the game reads (prints "absent" or "no record").
 void NativeExemplarPropertyReport(std::uint32_t group, std::uint32_t instance, std::uint32_t property);

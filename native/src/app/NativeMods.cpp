@@ -95,8 +95,8 @@ void WritePackedFile(const std::map<mods::Key, std::vector<std::uint8_t>>& recor
     std::ofstream(path, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
 }
 
-std::map<mods::Key, std::map<std::uint32_t, mods::CountedChange>> gCountedChanges;   // of the mods that are on in this run
-const cIGZPersistDBSegment* gModsSegment = nullptr;                                 // our packed file, compared only
+std::map<mods::Key, mods::CapacityChange> gCapacityChanges;   // of the mods that are on in this run
+const cIGZPersistDBSegment* gModsSegment = nullptr;           // our packed file, compared only
 
 const cIGZPersistDBSegment* SegmentOf(const cGZPersistResourceKey& key) {
     cIGZPersistDBSegment* segment = nullptr;
@@ -130,7 +130,7 @@ void RegisterChosenMods() {
     };
     std::vector<std::string> log;
     std::map<mods::Key, mods::Record> records = mods::BuildRecords(choices, source, &log);
-    gCountedChanges = mods::CountedChanges(choices, source, records);
+    gCapacityChanges = mods::CapacityChanges(choices, source, records);
     for (const std::string& line : log) std::fprintf(stderr, "mods: %s\n", line.c_str());
     if (std::getenv("SC4_DEBUG"))
         for (const BuiltinMod& mod : BuiltinMods())
@@ -839,43 +839,30 @@ const BuildingCheats& ChosenBuildingCheats() {
     return gBuildingCheats;
 }
 
-bool NativeModsChangeCounts() { return !gCountedChanges.empty(); }
+bool NativeModsChangeCapacities() { return !gCapacityChanges.empty(); }
 
-bool NativeExemplarWithoutMods(const cGZPersistResourceKey& key, sc4::cSCPropertyHolder& out) {
-    using sc4::cSCPropertyHelp;
+bool NativeCapacitiesWithoutMods(const cGZPersistResourceKey& key, std::vector<std::uint32_t>& pairs) {
+    constexpr std::uint32_t kCapacities = 0x27812834;
     void* raw = nullptr;
-    if (gCountedChanges.empty() || !SL::spRM || !SL::spRM->GetResource(key, 0xa52160f5, &raw, 0, nullptr) || !raw) return false;
+    if (gCapacityChanges.empty() || !SL::spRM || !SL::spRM->GetResource(key, 0xa52160f5, &raw, 0, nullptr) || !raw) return false;
     auto* exemplar = static_cast<sc4::cISCResExemplar*>(raw);
     bool changed = false;
-    for (std::uint32_t id : mods::kCountedNumbers) {
-        // From the record that supplies the property: the exemplar, else its nearest cohort that has it. It is a mod's while our file
-        // supplies that record and the value is the one we wrote; a property the mod added comes from the next cohort without it.
-        const auto supplied = [&](auto* record) {
-            if (!record->IsPropertyLocal(id)) return false;
-            const sc4::cISCPropertyHolder* holder = record->AsISCPropertyHolder();
-            cGZPersistResourceKey at;
-            record->GetKey(at);
-            const auto ours = gCountedChanges.find({at.type, at.group, at.instance});
-            if (ours != gCountedChanges.end() && ours->second.count(id) && SegmentOf(at) == gModsSegment) {
-                const auto& [without, with] = ours->second.at(id);
-                const auto replaced = [&, &without = without, &with = with](auto now) {   // as the property's own type
-                    cSCPropertyHelp::GetPropertyValue(holder, id, now);
-                    if (now != decltype(now)(with.begin(), with.end())) return false;
-                    if (!without.empty()) cSCPropertyHelp::SetPropertyValue(&out, id, decltype(now)(without.begin(), without.end()));
-                    return true;
-                };
-                const bool factors = id == 0x27812842 || id == 0x27812843;
-                if (factors ? replaced(std::vector<float>{}) : replaced(std::vector<std::uint32_t>{})) {
-                    changed = true;
-                    return !without.empty();
-                }
-            }
-            out.CopyAddProperty(holder->GetProperty(id), true);
-            return true;
-        };
-        if (supplied(exemplar)) continue;
+    // From the record that supplies the property: the exemplar, else its nearest cohort that has it. It is a mod's while our file
+    // supplies that record and the value is the one we wrote; a property the mod added comes from the next cohort without it.
+    const auto supplied = [&](auto* record) {
+        if (!record->IsPropertyLocal(kCapacities)) return false;
+        sc4::cSCPropertyHelp::GetPropertyValue(record->AsISCPropertyHolder(), kCapacities, pairs);
+        cGZPersistResourceKey at;
+        record->GetKey(at);
+        const auto ours = gCapacityChanges.find({at.type, at.group, at.instance});
+        if (ours == gCapacityChanges.end() || SegmentOf(at) != gModsSegment ||
+            !std::equal(pairs.begin(), pairs.end(), ours->second.with.begin(), ours->second.with.end())) return true;
+        changed = true;
+        pairs.assign(ours->second.without.begin(), ours->second.without.end());
+        return !pairs.empty();
+    };
+    if (!supplied(exemplar))
         for (sc4::cISCResExemplarCohort* cohort = exemplar->GetCohort(); cohort && !supplied(cohort); cohort = cohort->GetParent()) {}
-    }
     exemplar->Release();
     return changed;
 }
