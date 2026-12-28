@@ -2152,7 +2152,7 @@ int main() {
                 const auto& sw = loaded.TransitSwitches().at(2);
                 CHECK(sw.traffic == 80.0f && sw.capacity == 1234.0f && sw.cost == 3.0f && sw.toll == 0.5f && sw.usage == 121.0f && sw.percent == 0.25f);
                 CHECK(!sw.hasAccessPoint && sw.accessX == 14 && sw.accessZ == 1);
-                CHECK(sw.rules.size() == 4 && sw.flags == 0x02 && sw.toMask == 0x0008);   // the building's two rules, again
+                CHECK(sw.rules.size() == 2 && sw.flags == 0x02 && sw.toMask == 0x0008);   // the building's two rules, not a second time
             }
             CHECK(loaded.SwitchIdAt(4, 4) == 2 && loaded.SwitchIdAt(5, 4) == 2 && loaded.SwitchIdAt(3, 4) == 0 && loaded.SwitchModeMaskAt(5, 4) == 0x01);
             FakeLot second;                                          // the next switch gets the next id, not a used one

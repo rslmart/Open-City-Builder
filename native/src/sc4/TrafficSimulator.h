@@ -437,7 +437,8 @@ public:
     // +0x1c percent. +0x14 is not read.
     // One rule of a switch (traffic-network.md §2.4): on the city sides `side`, a type-`from` traveller becomes type `to`; kind 0
     // on the way INTO the switch's lot from the neighbour cell, kind 1 on the way OUT of it.
-    struct TransitSwitchRule { std::uint8_t kind = 0; bool side[4] = {false, false, false, false}; std::uint8_t from = 0, to = 0; };
+    struct TransitSwitchRule { std::uint8_t kind = 0; bool side[4] = {false, false, false, false}; std::uint8_t from = 0, to = 0;
+        bool operator==(const TransitSwitchRule&) const = default; };
     struct TransitSwitch {
         void* occupant = nullptr; float traffic = 0, cost = 0, capacity = 1; float field14 = 0, usage = 0, percent = 0;
         std::vector<TransitSwitchRule> rules;

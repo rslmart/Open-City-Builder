@@ -745,6 +745,8 @@ bool cSC4COMSerializer::SaveClassObjects() {
             const std::size_t classFirst = info.written;
             const std::uint64_t classBytes = parts_.bytes;
             cIGZPersistDBSerialRecord* record = stream->GetRecord();
+            // a write at the wrong place would leave a broken file that looks whole: the save fails instead
+            const auto go = [&](std::uint32_t to) { if (!record->SeekAbsolute(to)) failed = true; };
             // objects written below may register further objects, of this class too: the list grows, and moves, under the loop
             while (info.written < info.named.size()) {
                 const std::uint32_t id = info.named[info.written].first;
@@ -763,19 +765,19 @@ bool cSC4COMSerializer::SaveClassObjects() {
                     if (written) size = block.Finish();
                     else block.Refuse();
                 } else if (!written) {
-                    record->SeekAbsolute(start);
+                    go(start);
                 } else {
                     const std::uint32_t end = record->GetPosition();
-                    record->SeekAbsolute(start);
+                    go(start);
                     size = end - start;
                     stream->SetUint32(size);
-                    record->SeekAbsolute(start + 8);
+                    go(start + 8);
                     std::uint32_t crc = 0;
                     // the original stores a checksum of 0 for an object it cannot read back, which the next load refuses
                     if (!GetCRC(record, CrcSpan(size), crc)) failed = true;
-                    record->SeekAbsolute(start + 4);
+                    go(start + 4);
                     stream->SetUint32(crc);
-                    record->SeekAbsolute(end);
+                    go(end);
                 }
                 if (written) ++savedCount;
                 parts_.bytes += size;

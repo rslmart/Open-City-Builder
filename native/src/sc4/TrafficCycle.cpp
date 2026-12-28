@@ -845,8 +845,8 @@ bool cSC4TrafficSimulator::ActivateTransitSwitch(ITrafficLot* lot) {
 }
 
 // 0x00720430 (the first steps of DoPostCityInit): the saved switches keep their ids, load, capacity, time factor, toll and access
-// point, and the grids say which cells they cover. Each building's rules are read again behind the saved ones; a subway switch
-// without an access point gets its building's first cell.
+// point, and the grids say which cells they cover. Each building's rules that are not
+// among the saved ones are added; a subway switch without an access point gets its building's first cell.
 void cSC4TrafficSimulator::RestoreTransitSwitches(std::vector<std::unique_ptr<ITrafficLot>>& lots) {
     const auto identity = [](cIGZUnknown* object) -> void* {   // the object's cIGZUnknown, whatever interface points at it
         void* unknown = nullptr;
@@ -868,6 +868,11 @@ void cSC4TrafficSimulator::RestoreTransitSwitches(std::vector<std::unique_ptr<IT
         std::vector<std::uint8_t> bytes;
         if (const cISCPropertyHolder* building = host_->LotBuildingProperties(lot)) cSCPropertyHelp::GetPropertyValue(building, kPropertySwitchRules, bytes);
         ReadTransitSwitchRules(entry, bytes, lot->Facing(), true);
+        // The original keeps the building's rules a second time at every load, and every save writes them all; here each stays once.
+        std::vector<TransitSwitchRule> once;
+        for (const TransitSwitchRule& rule : entry.rules)
+            if (std::find(once.begin(), once.end(), rule) == once.end()) once.push_back(rule);
+        entry.rules = std::move(once);
         if (!(entry.flags & 0x04)) {
             entry.hasAccessPoint = false;
         } else if (!entry.hasAccessPoint) {
