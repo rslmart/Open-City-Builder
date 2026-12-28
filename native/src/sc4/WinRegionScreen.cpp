@@ -561,8 +561,9 @@ void cSC4WinRegionScreen::InitApplicationServices() {   // @ 0x100238972 (GOG Wi
     int left = 0, top = 0, right = 0, bottom = 0;
     if (host) host->RegionCellBounds(left, top, right, bottom);
     // The original clamps the cell counts to 0x20 and multiplies them by 0x10 (16 vertices per region cell).
-    int cellsX = std::min((right - left) + 1, 0x20);
-    int cellsZ = std::min((bottom - top) + 1, 0x20);
+    // Port: 0x40, so larger regions have the flat ground under all their squares; the map is a few numbers, whatever its size.
+    int cellsX = std::min((right - left) + 1, 0x40);
+    int cellsZ = std::min((bottom - top) + 1, 0x40);
     terrainMap_ = new cSC4RegionalTerrainMap(270.0f, 0.0f, cellsX * 0x10, cellsZ * 0x10, 64.0f);
     terrainMap_->Init();
     if (host) host->SetTerrainMap(terrainMap_);

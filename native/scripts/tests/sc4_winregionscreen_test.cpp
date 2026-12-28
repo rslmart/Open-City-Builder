@@ -919,6 +919,12 @@ int main() {
         CHECK(smallSnapshot->refs == 1);
     }
 
+    // --- the flat ground under a large region: 64 squares a side at most (the original 32), 16 vertices each
+    host.cellRight = host.cellBottom = 99;
+    CHECK(screen->Init());
+    CHECK(screen->TerrainMap() && screen->TerrainMap()->CellCountX() == 64 * 0x10 && screen->TerrainMap()->CellCountZ() == 64 * 0x10);
+    CHECK(screen->Shutdown());
+
     // --- clean-up (the screen's child list, then the remaining references)
     screen->ChildDelete(populationWindow);
     populationWindow->Release();
