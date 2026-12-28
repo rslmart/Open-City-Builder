@@ -310,7 +310,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
         {"industryjobs", "Industry Jobs Multiplier",
          "Industrial buildings offer more jobs, and use power and water and pay taxes in proportion, so an industrial city "
          "balances as before (Jobs Doubler by Bones1, x2). Bulldoze and rebuild existing industry to use it.",
-         kCity, MakeAmount("Jobs per building", "x%.1f", 1.5, 4, 0.5, 2, 1, 2, 10), IndustryJobs()},
+         kCity, MakeAmount("Jobs per building", "x%.1f", 1.5, 4, 0.5, 2, 1, 2, 10), IndustryJobs(), nullptr, false, true},
         {"industrypollution", "Industry Pollution Grows with Jobs",
          "With the Industry Jobs Multiplier on, industrial buildings also make air and water pollution in proportion to "
          "their jobs (the Jobs Doubler's pollution option).",
@@ -470,6 +470,27 @@ std::map<Key, Record> BuildRecords(const Choices& choices, const RecordSource& s
         }
     }
     return records;
+}
+
+std::map<Key, std::map<std::uint32_t, CountedChange>> CountedChanges(const Choices& choices, const RecordSource& source,
+                                                                     std::map<Key, Record>& records) {
+    std::map<Key, std::map<std::uint32_t, CountedChange>> changes;
+    Choices others = choices;
+    for (const BuiltinMod& mod : BuiltinMods())
+        if (mod.counted) others.on.erase(mod.key);
+    if (others.on == choices.on) return changes;
+    std::map<Key, Record> before = BuildRecords(others, source);
+    for (auto& [key, record] : records) {
+        std::vector<std::uint8_t> bytes;
+        if (!before.count(key) && !(source.load(key, bytes) && Parse(bytes, before[key]))) continue;
+        for (std::uint32_t id : kCountedNumbers) {
+            const Property* with = record.Find(id);
+            const Property* without = before[key].Find(id);
+            if (with && (!without || without->values != with->values))
+                changes[key][id] = {without ? without->values : std::vector<double>{}, with->values};
+        }
+    }
+    return changes;
 }
 
 }  // namespace native::mods

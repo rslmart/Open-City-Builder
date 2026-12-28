@@ -7,6 +7,10 @@
 
 #include <cstdint>
 
+#include "gz/cGZPersistResourceKey.h"
+
+namespace sc4 { class cSCPropertyHolder; }
+
 namespace native {
 
 // Installs the UI script hook (the Play Options dialog's Mods button, the Mods window's script) and the resource hook
@@ -28,6 +32,12 @@ struct BuildingCheats {
     bool noPower = false;
 };
 const BuildingCheats& ChosenBuildingCheats();
+
+// A building exemplar's numbers that go into saved totals (mods::kCountedNumbers) as they are without the built-in mods that change
+// them. False: no such mod changes this building (none is on, or a player's plugin supplies its numbers). NativeModsChangeCounts:
+// whether any does.
+bool NativeExemplarWithoutMods(const cGZPersistResourceKey& key, sc4::cSCPropertyHolder& out);
+bool NativeModsChangeCounts();
 
 // Kit verb exemplarprop GROUP INSTANCE PROPERTY: the values the game reads (prints "absent" or "no record").
 void NativeExemplarPropertyReport(std::uint32_t group, std::uint32_t instance, std::uint32_t property);

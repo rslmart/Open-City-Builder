@@ -34,6 +34,7 @@
 #include "sc4/AppResources.h"
 #include "sc4/Exemplar.h"
 #include "sc4/SCProperty.h"
+#include "sc4/SCPropertyHelp.h"
 #include "sc4/DialogWinProcs.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/VideoPreferencesWinProc.h"
@@ -94,6 +95,15 @@ void WritePackedFile(const std::map<mods::Key, std::vector<std::uint8_t>>& recor
     std::ofstream(path, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
 }
 
+std::map<mods::Key, std::map<std::uint32_t, mods::CountedChange>> gCountedChanges;   // of the mods that are on in this run
+const cIGZPersistDBSegment* gModsSegment = nullptr;                                 // our packed file, compared only
+
+const cIGZPersistDBSegment* SegmentOf(const cGZPersistResourceKey& key) {
+    cIGZPersistDBSegment* segment = nullptr;
+    if (SL::spRM && SL::spRM->FindDBSegment(key, &segment) && segment) segment->Release();
+    return segment;
+}
+
 // Called by cSC4App::SetupResources after the shipped data: the records the chosen mods change, read from the player's
 // game data, patched by the mods' rules, and registered as one more packed file.
 void RegisterChosenMods() {
@@ -119,7 +129,8 @@ void RegisterChosenMods() {
         return listed[{type, group}] = instances;
     };
     std::vector<std::string> log;
-    const std::map<mods::Key, mods::Record> records = mods::BuildRecords(choices, source, &log);
+    std::map<mods::Key, mods::Record> records = mods::BuildRecords(choices, source, &log);
+    gCountedChanges = mods::CountedChanges(choices, source, records);
     for (const std::string& line : log) std::fprintf(stderr, "mods: %s\n", line.c_str());
     if (std::getenv("SC4_DEBUG"))
         for (const BuiltinMod& mod : BuiltinMods())
@@ -134,6 +145,8 @@ void RegisterChosenMods() {
     for (const auto& [key, record] : records) encoded[key] = mods::Encode(record);
     WritePackedFile(encoded, path);
     SetupPackedFileSegment(cRZString(path.c_str()), false, false);
+    const auto& [type, group, instance] = records.begin()->first;
+    gModsSegment = SegmentOf({type, group, instance});   // no plugin folder is registered yet: ours
 }
 
 // ---- the UI scripts -------------------------------------------------------------------------------------------------
@@ -824,6 +837,47 @@ bool BuiltinModOn(const char* key) {
 const BuildingCheats& ChosenBuildingCheats() {
     if (!gBuildingCheats.read) gBuildingCheats = {true, BuiltinModOn("nowater"), BuiltinModOn("nopower")};
     return gBuildingCheats;
+}
+
+bool NativeModsChangeCounts() { return !gCountedChanges.empty(); }
+
+bool NativeExemplarWithoutMods(const cGZPersistResourceKey& key, sc4::cSCPropertyHolder& out) {
+    using sc4::cSCPropertyHelp;
+    void* raw = nullptr;
+    if (gCountedChanges.empty() || !SL::spRM || !SL::spRM->GetResource(key, 0xa52160f5, &raw, 0, nullptr) || !raw) return false;
+    auto* exemplar = static_cast<sc4::cISCResExemplar*>(raw);
+    bool changed = false;
+    for (std::uint32_t id : mods::kCountedNumbers) {
+        // From the record that supplies the property: the exemplar, else its nearest cohort that has it. It is a mod's while our file
+        // supplies that record and the value is the one we wrote; a property the mod added comes from the next cohort without it.
+        const auto supplied = [&](auto* record) {
+            if (!record->IsPropertyLocal(id)) return false;
+            const sc4::cISCPropertyHolder* holder = record->AsISCPropertyHolder();
+            cGZPersistResourceKey at;
+            record->GetKey(at);
+            const auto ours = gCountedChanges.find({at.type, at.group, at.instance});
+            if (ours != gCountedChanges.end() && ours->second.count(id) && SegmentOf(at) == gModsSegment) {
+                const auto& [without, with] = ours->second.at(id);
+                const auto replaced = [&, &without = without, &with = with](auto now) {   // as the property's own type
+                    cSCPropertyHelp::GetPropertyValue(holder, id, now);
+                    if (now != decltype(now)(with.begin(), with.end())) return false;
+                    if (!without.empty()) cSCPropertyHelp::SetPropertyValue(&out, id, decltype(now)(without.begin(), without.end()));
+                    return true;
+                };
+                const bool factors = id == 0x27812842 || id == 0x27812843;
+                if (factors ? replaced(std::vector<float>{}) : replaced(std::vector<std::uint32_t>{})) {
+                    changed = true;
+                    return !without.empty();
+                }
+            }
+            out.CopyAddProperty(holder->GetProperty(id), true);
+            return true;
+        };
+        if (supplied(exemplar)) continue;
+        for (sc4::cISCResExemplarCohort* cohort = exemplar->GetCohort(); cohort && !supplied(cohort); cohort = cohort->GetParent()) {}
+    }
+    exemplar->Release();
+    return changed;
 }
 
 // Kit verb exemplarprop: one exemplar property as the resource manager serves it (with the mods' packed file in front).

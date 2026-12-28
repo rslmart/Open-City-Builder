@@ -23,6 +23,7 @@ struct BuiltinMod {
     std::vector<Rule> rules;
     const char* with = nullptr;   // another mod this one shares the amount of, and needs on to have any effect
     bool code = false;            // changes the game's code rather than exemplars (no rules; the code asks BuiltinModOn)
+    bool counted = false;         // changes numbers of buildings that the city keeps in saved totals: they follow the switch (CountedChanges)
 };
 
 const std::vector<BuiltinMod>& BuiltinMods();
@@ -43,5 +44,12 @@ std::string FormatChoices(const Choices& choices);
 
 // The records the mods that are on change, patched in the list's order.
 std::map<Key, Record> BuildRecords(const Choices& choices, const RecordSource& source, std::vector<std::string>* log = nullptr);
+
+// The building numbers a city adds to saved totals (capacities, and the demand and supply a building brings with their factors)
+// that the counted mods change in `records` (BuildRecords for the same choices): each value without those mods and with them.
+constexpr std::uint32_t kCountedNumbers[] = {0x27812834, 0x27812840, 0x27812841, 0x27812842, 0x27812843};
+struct CountedChange { std::vector<double> without, with; };
+std::map<Key, std::map<std::uint32_t, CountedChange>> CountedChanges(const Choices& choices, const RecordSource& source,
+                                                                     std::map<Key, Record>& records);
 
 }  // namespace native::mods

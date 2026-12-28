@@ -20,6 +20,7 @@
 #include "app/NativeBoot.h"
 #include "app/NativeCity.h"
 #include "app/NativeDemolition.h"
+#include "app/NativeMods.h"
 #include "app/NativeSimHosts.h"
 #include "sc4/App.h"
 #include "app/NativeGrowthDevelopers.h"
@@ -281,6 +282,14 @@ public:
     }
     void AllBuildingTypes(std::vector<std::uint32_t>& out) override { NativeAllBuildingTypes(out); }
     bool BuildingKeyFromType(std::uint32_t type, cGZPersistResourceKey& key) override { return NativeBuildingKeyFromType(type, key); }
+    void CountedBuildings(std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) override {
+        out.clear();
+        auto* developer = Com<cSC4ZoneDeveloper>(sc4::CityComponent::ZoneDeveloper, cSC4ZoneDeveloper::kZoneDeveloperClassId);
+        if (!developer || !NativeModsChangeCounts()) return;
+        for (const cSC4Lot* lot : developer->Lots())
+            if ((lot->GetState() & 0xfe) == 2) out.emplace_back(lot->GetBuildingType(true), lot->GetOccupantWealth());
+    }
+    bool ExemplarWithoutMods(const cGZPersistResourceKey& key, cSCPropertyHolder& out) override { return NativeExemplarWithoutMods(key, out); }
     std::int32_t DayOfLastSuccessfulBuild(std::uint32_t developerType) override { return NativeDayOfLastSuccessfulBuild(developerType); }
     IDemandLot* LotAt(int x, int z, int) override {
         auto* developer = Com<cSC4ZoneDeveloper>(sc4::CityComponent::ZoneDeveloper, cSC4ZoneDeveloper::kZoneDeveloperClassId);

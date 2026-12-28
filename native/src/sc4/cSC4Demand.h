@@ -74,6 +74,8 @@ public:
     void CopyStateFrom(const cSC4Demand& other) { IDemandHost* host = host_; *this = other; host_ = host; }
     bool Write(cIGZOStream& stream) const;
     bool Read(cIGZIStream& stream);      // accepts versions 1 and 2 (and 0)
+    // Port: the record with a built-in mod's share of the totals taken off as a pending change (ModShareToAdd).
+    bool WriteWithout(cIGZOStream& stream, float supply, float demand) const;
     std::uint32_t GetGZCLSID() const { return kDemandClassId; }
 
 private:
@@ -89,5 +91,11 @@ private:
     float economyModifier_ = 0, taxModifier_ = 0, demandCap_ = 0;
     std::int32_t regionUse_ = 0;
 };
+
+// Port: a built-in mod's share of a saved total is what the standing buildings' numbers differ by with and without the mod. A save
+// takes the share off as a pending change (the total itself stays) and a loaded city adds today's share, so the total follows the
+// numbers of the day and later take-offs match. This gives the amount to add for a total that builds from before the repair may
+// have saved with the mod's numbers already in it: at most what is missing from `all`, the buildings' whole numbers today.
+float ModShareToAdd(float share, float all, float total, float pending);
 
 }  // namespace sc4

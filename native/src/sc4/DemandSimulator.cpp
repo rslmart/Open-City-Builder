@@ -157,12 +157,7 @@ bool cSC4DemandSimulator::StaticShutdown(void*) {
     return true;
 }
 
-void cSC4DemandSimulator::AddToAgentEffectMap(std::uint32_t buildingType, const cGZPersistResourceKey& key) {
-    IDemandSimulatorHost* h = DemandSimulatorHost();
-    if (!h) return;
-    cISCPropertyHolder* holder = h->LoadExemplar(key);
-    if (!holder) return;
-
+static std::list<DemandAgentEffect> AgentEffectsOf(const cISCPropertyHolder* holder) {
     std::list<DemandAgentEffect> list;
     // Property 0x27812841 is a (id, value) u32 table that feeds the target's demand (the original puts the
     // value in the node's +0x18 slot); property 0x27812840 feeds the target's supply (+0x14).
@@ -184,6 +179,15 @@ void cSC4DemandSimulator::AddToAgentEffectMap(std::uint32_t buildingType, const 
             list.push_back(effect);
         }
     }
+    return list;
+}
+
+void cSC4DemandSimulator::AddToAgentEffectMap(std::uint32_t buildingType, const cGZPersistResourceKey& key) {
+    IDemandSimulatorHost* h = DemandSimulatorHost();
+    if (!h) return;
+    cISCPropertyHolder* holder = h->LoadExemplar(key);
+    if (!holder) return;
+    std::list<DemandAgentEffect> list = AgentEffectsOf(holder);
     if (!list.empty()) g_agentEffectMap[buildingType] = std::move(list);
     h->ReleaseExemplar(holder);
 }
@@ -254,6 +258,22 @@ bool cSC4DemandSimulator::Init() {
     for (int interval : kIntervals) h->AddSimulatorAgent(static_cast<cIGZMessageTarget2*>(this), interval);
 
     initialized_ = true;
+    if (readFromStream_) {
+        for (const auto& [id, share] : ModShares()) {
+            cSC4Demand* demand = DemandAt(id);
+            if (!demand) continue;
+            // only the industrial capacities were changed by a mod (the jobs multiplier) before saves left the share out
+            const bool older = id == 0x4100 || id == 0x4200 || id == 0x4300 || id == 0x4400;
+            const float supply = older ? ModShareToAdd(share.supply, share.capacity, demand->QuerySupplyValue(), demand->QueryNewSupply())
+                                       : share.supply;
+            if (std::getenv("SC4_DEMANDDEBUG"))
+                std::fprintf(stderr, "demand: %05x mod share supply %g demand %g, saved supply %g%+g demand %g%+g, added %g\n", id, share.supply,
+                             share.demand, demand->QuerySupplyValue(), demand->QueryNewSupply(), demand->QueryDemandValue(),
+                             demand->QueryNewDemand(), supply);
+            demand->AddToSupplyValue(supply);
+            demand->AddToDemandValue(share.demand);
+        }
+    }
     DoDemandIndexLinks();
     if (std::getenv("SC4_DEMANDDEBUG")) std::fprintf(stderr, "demand: init %zu exemplar keys, %zu demands\n", keys.size(), demands_.size());
     if (std::getenv("SC4_DEMANDDEBUG")) {
@@ -1239,21 +1259,76 @@ void cSC4DemandSimulator::UpdateOccupantEffects(std::uint32_t occupantType, cons
     AddAgentEffect(occupantType, true, newFunding);
 }
 
-void cSC4DemandSimulator::UpdateCapacity(std::uint32_t buildingType, std::uint32_t wealth, bool add) {
+bool cSC4DemandSimulator::CapacityOf(std::uint32_t buildingType, std::uint32_t wealth, std::uint32_t& developerType, std::int32_t& total) const {
     IDemandSimulatorHost* h = host();
-    if (!h) return;
-    const DemandBuildingProfile* profile = h->BuildingProfile(buildingType);
-    if (!profile || profile->purpose == 0) return;
-    const std::uint32_t developerType = h->DeveloperType(profile->purpose, static_cast<std::int32_t>(wealth));
-    std::int32_t total = 0;
+    const DemandBuildingProfile* profile = h ? h->BuildingProfile(buildingType) : nullptr;
+    if (!profile || profile->purpose == 0) return false;
+    developerType = h->DeveloperType(profile->purpose, static_cast<std::int32_t>(wealth));
+    total = 0;
     for (const auto& capacities : profile->capacities) {
         auto it = capacities.find(developerType);
         if (it != capacities.end()) total += static_cast<std::int32_t>(it->second);
     }
+    return true;
+}
+
+void cSC4DemandSimulator::UpdateCapacity(std::uint32_t buildingType, std::uint32_t wealth, bool add) {
+    std::uint32_t developerType = 0;
+    std::int32_t total = 0;
+    if (!CapacityOf(buildingType, wealth, developerType, total)) return;
     cSC4Demand* demand = DemandAt(developerType);
     if (!demand) return;
     const std::int32_t delta = add ? total : -total;
     demand->AddToSupplyValue(static_cast<float>(delta));
+}
+
+std::int32_t DemandCapacityOf(const cISCPropertyHolder& building, std::uint32_t developerType) {
+    std::int32_t capacity = 0;
+    std::vector<std::uint32_t> pairs;
+    cSCPropertyHelp::GetPropertyValue(&building, kDemandPropBuildingCapacities, pairs);
+    for (std::size_t i = 0; i + 1 < pairs.size(); i += 2)
+        if (pairs[i] == developerType) capacity = static_cast<std::uint16_t>(pairs[i + 1]);   // as the building's profile reads them
+    return capacity;
+}
+
+std::map<std::uint32_t, cSC4DemandSimulator::ModShare> cSC4DemandSimulator::ModShares() const {
+    std::map<std::uint32_t, ModShare> shares;
+    IDemandSimulatorHost* h = host();
+    if (!h) return shares;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> buildings;
+    h->CountedBuildings(buildings);
+    std::map<std::pair<std::uint32_t, std::uint32_t>, int> counts;
+    for (const auto& building : buildings) ++counts[building];
+    for (const auto& [building, count] : counts) {
+        const auto [type, wealth] = building;
+        cGZPersistResourceKey key;
+        cISCPropertyHolder* today = h->BuildingKeyFromType(type, key) ? h->LoadExemplar(key) : nullptr;
+        if (!today) continue;
+        bool ignore = false;
+        cSCPropertyHelp::GetPropertyValue(today, kDemandPropBuildingIgnoreCapacity, ignore);
+        h->ReleaseExemplar(today);
+        if (ignore) continue;                       // such a lot changes no total (DoMessage)
+        cSCPropertyHolder without;
+        const bool changed = h->ExemplarWithoutMods(key, without);
+        const auto n = static_cast<float>(count);
+        std::uint32_t developerType = 0;
+        std::int32_t capacity = 0;
+        if (CapacityOf(type, wealth, developerType, capacity)) {
+            shares[developerType].capacity += n * static_cast<float>(capacity);
+            if (changed) shares[developerType].supply += n * static_cast<float>(capacity - DemandCapacityOf(without, developerType));
+        }
+        if (!changed) continue;
+        if (const auto it = g_agentEffectMap.find(type); it != g_agentEffectMap.end())
+            for (const DemandAgentEffect& effect : it->second) {
+                shares[effect.id].supply += n * effect.supply;
+                shares[effect.id].demand += n * effect.demand;
+            }
+        for (const DemandAgentEffect& effect : AgentEffectsOf(&without)) {
+            shares[effect.id].supply -= n * effect.supply;
+            shares[effect.id].demand -= n * effect.demand;
+        }
+    }
+    return shares;
 }
 
 void cSC4DemandSimulator::GetLocalPopulationSummary(std::map<std::uint32_t, int>& out) const {
@@ -1351,7 +1426,8 @@ namespace {
 // by the simulator's map, so the view only borrows it; the serializer's references keep the view alive through the save.
 class DemandSerializable final : public cIGZSerializable {
 public:
-    explicit DemandSerializable(const cSC4Demand* demand) : demand_(const_cast<cSC4Demand*>(demand)) {}
+    DemandSerializable(const cSC4Demand* demand, float supplyShare, float demandShare)
+        : demand_(const_cast<cSC4Demand*>(demand)), supplyShare_(supplyShare), demandShare_(demandShare) {}
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid == kGZIID_cIGZUnknown || iid == kGZIID_cIGZSerializable) { *out = static_cast<cIGZSerializable*>(this); AddRef(); return true; }
         if (iid == kGZIID_PlainObject) { *out = demand_; return true; }
@@ -1360,11 +1436,12 @@ public:
     }
     std::uint32_t AddRef() override { return ++refs_; }
     std::uint32_t Release() override { if (--refs_ == 0) { delete this; return 0; } return refs_; }
-    bool Write(cIGZOStream& stream) const override { return demand_->Write(stream); }
+    bool Write(cIGZOStream& stream) const override { return demand_->WriteWithout(stream, supplyShare_, demandShare_); }
     bool Read(cIGZIStream& stream) override { return demand_->Read(stream); }
     std::uint32_t GetGZCLSID() const override { return demand_->GetGZCLSID(); }
 private:
     cSC4Demand* demand_;
+    float supplyShare_, demandShare_;
     std::uint32_t refs_ = 0;
 };
 }  // namespace
@@ -1380,13 +1457,15 @@ bool cSC4DemandSimulator::Write(cIGZOStream& stream) const {
     void* dbStream = nullptr;
     const bool references = stream.QueryInterface(kGZIID_cISC4DBSegmentOStream, &dbStream) && dbStream;
     if (dbStream) static_cast<cIGZUnknown*>(dbStream)->Release();
+    std::map<std::uint32_t, ModShare> shares = ModShares();   // zero for every demand while no built-in mod changes a counted building
     for (const auto& entry : demands_) {
         stream.SetUint32(entry.first);
         if (!entry.second) return false;
+        const ModShare& share = shares[entry.first];
         if (references) {   // a city file: each demand is its own object, referenced here (as Read reads it)
-            cRZAutoRefCount<cIGZSerializable> view(new DemandSerializable(entry.second));
+            cRZAutoRefCount<cIGZSerializable> view(new DemandSerializable(entry.second, share.supply, share.demand));
             if (!SC4WriteGZSerializable(stream, view.get())) return false;
-        } else if (!entry.second->Write(stream)) {
+        } else if (!entry.second->WriteWithout(stream, share.supply, share.demand)) {
             return false;
         }
     }

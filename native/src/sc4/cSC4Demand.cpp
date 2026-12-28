@@ -1,5 +1,6 @@
 #include "sc4/cSC4Demand.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -118,6 +119,20 @@ bool cSC4Demand::Write(cIGZOStream& s) const {
     s.SetFloat32(taxModifier_);
     s.SetFloat32(demandCap_);
     return !s.GetError();
+}
+
+bool cSC4Demand::WriteWithout(cIGZOStream& s, float supply, float demand) const {
+    cSC4Demand saved(*this);
+    saved.newSupply_ -= supply;
+    saved.newDemand_ -= demand;
+    return saved.Write(s);
+}
+
+float ModShareToAdd(float share, float all, float total, float pending) {
+    if (share == 0.0f) return 0.0f;
+    const float missing = all - (total + pending);
+    if (pending != 0.0f && missing / share > 0.5f) return share;   // the save took its share off
+    return share > 0.0f ? std::clamp(missing, 0.0f, share) : std::clamp(missing, share, 0.0f);
 }
 
 bool cSC4Demand::Read(cIGZIStream& s) {
