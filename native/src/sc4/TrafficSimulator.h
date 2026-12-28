@@ -833,6 +833,7 @@ private:
     cSC4PathFinder* pf2_ = nullptr;     // return leg
     // port (route batches): homes searched against a city that stands still, then entered one after another (TrafficCycle.cpp)
     static constexpr std::size_t kBatchHomes = 64;
+    static constexpr int kBatchRounds = 4;
     static constexpr std::int64_t kMostDaysOwed = 30;
     struct HomeSearch;
     struct Finders { PathGraph& graph; cSC4PathFinder& out; cSC4PathFinder& back; HomeGraph* own = nullptr; };
@@ -841,7 +842,7 @@ private:
     std::uint64_t batchNodes_ = 0;
     bool DayQuotaMet() const;                                         // §3.3: today's share of the phase is done
     bool SearchBatches(std::int64_t& work);                           // state 18 with the mod; false: not finished today
-    std::int64_t SearchBatch();                                       // the next batch, whole; the work it took
+    std::int64_t SearchBatch();                                       // the next batch, whole; its work as without batches
     void SearchHome(HomeGraph& graph, HomeSearch& home);              // one home, into its note only
     bool StillFits(const HomeSearch& home) const;                     // its jobs have not been taken since
     void EnterHome(HomeSearch& home);                                 // the note into the city

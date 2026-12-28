@@ -410,7 +410,7 @@ struct RouteCity final : sc4::ISimGridCity {
             const std::uint32_t was = sim.CycleState(), before = was == 18 ? sim.Processed() : 0;
             const bool dayDone = sim.DoDailySimulation();
             if (perDay && (was == 18 || sim.CycleState() == 18)) {
-                if (perDay->empty() || dayDone) perDay->push_back(0);
+                if (perDay->empty() || dayDone || sim.CycleState() != 18) perDay->push_back(0);   // the last call can go on into state 15
                 perDay->back() += sim.Processed() - before;
             }
             if (was == 18 && sim.CycleState() != 18) return;
@@ -500,7 +500,7 @@ void TestRouteSearches() {
     city.sim.SetUnitsPerSlice(8);
     std::vector<std::uint32_t> perDay;
     city.Round(&perDay);
-    CHECK(perDay.size() == 11 && city.Fingerprint() == 0xf876c3b77b9bdc30ull && counted.clock.ns == 3600012860000ull);
+    CHECK(perDay.size() == 12 && city.Fingerprint() == 0xf876c3b77b9bdc30ull && counted.clock.ns == 3600012860000ull);
 }
 
 void TestRouteBatches() {
@@ -550,6 +550,37 @@ void TestRouteBatches() {
         CHECK(print[0][0] != print[0][1] && print[1][0] == print[1][1]);
         CHECK(print[1][0] == print[0][0] || print[1][0] == print[0][1]);
     }
+    {   // eight homes want the same last jobs, place after place: more rounds of searches than a batch has, and one fixed result
+        std::uint64_t print[2] = {};
+        for (const bool swapped : {false, true}) {
+            RouteCity city(true);
+            std::vector<FakeLot*> places;
+            for (int n = 0; n < 7; ++n) places.push_back(&city.AddJobs(6 + 4 * n, 5, 10));
+            for (int n = 0; n < 8; ++n) city.AddHome(1 + n % 3, 5 + 4 * (n / 3), 8);
+            if (swapped) std::reverse(city.host.listed.begin(), city.host.listed.end());
+            city.Round();
+            std::uint32_t used = 0, people = 0;
+            for (FakeLot* place : places) {
+                used += RouteCity::Used(*place);
+                CHECK(RouteCity::Used(*place) <= 10);
+            }
+            for (FakeLot* home : city.host.listed)
+                for (const cSC4TripData& t : home->trips) people += t.kind == 3 && t.sourceX < RouteCity::kSize ? t.count : 0;
+            CHECK(used == people && used > 50 && city.Waiting() == 0);
+            print[swapped] = city.Fingerprint();
+        }
+        CHECK(print[0] == print[1]);
+    }
+    {   // days with too little work for their share of the round: the round takes as long as without batches
+        std::vector<std::uint32_t> perDay[2];
+        for (const bool batches : {false, true}) {
+            RouteCity city(batches);
+            city.Fill(1);
+            city.sim.SetUnitsPerSlice(2);
+            city.Round(&perDay[batches]);
+        }
+        CHECK(perDay[0].size() == 18 && perDay[1].size() == 18);
+    }
     {   // a place that is full but still marked free: two homes of a batch find that out, and it counts as one place less
         RouteCity city(true);
         cSC4TrafficSimulator::SetTripCapacity(&city.AddJobs(6, 5, 10).props, 4, 10);
@@ -575,7 +606,7 @@ void TestRouteBatches() {
             reads.insert(counted.clock.ns - ns);
             most = std::max(most, city.sim.Processed() - before);
         }
-        CHECK(reads.size() == 1 && days >= 11 && days <= 16 && most >= 64 && city.Waiting() == 0);
+        CHECK(reads.size() == 1 && days >= 7 && days <= 10 && most >= 64 && city.Waiting() == 0);
         std::map<std::pair<int, int>, std::uint32_t> workers;
         for (FakeLot* home : city.host.listed)
             for (const cSC4TripData& t : home->trips)
