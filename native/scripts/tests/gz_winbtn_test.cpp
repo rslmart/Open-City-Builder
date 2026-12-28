@@ -172,6 +172,7 @@ int main() {
         ok->GZOnKeyDown(0x20, 0);
         ok->GZOnKeyUp(0x20, 0);
         CHECK(window->GetChildCount() == 0);
+        CHECK(!mgr.IsWindowValid(ok) && !mgr.capture);
         window->Release();
     }
     strip->Release();
