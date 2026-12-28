@@ -14,6 +14,7 @@
 // +0x908..0x938 budget counters, +0x96c strike state, +0x974.. road damage, +0x9d0.. rail damage,
 // +0xbd0..0xf70 tunables (read from exemplar {0x6534284a, 0xe7e2c2db, 0xc9133286}).
 #pragma once
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -859,10 +860,12 @@ private:
     // port (route batches): homes searched against a city that stands still, then entered one after another (TrafficCycle.cpp)
     std::size_t batchHomes_ = 256;
     static constexpr int kBatchRounds = 4;
-    static constexpr std::int64_t kMostDaysOwed = 30;
+    static constexpr int kBatchPace = 2;   // times the searches a day of a city without batches: a round takes half as many days
     struct HomeSearch;
     struct Finders { PathGraph& graph; cSC4PathFinder& out; cSC4PathFinder& back; HomeGraph* own = nullptr; };
     HomeGraph* homeGraph_ = nullptr;   // owned; there is one while the mod is on
+    std::vector<HomeGraph*> moreGraphs_;   // owned; for the other cores, made when a batch first needs them
+    // each graph keeps the size its largest search needed until the city closes (about 1.6 MB at 1024 before it grows)
     bool batchRightHand_ = true, batchCarpool_ = false;   // what the searches of a batch would ask live objects for
     std::uint64_t batchNodes_ = 0;
     // the log of searches one after another (SC4_TRAFFICDEBUG), as the batch line has it: since the last line
@@ -870,6 +873,9 @@ private:
     OneByOne oneByOne_;
     bool homeSearched_ = false;   // for its count of homes: the source at work had a search
     bool DayQuotaMet() const;                                         // §3.3: today's share of the phase is done
+    // a round's days, from what it began with, and how many of them the searches done are worth
+    std::uint64_t BatchRound() const { return std::max<std::uint32_t>(1, (total_ - passCounters_[9]) / (18 * kBatchPace)); }
+    std::uint64_t BatchShare() const { return total_ == 0 ? 0 : processed_ * BatchRound() / total_; }
     bool SearchBatches(std::int64_t& work);                           // state 18 with the mod; false: not finished today
     std::int64_t SearchBatch();                                       // the next batch, whole; its work as without batches
     void SearchHome(HomeGraph& graph, HomeSearch& home);              // one home, into its note only

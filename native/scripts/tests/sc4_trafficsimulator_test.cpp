@@ -12,6 +12,7 @@
 #include <tuple>
 #include <unistd.h>
 #include "gz/cIGZPersistDBSerialRecord.h"
+#include "jobs/ParallelRunner.h"
 #include "rz/cRZString.h"
 #include "sc4/DBSegment.h"
 #include "sc4/cSC4SimGrid.h"
@@ -639,15 +640,15 @@ void TestRouteBatches() {
         }
         CHECK(print[0] == print[1]);
     }
-    {   // days with too little work for their share of the round: the round takes as long as without batches
+    for (const int units : {2, 8}) {   // days with too little work for their share of the round, and with more: half as many as without batches
         std::vector<std::uint32_t> perDay[2];
         for (const bool batches : {false, true}) {
             RouteCity city(batches);
             city.Fill(1);
-            city.sim.SetUnitsPerSlice(2);
+            city.sim.SetUnitsPerSlice(units);
             city.Round(&perDay[batches]);
         }
-        CHECK(perDay[0].size() == 18 && perDay[1].size() == 18);
+        CHECK(perDay[0].size() == (units == 2 ? 18 : 12) && perDay[1].size() == (units == 2 ? 9 : 5));
     }
     {   // a place that is full but still marked free: two homes of a batch find that out, and it counts as one place less
         RouteCity city(true);
@@ -674,7 +675,7 @@ void TestRouteBatches() {
             reads.insert(counted.clock.ns - ns);
             most = std::max(most, city.sim.Processed() - before);
         }
-        CHECK(reads.size() == 1 && days >= 7 && days <= 10 && most >= 64 && city.Waiting() == 0);
+        CHECK(reads.size() == 1 && days >= 4 && days <= 5 && most >= 64 && city.Waiting() == 0);
         std::map<std::pair<int, int>, std::uint32_t> workers;
         for (FakeLot* home : city.host.listed)
             for (const cSC4TripData& t : home->trips)
@@ -730,11 +731,61 @@ void TestRouteBatches() {
             CHECK(again.Waiting() == 0);
         }
     }
-    {   // a record made without the mod, 899 days ahead of its quota: a month's rest, not 899 days'
+    // Records in mid-round: days, searches, day, searches done, and the days and day after the load. Without the mod, far ahead of its
+    // quota and on it: at this pace from here on. With the mod, 100 days of rest left: as it was.
+    for (const auto& r : std::vector<std::array<std::uint32_t, 6>>{{1000, 1000, 1, 900, 27, 24}, {2000, 36000, 1024, 18432, 1000, 512}, {782, 36000, 300, 18432, 782, 300}}) {
         RouteCity city(true);
-        city.sim.SetLoadedCycleForTest(18, 1000, 1000, 1, 900);
+        city.sim.SetLoadedCycleForTest(18, r[0], r[1], r[2], r[3]);
         city.sim.DoPostCityInit();
-        CHECK(city.sim.Days() == 1000 && city.sim.DayIndex() == 870);
+        CHECK(city.sim.Days() == r[4] && city.sim.DayIndex() == r[5]);
+    }
+    {   // a round begun without the mod, loaded with it past its half: no day takes more than its share or its work and a batch
+        RouteCity from(false), city(true);
+        from.Fill(1);
+        city.Fill(1);
+        city.sim.SetUnitsPerSlice(2);
+        city.sim.SetBatchHomesForTest(8);
+        const std::uint32_t waiting = std::uint32_t(city.Waiting());
+        city.sim.SetLoadedCycleForTest(18, waiting / 8, waiting * 9 / 4, waiting / 14, waiting * 5 / 4);
+        city.Load(from);
+        std::vector<std::uint32_t> perDay;
+        city.Round(&perDay);
+        CHECK(perDay.size() == 5 && *std::max_element(perDay.begin(), perDay.end()) < 60);   // else one day of 213
+    }
+    {   // any number of threads: the same routes, jobs taken, cars, record and days, in mid-round and over the rounds after it
+        std::vector<std::uint64_t> first;
+        std::vector<std::uint8_t> firstRecord;
+        for (const std::size_t threads : {0, 1, 4, 14}) {
+            jobs::JobSystem pool(std::max<std::size_t>(threads, 1));
+            jobs::SetParallelPool(threads == 0 ? nullptr : &pool);
+            RouteCity city(true);
+            city.Fill(3);
+            city.sim.SetUnitsPerSlice(4);
+            std::vector<std::uint64_t> all;
+            std::vector<std::uint8_t> record;
+            const auto note = [&] {
+                all.push_back(city.Fingerprint());
+                const std::vector<std::uint8_t> bytes = ThroughFile([&](auto& os) { return city.sim.Write(os); });
+                CHECK(!bytes.empty());
+                record.insert(record.end(), bytes.begin(), bytes.end());
+            };
+            counted.clock.ns = 3'600'000'000'000ull;
+            city.ToSearches(true);
+            all.push_back(counted.clock.ns);   // later the maps' loops read it too, at a step the whole process shares
+            note();
+            for (int round = 0; round < 3; ++round) {
+                std::vector<std::uint32_t> perDay;
+                city.Round(&perDay);
+                all.insert(all.end(), perDay.begin(), perDay.end());
+                note();
+            }
+            jobs::SetParallelPool(nullptr);
+            if (threads == 0) {
+                first = all;
+                firstRecord = record;
+            }
+            CHECK(all == first && record == firstRecord);
+        }
     }
     sc4::SetSerializableFactory(nullptr);
 }
