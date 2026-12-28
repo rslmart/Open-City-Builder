@@ -26,6 +26,7 @@
 #include "gz/StreamOps.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/LotConfiguration.h"
+#include "sc4/PlaceRevisions.h"
 #include "sc4/SC4Utilities.h"
 #include "sc4/SpiralIterator.h"
 #include "sc4/cSC4SimGrid.h"
@@ -217,6 +218,7 @@ bool cSC4ZoneDeveloper::Init() {
         zoneManager_->AddRef();
     }
 
+    PlaceRevisions().All();   // by the city's owner, as each mark below: the walk over the automata controllers reads the lots
     if (lotMap_.empty()) {
         lotMap_.resize(static_cast<std::size_t>(cellsX_));
         for (auto& column : lotMap_) column.assign(static_cast<std::size_t>(cellsZ_), nullptr);
@@ -316,6 +318,7 @@ bool cSC4ZoneDeveloper::Shutdown() {
     boundaryRules_.clear();
     ClearLotMap();
     lotMap_.clear();
+    PlaceRevisions().All();
 
     if (dirtRoadTool_) { dirtRoadTool_->Shutdown(); dirtRoadTool_->Release(); dirtRoadTool_ = nullptr; }
     if (streetTool_) { streetTool_->Shutdown(); streetTool_->Release(); streetTool_ = nullptr; }
@@ -495,6 +498,7 @@ bool cSC4ZoneDeveloper::Read(cIGZIStream& stream) {
     if (!stream.GetUint32(countX)) return false;
     stream.GetUint32(countZ);
     lotMap_.resize(countX);
+    PlaceRevisions().All();
     std::unordered_set<cSC4Lot*> seen;
     void* dbStream = nullptr;
     const bool cityFile = stream.QueryInterface(kGZIID_cISC4DBSegmentIStream, &dbStream) && dbStream;
@@ -1284,6 +1288,7 @@ bool cSC4ZoneDeveloper::CreateLot(int x, int z, int sizeX, int sizeZ, int facing
         for (int cz = z; cz <= maxZ; ++cz)
             if (cx >= 0 && cz >= 0 && cx < cellsX_ && cz < cellsZ_)
                 lotMap_[static_cast<std::size_t>(cx)][static_cast<std::size_t>(cz)] = lot;
+    PlaceRevisions().Cells(x, z, maxX, maxZ);
     if (g_host) {
         if (IZoneDeveloperSafeListApi* iterator = g_host->SafeListIterator()) {
             // The live iterator inserts the lot at its current position; the count is maintained by the
@@ -1333,6 +1338,7 @@ void cSC4ZoneDeveloper::DeleteLot(cSC4Lot* lot) {
             for (int z = z0; z <= z1; ++z)
                 if (x >= 0 && z >= 0 && x < cellsX_ && z < cellsZ_)
                     lotMap_[static_cast<std::size_t>(x)][static_cast<std::size_t>(z)] = nullptr;
+        PlaceRevisions().Cells(x0, z0, x1, z1);
         // cSC4SafeList::Remove only unlinks the lot: the developer's reference is the one the final
         // Release below consumes (the original deletes the object there, 0x10012c0a6 does not release).
         auto it = std::find(lots_.begin(), lots_.end(), lot);

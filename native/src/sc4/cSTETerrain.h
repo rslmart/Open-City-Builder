@@ -60,6 +60,7 @@
 #include "platform/LiveCount.h"
 #include "gz/cIGZSerializable.h"
 #include "rz/cRZString.h"
+#include "sc4/PlaceRevisions.h"
 #include "sc4/Revision.h"
 
 class cIGZMessageServer2;
@@ -994,11 +995,13 @@ public:
     // Port: moves with every write of a vertex's altitude, single or in bulk; whoever writes one calls AltitudesChanged.
     std::uint64_t AltitudeRevision() const { platform::AssertNotPreparing("cSTETerrain::AltitudeRevision"); return altitudeRevision_; }
     std::uint64_t NormalRevision() const { platform::AssertNotPreparing("cSTETerrain::NormalRevision"); return normalRevision_; }   // the same of the normals, which follow at the next redisplay
-    void AltitudesChanged() { changedAltitudes_ = {}; altitudeRevision_ = NextRevision(); }
+    // Each also marks the place for the automata controllers (sc4/PlaceRevisions.h): the caller owns the city.
+    void AltitudesChanged() { changedAltitudes_ = {}; altitudeRevision_ = NextRevision(); PlaceRevisions().All(); }
     void AltitudeChanged(std::uint32_t index) {   // one vertex's
         if (index < changedAltitudes_.first) changedAltitudes_.first = index;
         if (index > changedAltitudes_.last) changedAltitudes_.last = index;
         altitudeRevision_ = NextRevision();
+        if (vertsX_ != 0) PlaceRevisions().Vertex(static_cast<int>(index % vertsX_), static_cast<int>(index / vertsX_));
     }
     // Port: who is told of every write to the vertices' water, flags, texture layers and colours (sc4/TerrainFeed.h; null: nobody).
     // parts: scene::TerrainPart. Whoever writes one through WaterDepth() or Vertices() notes it.

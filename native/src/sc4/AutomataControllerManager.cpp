@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "gz/StreamOps.h"
+#include "platform/CityLock.h"
 #include "rz/cRZCmdLine.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AutomataStates.h"
@@ -174,16 +175,22 @@ void cSC4AutomataControllerManager::SendControllerMessage(std::uint32_t type, cS
 }
 
 // The original (0x1000f5e78) calls MoveController and HandleViewChanged, which each work out the controller's box; the port works it
-// out once for both. The controllers, their order and what is written stay the same.
+// out once for both, and skips a controller that a visit would leave as it is (SameSinceWalk). The controllers, their order and what is
+// written stay the same. The caller owns the city, as everyone who marks a change for the walk does.
 void cSC4AutomataControllerManager::UpdateControllers() {
+    platform::AssertCityOwner("cSC4AutomataControllerManager::UpdateControllers");
     const ControllerWalk walk;
+    const std::uint64_t view = AutomataControllerHost()->ViewRevision(), now = NextRevision();
+    const bool still = view == walkedView_;   // while the view moves all are visited, and noting each would only cost time
+    walkedView_ = view;
     for (auto& node : controllers_) {
         for (cSC4AutomataController* controller : node.second.controllers) {
-            if (controller->CheckFlag(kCtrlFlagActive)) {
+            if (controller->CheckFlag(kCtrlFlagActive) && !controller->SameSinceWalk(view)) {
                 float lo[3], hi[3];
                 controller->GetGroundBox(lo, hi);
                 grid_.MoveController(controller, lo, hi);
                 controller->UpdateInView(lo, hi);
+                if (still) controller->NoteWalk(now);
             }
         }
     }
