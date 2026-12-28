@@ -174,6 +174,24 @@ std::vector<Rule> LowerBridges() {
     return rules;
 }
 
+// The automata tuning record. At x4: four times the cars (250) and people (512). Each road piece wants up to twice as many
+// (0xcba58a5b-e: wanted number over traffic / capacity, a curve per network) and fills them more readily (0xcba5895b-e:
+// the chance of a start per pass, and the share of the wanted number under which one starts).
+std::vector<Rule> BusierStreets() {
+    constexpr std::uint32_t kAutomataGroup = 0xa998d30b;
+    std::vector<Rule> rules = {Set(kAutomataGroup, 1, 0x4998c89f, kUint32, false, {1000}),
+                               Set(kAutomataGroup, 1, 0x4998c904, kUint32, false, {2048})};
+    for (std::uint32_t network = 0; network < 4; ++network) {
+        for (Rule r : {Scale(kExemplarType, kAutomataGroup, 0, 0xcba58a5b + network, 2.0, 1, 2),
+                       Scale(kExemplarType, kAutomataGroup, 0, 0xcba5895b + network, 2.0, 0, 1, 2)}) {
+            r.select.instances = {1};
+            r.upToModded = true;
+            rules.push_back(r);
+        }
+    }
+    return rules;
+}
+
 Amount MakeAmount(const char* label, const char* format, double min, double max, double step, double def, double shipped,
                   double modded, double scale = 1, bool thousands = false) {
     Amount a;
@@ -344,6 +362,11 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "Bridges cross water at a lower height (Bridge Height Mod: deck at the water's level). The slider sets the height "
          "as a share of the shipped one.",
          kTransportation, MakeAmount("Bridge height", "%.0f%%", 0, 100, 10, 0, 100, 0, 0.1), LowerBridges()},
+        {"busierstreets", "Busier Streets",
+         "More cars and people in the streets: at x4 up to 1,000 cars and 2,048 people instead of 250 and 512. The city's "
+         "traffic and commutes are figured as before. A plugin with its own automata settings replaces these. After it is "
+         "turned off, the extra cars go away little by little. Takes effect when the game starts.",
+         kTransportation, MakeAmount("Cars and people", "x%.0f", 1, 8, 1, 4, 1, 4), BusierStreets()},
         {"nopower", "No Power Needed",
          "Buildings grow and work without power, as with the FightThePower cheat. Unlike the typed cheat, which stays in "
          "a city for good, turning this off brings the need for power back.",
@@ -408,7 +431,7 @@ int ModSlot(const std::string& key) {
                                         "nopower", "nowater", "unlimitedmoney", "mayorterraform", "allrewards",
                                         "camdemand", "cambudget", "campolice", "camresidential", "camutilities", "camplaystyle",
                                         "fastcheetah", "giantcities", "smoothframes", "moderncamera", "hugegrowth",
-                                        "keptshadows", "simthread", "realistic"};
+                                        "keptshadows", "simthread", "realistic", "busierstreets"};
     for (int i = 0; i < static_cast<int>(std::size(slots)); ++i)
         if (key == slots[i]) return i;
     return -1;

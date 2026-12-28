@@ -45,6 +45,7 @@ struct Rule {
     double factor = 1.0;                    // Scale: the factor at full strength
     int first = 0, stride = 1, count = -1;  // Scale: the list positions scaled (count -1: to the end)
     bool followsAmount = true;              // false: the rule ignores the amount (always full strength)
+    bool upToModded = false;                // the strength stops at 1: a slider past the mod's amount adds nothing
     bool proportional = false;              // Set: the targets times amount / the mod's amount (a cost that follows a size)
     double minStrength = 0.0;               // the rule applies only at this strength or more
     bool onlyIfPresent = false;             // Scale: skip records that lack the property (Set adds it)

@@ -174,7 +174,8 @@ std::vector<std::uint8_t> Encode(const Record& record) {
 void Apply(const std::vector<Rule>& rules, double strength, const RecordSource& source, std::map<Key, Record>& records,
            std::vector<Key>* missing, double ratio) {
     for (const Rule& rule : rules) {
-        const double t = rule.followsAmount ? strength : 1.0;
+        double t = rule.followsAmount ? strength : 1.0;
+        if (rule.upToModded) t = std::min(t, 1.0);
         if (strength < rule.minStrength) continue;
         const Selector& s = rule.select;
         const std::vector<std::uint32_t> instances = s.instances.empty() && source.list ? source.list(s.type, s.group) : s.instances;
