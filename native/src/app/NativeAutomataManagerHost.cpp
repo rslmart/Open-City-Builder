@@ -25,6 +25,7 @@
 #include "app/NativeCity.h"
 #include "app/NativeCitySystems.h"
 #include "app/NativeCityView.h"
+#include "app/NativeMods.h"
 #include "sc4/Render3D.h"
 #include "sc4/ViewUtilities.h"
 #include "gz/cGZPersistResourceManager.h"
@@ -228,6 +229,7 @@ struct VehicleOptions : IVehicleManagerHost {
     bool HasRenderProperties() const override { return RenderProperties() != nullptr; }
     float AutomataDensityFactor() override { cSC4RenderProperties* p = RenderProperties(); return p ? p->FloatValue(kFloatMaxVehiclePct) : 1.0f; }
     int AutomataMinZoom() override { cSC4RenderProperties* p = RenderProperties(); return p ? p->IntValue(kIntMinVehicleZoom) : 1; }
+    bool BusierStreets() override { return BuiltinModOn("busierstreets"); }
 };
 // The pedestrian manager's host (cSC4PedestrianManager reaches it by a cross cast of the shared automata host).
 struct PedestrianOptions : IPedestrianManagerHost {

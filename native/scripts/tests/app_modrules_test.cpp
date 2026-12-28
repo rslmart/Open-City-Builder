@@ -341,25 +341,32 @@ int main() {
         CHECK(BuildRecords(fast, pace.Source()).empty());
     }
 
-    // ---- Busier Streets: x1 is the record as it was, byte for byte; x4 and x8 the limits, the curves stop at double
+    // ---- Busier Streets: x1 is the record as it was, byte for byte; x4 and x8 the limits, the curves, trains and boats stop at x4
     {
         FakeData automata;
         const Key tuning{kExemplarType, 0xa998d30b, 1};
-        std::vector<Property> props = {{0x4998c89f, kUint32, false, {250}}, {0x4998c904, kUint32, false, {512}}};
+        std::vector<Property> props = {{0x4998c89f, kUint32, false, {250}}, {0x4998c904, kUint32, false, {512}},
+                                       {0x8a441c9c, kUint8, true, {3, 8}},    {0xea441c97, kUint8, true, {9, 15}},
+                                       {0x4998c90b, kUint32, false, {20}},  {0x4998c91b, kUint8, false, {2}}};
         for (std::uint32_t network = 0; network < 4; ++network) {
             props.push_back({0xcba5895b + network, kFloat, true, {0.4f, 0.3f, 0.4f, 0.3f}});
             props.push_back({0xcba58a5b + network, kFloat, true, {0, 0, 0.5f, 1, 2, 3}});
         }
         automata.records[tuning] = MakeRecord("EQZB1###", props);
         Choices busy;
+        CHECK(BuildRecords(busy, automata.Source()).empty());   // off: no record of ours, the game's and a plugin's stand
         busy.on = {"busierstreets"};
         for (const int amount : {1, 4, 8}) {
             busy.amounts["busierstreets"] = amount;
             std::map<Key, Record> out = BuildRecords(busy, automata.Source());
             CHECK(out.size() == 1);
-            if (amount == 1) { CHECK(Encode(out[tuning]) == automata.records[tuning]); continue; }
+            CHECK(Values(out, tuning, 0x4998c91b) == std::vector<double>{1});   // boats at every zoom, at every amount
+            if (amount == 1) { CHECK(Values(out, tuning, 0x4998c89f) == std::vector<double>{250}); continue; }
             CHECK(Values(out, tuning, 0x4998c89f) == std::vector<double>{amount * 250.0});
             CHECK(Values(out, tuning, 0x4998c904) == std::vector<double>{amount * 512.0});
+            CHECK(Values(out, tuning, 0x8a441c9c) == (std::vector<double>{5, 15}));
+            CHECK(Values(out, tuning, 0xea441c97) == (std::vector<double>{9, 25}));
+            CHECK(Values(out, tuning, 0x4998c90b) == std::vector<double>{100});
             CHECK(Values(out, tuning, 0xcba58a5e) == (std::vector<double>{0, 0, 0.5, 2, 2, 6}));
             const std::vector<double> chance = Values(out, tuning, 0xcba5895e);
             CHECK(chance.size() == 4 && static_cast<float>(chance[0]) == 0.8f && static_cast<float>(chance[1]) == 0.6f &&

@@ -154,6 +154,7 @@ public:
     void SetDerail(float milliseconds, bool derailing) { derail_ = milliseconds; flag304_ = derailing; }
 
 protected:
+    void LimitCarsOnRepeatedTrack();                                         // ours, see Train.cpp
     std::uint32_t desiredCars_ = 0;                                          // +0x2d4
     std::uint32_t carGroup_ = 0;                                             // +0x2d8
     std::vector<cSC4TrainCar*> cars_;                                        // +0x2dc
