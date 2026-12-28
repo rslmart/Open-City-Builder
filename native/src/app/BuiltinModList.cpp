@@ -364,8 +364,8 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          kTransportation, MakeAmount("Bridge height", "%.0f%%", 0, 100, 10, 0, 100, 0, 0.1), LowerBridges()},
         {"busierstreets", "Busier Streets",
          "More cars and people in the streets: at x4 up to 1,000 cars and 2,048 people instead of 250 and 512. The city's "
-         "traffic and commutes are figured as before. A plugin with its own automata settings replaces these. A city saved "
-         "with this on keeps the higher limits; to go back, open it once at x1 and save. Takes effect when the game starts.",
+         "traffic and commutes are figured as before. A plugin with its own automata settings replaces these. After it is "
+         "turned off, the extra cars go away little by little. Takes effect when the game starts.",
          kTransportation, MakeAmount("Cars and people", "x%.0f", 1, 8, 1, 4, 1, 4), BusierStreets()},
         {"nopower", "No Power Needed",
          "Buildings grow and work without power, as with the FightThePower cheat. Unlike the typed cheat, which stays in "

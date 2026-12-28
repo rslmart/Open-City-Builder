@@ -25,7 +25,6 @@
 #include "app/NativeCity.h"
 #include "app/NativeCitySystems.h"
 #include "app/NativeCityView.h"
-#include "app/NativeMods.h"
 #include "sc4/Render3D.h"
 #include "sc4/ViewUtilities.h"
 #include "gz/cGZPersistResourceManager.h"
@@ -511,7 +510,6 @@ public:
         return NativeTrafficNetworkApi();
     }
     int ResidentialPopulation() override { return NativeResidentialPopulation(); }
-    bool BusierStreets() override { return BuiltinModOn("busierstreets"); }
     float ClockTimeMagnification() override { return g_clock.TimeMagnification(); }
     float AttractionCommotion(ITrafficNetworkMapOccupant* occupant) override {
         cISC4Occupant* piece = occupant ? occupant->AsOccupant() : nullptr;

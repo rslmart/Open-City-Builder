@@ -1289,8 +1289,6 @@ void cSC4TrafficAutomataManager::HandlePostCityInit() {
         traffic->RestoreLoadedPath();
         if (traffic->GetDetectCollisions()) traffic->SetLeader(traffic->FindLeader());
     }
-    // Port (mod "busierstreets"): a save carries the limit it was made with; with the mod on, the tuning's applies again.
-    if (host->BusierStreets()) HandleRenderPropertiesChanged();
     if (std::getenv("SC4_DEBUG"))
         std::printf("automata: group 0x%x loaded %zu, limit in force %u\n", DefaultGroup(), Automata().size(), static_cast<unsigned>(MaxCount()));
 }
