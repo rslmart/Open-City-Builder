@@ -445,6 +445,21 @@ int main() {
         CHECK(Values(full, office, kCapacity) == (std::vector<double>{0x3320, 1400, 0x3330, 560}));
         CHECK(Values(full, factory, kCapacity) == (std::vector<double>{0x4300, 90}) && Values(full, factory, kPower) == std::vector<double>{30});
         CHECK(PairChanges(choices, zoned.Source(), full).size() == 4);   // the saved totals follow all of them
+        // demand follows the slider: a worker asks for fewer jobs and a job for more residents, blended; the saved totals follow both
+        const Key workers{kExemplarType, 0xc7bb4816, 0x22114}, jobsOf{kExemplarType, 0xc7bb4816, 0x22010}, census{kExemplarType, 0xc7bb4816, 0x3321};
+        zoned.records[workers] = MakeRecord("EQZB1###", {{0x47bb3f30, kUint32, true, {0x23110, 22, 0x23120, 15, 0x23320, 67, 0x23330, 22, 0x24300, 22}}});
+        zoned.records[jobsOf] = MakeRecord("EQZB1###", {{0x47bb3f32, kUint32, true, {0x21010, 200}}});
+        zoned.records[census] = MakeRecord("EQZB1###", {{0x47bb3f30, kUint32, true, {0x2010, 40, 0x2020, 50, 0x2030, 10}}});
+        std::map<Key, Record> linked = BuildRecords(choices, zoned.Source());
+        CHECK(Values(linked, workers, 0x47bb3f30) == (std::vector<double>{0x23110, 14, 0x23120, 10, 0x23320, 44, 0x23330, 14, 0x24300, 14}));   // 148 -> 96
+        CHECK(Values(linked, jobsOf, 0x47bb3f32) == (std::vector<double>{0x21010, 230}) && !linked.count(census));
+        CHECK(PairChanges(choices, zoned.Source(), linked).size() == 6);
+        choices.amounts["realistic"] = 50;
+        linked = BuildRecords(choices, zoned.Source());
+        CHECK(Values(linked, workers, 0x47bb3f30)[5] == 55 && Values(linked, jobsOf, 0x47bb3f32)[1] == 215);
+        choices.amounts["realistic"] = 0;
+        CHECK(BuildRecords(choices, zoned.Source()).empty());
+        choices.amounts["realistic"] = 100;
         choices.on.insert({"industryjobs", "industrypollution"});   // with the multiplier too: the slider alone
         std::map<Key, Record> both = BuildRecords(choices, zoned.Source());
         CHECK(Values(both, factory, kCapacity) == (std::vector<double>{0x4300, 90}) && Values(both, cohort, kPower) == std::vector<double>{30});
@@ -493,8 +508,18 @@ int main() {
         on.amounts["realistic"] = 100;
         std::map<double, int> buildings;
         double largestClaim = 0;   // a building claims builders for its own wealth's number
+        int demandLinks = 0;       // the 12 kinds of worker and the 3 of jobs
         for (auto& [key, record] : BuildRecords(on, game)) {
             if (out.count(key)) continue;
+            if (std::get<1>(key) == 0xc7bb4816) {   // a worker asks for just under one job outside the farms, a job for 2.3 residents
+                ++demandLinks;
+                const Property* asks = record.Find(0x47bb3f30);
+                const Property* residents = record.Find(0x47bb3f32);
+                double jobs = 0;
+                for (std::size_t i = 0; asks && i + 1 < asks->values.size(); i += 2) jobs += asks->values[i] == 0x24100 ? 0 : asks->values[i + 1];
+                CHECK(asks ? jobs >= 95 && jobs <= 98 : residents && residents->values.size() == 2 && residents->values[1] == 230);
+                continue;
+            }
             const Property* p = record.Find(0x27812834);
             CHECK(p && p->values.size() >= 2);
             if (!p || p->values.size() < 2) continue;
@@ -505,6 +530,7 @@ int main() {
             ++buildings[numbers.rbegin()->first];
         }
         CHECK(largestClaim == 20009);   // of the 20,480 a month gives at most
+        CHECK(demandLinks == 15);
         CHECK(buildings == (std::map<double, int>{{0x1010, 89}, {0x1020, 68}, {0x3320, 60}, {0x3330, 64}, {0x4200, 35}, {0x4300, 25}, {0x4400, 27}}));
     } else {
         std::printf("app_modrules: SC4_TEST_GAME_DIR not set, the rules were not checked against the game's data\n");

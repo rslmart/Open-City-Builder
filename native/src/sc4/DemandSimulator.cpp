@@ -204,7 +204,7 @@ void cSC4DemandSimulator::InitDynamicDataFromExemplar(const cGZPersistResourceKe
     if (!holder) return;
     std::uint32_t exemplarType = 0;
     const bool hasType = cSCPropertyHelp::GetPropertyValue(holder, 0x10, exemplarType);
-    if (hasType && exemplarType == kExemplarTypeDemand) self->CreateDemandFromExemplar(key.instance, holder);
+    if (hasType && exemplarType == kExemplarTypeDemand) self->CreateDemandFromExemplar(key.instance, holder, &key);
     h->ReleaseExemplar(holder);
 }
 
@@ -280,6 +280,7 @@ bool cSC4DemandSimulator::Init() {
             demand->AddToDemandValue(share.demand);
         }
     }
+    CountShippedShares();
     DoDemandIndexLinks();
     if (std::getenv("SC4_DEMANDDEBUG")) std::fprintf(stderr, "demand: init %zu exemplar keys, %zu demands\n", keys.size(), demands_.size());
     if (std::getenv("SC4_DEMANDDEBUG")) {
@@ -394,7 +395,7 @@ void cSC4DemandSimulator::ReadSimulatorTunableValues() {
     h->ReleaseExemplar(holder);
 }
 
-void cSC4DemandSimulator::CreateDemandFromExemplar(std::uint32_t exemplarId, cISCPropertyHolder* holder) {
+void cSC4DemandSimulator::CreateDemandFromExemplar(std::uint32_t exemplarId, cISCPropertyHolder* holder, const cGZPersistResourceKey* key) {
     if (!holder) return;
     std::uint32_t interfaceId = 0x0797a4e8;
     cSCPropertyHelp::GetPropertyValue(holder, kDemandPropInterfaceId, interfaceId);
@@ -434,6 +435,8 @@ void cSC4DemandSimulator::CreateDemandFromExemplar(std::uint32_t exemplarId, cIS
     auto addPairLinks = [&](std::uint32_t property, std::uint32_t type, std::uint32_t base) {
         std::vector<std::uint32_t> values;
         if (!cSCPropertyHelp::GetPropertyValue(holder, property, values)) return;
+        std::vector<std::uint32_t> shipped;   // port: where a built-in mod changes the percents
+        if (!key || !host() || !host()->PairsWithoutMods(*key, property, shipped) || shipped.size() != values.size()) shipped = values;
         for (std::size_t i = 0; i + 1 < values.size(); i += 2) {
             DemandEconomyLink link;
             link.id = id;
@@ -442,6 +445,7 @@ void cSC4DemandSimulator::CreateDemandFromExemplar(std::uint32_t exemplarId, cIS
             link.targetId = values[i];
             link.type = type;
             link.percent = static_cast<float>(values[i + 1]) * 0.01f;
+            link.shipped = static_cast<float>(shipped[i + 1]) * 0.01f;
             links_.emplace(id, link);
             ++g_linkCount;
         }
@@ -582,7 +586,11 @@ void cSC4DemandSimulator::DoDemandIndexLinks() {
                 }
                 case 0x47bb3f41: {
                     const float supply = owner->QuerySupplyValue();
-                    const float requested = owner->QueryDemandValue();
+                    float requested = owner->QueryDemandValue();
+                    if (!shippedShare_.empty())   // port (the slider): the people and jobs that use the cap, as the game counts them
+                        for (const auto& [from, feed] : links_)
+                            if (feed.type == 0x47bb3f30 && feed.targetId == key)
+                                if (const cSC4Demand* fed = DemandAt(from)) requested -= (fed->QuerySupplyValue() - AtShippedNumbers(from)) * feed.percent;
                     float cap = supply;
                     if (cap < kComparisonEpsilon) cap = kComparisonEpsilon;
                     float used = requested;
@@ -616,7 +624,26 @@ void cSC4DemandSimulator::DoDemandIndexLinks() {
 // the tax / economy modifiers
 // ---------------------------------------------------------------------------------------------------------
 
+float cSC4DemandSimulator::AtShippedNumbers(std::uint32_t id) const {
+    const auto demand = demands_.find(id);
+    if (demand == demands_.end() || !demand->second) return 0.0f;
+    const auto share = shippedShare_.find(id & ~1u);   // a census is its developer type + 1
+    return demand->second->QuerySupplyValue() * (share == shippedShare_.end() ? 1.0f : share->second);
+}
+
+void cSC4DemandSimulator::CountShippedShares() {
+    shippedShare_.clear();
+    if (!host() || !host()->CountAtShippedNumbers()) return;
+    for (const auto& [id, share] : ModShares())
+        if (share.whole > 0.0f && share.changed != 0.0f) shippedShare_[id] = (share.whole - share.changed) / share.whole;
+}
+
 float cSC4DemandSimulator::GetNeutralTaxRate() {
+    if (!shippedShare_.empty()) {   // port (the slider): the same city as the game sizes it, in the parts of the three totals below
+        float size = 0.0f;
+        for (std::uint32_t id : {0x1010u, 0x1020u, 0x1030u, 0x3111u, 0x3121u, 0x3131u, 0x3321u, 0x3331u, 0x4201u, 0x4301u, 0x4401u}) size += AtShippedNumbers(id);
+        return taxCurve_ ? taxCurve_->GetOutputValue(size) : 0.0f;
+    }
     cSC4Demand* residential = DemandAt(0x1001);
     cSC4Demand* commercial = DemandAt(0x3001);
     cSC4Demand* industrial = DemandAt(0x4001);
@@ -907,6 +934,7 @@ void cSC4DemandSimulator::DoDailySimulation() {
 void cSC4DemandSimulator::DoMonthlySimulation() {
     EvaluateConnectionUtilization();
     ExportDemand();
+    CountShippedShares();
     if (state_ == 3) state_ = 0;
     if (std::getenv("SC4_DEMANDDEBUG")) {
         int shown = 0, nonzero = 0;
@@ -1346,6 +1374,12 @@ std::map<std::uint32_t, cSC4DemandSimulator::ModShare> cSC4DemandSimulator::ModS
         for (std::size_t i = 0; i + 1 < pairs.size(); i += 2)
             if (pairs[i] == developerType) without = static_cast<std::uint16_t>(pairs[i + 1]);   // as the building's profile reads them
         share.changed += static_cast<float>(count * (capacity - without));
+    }
+    for (const auto& [id, link] : links_) {   // a link whose percent a mod changes: what the other percent passed on
+        const auto owner = link.percent == link.shipped ? demands_.end() : demands_.find(id);
+        if (owner == demands_.end() || !owner->second) continue;
+        if (link.type == kDemandPropLinkSupply) shares[link.targetId].demand += owner->second->QuerySupplyValue() * (link.percent - link.shipped);
+        else if (link.type == kDemandPropLinkHi) shares[link.targetId].demand += owner->second->QueryDemandValue() * (link.percent - link.shipped);
     }
     return shares;
 }

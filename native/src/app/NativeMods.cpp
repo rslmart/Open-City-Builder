@@ -860,6 +860,11 @@ bool BuiltinModOn(const char* key) {
     return !mod->with || gCachedChoices.on.count(mod->with) != 0;
 }
 
+double BuiltinModAmount(const char* key) {
+    const mods::BuiltinMod* mod = BuiltinModOn(key) ? mods::FindBuiltinMod(key) : nullptr;
+    return mod ? gCachedChoices.AmountOf(*mod) : 0.0;
+}
+
 const BuildingCheats& ChosenBuildingCheats() {
     if (!gBuildingCheats.read) gBuildingCheats = {true, BuiltinModOn("nowater"), BuiltinModOn("nopower")};
     return gBuildingCheats;

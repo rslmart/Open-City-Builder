@@ -292,6 +292,7 @@ public:
     bool PairsWithoutMods(const cGZPersistResourceKey& key, std::uint32_t property, std::vector<std::uint32_t>& pairs) override {
         return NativePairsWithoutMods(key, property, pairs);
     }
+    bool CountAtShippedNumbers() override { return BuiltinModAmount("realistic") > 0.0; }
     std::int32_t DayOfLastSuccessfulBuild(std::uint32_t developerType) override { return NativeDayOfLastSuccessfulBuild(developerType); }
     IDemandLot* LotAt(int x, int z, int) override {
         auto* developer = Com<cSC4ZoneDeveloper>(sc4::CityComponent::ZoneDeveloper, cSC4ZoneDeveloper::kZoneDeveloperClassId);

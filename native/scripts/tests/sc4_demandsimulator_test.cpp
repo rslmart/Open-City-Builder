@@ -161,6 +161,8 @@ struct FakeHost final : IDemandSimulatorHost {
         if (it != withoutMods.end()) pairs = it->second;
         return it != withoutMods.end();
     }
+    bool shippedNumbers = false;   // the slider "People and jobs" above 0
+    bool CountAtShippedNumbers() override { return shippedNumbers; }
 
     Exemplar& MakeExemplar(const cGZPersistResourceKey& key) {
         auto& slot = exemplars[key];
@@ -338,6 +340,75 @@ struct ModCity {
     cSC4DemandSimulator* sim;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> buildings;
 };
+
+// The slider "People and jobs" (mod "realistic"): a home built for 100 holds 35 and a plant built for 100 offers 140. The rate a city
+// tolerates and a cap read the city at the game's numbers with the slider on and as counted with it off. A link whose percent a mod
+// changes passes on the percent of the day, whichever percent the save was made with.
+constexpr std::uint32_t kHome = 0x56, kPlant = 0x57, kWorkersAsked = 0x90003;
+
+void CheckShippedNumbers() {
+    cSC4DemandSimulator::ResetStaticStateForTest();
+    FakeHost host;
+    SetDemandSimulatorHost(&host);
+    cSCPropertyHelp::SetPropertyValue(&host.MakeExemplar(Key(kDemandTuningType, kDemandTuningGroup, kDemandTuningInstance)).holder, kDemandTunePropTaxCurve,
+                                      std::vector<float>{0.0f, 0.0f, 1000.0f, 10.0f});   // a hundredth of the size
+    for (std::uint32_t id : {0x1001u, 0x1010u, 0x3001u, 0x4001u, 0x4200u, 0x4201u, 0x4a00u, 0x24200u, kWorkersAsked}) AddDemandExemplar(host, id);
+    const auto set = [&host](std::uint32_t id, std::uint32_t property, std::vector<std::uint32_t> values) {
+        cSCPropertyHelp::SetPropertyValue(&host.MakeExemplar(Key(0x6534284a, 1, id)).holder, property, values);
+    };
+    set(0x1001, kDemandPropLinkSum, {0x1010});
+    set(0x4001, kDemandPropLinkSum, {0x4201});
+    set(0x4a00, kDemandPropLinkCap, {0x24200});   // the plants' cap: room for 1000 jobs
+    AddIntProperty(host, Key(0x6534284a, 1, 0x4a00), kDemandPropSupply, 1000);
+    const auto askWorkers = [&](std::uint32_t percent, std::uint32_t shipped) {   // the plants' jobs use the cap and ask for workers
+        set(0x4201, kDemandPropLinkSupply, {0x4a00, 100, kWorkersAsked, percent});
+        host.withoutMods.erase({0x4201, kDemandPropLinkSupply});
+        if (percent != shipped) host.withoutMods[{0x4201, kDemandPropLinkSupply}] = {0x4a00, 100, kWorkersAsked, shipped};
+    };
+    DemandBuildingProfile home, plant;
+    home.purpose = 1;
+    home.capacities = {{{0x1010, 35}}};
+    plant.purpose = 6;
+    plant.capacities = {{{0x4200, 140}}};
+    host.profiles = {{kHome, &home}, {kPlant, &plant}};
+    for (std::uint32_t type : {kHome, kPlant}) host.MakeExemplar(host.buildingKeys[type] = Key(0x6534284a, 2, type));
+    host.withoutMods[{kHome, 0x27812834}] = {0x1010, 100};
+    host.withoutMods[{kPlant, 0x27812834}] = {0x4200, 100};
+    const auto build = [&host](ModCity& city) {   // four homes and three plants, every job taken
+        CHECK(city.sim->Init());
+        for (int i = 0; i < 4; ++i) city.Change(kHome, true);
+        for (int i = 0; i < 3; ++i) city.Change(kPlant, true);
+        city.sim->GetDemand(0x4201, 0)->AddToSupplyValue(3 * 140);
+        host.counted = city.buildings;
+        city.sim->CountShippedShares();
+        city.sim->DoDemandIndexLinks();
+    };
+    askWorkers(100, 100);
+    for (bool slider : {false, true}) {
+        host.shippedNumbers = slider;
+        ModCity city(host);
+        build(city);
+        CHECK_NEAR(city.sim->GetDemand(0x1001, 0)->QuerySupplyValue() + city.sim->GetDemand(0x4001, 0)->QuerySupplyValue(), 4 * 35 + 3 * 140);
+        CHECK_NEAR(city.sim->GetNeutralTaxRate(), slider ? 7.0 : 5.6);                       // 4 x 100 + 3 x 100, or as counted
+        CHECK_NEAR(city.sim->GetDemand(0x24200, 0)->GetDemandCap(), slider ? 0.3 : 0.42);   // 300 or 420 of the 1000
+        CHECK_NEAR(city.sim->GetDemand(0x4a00, 0)->QueryDemandValue(), 3 * 140);             // the totals themselves stay as counted
+    }
+    for (const auto& [from, to] : {std::pair<std::uint32_t, std::uint32_t>{50, 50}, {50, 100}, {100, 50}}) {
+        askWorkers(from, 100);
+        ModCity city(host), loaded(host);
+        build(city);
+        CHECK_NEAR(city.sim->GetDemand(kWorkersAsked, 0)->QueryDemandValue(), 420 * from / 100);
+        const std::vector<unsigned char> saved = city.Save();
+        askWorkers(to, 100);
+        loaded.Load(saved, city);
+        CHECK_NEAR(loaded.sim->GetDemand(kWorkersAsked, 0)->QueryDemandValue(), 420 * to / 100);
+        if (from == to) CHECK(loaded.Save() == saved);
+        loaded.sim->GetDemand(0x4201, 0)->AddToSupplyValue(-140);   // a plant's jobs go
+        loaded.sim->DoDemandIndexLinks();
+        CHECK_NEAR(loaded.sim->GetDemand(kWorkersAsked, 0)->QueryDemandValue(), 280 * to / 100);
+    }
+    SetDemandSimulatorHost(nullptr);
+}
 
 void CheckModSwitches() {
     cSC4DemandSimulator::ResetStaticStateForTest();
@@ -993,6 +1064,7 @@ int main() {
     sim->Release();
     SetDemandSimulatorHost(nullptr);
     CheckModSwitches();
+    CheckShippedNumbers();
     std::printf(failures ? "FAILED (%d)\n" : "OK\n", failures);
     return failures != 0;
 }

@@ -22,6 +22,7 @@ void RunModsDialog();
 // Whether the player turned a built-in mod on (and the mod it needs, if any), for the mods that change the game's code
 // rather than its exemplars. Read from mods.conf once, again after the Mods window saves.
 bool BuiltinModOn(const char* key);
+double BuiltinModAmount(const char* key);   // its slider's amount; 0 while the mod is off
 
 // The two cheats the simulation asks about for every lot and cell, kept as flags like the original's own cheat flags. Read again
 // after the Mods window saves.
