@@ -2412,7 +2412,7 @@ bool cSC4TrafficSimulator::FinishTripMap(const cSC4LimitTimer& timer) {
 bool cSC4TrafficSimulator::CreateMaps(const cSC4LimitTimer& timer) {
     static LimitCheckSite site;
     cSC4LimitCheck check(timer, site);
-    if (scan_.state == 0 && Debug()) {
+    if (scan_.state == 0 && mapDensities_.empty() && Debug()) {   // once a walk: the sums take long in a big city
         double sums[6] = {};
         for (int n = 0; n < 6; ++n)
             if (volume_[std::size_t(n)])
