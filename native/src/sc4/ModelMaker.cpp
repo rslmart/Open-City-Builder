@@ -1135,7 +1135,8 @@ bool cSC4ModelMaker::WalkCells(const SC4RectT<int>& cityCells, int walks, double
             occupantManager_->GetOccupantsByOccupantManagerCells(list, cell, cell, modelFilter_, 0xffffffff);
             inViewIteration_ = true;
             for (cISC4Occupant* occupant : list) {
-                const bool look = (now & kTurnWalk) == 0 && turned_ && HasOldModels(occupant);   // LooksLater: a load under way need not come to it again
+                // LooksLater, by marks of no rotation at all: made at once, also behind a turn. The load that comes with one may be long in coming to it.
+                const bool look = turned_ && HasOldModels(occupant) && Placeable(occupant)->GetRotationsCreatedFor() == 0;
                 TakeOldModels(occupant);
                 if (look && viewFilter_ && viewFilter_->IsOccupantIncluded(occupant)) AddModels(occupant, zoom_, rotation_, occupant->GetType(), false);
                 if ((now & kFilterWalk) != 0) OccupantFilterIterationFunction(occupant);
@@ -2098,8 +2099,11 @@ void cSC4ModelMaker::WaterChanged(const cIGZMessage2Standard& message) {
     const auto x = static_cast<std::uint32_t>(msg.GetData1()), z = static_cast<std::uint32_t>(msg.GetData2());
     const int low[2] = {static_cast<int>(x >> 16) - 1, static_cast<int>(z >> 16) - 1}, high[2] = {static_cast<int>(x & 0xffff) + 1, static_cast<int>(z & 0xffff) + 1};
     const bool everywhere = message.GetType() == kWaterMessages[0];
+    // Only a network piece is told below. With a walk under way (the pipe view's: 74,000 of 610,000 occupants) no other is listed. Else all are, as ever:
+    // the list asks each for its box, and a plant's first box takes its exemplar.
+    const std::uint32_t type = FilterWalkWaiting() ? kModelOccupantTypeNetwork : 0u;
     OccupantList list;
-    occupantManager_->GetOccupantsByStandardCityCells(list, everywhere ? nullptr : low, everywhere ? nullptr : high, kModelOccupantTypeNetwork, 0xffffffff);
+    occupantManager_->GetOccupantsByStandardCityCells(list, everywhere ? nullptr : low, everywhere ? nullptr : high, type, 0xffffffff);
     for (cISC4Occupant* occupant : list) {
         const cSC4NetworkOccupant* piece = occupant->AsNetworkOccupant();
         PlaceableModels models(piece && !piece->AddOnParts().empty() ? occupant->GetPlaceableObject() : nullptr);

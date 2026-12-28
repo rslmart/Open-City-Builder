@@ -484,8 +484,9 @@ struct FakeOccupantManager final : cISC4OccupantManager {
         return Fill(out, filter, cell);
     }
     bool GetOccupantsByStandardCityCells(OccupantList& out, const int*, const int*, std::uint32_t type, std::uint32_t) override {
+        lastType = type;   // 0: all, as with no filter
         for (cISC4Occupant* occupant : occupants) {
-            if (occupant->GetType() != type) continue;
+            if (type != 0 && occupant->GetType() != type) continue;
             occupant->AddRef();
             out.push_back(occupant);
         }
@@ -504,6 +505,7 @@ struct FakeOccupantManager final : cISC4OccupantManager {
         for (cISC4Occupant* occupant : list) occupant->Release();
         list.clear();
     }
+    std::uint32_t lastType = 1;
     bool Fill(OccupantList& out, cISC4OccupantFilter* filter, const int* cell = nullptr) {
         ++queries;
         lastFilter = filter;
@@ -1676,7 +1678,7 @@ int main() {
                 message.type = type;
                 maker->DoMessage(&message);
             }
-            CHECK((told == std::vector<s3d::cIS3DModelInstance*>{models[0], models[0], models[0]}));
+            CHECK((told == std::vector<s3d::cIS3DModelInstance*>{models[0], models[0], models[0]}) && manager.lastType == 0);   // no walk: every occupant is listed, as ever
             maker->LotCellLocked(2, 2);
             CHECK(ground.setups == 0);
             maker->LotCellLocked(1, 2);
@@ -2583,6 +2585,78 @@ int main() {
             } else {
                 City city(pieces);
                 CHECK(!city.maker->LooksLater() && !city.maker->FilterWalkWaiting());   // each road tells its own change, as ever
+            }
+            if (pieces) {   // a turn, the pipe view and a scroll, one right behind the other: each road in a picture has one model, see-through and turned
+                City city(pieces);
+                sc4::SetNetworkModelFactory([](cISC4Occupant* occupant, int, int turned, s3d::cIS3DModelInstance** out, int) {
+                    auto* model = new FakeModel();
+                    model->attributes.shade[3] = occupant->AsNetworkOccupant()->Corner(0).color[3];
+                    model->sortValue = static_cast<std::uint32_t>(turned);
+                    out[0] = model;
+                    return 1;
+                });
+                sc4::SetNetworkViewDependence([](cISC4Occupant* occupant) { return occupant->AsNetworkOccupant()->PieceId() != 0; });   // every second one
+                // the first view's edge, the new view's middle and edge, which the load has yet to come to, and one that no picture shows
+                const float at[4][2] = {{37, 47}, {60, 60}, {67, 53}, {90, 20}};
+                sc4::cSC4NetworkOccupant* roads[8];
+                FakeModel* old[8];
+                const auto shown = [&roads](int i) { return static_cast<FakePlaceable*>(roads[i]->GetPlaceableObject()); };
+                for (int i = 0; i < 8; ++i) {
+                    const float x = at[i / 2][0] * 16, z = at[i / 2][1] * 16, corners[4][3] = {{x, 0, z}, {x, 0, z + 16}, {x + 16, 0, z + 16}, {x + 16, 0, z}};
+                    roads[i] = new sc4::cSC4NetworkOccupant();
+                    roads[i]->AddRef();
+                    roads[i]->Init(corners);
+                    roads[i]->SetQuadDraw(static_cast<std::uint32_t>(i % 2), 0);
+                    roads[i]->SetFlag(1 | sc4::kOccupantFlagVisible);
+                    auto* object = new FakePlaceable();
+                    roads[i]->SetPlaceableObject(object);
+                    object->Release();
+                    city.occupants.occupants.push_back(roads[i]);
+                    city.maker->LoadOccupantModelsForZoomAndRotation(roads[i], 2, 1);
+                    old[i] = static_cast<FakeModel*>(object->models.at(0));
+                    old[i]->AddRef();
+                }
+                city.loader->comesFrom = 0;
+                city.Turn(2);
+                city.Do([&] {   // as sc4/UndergroundCustomView.cpp
+                    CHECK(city.maker->LooksLater());
+                    for (sc4::cSC4NetworkOccupant* road : roads) {
+                        road->MarkTranslucent(true, 0x40);
+                        road->GetPlaceableObject()->SetRotationsCreatedFor(0);
+                    }
+                });
+                city.Filter(city.all);
+                city.Tell(0x6ab97795, 0);   // the view's own message, which comes behind the command: the walk has only begun
+                CHECK(city.occupants.lastType == sc4::kModelOccupantTypeNetwork);
+                const auto scroll = [&city](float x, float z) {
+                    city.host.focusX = x * 16, city.host.focusZ = z * 16;
+                    const float view[4] = {(x - 2) * 16, (z - 2) * 16, (x + 2) * 16, (z + 2) * 16};
+                    std::copy_n(view, 4, city.host.groundRect);
+                    city.Do([&] {
+                        FakeMessage message;
+                        message.type = sc4::kMessageViewTranslation;
+                        city.maker->DoMessage(&message);
+                    });
+                };
+                const auto right = [&](int i) {
+                    const FakePlaceable& object = *shown(i);
+                    const auto* model = object.models.size() == 1 ? static_cast<const FakeModel*>(object.models[0]) : nullptr;
+                    return model && model != old[i] && old[i]->refCount == 1 && object.visible && model->attributes.shade[3] == 0x40 && model->sortValue == 2;
+                };
+                scroll(60, 60);
+                while (city.maker->ViewFilterWaits()) city.Pieces(1);   // no picture till then (app/NativeSimThread.cpp)
+                city.Around(8);
+                for (int i : {2, 3, 4, 5}) CHECK(right(i));
+                CHECK(city.maker->FilterWalkWaiting() && shown(6)->models.at(0) == old[6]);
+                scroll(30, 40);   // and back, ahead of the walk
+                city.Around(8);
+                CHECK(right(0) && right(1));
+                city.Pieces(1000);
+                for (int i = 0; i < 8; ++i) CHECK(right(i));
+                city.occupants.occupants.resize(city.occupants.occupants.size() - 8);
+                for (int i = 0; i < 8; ++i) roads[i]->Release(), old[i]->Release();
+                sc4::SetNetworkModelFactory(nullptr);
+                sc4::SetNetworkViewDependence(nullptr);
             }
             {   // the filter's change is made whole: so is the rest of the turn
                 City city(pieces);

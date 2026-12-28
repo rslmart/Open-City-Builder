@@ -92,7 +92,7 @@ bool cSC4UndergroundCustomView::ShutdownCustomView() {
         if (cIGZMessageServer2* server = g_host->MessageServer())
             server->RemoveNotification(static_cast<cIGZMessageTarget2*>(this), kMessageUndergroundOccupantInserted);
     }
-    const bool later = g_host && g_host->LooksLater();   // port
+    const bool later = g_host && !pieces_.empty() && g_host->LooksLater();   // port. None are left where the next view has taken them all
     for (cSC4NetworkOccupant* piece : pieces_) {
         const bool usable = (piece->GetNetworkFlag() & kViewFlagUsable) != 0;
         if (later) MarkLater(piece, !usable, 0x80);   // the flag's own alpha, as below
