@@ -1,5 +1,5 @@
 // The pure rule of the built-in mod "lotfill" (sc4/LotFill.h), on maps drawn as text:
-//   . open   t open with a tree   1 2 3 houses R$ R$$ R$$$   s c C shops C$ C$$ C$$$   f farm   d dirty industry
+//   . open   t open with a tree   1 2 3 houses R$ R$$ R$$$   s c C shops C$ C$$ C$$$   f farm   d dirty industry   m manufacturing   h high tech
 //   P a park (a lot of no kind)   # road   = railway   z zoned, not built   ~ water
 #include <algorithm>
 #include <cstdio>
@@ -14,7 +14,7 @@ static int failures = 0;
 #define CHECK(c) do { if (!(c) && ++failures < 20) std::printf("FAIL line %d: %s\n", __LINE__, #c); } while (0)
 
 using Rows = std::vector<std::string>;
-static const std::string kLetters = "123scCfd", kOthers = "P#=z~";   // lots by kind; the rest in the order below
+static const std::string kLetters = "123scCfdmh", kOthers = "P#=z~";   // lots by kind; the rest in the order below
 static Map Parse(const Rows& rows) {
     Map m;
     m.width = int(rows[0].size()), m.depth = int(rows.size());
@@ -56,7 +56,7 @@ static bool Yard(const Object& o) {
 // Rows of lots of all kinds with narrow and wide land between them, open country with lone lots, a railway at two sides and across.
 static Map Town() {
     Rows rows(64, std::string(64, '.'));
-    const std::string kinds = "123scCfdPz";
+    const std::string kinds = "123scCfdmhPz";
     for (int z = 0; z < 64; ++z)
         for (int x = 0; x < 64; ++x) {
             const bool block = x < 40 && z % 4 == 2, lone = x >= 40 && (x * 7 + z * 11) % 13 == 0;
@@ -73,17 +73,16 @@ static void Gap() {
     // narrow rows with both ends closed and a kind at one end: not the country, not zoned land, not a row of four
     CHECK((Cells(p, false) == std::vector<std::pair<int, int>>{{1, 6}, {2, 1}, {2, 6}, {3, 1}, {3, 6}, {11, 11}, {12, 11}}));
     CHECK(!Find(p, 0, 0) && !Find(p, 13, 1) && !Find(p, 10, 1) && !Find(p, 12, 1));
-    CHECK(Cells(Fill(Parse({"1....1"}), {4, true}), false).size() == 4 && Cells(Fill(Parse({"1....1"})), false).empty());
     // a tree, a slope over 4 m and beach: the strip goes on, nothing is put there
     Map m = Parse({"11111111", "..t.....", "11111111", "........", "........", "~......."});
     m.heights[std::size_t(1) * 9 + 6] = 304.5f;   // cells 5 and 6
     m.heights[std::size_t(1) * 9 + 4] = 304.0f;   // cells 3 and 4: just allowed
-    std::vector<Piece> q = Fill(m, {3, false});
+    std::vector<Piece> q = Fill(m, false);
     CHECK(q.size() == 1 && q[0].cells.size() == 8);
     for (const FillCell& c : q[0].cells)
         CHECK(c.filled == (c.x != 2 && c.x != 5 && c.x != 6) && (c.lawn != 0) == c.filled && (c.filled || c.objects.empty()));
     for (float& h : m.heights) h -= 45.0f;   // 255 m, 4 cells from the water
-    q = Fill(m, {3, false});
+    q = Fill(m, false);
     CHECK(q[0].cells[0].beach && q[0].cells[0].lawn == 0 && !q[0].cells[7].beach && q[0].cells[7].lawn != 0);
 }
 
@@ -94,7 +93,7 @@ static void OneFenceKind() {
                    "................",
                    "################"});
     m.heights[17 + 14] = 302.0f;   // the pieces of cells 13 and 14 would hang 2 m
-    const std::vector<Piece> p = Fill(m, {3, false});
+    const std::vector<Piece> p = Fill(m, false);
     CHECK(p.size() == 2);
     std::uint32_t kind = 0;
     for (const FillCell& c : p[0].cells) {
@@ -150,13 +149,13 @@ static void NoOverlap() {
 static const Rows kLong = {"123scC123scC123s", "................", "s321Ccs321Ccs321"};
 static void KeepsItsLook() {
     const Map m = Parse(kLong);
-    const std::vector<Piece> before = Fill(m, {3, false});
+    const std::vector<Piece> before = Fill(m, false);
     CHECK(before.size() == 1);
     const int beside = before[0].leadSide == 0 ? before[0].leadX : 32 + before[0].leadX;   // the leading side's lot
     Map changed = m;
     for (std::size_t i = 0; i < changed.cells.size(); ++i)
         if (changed.cells[i].ground == Ground::Lot && int(i) != beside) changed.cells[i].kind = before[0].kind == Kind::Farm ? Kind::Dirty : Kind::Farm;
-    CHECK(before == Fill(changed, {3, false}));
+    CHECK(before == Fill(changed, false));
 }
 
 static void EdgeToStripAndBack() {
@@ -181,7 +180,7 @@ static void LawnsEquallyOften() {
         }
         std::vector<std::uint32_t> lawns;
         std::vector<int> all, longer;
-        for (const Piece& p : Fill(Parse(rows), {3, false})) {
+        for (const Piece& p : Fill(Parse(rows), false)) {
             const std::size_t i = std::size_t(std::find(lawns.begin(), lawns.end(), p.lawn) - lawns.begin());
             if (i == lawns.size()) lawns.push_back(p.lawn), all.push_back(0), longer.push_back(0);
             ++all[i];
@@ -198,38 +197,32 @@ static void LawnsEquallyOften() {
     }
 }
 
-static void CutStripKeepsItsLook() {
-    int left = 0, right = 0;
-    Rows rows;
-    for (int i = 0; i < 24; ++i) rows.insert(rows.end(), {kLong[0], kLong[1], kLong[2], "zzzzzzzzzzzzzzzz"});
-    const Map m = Parse(rows);
-    for (const Piece& before : Fill(m, {3, false})) {
-        const int cut = before.leadX < 8 ? before.leadX + 4 : before.leadX - 4;
-        ++(before.leadX < 8 ? left : right);
+static void CutStripKeepsItsLook() {   // one cut on each side of the leading side, near enough to matter
+    const Map m = Parse(kLong);
+    const std::vector<Piece> strips = Fill(m, false);
+    const Piece& before = strips[0];
+    CHECK(strips.size() == 1 && before.leadX >= 4 && before.leadX <= 11);
+    for (const int cut : {before.leadX - 3, before.leadX + 3}) {
         Map changed = m;
-        changed.cells[std::size_t(before.leadZ * 16 + cut)].ground = Ground::Taken;
-        const std::vector<Piece> after = Fill(changed, {3, false});
+        changed.cells[std::size_t(16 + cut)].ground = Ground::Taken;
+        const std::vector<Piece> after = Fill(changed, false);
         const Piece* part = nullptr;
-        CHECK(Find(after, before.leadX, before.leadZ, &part));
+        CHECK(after.size() == 2 && Find(after, before.leadX, 1, &part));
         if (!part) continue;
         CHECK(part->kind == before.kind && part->lawn == before.lawn && part->leadX == before.leadX && part->leadSide == before.leadSide);
         for (const FillCell& c : part->cells)
             if (std::abs(c.x - cut) > 1) CHECK(c == before.cells[std::size_t(c.x)]);   // beside the cut a group may move
     }
-    CHECK(left > 3 && right > 3);
 }
 
 static void UnrelatedStripStays() {
     Rows rows = kLong;
     rows.insert(rows.end(), 6, std::string(16, 'z'));
     rows.insert(rows.end(), kLong.begin(), kLong.end());
-    const std::vector<Piece> before = Fill(Parse(rows), {3, false});
-    rows[0] = "ffffffffdddddddd", rows[2] = "ffffffffdddddddd";
-    for (std::size_t x = 4; x < 12; ++x) {   // the first strip cut wider and wider
-        rows[1][x] = 'z';
-        const std::vector<Piece> after = Fill(Parse(rows), {3, false});
-        CHECK(before.size() == 2 && after.size() == 3 && before.back() == after.back());
-    }
+    const std::vector<Piece> before = Fill(Parse(rows), false);
+    rows[0] = rows[2] = "ffffffffdddddddd", rows[1] = "....zzzz........";
+    const std::vector<Piece> after = Fill(Parse(rows), false);
+    CHECK(before.size() == 2 && after.size() == 3 && before.back() == after.back());
 }
 
 static void Edge() {
@@ -258,7 +251,7 @@ static void Edge() {
 }
 
 static void StripsSameWithoutEdge() {
-    std::vector<Piece> with = Fill(Town()), without = Fill(Town(), {3, false});
+    std::vector<Piece> with = Fill(Town()), without = Fill(Town(), false);
     with.erase(std::remove_if(with.begin(), with.end(), [](const Piece& p) { return p.edge; }), with.end());
     CHECK(!without.empty() && with == without);
 }

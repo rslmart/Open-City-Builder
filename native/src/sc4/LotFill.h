@@ -36,10 +36,6 @@ struct Map {
     std::vector<float> heights;   // the cell corners in metres, depth + 1 rows of width + 1
     float seaLevel = 250.0f;
 };
-struct Options {
-    int gap = 3;        // the longest row of open cells that is a narrow gap
-    bool edge = true;
-};
 
 inline constexpr int kCell = 160;   // a cell's side in decimetres
 struct Object {
@@ -68,7 +64,7 @@ struct Piece {
     bool operator==(const Piece&) const = default;
 };
 
-// The strips (in the order of their first cells), then the edge pieces (square by square).
-std::vector<Piece> Fill(const Map& map, Options options = {});
+// The strips (in the order of their first cells), then, with `edge`, the edge pieces (square by square).
+std::vector<Piece> Fill(const Map& map, bool edge = true);
 
 }  // namespace sc4::lotfill

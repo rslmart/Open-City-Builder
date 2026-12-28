@@ -26,7 +26,7 @@ constexpr Thing kMakingYard[] = {{0x1df50000, 4, 8}, {0x1df60000, 4, 8}, {0x1df7
 
 constexpr std::uint32_t kWornYard = 0x25420000, kEdgeForWorn = 0x252b1000;
 
-enum : unsigned { kBush = 1, kRoughGrowth = 2, kFlower = 4, kLargerTrees = 8, kTopiaries = 16, kFruitTrees = 32, kFewTrees = 64 };
+enum : unsigned { kRoughGrowth = 1, kFlower = 2, kLargerTrees = 4, kTopiaries = 8, kFruitTrees = 16, kFewTrees = 32 };   // bushes: every set
 struct Set {
     std::uint32_t lawns[3], fences[3];   // 0 ends a shorter list
     unsigned plants;
@@ -38,16 +38,16 @@ struct Set {
 #define RICH {0x252b3000, 0x25273000, 0x251c3000}
 constexpr Set kSets[kKinds] = {
     {},
-    {POOR, {0x29840000, 0x1d8f0000, 0x29870000}, kBush},                                              // R$
-    {MIDDLE, {0x1f0b0000, 0x1d8f0000, 0x29870000}, kBush | kFlower},                                  // R$$
-    {RICH, {0x1f0b0000, 0x1de50000, 0x1de60000}, kBush | kFlower | kTopiaries},                       // R$$$
-    {POOR, {0x29860000, 0x29840000, 0x29870000}, kBush | kRoughGrowth},                               // C$
-    {MIDDLE, {0x1f0b0000, 0x1d8f0000}, kBush | kFlower | kLargerTrees},                               // C$$
-    {RICH, {0x1f0b0000, 0x1d8f0000, 0x1de50000}, kBush | kFlower | kLargerTrees | kTopiaries},        // C$$$
-    {{0x25d60000, 0x261a0000}, {0x29840000, 0x29860000}, kBush | kRoughGrowth | kFruitTrees, kFarmYard, 2},
-    {{kWornYard, kEdgeForWorn}, {0x29860000, 0x29870000}, kBush | kRoughGrowth | kFewTrees, kDirtyYard, 4},
-    {{0x252b1000, 0x25271000}, {0x29860000, 0x29870000}, kBush, kMakingYard, 8},
-    {{0x252b2000, 0x25272000, 0x252b3000}, {0x1d8f0000, 0x1f0b0000}, kBush | kFlower | kLargerTrees | kTopiaries},
+    {POOR, {0x29840000, 0x1d8f0000, 0x29870000}, 0},                                     // R$
+    {MIDDLE, {0x1f0b0000, 0x1d8f0000, 0x29870000}, kFlower},                             // R$$
+    {RICH, {0x1f0b0000, 0x1de50000, 0x1de60000}, kFlower | kTopiaries},                  // R$$$
+    {POOR, {0x29860000, 0x29840000, 0x29870000}, kRoughGrowth},                          // C$
+    {MIDDLE, {0x1f0b0000, 0x1d8f0000}, kFlower | kLargerTrees},                          // C$$
+    {RICH, {0x1f0b0000, 0x1d8f0000, 0x1de50000}, kFlower | kLargerTrees | kTopiaries},   // C$$$
+    {{0x25d60000, 0x261a0000}, {0x29840000, 0x29860000}, kRoughGrowth | kFruitTrees, kFarmYard, 2},
+    {{kWornYard, kEdgeForWorn}, {0x29860000, 0x29870000}, kRoughGrowth | kFewTrees, kDirtyYard, 4},
+    {{0x252b1000, 0x25271000}, {0x29860000, 0x29870000}, 0, kMakingYard, 8},
+    {{0x252b2000, 0x25272000, 0x252b3000}, {0x1d8f0000, 0x1f0b0000}, kFlower | kLargerTrees | kTopiaries},
 };
 #undef POOR
 #undef MIDDLE
@@ -71,6 +71,7 @@ struct Draws {   // a cell's own numbers, one after the other
 
 // ---- the map --------------------------------------------------------------------------------------------------------------
 constexpr int kDx[4] = {0, 1, 0, -1}, kDz[4] = {-1, 0, 1, 0};
+constexpr int kNarrow = 3;   // the longest row of open cells that is a narrow gap
 enum : std::uint8_t { kOther, kStrip, kEdge };
 bool Inside(const Map& m, int x, int z) { return x >= 0 && z >= 0 && x < m.width && z < m.depth; }
 const Cell& At(const Map& m, int x, int z) { return m.cells[std::size_t(z) * m.width + x]; }
@@ -80,7 +81,7 @@ Kind SideKind(const Map& m, int x, int z, int side) {
     return Inside(m, nx, nz) && At(m, nx, nz).ground == Ground::Lot ? At(m, nx, nz).kind : Kind::None;
 }
 
-std::vector<std::uint8_t> Classify(const Map& m, const Options& options) {
+std::vector<std::uint8_t> Classify(const Map& m, bool edge) {
     std::vector<std::uint8_t> out(m.cells.size(), kOther);
     const auto closes = [](const Cell& c) { return c.ground == Ground::Lot || c.ground == Ground::Network || c.ground == Ground::Railway; };
     const auto lot = [](const Cell& c) { return c.ground == Ground::Lot && c.kind != Kind::None; };
@@ -91,7 +92,7 @@ std::vector<std::uint8_t> Classify(const Map& m, const Options& options) {
             for (int i = 0; i < length;) {
                 int end = i;
                 while (end < length && m.cells[index(end)].ground == Ground::Open) ++end;
-                if (end > i && end - i <= options.gap && i > 0 && end < length) {   // the map's border closes nothing
+                if (end > i && end - i <= kNarrow && i > 0 && end < length) {   // the map's border closes nothing
                     const Cell &a = m.cells[index(i - 1)], &b = m.cells[index(end)];
                     if (closes(a) && closes(b) && (lot(a) || lot(b)))
                         for (int k = i; k < end; ++k) out[index(k)] = kStrip;
@@ -100,7 +101,7 @@ std::vector<std::uint8_t> Classify(const Map& m, const Options& options) {
             }
         }
     }
-    if (!options.edge) return out;
+    if (!edge) return out;
     for (int z = 0; z < m.depth; ++z)
         for (int x = 0; x < m.width; ++x) {
             std::uint8_t& c = out[std::size_t(z) * m.width + x];
@@ -332,8 +333,8 @@ Kind KindOfBuilding(std::uint32_t purpose, std::uint32_t wealth) {
     }
 }
 
-std::vector<Piece> Fill(const Map& m, Options options) {
-    const std::vector<std::uint8_t> cls = Classify(m, options);
+std::vector<Piece> Fill(const Map& m, bool edge) {
+    const std::vector<std::uint8_t> cls = Classify(m, edge);
     std::vector<Piece> out;
     std::vector<char> seen(m.cells.size(), 0);
     for (int first = 0; first < int(m.cells.size()); ++first) {
