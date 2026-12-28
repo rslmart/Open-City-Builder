@@ -1043,7 +1043,7 @@ void TestAnimationWithSimThread() {
     CHECK(tick(150) == 0 && tick(100) == 8);
     thread(true);
     CHECK(tick(0) == 0 && tick(50) == 2 && tick(50) == 2);   // a quarter at 50 ms
-    CHECK(tick(500) == 8);                                  // never more than the batch
+    CHECK(tick(500) == 2);                                  // ... and never more, however late the step
     thread(false);
     CHECK(tick(150) == 0 && tick(100) == 8);
     thread(true);
