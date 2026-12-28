@@ -49,8 +49,9 @@ class INewRegionNation {
 public:
     virtual ~INewRegionNation() = default;
     virtual std::vector<std::string> RegionNames() = 0;
-    // hugeTiles (port, phase 14): the 512x512 Cities mod's "512x512 tiles" box was checked, every tile of the region is 512 cells
-    virtual int AddNewRegion(const cIGZString& name, std::uint32_t baseTerrainType, bool hugeTiles) = 0;
+    // hugeSide (port, phase 14): 0, or with the 512x512 Cities mod's "512x512 tiles" box checked, every tile of the region is
+    // 512 cells and the region is that many squares a side
+    virtual int AddNewRegion(const cIGZString& name, std::uint32_t baseTerrainType, int hugeSide) = 0;
     // nSC4UI::GenericNotificationDialog(SC4LoadString(0x6a231eaa, 0x4a78b7e8), SC4LoadString(0x6a231eaa, 0x8a78b80e)):
     // the region name is taken
     virtual void NotifyNameInUse() = 0;
@@ -61,6 +62,9 @@ public:
 // the notification "region name in use" and the dialog stays.
 // Port (phase 14): the "512x512 tiles" check box the 512x512 Cities mod adds under the terrain buttons (app/NativeMods.cpp).
 constexpr std::uint32_t kNewRegionHugeTilesId = 0x1002;
+// Beside it, the region's size in squares a side: a radio group (ids kNewRegionSideId, +1, +2), enabled with the box checked.
+constexpr std::uint32_t kNewRegionSideId = 0x1003;
+constexpr int kNewRegionSides[] = {32, 48, 64};
 
 class cSC4NewRegionDialog final : public cSC4DialogWinProcBase {
 public:
@@ -77,6 +81,7 @@ private:
     void EnableControls();                                                            // @ 0x002ec0be
     INewRegionNation* nation_;
     bool hugeTiles_ = false;   // port (phase 14): the 512x512 tiles box
+    int side_ = kNewRegionSides[0];   // port: the size chosen beside it
 };
 
 // The import-city dialog's sources: every region's cities (cISC4Region vslot 0x44 GetAllCities, the other regions Init / Shutdown

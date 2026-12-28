@@ -486,7 +486,8 @@ bool PatchSignpostScript(std::uint32_t group, std::string& text) {
 }
 
 // The new-region dialog with the 512x512 Cities mod on (phase 14): the Water button's line again under the terrain buttons, as
-// the "512x512 tiles" check box (sc4::kNewRegionHugeTilesId, unchecked) with the Play Options check boxes' picture.
+// the "512x512 tiles" check box (sc4::kNewRegionHugeTilesId, unchecked) with the Play Options check boxes' picture, and beside
+// it, as radio buttons of the Water button's own kind, the region's size (sc4::kNewRegionSideId; the first checked).
 constexpr std::uint32_t kNewRegionScript = 0x8a5ab1cb;
 bool PatchNewRegionScript(std::string& text) {
     std::vector<std::string> lines = Lines(text);
@@ -496,10 +497,17 @@ bool PatchNewRegionScript(std::string& text) {
     box = SetKey(box, "id", "0x00001002");
     box = SetKey(box, "caption", "\"" + Spaced("512x512 tiles") + "\"");
     box = DropKey(box, "captionres");
-    box = SetKey(box, "area", Area(14, 78, 239, 96));
+    box = SetKey(box, "area", Area(14, 78, 134, 96));
     box = SetKey(box, "toggle", "off");
     box = SetKey(box, "image", "{1abe787d,14416245}");   // the Play Options dialog's check box picture
-    lines.insert(lines.begin() + water + 1, box);
+    std::vector<std::string> added{box};
+    for (int i = 0; i < 3; ++i) {
+        std::string size = SetKey(lines[std::size_t(water)], "id", Hex(sc4::kNewRegionSideId + i));
+        size = DropKey(SetKey(size, "caption", "\"" + std::to_string(sc4::kNewRegionSides[i]) + "\""), "captionres");
+        size = SetKey(size, "area", Area(140 + 48 * i, 78, 184 + 48 * i, 96));
+        added.push_back(SetKey(size, "toggle", i == 0 ? "on" : "off"));
+    }
+    lines.insert(lines.begin() + water + 1, added.begin(), added.end());
     text = Join(lines);
     return true;
 }

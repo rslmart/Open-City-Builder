@@ -319,16 +319,15 @@ void SettleHugeTiles(const std::string& regionDir, const std::vector<cISC4Region
     }
 }
 
-// A new region of 512 tiles: 32 x 32 cells (the most the region view's terrain map holds, 0x20 a side), 4 x 4 tiles of 512, so
-// the four in the middle have a neighbor on every side (USER 2026-12-08: the 16 x 16 template gave 2 x 2, all corners).
-constexpr int kHugeRegionSide = 32;
-bool MakeHugeTileRegion(const std::string& regionDir) {
+// A new region of 512 tiles: by default 32 x 32 cells, 4 x 4 tiles of 512, so the four in the middle have a neighbor on every
+// side (USER 2026-12-08: the 16 x 16 template gave 2 x 2, all corners).
+bool MakeHugeTileRegion(const std::string& regionDir, int side) {
     const bool made = PaintConfigBitmap(regionDir, [](int width, int height) {
         std::vector<Square> squares;
         for (int z = 0; z + 8 <= height; z += 8)
             for (int x = 0; x + 8 <= width; x += 8) squares.push_back({x, z, 8, 0xff, 0xff, 0x00});
         return squares;
-    }, kHugeRegionSide);
+    }, side);
     if (Debug()) std::fprintf(stderr, "huge tiles: region %s of 512x512 tiles %s\n", regionDir.c_str(), made ? "made" : "FAILED");
     return made;
 }

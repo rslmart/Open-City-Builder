@@ -3,6 +3,8 @@
 // entries are listed by the DIR record (type 0xe86b1eef) with their uncompressed size.
 #pragma once
 #include <cstdint>
+#include <cstdio>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -35,16 +37,25 @@ bool QfsDecompress(const uint8_t* src, size_t srcSize, std::vector<uint8_t>& out
 
 class Package {
 public:
-    bool Open(const std::string& path);
+    // whole false: only the header, the index and the directory are read now, and Read takes each record from the file, which stays
+    // open as long as the package. Such a package is read by one thread at a time.
+    bool Open(const std::string& path, bool whole = true);
     const std::vector<Entry>& Entries() const { return entries_; }
     const Entry* Find(uint32_t type, uint32_t group, uint32_t instance) const;
     const Entry* FindFirstOfType(uint32_t type) const;
     // Returns the (decompressed) record bytes.
     bool Read(const Entry& e, std::vector<uint8_t>& out) const;
     uint32_t MajorVersion() const { return major_; }
+    uint64_t BytesRead() const { return bytesRead_; }   // from the file so far
 
 private:
-    std::vector<uint8_t> file_;     // whole file (maps are small relative to RAM; see Open)
+    bool Load(uint64_t offset, uint64_t size, std::vector<uint8_t>& out) const;   // false: not all of it is in the file
+
+    struct CloseFile { void operator()(std::FILE* f) const { std::fclose(f); } };
+    std::unique_ptr<std::FILE, CloseFile> stream_;   // whole false
+    std::vector<uint8_t> file_;                      // whole true
+    uint64_t length_ = 0;
+    mutable uint64_t bytesRead_ = 0;
     std::vector<Entry> entries_;
     std::unordered_map<TypeGroupInstance, size_t, TGIHash> lookup_;
     uint32_t major_ = 0;

@@ -299,7 +299,7 @@ struct FakeHost final : IRegionScreenHost {
     std::uint8_t opacityFirst = 0, opacitySecond = 0;
     std::uint32_t erosion[3] = {0, 0, 0};
     std::uint32_t regionHeights[2] = {0, 0};
-    int formatted = -1;
+    std::int64_t formatted = -1;
     int quitFlag = -1;
 
     cIGZMessageServer2* MessageServer2() override { return &messages; }
@@ -387,7 +387,7 @@ struct FakeHost final : IRegionScreenHost {
         regionHeights[0] = first; regionHeights[1] = second;
     }
     void ActivatePanelButton(cIGZWin*, cIGZWin*) override { log.push_back("activatePanel"); }
-    void FormatNumber(int value, cRZString& out) override {
+    void FormatNumber(std::int64_t value, cRZString& out) override {
         formatted = value;
         const std::string text = std::to_string(value);
         out.AssignFromCString(text.c_str());
@@ -414,7 +414,7 @@ int main() {
     {
         struct Nation final : INewRegionNation {
             std::vector<std::string> RegionNames() override { return {"Timbuktu", "Berlin"}; }
-            int AddNewRegion(const cIGZString&, std::uint32_t, bool) override { return -1; }
+            int AddNewRegion(const cIGZString&, std::uint32_t, int) override { return -1; }
             void NotifyNameInUse() override {}
         } nation;
         cSC4NewRegionDialog dialog(&nation);
@@ -752,6 +752,13 @@ int main() {
         screen->UpdatePopulation();
         CHECK(host.formatted == 12);
         CHECK(std::strcmp(populationWindow->GetCaption().ToChar(), "12") == 0);
+        // port: more people than 32 bits hold, as a large region of large cities has
+        cityA->population = 2000000000;
+        cityB->population = 200000000;
+        screen->UpdatePopulation();
+        CHECK(std::strcmp(populationWindow->GetCaption().ToChar(), "2200000000") == 0);
+        cityA->population = 5;
+        cityB->population = 7;
     }
 
     // --- LaunchCity / LaunchRegionalCity
@@ -918,6 +925,12 @@ int main() {
         CHECK(snapshot->refs == 1 && mask->refs == 1 && small->refs == 1);   // only the test's references are left
         CHECK(smallSnapshot->refs == 1);
     }
+
+    // --- the flat ground under a large region: 64 squares a side at most (the original 32), 16 vertices each
+    host.cellRight = host.cellBottom = 99;
+    CHECK(screen->Init());
+    CHECK(screen->TerrainMap() && screen->TerrainMap()->CellCountX() == 64 * 0x10 && screen->TerrainMap()->CellCountZ() == 64 * 0x10);
+    CHECK(screen->Shutdown());
 
     // --- clean-up (the screen's child list, then the remaining references)
     screen->ChildDelete(populationWindow);

@@ -484,7 +484,7 @@ public:
     // The options menu's graphic options button (0x098f4f6c): the modal "Graphic Options" dialog.
     virtual void RunGraphicOptionsDialog() {}
     // RZ::LM()->vslot 0x128(0)->vslot 0x90 (value, out): the localised number text.
-    virtual void FormatNumber(int value, cRZString& out) = 0;
+    virtual void FormatNumber(std::int64_t value, cRZString& out) = 0;   // port: 64 bits, a large region's people
 };
 IRegionScreenHost* RegionScreenHost();
 void SetRegionScreenHost(IRegionScreenHost* host);
