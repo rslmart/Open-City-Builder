@@ -6,6 +6,9 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
+
+#include "gz/cGZPersistResourceKey.h"
 
 namespace native {
 
@@ -28,6 +31,11 @@ struct BuildingCheats {
     bool noPower = false;
 };
 const BuildingCheats& ChosenBuildingCheats();
+
+// Whether a built-in mod that is on changes buildings' capacities; and a building exemplar's capacity pairs without such mods.
+// False: none changes this building (a player's plugin may supply its numbers).
+bool NativeModsChangeCapacities();
+bool NativeCapacitiesWithoutMods(const cGZPersistResourceKey& key, std::vector<std::uint32_t>& pairs);
 
 // Kit verb exemplarprop GROUP INSTANCE PROPERTY: the values the game reads (prints "absent" or "no record").
 void NativeExemplarPropertyReport(std::uint32_t group, std::uint32_t instance, std::uint32_t property);

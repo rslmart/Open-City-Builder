@@ -50,6 +50,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "gz/cGZPersistResourceKey.h"
@@ -286,6 +287,10 @@ public:
     virtual void Developers(std::vector<IDemandDeveloper*>& out) = 0;                      // +0x110
     virtual void AllBuildingTypes(std::vector<std::uint32_t>& out) = 0;                     // +0x50
     virtual bool BuildingKeyFromType(std::uint32_t type, cGZPersistResourceKey& key) = 0;   // +0x68
+    // native: the building types and wealths of the lots whose capacity the totals hold (none while no built-in mod changes
+    // capacities), and a building's capacity pairs without those mods (false: they do not change it).
+    virtual void CountedBuildings(std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) { out.clear(); }
+    virtual bool CapacitiesWithoutMods(const cGZPersistResourceKey&, std::vector<std::uint32_t>&) { return false; }
     virtual std::int32_t DayOfLastSuccessfulBuild(std::uint32_t developerType) = 0;         // +0x1a0
     virtual IDemandLot* LotAt(int x, int z, int ignore) = 0;                                // lot manager +0x28
     // residential simulator
@@ -420,6 +425,10 @@ private:
     cSC4Demand* DemandAt(std::uint32_t key);   // map::operator[] like the original (nullptr when absent)
     void RecordChannelHistory();
     void ApplyCensusDeltas();
+    bool CapacityOf(std::uint32_t buildingType, std::uint32_t wealth, std::uint32_t& developerType, std::int32_t& total) const;
+    // Port: how much of each developer type's supply the built-in mods' capacities make (ModShareToAdd), and the whole of it today.
+    struct ModShare { float changed = 0.0f, whole = 0.0f; };
+    std::map<std::uint32_t, ModShare> ModShares() const;
 
     IDemandSimulatorHost* host_ = nullptr;
     bool readFromStream_ = false;        // +0x18

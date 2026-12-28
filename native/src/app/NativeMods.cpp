@@ -35,6 +35,7 @@
 #include "sc4/BudgetUIWinProc.h"
 #include "sc4/Exemplar.h"
 #include "sc4/SCProperty.h"
+#include "sc4/SCPropertyHelp.h"
 #include "sc4/DialogWinProcs.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/VideoPreferencesWinProc.h"
@@ -95,6 +96,15 @@ void WritePackedFile(const std::map<mods::Key, std::vector<std::uint8_t>>& recor
     std::ofstream(path, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
 }
 
+std::map<mods::Key, mods::CapacityChange> gCapacityChanges;   // of the mods that are on in this run
+const cIGZPersistDBSegment* gModsSegment = nullptr;           // our packed file, compared only
+
+const cIGZPersistDBSegment* SegmentOf(const cGZPersistResourceKey& key) {
+    cIGZPersistDBSegment* segment = nullptr;
+    if (SL::spRM && SL::spRM->FindDBSegment(key, &segment) && segment) segment->Release();
+    return segment;
+}
+
 // Called by cSC4App::SetupResources after the shipped data: the records the chosen mods change, read from the player's
 // game data, patched by the mods' rules, and registered as one more packed file.
 void RegisterChosenMods() {
@@ -120,7 +130,8 @@ void RegisterChosenMods() {
         return listed[{type, group}] = instances;
     };
     std::vector<std::string> log;
-    const std::map<mods::Key, mods::Record> records = mods::BuildRecords(choices, source, &log);
+    std::map<mods::Key, mods::Record> records = mods::BuildRecords(choices, source, &log);
+    gCapacityChanges = mods::CapacityChanges(choices, source, records);
     for (const std::string& line : log) std::fprintf(stderr, "mods: %s\n", line.c_str());
     if (std::getenv("SC4_DEBUG"))
         for (const BuiltinMod& mod : BuiltinMods())
@@ -135,6 +146,8 @@ void RegisterChosenMods() {
     for (const auto& [key, record] : records) encoded[key] = mods::Encode(record);
     WritePackedFile(encoded, path);
     SetupPackedFileSegment(cRZString(path.c_str()), false, false);
+    const auto& [type, group, instance] = records.begin()->first;
+    gModsSegment = SegmentOf({type, group, instance});   // no plugin folder is registered yet: ours
 }
 
 // ---- the UI scripts -------------------------------------------------------------------------------------------------
@@ -842,6 +855,34 @@ bool BuiltinModOn(const char* key) {
 const BuildingCheats& ChosenBuildingCheats() {
     if (!gBuildingCheats.read) gBuildingCheats = {true, BuiltinModOn("nowater"), BuiltinModOn("nopower")};
     return gBuildingCheats;
+}
+
+bool NativeModsChangeCapacities() { return !gCapacityChanges.empty(); }
+
+bool NativeCapacitiesWithoutMods(const cGZPersistResourceKey& key, std::vector<std::uint32_t>& pairs) {
+    constexpr std::uint32_t kCapacities = 0x27812834;
+    void* raw = nullptr;
+    if (gCapacityChanges.empty() || !SL::spRM || !SL::spRM->GetResource(key, 0xa52160f5, &raw, 0, nullptr) || !raw) return false;
+    auto* exemplar = static_cast<sc4::cISCResExemplar*>(raw);
+    bool changed = false;
+    // From the record that supplies the property: the exemplar, else its nearest cohort that has it. It is a mod's while our file
+    // supplies that record and the value is the one we wrote; a property the mod added comes from the next cohort without it.
+    const auto supplied = [&](auto* record) {
+        if (!record->IsPropertyLocal(kCapacities)) return false;
+        sc4::cSCPropertyHelp::GetPropertyValue(record->AsISCPropertyHolder(), kCapacities, pairs);
+        cGZPersistResourceKey at;
+        record->GetKey(at);
+        const auto ours = gCapacityChanges.find({at.type, at.group, at.instance});
+        if (ours == gCapacityChanges.end() || SegmentOf(at) != gModsSegment ||
+            !std::equal(pairs.begin(), pairs.end(), ours->second.with.begin(), ours->second.with.end())) return true;
+        changed = true;
+        pairs.assign(ours->second.without.begin(), ours->second.without.end());
+        return !pairs.empty();
+    };
+    if (!supplied(exemplar))
+        for (sc4::cISCResExemplarCohort* cohort = exemplar->GetCohort(); cohort && !supplied(cohort); cohort = cohort->GetParent()) {}
+    exemplar->Release();
+    return changed;
 }
 
 // Kit verb exemplarprop: one exemplar property as the resource manager serves it (with the mods' packed file in front).
