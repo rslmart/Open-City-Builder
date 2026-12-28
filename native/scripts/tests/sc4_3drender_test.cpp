@@ -107,8 +107,11 @@ struct FakeStore final : gd::IBackingStore {
         restoreLog.push_back({from[0], from[1], w, h, to[0], to[1]});
     }
     bool room = true, seconds = false;        // for a second picture; there is one
+    int makes = 0;                            // calls of MakeSecond
+    bool CanMakeSecond() const override { return room; }
     std::function<void(bool exchange)> beside;
     bool MakeSecond() override {
+        ++makes;
         if (!room) return false;
         second = stored;
         if (beside) beside(false);
@@ -2347,9 +2350,12 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 step([&] { stands = there; render->RedrawPlace(house); publish(); });
                 CHECK(takes());
             };
-            const auto whole = [&] {   // the pictures until the new one, which is as one drawn at once
+            const auto whole = [&](float scroll = 0.0f) {   // the pictures until the new one, which is as one drawn at once
                 int count = 1;
-                for (; picture() == old && count < 100; ++count) CHECK(!render->ShowsCityView());
+                for (; picture() == old && count < 100; ++count) {
+                    CHECK(!render->ShowsCityView());
+                    if (scroll > 0.0f) render->ScrollView(2.0f, scroll);
+                }
                 const std::vector<int> inParts = store.frame;
                 CHECK(!render->ShowsCityView());   // this picture is not on the screen yet
                 CHECK(count < 100 && std::ranges::any_of(inParts, [&](int p) { return p / kChanged % 4 == 1; }) == stands);
@@ -2392,7 +2398,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 still(1);
                 CHECK(movedX != wasX || movedY != wasY);
             }
-            CHECK(!click() && whole() > 5 && click());
+            CHECK(!click() && whole() > 3 && click());
             hand();
             CHECK(clicks == 1);
             // a second zoom and turn in the middle begins again, from the same old picture; it is built anew where nothing is drawn yet, and scrolled
@@ -2409,8 +2415,13 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(whole() > 3 && click());
             hand();
             CHECK(clicks == 2);
+            // a scroll that goes on in every picture does not hold the new view up; the second store is there, and nothing is copied into it first
+            const int makes = store.makes, atX = movedX, atY = movedY;
+            begin(2, 0);
+            const int count = whole(0.05f);
+            CHECK(count > 15 && count < 40 && std::abs(movedX - atX) + std::abs(movedY - atY) > count && store.makes == makes);
             // a new light in the middle comes after it, in parts of its own
-            begin(2, 1);
+            begin(1, 1);
             const int was = store.frame[0] / 100000000, next = (scenes + 1) % 16;
             step([&] { ++scenes; render->RedrawForLight(); publish(); });
             CHECK(takes());
@@ -2434,11 +2445,17 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             // The main thread takes the city by a name (a save, a data view), or the store is another one (the window's size): at once, as ever.
             for (const bool size : {false, true}) {
                 begin(size ? 1 : 2, 0);
+                CHECK(render->DrawsInParts());
                 if (size) city([&] { CHECK(render->CreateBackingStore()); }), store.width = 640, store.seconds = false;
                 restored = store.restoreLog.size();
                 frame(true);
                 const std::vector<int> atOnce = store.frame;
                 CHECK(atOnce != old && render->ShowsCityView() && picture() == atOnce && drawn == 0 && !render->RedrawSwept());
+                city([&] { render->ForceFullRedraw(); });   // the script's word redrawcheck: all of it, in one picture
+                store.frame.assign(wide * high, 0);
+                store.stored = store.frame;
+                frame(true);
+                CHECK(store.frame == atOnce && !render->DrawsInParts());
             }
             // without room for a second store (Vulkan and Metal have none), and a view that costs little: with the step's first picture, as ever
             const double room = std::exchange(cSC43DRender::sweepRoomMs, 0.0);
@@ -2446,8 +2463,11 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             old = picture();
             CHECK(!store.seconds);
             store.room = false;
+            const int asked = store.makes;
             ask(2, 0);
             CHECK(takes() && picture() != old && drawn == 1);
+            step([&] { render->RedrawPlace({{1500.0f, 0.0f, 1500.0f}, {2600.0f, 60.0f, 2600.0f}}); publish(); });
+            CHECK(takes() && picture() == store.stored && drawn == 1 && store.makes == asked);   // it is not even tried
             cSC43DRender::sweepRoomMs = room;
             old = store.frame;
             store.room = true;

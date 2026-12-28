@@ -342,7 +342,7 @@ bool cSC43DRender::CreateBackingStore() {
     mpGDriver->GetViewport(viewport);
     const bool ok = mpBackingStoreExtension->Create(viewport[2] - viewport[0], viewport[3] - viewport[1]);
     if (spInstance) {
-        spInstance->DropParts("another store");
+        if (spInstance->DropParts("another store")) spInstance->storeStale_ = true;   // nor was the shown one of this view
         spInstance->second_ = spInstance->keepsPicture_ = spInstance->pictured_ = false;
         spInstance->backingStoreValid_ = ok;
         spInstance->kept_ = false;
@@ -1445,6 +1445,7 @@ void cSC43DRender::Sweep::Move(int dx, int dy, int width, int height, bool part)
 bool cSC43DRender::BeginParts(PartsFor what) {
     const bool view = what == PartsFor::View, light = what == PartsFor::Light, stands = ShowsOldView();
     if (light && sweep_) return true;   // the light that is newer than its own is taken up when it ends
+    if (!mpBackingStoreExtension || !mpBackingStoreExtension->CanMakeSecond()) return false;   // (Vulkan and Metal have none)
     const CameraLook look = drawnControl_->Look();
     const double expected = ExpectedMs(look), now = platform::PerfNowMs();
     if (preview_ || !partialWritesAllowed_ || !DrawsLevel() || (light && expected < sweepFromMs) || (view && expected <= partsFromMs)) return false;
@@ -1476,7 +1477,7 @@ bool cSC43DRender::BeginParts(PartsFor what) {
 // The places that wait to be drawn anew, or all of the view, would take too long for one picture: they go in parts, and the shown picture stays as it
 // is there. What the parts under way have drawn already comes after them, or they would not end while the models of a view arrive.
 bool cSC43DRender::PutOff(bool all) {
-    if (!backingStoreValid_) return false;
+    if (!backingStoreValid_ || !mpBackingStoreExtension->CanMakeSecond()) return false;
     std::vector<cRZRect> places;
     if (all) places.push_back({0, 0, viewportWidth_, viewportHeight_});
     else for (const DirtyRectangleQueueItem& item : dirtyRectangles_) places.push_back(item.rect);
@@ -1526,7 +1527,7 @@ bool cSC43DRender::DrawParts(double since) {
         const int area = (rect.right - rect.left) * (rect.bottom - rect.top);
         if (area <= 0 || Covers(sweep.todo, rect)) continue;
         if (area <= room) room -= area, draw(rect);
-        else sweep.todo.push_back(rect);
+        else sweep.todo.insert(sweep.todo.begin(), rect);   // behind what is older, which is taken from the end: a scroll that goes on holds nothing up
     }
     // As much as the time allows, by what the part before took for its pixels, or all of the view: the city's middle takes longer than its edge.
     const double most = light && soon ? 2.0 * sweep.most : sweep.most, from = view ? since : begin, fair = viewportWidth_ * viewportHeight_ / sweep.expected;
@@ -1583,19 +1584,16 @@ bool cSC43DRender::DropParts(const char* by) {
 // step's waits for that.
 bool cSC43DRender::KeepsPictureFirst() {
     if (keepsPicture_ || pictured_ || ShowsOldView() || !kept_ || !partialWritesAllowed_ || !mpBackingStoreExtension || !platform::CityRunsAlone()) return false;
-    if (ExpectedMs(stepView_->control.Look()) <= partsFromMs) return false;
-    if (!second_) second_ = mpBackingStoreExtension->MakeSecond(), sweptAt_ = platform::PerfNowMs();
-    return keepsPicture_ = second_;   // (Vulkan and Metal have none)
+    if (!mpBackingStoreExtension->CanMakeSecond() || ExpectedMs(stepView_->control.Look()) <= partsFromMs) return false;
+    if (!second_) second_ = mpBackingStoreExtension->MakeSecond();
+    return keepsPicture_ = second_;
 }
-bool cSC43DRender::KeepPicture() {
-    if (!mpBackingStoreExtension->MakeSecond()) return false;
+void cSC43DRender::KeepPicture() {
     if (DropParts("a new view")) storeStale_ = true;   // (should that not come after all)
-    second_ = true;
     sweptAt_ = platform::PerfNowMs();
     mpBackingStoreExtension->ExchangeSecond();
     mpBackingStoreExtension->SaveFromFrame(0, 0, viewportWidth_, viewportHeight_, 0, 0);
     mpBackingStoreExtension->ExchangeSecond();
-    return true;
 }
 
 // i386 0x00504c0c: the camera control's screen offset moved since its last update; Draw blits the backing store by that many
@@ -4148,8 +4146,8 @@ bool cSC43DRender::DrawKept() {
     } else {
         DrawOverStore(begin, level && !swept);
     }
-    pictured_ = keepsPicture_ && KeepPicture();
-    if (pictured_) keepsPicture_ = false;   // (else there is no room: the step's picture waits no longer)
+    pictured_ = std::exchange(keepsPicture_, false);
+    if (pictured_) KeepPicture();
     if (!(asked == keptKey_)) drawContext_->SetZoomAndRotation(asked.zoom, asked.rotation);
     if (enabled != keptStored_) mbBackingStoreEnabled = enabled;
     drawContext_->AdoptCamera(&pictureCamera_);
@@ -4999,10 +4997,9 @@ void cSC43DRender::DoTranslatedViewUpdate(int dx, int dy) {
         widen(first);
         widen(second);
     }
-    if (ShowsOldView()) {   // port: only the new view moves, and what the move uncovers is one more part of it
+    if (ShowsOldView()) {   // port: only the new view moves, and what the move uncovers is drawn by this picture's part
         sweep_->Move(dx, dy, viewportWidth_, viewportHeight_, translationByPixels_);
-        for (cRZRect* strip : {&first, &second})
-            if (const cRZRect rect = std::exchange(*strip, {}); rect.right > rect.left && rect.bottom > rect.top) sweep_->todo.push_back(rect);
+        for (cRZRect* strip : {&first, &second}) sweep_->again.push_back(std::exchange(*strip, {}));
     } else if (sweep_) {   // port: the second store goes along, and what the move uncovers is drawn into it by this picture's part
         mpBackingStoreExtension->ExchangeSecond();
         restoreMoved();
@@ -5137,7 +5134,7 @@ void cSC43DRender::Draw() {
     // into) the backing store, the dynamic view and the two view-object lists follow, then the UI camera is restored.
     // Port (built-in mod "simthread"): without the city the last picture is drawn again; where there is none nothing is, until a step's comes. Only
     // a debugging switch takes the city.
-    if (second_ && !sweep_ && platform::PerfNowMs() - sweptAt_ > sweepRoomMs) mpBackingStoreExtension->DropSecond(), second_ = false;   // the light stands still by now
+    if (second_ && !sweep_ && !keepsPicture_ && platform::PerfNowMs() - sweptAt_ > sweepRoomMs) mpBackingStoreExtension->DropSecond(), second_ = false;   // the light stands still by now
     std::optional<platform::CityExclusive> city;
     if (movers_ && !platform::OwnsCityLock()) {
         if (AsksWhole() || DrawKept()) return;

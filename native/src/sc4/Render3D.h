@@ -759,6 +759,7 @@ public:
     static inline double zoomAheadCostMs = 50.0;        // ... and what its picture may cost at most: the main thread draws all of the view for it
     void RedrawForLight();                              // the city's side: ForceFullRedraw for the daylight alone, which the drawing may take in parts
     bool RedrawSwept();                                 // the drawing's: the next picture draws all of the view, if parts of it were drawn for a new light
+    bool DrawsInParts() const { return sweep_ || keepsPicture_ || pictured_; }   // some of the view is still to come; a picture with the city ends it
     static inline double partsFromMs = 50.0;            // what takes longer is drawn in parts, and the old picture stays until they are whole (BeginParts)
     static inline double partsPictureMs = 20.0;         // ... so much of it by a picture,
     static inline double sweepPictureMs = 4.0;          // ... or for a new light so much at least
@@ -1079,7 +1080,7 @@ private:
     void EndParts(double now);
     bool DropParts(const char* by);
     bool KeepsPictureFirst();
-    bool KeepPicture();
+    void KeepPicture();
     void ShowAskedZoom(double now);
     static void NotePreview(const Preview& p, const char* by);   // the log's line (SC4_PERFLOG)
     void EndPreview(const char* by);
