@@ -38,6 +38,7 @@
 #include "sc4/OccupantManager.h"
 #include "sc4/NetworkOccupant.h"
 #include "sc4/PowerPoleOccupant.h"
+#include "sc4/cSC4SimGrid.h"
 #include "sc4/cSTETerrain.h"
 #include "sc4/Lot.h"
 #include "sc4/ZoneDeveloper.h"
@@ -760,6 +761,9 @@ void NativeNetworkConnectionReport(int x0, int z0, int x1, int z1) {
                 if (!part.empty()) line += " | t" + std::to_string(t) + part;
             }
             if (const std::string kind = NativeJunctionKind(x, z); !kind.empty()) line += " | kind " + kind;
+            if (const NetworkInfo* road = simulator->GetNetworkInfo(1, x, z); road && road->highway != HighwayCell::None && road->highway != HighwayCell::Bridge)
+                line += " | cars " + std::to_string(std::lround(simulator->GetVolumeMap(1)->GetCellValue(x, z))) + " of " +
+                        std::to_string(std::lround(1.0f / road->inverseCapacity));
             if (const auto* levels = simulator->BridgeLevels(x, z))
                 for (int a = 0; a < 2; ++a) {
                     const BridgeLevel& level = (*levels)[std::size_t(a)];
