@@ -215,6 +215,7 @@ public:
     virtual ITrafficNetworkManagerApi* TrafficNetworkManager() = 0;               // the same object as NetworkManager()
     // SL::spCity GetResidentialSimulator (i386 slot 0x110) -> GetPopulation (0x40): the input of the layers' density curves
     virtual int ResidentialPopulation() = 0;
+    virtual bool BusierStreets() { return false; }                                  // ours: the built-in mod "busierstreets" is on
     // SL::spCity Get24HourClock (0x158) -> GetTimeMagnification (0x50): how fast the city's day runs
     virtual float ClockTimeMagnification() = 0;
     // the automata controller manager's GetCompositeAttractionCommotion (0x5c): the summed pull of the attractors that reach
