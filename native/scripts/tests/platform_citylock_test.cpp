@@ -792,9 +792,10 @@ int main() {
     struct Hurry final : CityWorkerHooks {
         const bool wheel;
         const double cost;   // a step's: one that leaves time to the next, one over kStepMs, one over half of kStepMaxMs
+        const double tools;  // ... and the drag's own work ahead of it, longer than kStepMs: a tick comes after every second step at least
         std::atomic<int> steps{0}, bare{0}, starved{0};   // steps with no tick since the last one; with none that ran to its end
         int ticks = 1, whole = 1;
-        Hurry(bool turns, double ms) : wheel(turns), cost(ms) {}
+        Hurry(bool turns, double ms, double ahead) : wheel(turns), cost(ms), tools(ahead) {}
         bool CanTick() override { return true; }
         double MsUntilTick() override { return 0.0; }
         std::uint32_t Tick(std::uint32_t) override {
@@ -804,7 +805,7 @@ int main() {
             return ++whole, 0;
         }
         bool Behind() override { return true; }
-        void HandleToolEvents() override { CityLockData().toolEvents = false, CityLockData().pace.pressed = true; }
+        void HandleToolEvents() override { CityLockData().toolEvents = false, CityLockData().pace.pressed = true, Sleep(tools); }
         bool HasWork() override { return !wheel; }
         void Work() override { Sleep(1); }
         void Step() override {
@@ -816,19 +817,54 @@ int main() {
         }
     };
     for (const bool wheel : {false, true}) {
-        for (const double cost : {10.0, 40.0, kStepMaxMs / 2 + 2}) {
+        for (const auto& [cost, tools] : {std::pair{10.0, 0.0}, {10.0, 40.0}, {40.0, 0.0}, {kStepMaxMs / 2 + 2, 0.0}}) {
+            if (wheel && tools > 0) continue;
             Reset();
             s.pace = {};
-            Hurry hurry(wheel, cost);
+            Hurry hurry(wheel, cost, tools);
             CityStartWorker(SimThreadMode::Normal, &hurry);
             {
                 const WithoutCity window;   // (its end cuts a tick)
                 for (int i = 0; i < 5000 && hurry.steps < 6; ++i) Sleep(1);
-                CHECK(hurry.steps >= 6 && hurry.bare == 0 && hurry.starved == wheel);
+                CHECK(hurry.steps >= 6 && (tools > 0 ? 2 * hurry.bare <= hurry.steps + 1 : hurry.bare == 0 && hurry.starved == wheel));
             }
             CityShutdownRelease();
             s.toolEvents = s.stepAsked = false;
         }
+    }
+
+    // A save among the tools' events, right ahead of a step, while the simulation is behind: it is no cost of that step's, so the next one comes
+    // as ever, behind a tick. After a step that takes 120 ms itself the next comes twice that after its start
+    constexpr double kSaveMs = 600;
+    struct SaveAhead final : CityWorkerHooks {
+        std::atomic<int> steps{0};
+        int ticks = 0, ticksAt[4] = {};
+        double began[4] = {};
+        bool CanTick() override { return true; }
+        double MsUntilTick() override { return 0.0; }
+        std::uint32_t Tick(std::uint32_t) override { return ++ticks, Sleep(5), 0; }
+        bool Behind() override { return true; }
+        void HandleToolEvents() override { CityLockData().toolEvents = false, Sleep(kSaveMs); }
+        void Step() override {
+            if (steps < 4) began[steps] = Now(), ticksAt[steps] = ticks;
+            Sleep(steps == 2 ? 120 : 10);
+            if (steps == 0) CityLockData().toolEvents = true;   // the save comes ahead of the second
+            ++steps;
+        }
+    };
+    {
+        Reset();
+        s.pace = {};
+        SaveAhead save;
+        CityStartWorker(SimThreadMode::Normal, &save);
+        {
+            const WithoutCity window;
+            for (int i = 0; i < 5000 && save.steps < 4; ++i) Sleep(1);
+        }
+        CityShutdownRelease();
+        CHECK(save.steps >= 4 && save.began[1] - save.began[0] >= kSaveMs);
+        CHECK(save.began[2] - save.began[1] < kSaveMs && save.ticksAt[2] > save.ticksAt[1]);   // (it was twice the save)
+        CHECK(save.began[3] - save.began[2] >= 240 && save.ticksAt[3] > save.ticksAt[2]);
     }
 
     // Views that come one after the other while the simulation is behind, each with a load (W, three pieces) before it can be shown: V a step that

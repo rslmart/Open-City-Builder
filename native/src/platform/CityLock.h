@@ -87,6 +87,8 @@ constexpr double kStepShare = 0.3;     // of the time, for the steps, while the 
 // once. A tick that is due goes ahead of that one, and of any after a step that took longer than the shortest, if none has been since the last.
 // After a step that took a new view and could not show it (HoldsSteps) the next comes as soon as it can, ahead of a due tick, to show it. Only one
 // does: if that one took another view, or another is asked for by then, the pace and the due tick come first, as after any slow step.
+// A step's cost is its own: what was made of the tools' events right ahead of it (a click, a call, a whole auto save) only counts as time that the
+// ticks did not have, so that a due one goes first (MakeStep).
 // Read and changed with the city lock held.
 struct CityPace {
     bool behind = false;
@@ -312,13 +314,16 @@ inline void HandClock(std::thread::id to) {   // lockstep: the counted clock and
 }
 
 inline void MakeStep(CityLockState& s) {
+    const double start = PerfNowMs();   // not workerAcquiredAt: a save of two seconds in between (HandleToolEvents) would put the next step off by four
     StallPoint(StallAt::Sim);
     const bool asked = s.stepAsked.exchange(false, std::memory_order_relaxed);   // before the step looks for it: what is asked from here on sets it again
     tWaitsForNone = true;
     s.hooks->Step();
     tWaitsForNone = false;
     s.hooks->EndPart();
-    s.pace.StepOver(s.workerAcquiredAt, PerfNowMs(), s.hooks->Behind(), s.hooks->HoldsSteps());
+    const double now = PerfNowMs();
+    s.pace.StepOver(start, now, s.hooks->Behind(), s.hooks->HoldsSteps());
+    if (now - s.workerAcquiredAt > kStepMs) s.pace.slow = true;
     if (!std::exchange(s.pace.left, false)) s.pace.served = asked;
 }
 
