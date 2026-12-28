@@ -22,7 +22,9 @@
 #pragma once
 #include "sc4/CommonIIDs.h"
 #include <cstdint>
+#include <cstring>
 #include <map>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -169,6 +171,43 @@ private:
     cRZAutoRefCount<cIGZVariant> userData_;
 };
 
+// The port's: SaveClassObjects collects the objects here and hands them to their class record in whole blocks, instead of every number by
+// itself; the size and checksum of an object are filled in where it lies. A record too, so that strings, keys and variants are laid out by
+// the same code. An object larger than the block goes over in pieces and is finished in the record (HasObject says no then).
+class cSC4SaveBlock final : public cGZPersistDBSerialRecord {
+public:
+    cSC4SaveBlock() : cGZPersistDBSerialRecord(nullptr, true), bytes_(new unsigned char[kSize]) {}
+
+    std::uint32_t Start(cIGZPersistDBSerialRecord* record);   // of an object: its place in the record
+    bool HasObject() const { return start_ >= base_; }        // all of it
+    std::uint32_t Finish();                                   // its size
+    void Refuse() { at_ = start_ - base_; }                   // the next one goes there; what that does not cover stays, as in a record
+    bool HandOver();                                          // all there is; the record then stands where the block stood
+
+    template <class T> bool Put(T value) {
+        if (kSize - at_ < sizeof value) return SetFieldVoid(&value, sizeof value);
+        std::memcpy(bytes_.get() + at_, &value, sizeof value);
+        at_ += static_cast<std::uint32_t>(sizeof value);
+        end_ = std::max(end_, at_);
+        return true;
+    }
+    bool SetFieldVoid(const void* source, std::uint32_t byteCount) override;
+    std::uint32_t GetPosition() override { return base_ + at_; }
+    std::uint32_t GetSize() override { return base_ + end_; }
+    bool GetFieldVoid(void*, std::uint32_t) override { return false; }   // only written
+    bool SetSize(std::uint32_t) override { return false; }
+    bool SeekAbsolute(std::uint32_t) override { return false; }
+    bool SeekRelative(std::int32_t) override { return false; }
+    void DoPostClose() override {}
+
+private:
+    static constexpr std::uint32_t kSize = 1 << 20;
+    std::unique_ptr<unsigned char[]> bytes_;
+    cIGZPersistDBSerialRecord* record_ = nullptr;   // the stream's
+    std::uint32_t base_ = 0, start_ = 0;            // in the record: the block's first byte, the object's
+    std::uint32_t at_ = 0, end_ = 0;                // in the block: the next byte, the end of what is there (behind it after a refused object)
+};
+
 class cSC4DBSegmentOStream final : public cISC4DBSegmentOStream {
 public:
     cSC4DBSegmentOStream() = default;
@@ -181,23 +220,25 @@ public:
     bool Open(cISC4DBSegment* segment, const cGZPersistResourceKey& key, bool fromStart) override;
     bool Close() override;
     bool IsOpen() override { return record_ && segment_; }
-    cIGZPersistDBSerialRecord* GetRecord() override { return record_.get(); }
+    cIGZPersistDBSerialRecord* GetRecord() override;   // whole: what was collected is in it, and what follows goes to it
+    void Collect(cSC4SaveBlock* block) { block_ = block; }   // from here on, until somebody asks for the record
+    bool HasObject() const { return block_ && block_->HasObject(); }
     cISC4DBSegment* GetSegment() override { return segment_.get(); }
     bool WriteGZSerializable(const cIGZSerializable* object) override;
     bool WriteResKey(const cGZPersistResourceKey& key) override;
     bool WriteVariant(const cIGZVariant& variant) override;
 
     void Flush() override {}
-    bool SetSint8(std::int8_t v) override { ok_ = ok_ && record_->SetFieldSint8(v); return ok_; }
-    bool SetUint8(std::uint8_t v) override { ok_ = ok_ && record_->SetFieldUint8(v); return ok_; }
-    bool SetSint16(std::int16_t v) override { ok_ = ok_ && record_->SetFieldSint16(v); return ok_; }
-    bool SetUint16(std::uint16_t v) override { ok_ = ok_ && record_->SetFieldUint16(v); return ok_; }
-    bool SetSint32(std::int32_t v) override { ok_ = ok_ && record_->SetFieldSint32(v); return ok_; }
-    bool SetUint32(std::uint32_t v) override { ok_ = ok_ && record_->SetFieldUint32(v); return ok_; }
-    bool SetSint64(std::int64_t v) override { ok_ = ok_ && record_->SetFieldSint64(v); return ok_; }
-    bool SetUint64(std::uint64_t v) override { ok_ = ok_ && record_->SetFieldUint64(v); return ok_; }
-    bool SetFloat32(float v) override { ok_ = ok_ && record_->SetFieldFloat32(v); return ok_; }
-    bool SetFloat64(double v) override { ok_ = ok_ && record_->SetFieldFloat64(v); return ok_; }
+    bool SetSint8(std::int8_t v) override { ok_ = ok_ && (block_ ? block_->Put(v) : record_->SetFieldSint8(v)); return ok_; }
+    bool SetUint8(std::uint8_t v) override { ok_ = ok_ && (block_ ? block_->Put(v) : record_->SetFieldUint8(v)); return ok_; }
+    bool SetSint16(std::int16_t v) override { ok_ = ok_ && (block_ ? block_->Put(v) : record_->SetFieldSint16(v)); return ok_; }
+    bool SetUint16(std::uint16_t v) override { ok_ = ok_ && (block_ ? block_->Put(v) : record_->SetFieldUint16(v)); return ok_; }
+    bool SetSint32(std::int32_t v) override { ok_ = ok_ && (block_ ? block_->Put(v) : record_->SetFieldSint32(v)); return ok_; }
+    bool SetUint32(std::uint32_t v) override { ok_ = ok_ && (block_ ? block_->Put(v) : record_->SetFieldUint32(v)); return ok_; }
+    bool SetSint64(std::int64_t v) override { ok_ = ok_ && (block_ ? block_->Put(v) : record_->SetFieldSint64(v)); return ok_; }
+    bool SetUint64(std::uint64_t v) override { ok_ = ok_ && (block_ ? block_->Put(v) : record_->SetFieldUint64(v)); return ok_; }
+    bool SetFloat32(float v) override { ok_ = ok_ && (block_ ? block_->Put(v) : record_->SetFieldFloat32(v)); return ok_; }
+    bool SetFloat64(double v) override { ok_ = ok_ && (block_ ? block_->Put(v) : record_->SetFieldFloat64(v)); return ok_; }
     bool SetRZCharStr(const char* value) override;
     bool SetGZStr(const cIGZString& value) override;
     bool SetGZSerializable(const cIGZSerializable& object) override;
@@ -209,6 +250,8 @@ public:
 private:
     bool ok_ = true;
     std::uint32_t refCount_ = 0;
+    cIGZPersistDBSerialRecord* Target() { return block_ ? block_ : record_.get(); }
+    cSC4SaveBlock* block_ = nullptr;   // the save's
     cRZAutoRefCount<cIGZPersistDBSerialRecord> record_;
     cRZAutoRefCount<cISC4DBSegment> segment_;
     cRZAutoRefCount<cIGZVariant> userData_;
@@ -270,7 +313,16 @@ private:
     // made a cycle when the packed file's compaction reopened the segment inside Close, leaking the segment per save.
     cISC4DBSegment* segment_ = nullptr;
     std::vector<unsigned char> crcBuffer_;          // +0x68
-    std::unordered_map<const cIGZSerializable*, std::uint32_t> writeIds_;   // the port's save ids (see WriteIdOf); looked up, never walked
+    // The port's save ids (see WriteIdOf); looked up, never walked. An object has the first free place from the one its address gives; the
+    // places are a power of two, at most three quarters taken.
+    struct cWriteId {
+        const cIGZSerializable* object = nullptr;
+        std::uint32_t id = 0;
+    };
+    static cWriteId& PlaceOf(std::vector<cWriteId>& places, const cIGZSerializable* object);   // its own, or the free one
+    std::vector<cWriteId> writeIds_;
+    std::uint32_t lastId_ = 0;
+    std::unordered_map<const cIGZSerializable*, std::uint32_t> plainIds_;   // the same, for g_saveNumberByNumber
     ISerializableFactory* factory_;
     std::uint32_t refCount_ = 0;
 };

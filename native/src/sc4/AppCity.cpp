@@ -900,8 +900,9 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
     return success;
 }
 
-// A test switch: before the real save the city, which stands, is written three times beside its file: twice directly, once held. The files are
-// compared but for the header's two dates, then record by record; what differs between the two direct ones is no fault of holding.
+// A test switch: before the real save the city, which stands, is written three times beside its file: directly, directly with every number by
+// itself, and held. The other two are compared with the second, but for the header's two dates, then record by record. The first save of a
+// play can change the regional record, so the first of the three may differ there; between the last two nothing may.
 // They stay if any two differ.
 void cSC4App::SaveTwice(const cRZString& path, sc4::SavePictures pictures) {
     using Key = std::array<std::uint32_t, 3>;
@@ -910,10 +911,12 @@ void cSC4App::SaveTwice(const cRZString& path, sc4::SavePictures pictures) {
     cRZString names[3];
     bool all = true;
     for (int i = 0; i < 3; ++i) {
-        constexpr const char* kKinds[] = {".direct1", ".direct2", ".held"};
+        constexpr const char* kKinds[] = {".direct1", ".directN", ".held"};
         names[i] = cRZString((std::string(path.ToChar()) + kKinds[i]).c_str());
         std::function<bool()> rest;
+        g_saveNumberByNumber = i == 1;
         bool ok = SaveCityTo(path, pictures, &names[i], nullptr, &rest, i == 2) && (!rest || rest());
+        g_saveNumberByNumber = false;
         std::ifstream file(names[i].ToChar(), std::ios::binary);
         bytes[i].assign(std::istreambuf_iterator<char>(file), {});
         if (bytes[i].size() >= 0x60) std::fill_n(bytes[i].begin() + 0x18, 8, '\0');   // created, modified
@@ -931,20 +934,19 @@ void cSC4App::SaveTwice(const cRZString& path, sc4::SavePictures pictures) {
         if (!ok) std::printf("savetwice: %s could not be written and read\n", names[i].ToChar());
         all = all && ok;
     }
-    std::set<Key> unsteady;   // differ between the two direct ones
     bool equal = all;
-    for (int i = 1; all && i < 3; ++i) {
+    for (const int i : {0, 2}) {
+        if (!all) break;
         std::set<Key> differ;
-        for (const int from : {0, i})
+        for (const int from : {1, i})
             for (const auto& [key, record] : records[from]) {
-                const auto other = records[i - from].find(key);
-                if (other == records[i - from].end() || other->second != record) differ.insert(key);
+                const auto& others = records[i + 1 - from];
+                const auto other = others.find(key);
+                if (other == others.end() || other->second != record) differ.insert(key);
             }
-        if (i == 1) unsteady = differ;
-        else std::erase_if(differ, [&](const Key& key) { return unsteady.count(key) != 0; });
-        const bool same = bytes[0] == bytes[i];
-        std::printf("savetwice: direct/%s: files %s, %zu bytes, %zu records, %zu of them differ%s", i == 1 ? "direct" : "held", same ? "equal" : "NOT equal",
-                    bytes[i].size(), records[i].size(), differ.size(), i == 2 && !unsteady.empty() ? " beyond those above" : "");
+        const bool same = bytes[1] == bytes[i];
+        std::printf("savetwice: number by number/%s: files %s, %zu bytes, %zu records, %zu of them differ", i == 0 ? "direct" : "held", same ? "equal" : "NOT equal",
+                    bytes[i].size(), records[i].size(), differ.size());
         for (const Key& key : differ) std::printf(" %08x-%08x-%08x", key[0], key[1], key[2]);
         std::printf("\n");
         equal = equal && same;

@@ -25,6 +25,7 @@ cIGZPersistResourceManager* g_resourceManager = nullptr;
 constexpr std::uint32_t kMaxCrcSpan = 250000;
 constexpr std::uint32_t kMaxObjectsPerClass = 10000000;
 constexpr std::uint32_t kMaxCrcBuffer = 0x3d091;   // GetCRC refuses spans at or above this
+std::uint32_t CrcSpan(std::uint32_t objectSize) { return std::min(objectSize - 8, kMaxCrcSpan); }
 }  // namespace
 
 ISerializableFactory* SerializableFactory() { return g_factory; }
@@ -174,6 +175,55 @@ bool cSC4DBSegmentIStream::GetVoid(void* destination, std::uint32_t byteCount) {
 }
 
 // =============================================================================================
+// cSC4SaveBlock
+// =============================================================================================
+std::uint32_t cSC4SaveBlock::Start(cIGZPersistDBSerialRecord* record) {
+    if (end_ == 0) {
+        record_ = record;
+        base_ = record->GetPosition();
+    }
+    return start_ = base_ + at_;
+}
+
+std::uint32_t cSC4SaveBlock::Finish() {
+    unsigned char* const object = bytes_.get() + (start_ - base_);
+    const std::uint32_t size = base_ + at_ - start_, crc = nRZHash::CRC32(object + 8, CrcSpan(size));
+    std::memcpy(object, &size, sizeof size);
+    std::memcpy(object + 4, &crc, sizeof crc);
+    return size;
+}
+
+bool cSC4SaveBlock::HandOver() {
+    const bool ok = (end_ == 0 || record_->SetFieldVoid(bytes_.get(), end_)) && (at_ == end_ || record_->SeekAbsolute(base_ + at_));
+    base_ += at_;
+    at_ = end_ = 0;
+    return ok;
+}
+
+bool cSC4SaveBlock::SetFieldVoid(const void* source, std::uint32_t byteCount) {
+    const auto* from = static_cast<const unsigned char*>(source);
+    while (kSize - at_ < byteCount) {
+        std::uint32_t out = start_ - base_;   // the objects before this one go, and it moves to the front ...
+        if (start_ <= base_) {                // ... or it began there, or before: the block is filled up and goes
+            const std::uint32_t part = kSize - at_;
+            std::memcpy(bytes_.get() + at_, from, part);
+            from += part;
+            byteCount -= part;
+            out = at_ = end_ = kSize;
+        }
+        if (!record_->SetFieldVoid(bytes_.get(), out)) return false;
+        std::memmove(bytes_.get(), bytes_.get() + out, end_ - out);
+        base_ += out;
+        at_ -= out;
+        end_ -= out;
+    }
+    std::memcpy(bytes_.get() + at_, from, byteCount);
+    at_ += byteCount;
+    end_ = std::max(end_, at_);
+    return true;
+}
+
+// =============================================================================================
 // cSC4DBSegmentOStream
 // =============================================================================================
 cSC4DBSegmentOStream::~cSC4DBSegmentOStream() = default;
@@ -233,6 +283,12 @@ bool cSC4DBSegmentOStream::Open(cISC4DBSegment* segment, const cGZPersistResourc
     return ok_;
 }
 
+cIGZPersistDBSerialRecord* cSC4DBSegmentOStream::GetRecord() {
+    if (block_) ok_ = block_->HandOver() && ok_;
+    block_ = nullptr;
+    return record_.get();
+}
+
 bool cSC4DBSegmentOStream::Close() {
     if (!segment_ || !record_) return ok_;
     cIGZPersistDBSegment* persist = segment_->AsIGZPersistDBSegment();
@@ -254,7 +310,7 @@ bool cSC4DBSegmentOStream::WriteGZSerializable(const cIGZSerializable* object) {
 }
 
 bool cSC4DBSegmentOStream::WriteResKey(const cGZPersistResourceKey& key) {
-    ok_ = ok_ && record_->SetFieldResKey(key);
+    ok_ = ok_ && Target()->SetFieldResKey(key);
     return ok_;
 }
 
@@ -273,7 +329,7 @@ bool cSC4DBSegmentOStream::WriteVariant(const cIGZVariant& variant) {
                 ok = WriteGZSerializable(nullptr);
             }
         } else {
-            ok = record_->SetFieldVariant(&variant);
+            ok = Target()->SetFieldVariant(&variant);
         }
         if (ok) return true;
     }
@@ -287,7 +343,7 @@ bool cSC4DBSegmentOStream::SetRZCharStr(const char* value) {
 }
 
 bool cSC4DBSegmentOStream::SetGZStr(const cIGZString& value) {
-    ok_ = ok_ && record_->SetFieldString(value);
+    ok_ = ok_ && Target()->SetFieldString(value);
     return ok_;
 }
 
@@ -297,7 +353,7 @@ bool cSC4DBSegmentOStream::SetGZSerializable(const cIGZSerializable& object) {
 }
 
 bool cSC4DBSegmentOStream::SetVoid(const void* source, std::uint32_t byteCount) {
-    ok_ = ok_ && record_->SetFieldVoid(source, byteCount);
+    ok_ = ok_ && Target()->SetFieldVoid(source, byteCount);
     return ok_;
 }
 
@@ -330,16 +386,39 @@ void cSC4COMSerializer::Reset() {
     saved_ = false;
     mode_ = 0;
     segment_ = nullptr;
-    writeIds_.clear();
+    writeIds_ = {};
+    lastId_ = 0;
+    plainIds_.clear();
+}
+
+cSC4COMSerializer::cWriteId& cSC4COMSerializer::PlaceOf(std::vector<cWriteId>& places, const cIGZSerializable* object) {
+    std::size_t at = static_cast<std::size_t>((reinterpret_cast<std::uintptr_t>(object) * std::uint64_t{0x9e3779b97f4a7c15}) >> 32);
+    for (;; ++at) {
+        cWriteId& place = places[at & (places.size() - 1)];
+        if (!place.object || place.object == object) return place;
+    }
 }
 
 std::uint32_t cSC4COMSerializer::WriteIdOf(const cIGZSerializable* object, bool& added) {
     added = false;
     if (!object) return 0;
-    const auto [it, inserted] = writeIds_.try_emplace(object, static_cast<std::uint32_t>(writeIds_.size() + 1));
-    added = inserted;
-    if (added && platform::DetTraceOn()) platform::DetTrace("saveid", (std::uint64_t(object->GetGZCLSID()) << 32) | it->second);
-    return it->second;
+    std::uint32_t* id = nullptr;
+    if (g_saveNumberByNumber) id = &plainIds_[object];
+    else {
+        if (lastId_ >= writeIds_.size() / 4 * 3) {
+            std::vector<cWriteId> larger(std::max<std::size_t>(writeIds_.size() * 2, 64));
+            for (const cWriteId& place : writeIds_)
+                if (place.object) PlaceOf(larger, place.object) = place;
+            writeIds_.swap(larger);
+        }
+        cWriteId& place = PlaceOf(writeIds_, object);
+        place.object = object;
+        id = &place.id;
+    }
+    added = *id == 0;
+    if (added) *id = ++lastId_;
+    if (added && platform::DetTraceOn()) platform::DetTrace("saveid", (std::uint64_t(object->GetGZCLSID()) << 32) | *id);
+    return *id;
 }
 
 bool cSC4COMSerializer::Open(cISC4DBSegment* segment, int mode) {
@@ -647,6 +726,7 @@ bool cSC4COMSerializer::SaveClassObjects() {
     std::int32_t savedCount = 0;
     std::int32_t processed = 0;
     bool failed = false;
+    cSC4SaveBlock block;
     while (processed != totalObjects_ && !failed) {
         const std::int32_t before = processed;
         ++parts_.rounds;
@@ -656,48 +736,61 @@ bool cSC4COMSerializer::SaveClassObjects() {
         std::vector<cISC4DBSegmentOStream*> opened;
         for (auto& [classId, info] : classes_) {
             if (info.written == info.named.size()) continue;
-            cISC4DBSegmentOStream* stream = nullptr;
+            cISC4DBSegmentOStream* made = nullptr;
             const cGZPersistResourceKey key{classId, kClassObjectGroup, 0};
-            if (!segment_->OpenOStream(key, &stream, false)) {
+            if (!segment_->OpenOStream(key, &made, false)) {
                 failed = true;
                 break;
             }
+            auto* const stream = static_cast<cSC4DBSegmentOStream*>(made);   // the only kind there is
+            const double classStart = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
+            const std::size_t classFirst = info.written;
+            const std::uint64_t classBytes = parts_.bytes;
             cIGZPersistDBSerialRecord* record = stream->GetRecord();
             // objects written below may register further objects, of this class too: the list grows, and moves, under the loop
             while (info.written < info.named.size()) {
                 const std::uint32_t id = info.named[info.written].id;
                 const cIGZSerializable* const object = info.named[info.written].object;   // the list keeps it
-                const std::uint32_t start = record->GetPosition();
+                const std::uint32_t start = block.Start(record);
+                if (!g_saveNumberByNumber) stream->Collect(&block);
                 stream->SetUint32(0);
                 stream->SetUint32(0);
                 stream->SetUint32(id);   // Windows 0x005d3de0: a 32-bit id
-                if (!object->Write(*stream)) {
+                const bool written = object->Write(*stream);
+                std::uint32_t size = 0;
+                const bool collected = stream->HasObject();
+                if (!collected) stream->GetRecord();   // it is in the record, at least in part: all of it now
+                if (stream->GetError()) break;         // whatever Write says: the object may lack even its size, checksum and number
+                if (collected) {
+                    if (written) size = block.Finish();
+                    else block.Refuse();
+                } else if (!written) {
                     record->SeekAbsolute(start);
                 } else {
                     const std::uint32_t end = record->GetPosition();
                     record->SeekAbsolute(start);
-                    const std::uint32_t size = end - start;
+                    size = end - start;
                     stream->SetUint32(size);
                     record->SeekAbsolute(start + 8);
-                    std::uint32_t span = size - 8;
-                    if (span > kMaxCrcSpan - 1) span = kMaxCrcSpan;
                     std::uint32_t crc = 0;
-                    if (!GetCRC(record, span, crc)) failed = true;   // port: what was just written cannot be read back
+                    if (!GetCRC(record, CrcSpan(size), crc)) failed = true;   // port: what was just written cannot be read back
                     record->SeekAbsolute(start + 4);
                     stream->SetUint32(crc);
                     record->SeekAbsolute(end);
-                    ++savedCount;
-                    parts_.bytes += size;
                 }
+                if (written) ++savedCount;
+                parts_.bytes += size;
                 ++info.written;
                 ++processed;
-                if (failed || stream->GetError()) {
-                    segment_->CloseOStream(stream);
-                    failed = true;
-                    break;
-                }
+                if (failed || stream->GetError()) break;
             }
-            if (failed) {
+            stream->GetRecord();   // it has the rest
+            if (platform::PerfLogOn() && platform::PerfNowMs() - classStart >= 5.0)
+                platform::PerfNote("city: save: class %08x: %zu objects, %llu bytes, %.1f ms", classId, info.written - classFirst,
+                                   static_cast<unsigned long long>(parts_.bytes - classBytes), platform::PerfNowMs() - classStart);
+            if (failed || stream->GetError()) {
+                failed = true;
+                segment_->CloseOStream(stream);
                 stream->Release();
                 break;
             }

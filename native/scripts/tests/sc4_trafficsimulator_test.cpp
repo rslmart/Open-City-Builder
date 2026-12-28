@@ -2038,7 +2038,15 @@ int main() {
             CHECK(wideCity.Init());
             for (int type = 0; type < 3; ++type)
                 for (const bool evening : {false, true}) wideCity.EdgeDensityEntry(300, 310, type, evening).density = std::uint16_t(10 * type + evening + 1);
-            ThroughFile([&](auto& os) { return wideCity.Write(os); }, [&](auto& is) { return reloaded.Read(is); });
+            TrafficEdgeDensity& edge = wideCity.EdgeDensityEntry(300, 310, 2, true);
+            for (std::size_t i = 0; i < 16; ++i) {
+                edge.last[i] = std::uint16_t(1000 + i);
+                edge.current[i] = std::uint16_t(2000 + 300 * i);
+            }
+            const std::vector<std::uint8_t> rows = ThroughFile([&](auto& os) { return wideCity.Write(os); }, [&](auto& is) { return reloaded.Read(is); });
+            g_saveNumberByNumber = true;   // an edge is written as it lies: the bytes are those of its numbers one by one
+            CHECK(!rows.empty() && ThroughFile([&](auto& os) { return wideCity.Write(os); }) == rows);
+            g_saveNumberByNumber = false;
             CHECK(reloaded.Init());
             CHECK(reloaded.LoadedDensityCapacityForTest() != 0);
             reloaded.DoPostCityInit();
