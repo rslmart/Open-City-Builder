@@ -927,15 +927,16 @@ void cSC4TrafficSimulator::ApplyTransitSwitches(const SC4RectInt32& r1) {
         }
 }
 
-// port (mod "realistic"): a roundabout is the edge of a 2x2 or 3x3 square of local road (road, street, one-way, dirt road)
+// port (mod "realistic"): a roundabout is the edge of a square of 2x2 to 5x5 cells of local road (road, street, one-way, dirt road)
 // that cars can drive all the way round one way and never the other. Not one: a cell of it with road on all four sides (a road
-// goes through) or with a link off the map. Known limit: a one-way block of that size that other roads only meet at T joins
-// looks the same.
-bool cSC4TrafficSimulator::Roundabout(int x, int z) const {
+// goes through) or with a link off the map. A one-way city block of 4x4 or 5x5 looks the same, so these two count only with no lot
+// and no network piece above ground inside the edge. Known limit: a 2x2 or 3x3 block that other roads only meet at T joins, or an
+// empty larger one, looks the same.
+bool cSC4TrafficSimulator::OneWayRing(int x0, int z0, int span) const {
     constexpr std::uint32_t kLocalRoad = 1u << 0 | 1u << 3 | 1u << 10 | 1u << 11;   // network types
-    if (!realisticJunctions_) return false;
-    // the edge of `span` + 1 cells from (cx, cz), walked clockwise, driven clockwise or (`against`) the other way
-    const auto ring = [this](int cx, int cz, int span, bool against) {
+    // the edge of `span` + 1 cells from (x0, z0), walked clockwise, driven clockwise or (`against`) the other way
+    const auto drives = [this, x0, z0, span](bool against) {
+        int cx = x0, cz = z0;
         for (int i = 0; i < 4 * span; ++i) {
             if (unsigned(cx) >= unsigned(cellsX_) || unsigned(cz) >= unsigned(cellsZ_)) return false;
             const NetworkInfo* info = FindNetworkInfo(1, cx, cz);
@@ -957,12 +958,41 @@ bool cSC4TrafficSimulator::Roundabout(int x, int z) const {
         }
         return true;
     };
-    for (int span = 1; span <= 2; ++span)
+    return drives(false) || drives(true);
+}
+
+bool cSC4TrafficSimulator::Roundabout(int x, int z) const {
+    if (!realisticJunctions_) return false;
+    const auto builtInside = [this](int x0, int z0, int span) {
+        for (int x = x0 + 1; x < x0 + span; ++x)
+            for (int z = z0 + 1; z < z0 + span; ++z)
+                if (host_->LotAt(x, z, 0)) return true;
+        std::vector<cSC4NetworkOccupant*> pieces;
+        host_->NetworkOccupantsInRect(x0 + 1, z0 + 1, x0 + span - 1, z0 + span - 1, pieces);
+        bool built = false;
+        for (cSC4NetworkOccupant* piece : pieces) {
+            built = built || !(piece->IsOfType(4) || piece->IsOfType(7));   // pipes and subway tunnels are underground
+            piece->Release();
+        }
+        return built;
+    };
+    for (int span = 1; span <= 4; ++span)
         for (int x0 = x - span; x0 <= x; ++x0)
             for (int z0 = z - span; z0 <= z; ++z0)
-                if ((x == x0 || x == x0 + span || z == z0 || z == z0 + span) && (ring(x0, z0, span, false) || ring(x0, z0, span, true)))
+                if ((x == x0 || x == x0 + span || z == z0 || z == z0 + span) && OneWayRing(x0, z0, span) &&
+                    (span < 3 || !builtInside(x0, z0, span)))
                     return true;
     return false;
+}
+
+// port (mod "realistic"): a lot, or a piece that carries no traffic, came or went: the cells of a 4x4 or 5x5 ring around it need
+// their capacities again. (A road or rail there is a connection change, which already reaches them.)
+void cSC4TrafficSimulator::InsideRingChanged(int x0, int z0, int x1, int z1) {
+    if (!realisticJunctions_) return;
+    for (int span = 3; span <= 4; ++span)
+        for (int cx = x1 - span + 1; cx < x0; ++cx)
+            for (int cz = z1 - span + 1; cz < z0; ++cz)
+                if (OneWayRing(cx, cz, span)) InvalidateIntersectionData(cx, cz, cx + span, cz + span);
 }
 
 // ---- port (mod "realistic"): highway ramps and bridges ------------------------------------------------------------------------------
@@ -1070,16 +1100,17 @@ void cSC4TrafficSimulator::SumBridge(int x, int z, std::array<BridgeLevel, 2>& l
 }
 
 // §4.6: car capacity falls near intersections (the tuned factors 0.7 / 0.8 / 0.9 at 0 / 1 / 2 cells).
-// Port (mod "realistic"): a roundabout's cells are no intersections. A changed road reaches the ring's other cells (2) and
-// their approaches (n - 1 = 2); the dirty rectangle, DoConnectionsChanged's 2 cells and n more, covers both. A bridge's levels do
-// not meet either: no intersection, and as on every elevated piece none near it counts.
+// Port (mod "realistic"): a roundabout's cells are no intersections. A road changed beside a ring reaches the ring's far side (5)
+// and its approaches (n - 1 = 2); the dirty rectangle, DoConnectionsChanged's 2 cells and n + 2 more, covers both. A bridge's
+// levels do not meet either: no intersection, and as on every elevated piece none near it counts.
 void cSC4TrafficSimulator::UpdateIntersectionData() {
     if (!IntersectionDirty() || cellsX_ <= 0) return;
     const int n = tunables_.count_ec0;
+    const int reach = realisticJunctions_ ? n + 2 : n;
     int x0, z0, x1, z1;
     GetIntersectionDirtyRect(x0, z0, x1, z1);
-    x0 = std::max(x0 - n, 0); z0 = std::max(z0 - n, 0);
-    x1 = std::min(x1 + n, cellsX_ - 1); z1 = std::min(z1 + n, cellsZ_ - 1);
+    x0 = std::max(x0 - reach, 0); z0 = std::max(z0 - reach, 0);
+    x1 = std::min(x1 + reach, cellsX_ - 1); z1 = std::min(z1 + reach, cellsZ_ - 1);
     intersectionDirty_ = false;
     struct Frame { int x, z, depth, side; };
     const auto junction = [this](const NetworkInfo& at, int x, int z) { return at.connectionCount > 2 && at.highway != HighwayCell::Bridge && !Roundabout(x, z); };
@@ -1251,6 +1282,7 @@ void cSC4TrafficSimulator::DoNetworkOccupantChanged(cSC4NetworkOccupant* occupan
             static_cast<cSC4NetworkTunnelOccupant*>(raw)->Release();
         }
     }
+    if (!takesPart) InsideRingChanged(x, z, x, z);   // port: a power line
     if (!takesPart || unsigned(x) >= unsigned(cellsX_) || unsigned(z) >= unsigned(cellsZ_)) return;
     if (!inserted) {
         for (int t = 0; t < 9; ++t) {

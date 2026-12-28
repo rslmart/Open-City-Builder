@@ -668,6 +668,7 @@ public:
     void UpdateIntersectionData();                                 // 0x0071B9A0
     bool RealisticJunctions() const { return realisticJunctions_; }
     bool Roundabout(int x, int z) const;                           // port (mod "realistic"); false with the mod off
+    void InsideRingChanged(int x0, int z0, int x1, int z1);        // port (mod "realistic"): a lot came or went on these cells
     // port (mod "realistic"): the levels of a bridge cell, west-east and north-south; null on every other cell
     const std::array<BridgeLevel, 2>* BridgeLevels(int x, int z) const;
     std::string HighwayKind(int x, int z) const;                   // "Highway ramp, 1 lane, 1,200" and the like; else ""
@@ -769,6 +770,7 @@ public:
 
 private:
     NetworkInfo* FindNetworkInfo(int networkType, int x, int z) const;
+    bool OneWayRing(int x0, int z0, int span) const;               // port: the edge of a square is a one-way ring of local road
     std::vector<NetworkInfo>* Cell(int x, int z) const;
 
     ITrafficHost* host_;

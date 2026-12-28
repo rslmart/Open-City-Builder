@@ -347,6 +347,7 @@ public:
     virtual ~IZoneDeveloperHost() = default;
 
     virtual cIGZMessageServer2* MessageServer() = 0;                     // SL::spMS2
+    virtual void LotPlaceChanged(int x0, int z0, int x1, int z1) { (void)x0; (void)z0; (void)x1; (void)z1; }   // port: created or deleted
     // SL::spRenderer->vslot 0x50()->+0x14 (the highlight texture scale); 0 when absent.
     virtual int RendererHighlightScale() = 0;
     virtual IZoneDeveloperService* Renderer() = 0;                       // SL::spRenderer

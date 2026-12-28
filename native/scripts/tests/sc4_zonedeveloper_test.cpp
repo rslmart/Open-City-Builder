@@ -476,6 +476,8 @@ std::vector<cSC4Lot*> g_callerRefs;
 
 struct FakeHost : IZoneDeveloperHost {
     FakeHost() { buildingDevelopment.lotDeveloper = &lotDeveloper; }
+    std::vector<SC4Rect<int>> places;
+    void LotPlaceChanged(int x0, int z0, int x1, int z1) override { places.push_back({x0, z0, x1, z1}); }
 
     FakeMessageServer server;
     FakeRenderer renderer;
@@ -884,7 +886,13 @@ void TestLotCreationAndQueries() {
     CHECK(developer->GetLotsSurroundingLot(south, lots, 0xf) == 1);   // and back: `big` is north of it
     CHECK(!lots.empty() && lots.front().get() == big);
     ClearLotList(lots);
+    const auto reported = [&](std::size_t n) {   // the host is told of the cells of a created and of a deleted lot
+        return n != 0 && host.places.size() == n && host.places.back().x0 == 4 && host.places.back().z0 == 6 && host.places.back().x1 == 4 && host.places.back().z1 == 6;
+    };
+    const std::size_t places = host.places.size();
+    CHECK(reported(places));
     developer->DeleteLot(south);
+    CHECK(reported(places + 1));
     CHECK(developer->GetLotsSurroundingLot(big, lots, 0xf) == 0);
     ClearLotList(lots);
 

@@ -1289,6 +1289,7 @@ bool cSC4ZoneDeveloper::CreateLot(int x, int z, int sizeX, int sizeZ, int facing
                 lotMap_[static_cast<std::size_t>(cx)][static_cast<std::size_t>(cz)] = lot;
     PlaceRevisions().Cells(x, z, maxX, maxZ);
     if (g_host) {
+        g_host->LotPlaceChanged(x, z, maxX, maxZ);
         if (IZoneDeveloperSafeListApi* iterator = g_host->SafeListIterator()) {
             // The live iterator inserts the lot at its current position; the count is maintained by the
             // iterator, so it is not bumped here (like the original).
@@ -1336,6 +1337,7 @@ void cSC4ZoneDeveloper::DeleteLot(cSC4Lot* lot) {
                 if (x >= 0 && z >= 0 && x < cellsX_ && z < cellsZ_)
                     lotMap_[static_cast<std::size_t>(x)][static_cast<std::size_t>(z)] = nullptr;
         PlaceRevisions().Cells(x0, z0, x1, z1);
+        if (g_host) g_host->LotPlaceChanged(x0, z0, x1, z1);
         // cSC4SafeList::Remove only unlinks the lot: the developer's reference is the one the final
         // Release below consumes (the original deletes the object there, 0x10012c0a6 does not release).
         const auto at = lotPlaces_->find(lot);

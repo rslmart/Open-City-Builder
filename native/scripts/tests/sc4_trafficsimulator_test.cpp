@@ -2794,7 +2794,62 @@ int main() {
         CHECK(plain([](Roads& r) { r.Ring(5, 5, 1, 12); }));
         CHECK(plain([](Roads& r) { r.Road(1, 6, 11, 6, 0, true), r.Road(6, 1, 6, 11, 0, true); }));
         CHECK(plain([](Roads& r) { r.Ring(5, 5, 1), r.Road(1, 5, 5, 5, 0, true), r.Road(5, 1, 5, 5, 0, true); }));
-        CHECK(plain([](Roads& r) { r.Ring(5, 5, 3); }));   // 4x4: too large
+        CHECK(plain([](Roads& r) { r.Ring(5, 5, 5); }));   // 6x6: too large
+
+        // 4x4 and 5x5 count with an empty middle
+        for (int span : {3, 4}) {
+            Roads big(random, true);
+            big.Ring(4, 4, span);
+            big.Road(1, 6, 4, 6, 0, true);
+            big.Update();
+            CHECK(big.sim.Roundabout(4, 6) && big.sim.Roundabout(4 + span, 4 + span) && big.Capacity(4, 6) == 2000);
+        }
+        // not with anything built inside: a 5x5 whose middle is (5,5)-(7,7)
+        Roads big(random, true);
+        big.Ring(4, 4, 4);
+        big.Road(1, 6, 4, 6, 0, true);
+        big.Update();
+        const std::vector<int> empty = whole(big);
+        FakeLot house;
+        big.host.lots[0][{7, 7}] = &house;   // as the zone developer reports a new lot, then a deleted one
+        big.sim.InsideRingChanged(7, 7, 7, 7);
+        big.sim.UpdateIntersectionData();
+        const std::vector<int> built = whole(big);
+        CHECK(!big.sim.Roundabout(4, 6) && built != empty);
+        big.Update();
+        CHECK(whole(big) == built);
+        big.host.lots[0].clear();
+        big.sim.InsideRingChanged(7, 7, 7, 7);
+        big.sim.UpdateIntersectionData();
+        CHECK(whole(big) == empty);
+        const auto piece = [&](int type) {   // on the cell (5,7)
+            auto* p = new cSC4NetworkOccupant;
+            p->AddRef();
+            const float corners[4][3] = {{80, 0, 112}, {80, 0, 128}, {96, 0, 128}, {96, 0, 112}};
+            CHECK(p->Init(corners));
+            p->SetNetworkFlag(cSC4NetworkOccupant::FlagForNetworkType(std::uint32_t(type)));
+            big.host.network[{5, 7}] = p;
+            return p;
+        };
+        cSC4NetworkOccupant* road = piece(0);
+        CHECK(!big.sim.Roundabout(4, 6));
+        cSC4NetworkOccupant* pipe = piece(4);
+        CHECK(big.sim.Roundabout(4, 6));
+        cSC4NetworkOccupant* line = piece(5);   // a power line carries no traffic: it has its own way to the capacities
+        big.sim.DoNetworkOccupantChanged(line, true);
+        big.sim.UpdateIntersectionData();
+        CHECK(whole(big) == built);
+        big.host.network.clear();
+        big.sim.DoNetworkOccupantChanged(line, false);
+        big.sim.UpdateIntersectionData();
+        CHECK(whole(big) == empty);
+        for (cSC4NetworkOccupant* p : {road, pipe, line}) p->Release();
+        // the far side broken: a road change's rectangle gives the same as everything afresh
+        big.Cut(8, 6, 3);
+        big.Update(6, 4, 10, 9);
+        const std::vector<int> far = whole(big);
+        big.Update();
+        CHECK(!big.sim.Roundabout(4, 6) && whole(big) == far);
 
     }
     {   // a large road edit: the whole of a 256 city of streets four apart

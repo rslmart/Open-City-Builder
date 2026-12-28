@@ -321,6 +321,10 @@ private:
 };
 
 struct ZoneDeveloperHost final : IZoneDeveloperHost {
+    void LotPlaceChanged(int x0, int z0, int x1, int z1) override {
+        auto* traffic = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator, kGZCLSID_cSC4TrafficSimulator);
+        if (traffic) traffic->InsideRingChanged(x0, z0, x1, z1);
+    }
     cIGZMessageServer2* MessageServer() override { return SL::spMS2; }
     // the draw context's zoom (SL::spRenderer vslot 0x28 -> +0x14, i386 0x000e100c); message 0xa6b79602 replaces it with void2's zoom
     int RendererHighlightScale() override { return NativeViewZoom(); }
