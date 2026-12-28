@@ -392,6 +392,7 @@ void CheckModSwitches() {
             for (std::uint32_t type : {kFactory, kSchool, kPort})
                 for (bool stands : {false, false, true}) each->Change(type, stands);
         again.Load(loaded.Save(), loaded);
+        CHECK(again.sim->ModShareWasTakenOff() == (from != 1 || to != 1));   // the mark stays when the mod is off again
         loaded.CheckSame(control);
         again.CheckSame(control);
         for (std::uint32_t type : {kFactory, kSchool, kPort})

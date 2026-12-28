@@ -116,8 +116,9 @@ bool cSC4Demand::WriteWithout(cIGZOStream& s, float supplyShare, float demandSha
     s.SetFloat32(activeMin_);
     s.SetFloat32(activeMax_);
     s.SetFloat32(active_);
-    // the byte between the nine values and the two modifiers (+0x40): the original reads it as "not 0"; bit 1 is the port's ShareTakenOff
-    s.SetUint8((dirty_ ? 1 : 0) | (supplyShare != 0.0f || demandShare != 0.0f ? 2 : 0));
+    // the byte between the nine values and the two modifiers (+0x40): the original reads it as "not 0"; bit 1 is the port's ShareTakenOff,
+    // kept from then on: a share taken off with the mod off again is 0
+    s.SetUint8((dirty_ ? 1 : 0) | (shareTakenOff_ || supplyShare != 0.0f || demandShare != 0.0f ? 2 : 0));
     s.SetFloat32(economyModifier_);
     s.SetFloat32(taxModifier_);
     s.SetFloat32(demandCap_);
