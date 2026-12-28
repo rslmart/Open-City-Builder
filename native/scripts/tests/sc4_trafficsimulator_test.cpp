@@ -2836,15 +2836,8 @@ int main() {
         CHECK(!big.sim.Roundabout(4, 6));
         cSC4NetworkOccupant* pipe = piece(4);
         CHECK(big.sim.Roundabout(4, 6));
-        cSC4NetworkOccupant* line = piece(5);   // a power line carries no traffic: it has its own way to the capacities
-        big.sim.DoNetworkOccupantChanged(line, true);
-        big.sim.UpdateIntersectionData();
-        CHECK(whole(big) == built);
         big.host.network.clear();
-        big.sim.DoNetworkOccupantChanged(line, false);
-        big.sim.UpdateIntersectionData();
-        CHECK(whole(big) == empty);
-        for (cSC4NetworkOccupant* p : {road, pipe, line}) p->Release();
+        for (cSC4NetworkOccupant* p : {road, pipe}) p->Release();
         // the far side broken: a road change's rectangle gives the same as everything afresh
         big.Cut(8, 6, 3);
         big.Update(6, 4, 10, 9);

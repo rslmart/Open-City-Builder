@@ -985,8 +985,8 @@ bool cSC4TrafficSimulator::Roundabout(int x, int z) const {
     return false;
 }
 
-// port (mod "realistic"): a lot, or a piece that carries no traffic, came or went: the cells of every 4x4 or 5x5 ring whose inside
-// it reaches need their capacities again. (A road or rail there is a connection change, which already reaches them.)
+// port (mod "realistic"): a lot came or went: the cells of every 4x4 or 5x5 ring whose inside it reaches need their capacities
+// again. (A road or rail there is a connection change, which already reaches them.)
 void cSC4TrafficSimulator::InsideRingChanged(int x0, int z0, int x1, int z1) {
     if (!realisticJunctions_) return;
     for (int span = 3; span <= 4; ++span)
@@ -1282,7 +1282,6 @@ void cSC4TrafficSimulator::DoNetworkOccupantChanged(cSC4NetworkOccupant* occupan
             static_cast<cSC4NetworkTunnelOccupant*>(raw)->Release();
         }
     }
-    if (!takesPart) InsideRingChanged(x, z, x, z);   // port: a power line
     if (!takesPart || unsigned(x) >= unsigned(cellsX_) || unsigned(z) >= unsigned(cellsZ_)) return;
     if (!inserted) {
         for (int t = 0; t < 9; ++t) {
