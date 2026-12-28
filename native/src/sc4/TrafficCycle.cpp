@@ -1869,7 +1869,7 @@ bool cSC4TrafficSimulator::CreateMaps(const cSC4LimitTimer& timer) {
         mapBucket_ = 0;
     }
     for (; mapBucket_ < mapBuckets_; ++mapBucket_) {
-        if (check.Expired()) return false;
+        if (!platform::FixedStep() && check.Expired()) return false;   // a fixed-step run counts clock reads: none are added there
         for (auto it = edgeDensities_.cbegin(mapBucket_); it != edgeDensities_.cend(mapBucket_); ++it) {   // EdgeDensityKey taken apart
             const std::uint64_t key = it->first, type = key >> (wide ? 32 : 16) & 0xff, evening = key >> (wide ? 40 : 24);
             const int x = int(wide ? key >> 16 & 0xffff : key >> 8 & 0xff), z = int(wide ? key & 0xffff : key & 0xff);
