@@ -477,6 +477,29 @@ int main() {
         map.HandleRemoveNetworkOccupant(&approachPiece);   // the map as it was for the checks below
     }
 
+    // ---- the road query's kind of junction (mod "realistic"), by the lights' and stop signs' rule
+    {
+        Host kindHost;
+        cSC4TrafficNetworkMap kinds(&kindHost, &tuning);
+        CHECK(kinds.Init());
+        static FakeOccupant piece, west;   // outlive the map (the map keeps the tiles)
+        InitStreet(piece, 3, 1);
+        InitStreet(west, 2, 1);
+        CHECK(kinds.HandleNetworkOccupantUsable(&piece, false) && kinds.HandleNetworkOccupantUsable(&west, false));
+        const unsigned both = 1u << 0 | 1u << 2;   // cars come in from the west and the east
+        CHECK(kinds.JunctionKind(3, 1, both, true) == "Traffic lights");
+        CHECK(kinds.JunctionKind(3, 1, both, false).empty());   // no junction
+        CHECK(kinds.JunctionKind(5, 1, both, true).empty());    // no road piece
+        west.types = 1u << 3;   // an approach from a street: a stop sign over that edge
+        CHECK(kinds.JunctionKind(3, 1, both, true) == "Mixed: traffic lights, stop sign");
+        CHECK(kinds.JunctionKind(3, 1, 1u << 0, true) == "Stop sign");
+        piece.pathInfo.stopPoints = 0;
+        CHECK(kinds.JunctionKind(3, 1, both, true) == "Free flow");
+        piece.pathInfo.stopPoints = 1;
+        piece.types = 1u << 0 | 1u << 1;   // the game's third kind, a rail crossing: said without a road junction too
+        CHECK(kinds.JunctionKind(3, 1, both, false) == "Rail crossing");
+    }
+
     // ---- UpdateIntersectionTiming (i386 0x001ed25c): a lone stoplight intersection; densities 30 on axis A (entries 0..3 and
     // 8..11) and 90 on axis B: ratio 3 clamps to 2, the base period 10 splits 20 / 3 for even approaches and the rest for odd
     // ones; every stoplight approach takes the first one's time left and phase (even approaches the flipped phase)

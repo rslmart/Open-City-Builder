@@ -943,27 +943,51 @@ const TrafficTrainJunctionArray* cSC4TrafficNetworkMap::FindTrainJunction(
     return it == trainJunctions_.end() ? nullptr : &it->second;
 }
 
+// The rule of InitializeIntersectionEdge (0x10029c42a), shared with the road query.
+int cSC4TrafficNetworkMap::ApproachControl(ITrafficNetworkMapOccupant* occupant, ITrafficNetworkMapOccupant* neighbor,
+                                           std::uint8_t edge) {
+    // A tile that is neither the common road types nor rail has no approach.
+    ITrafficNetworkMapPathInfo* pathInfo = occupant->GetPathInfo();
+    if (!pathInfo || pathInfo->GetStopPointCount(0, edge, 0xff, 0xff) == 0) return kApproachFree;
+    if (!occupant->IsOfType(0) && !occupant->IsOfType(3) && !occupant->IsOfType(1) && !occupant->IsOfType(7) &&
+        !occupant->IsOfType(8) && !occupant->IsOfType(6))
+        return kApproachFree;
+    if (occupant->IsOfType(1) || occupant->IsOfType(8)) return kApproachRail;
+    return neighbor && neighbor->IsOfType(3) ? kApproachStop : kApproachLight;
+}
+
+std::string cSC4TrafficNetworkMap::JunctionKind(int x, int z, unsigned entries, bool junction) const {
+    // the cell's road piece: road, street, avenue, one-way, dirt road or ground highway
+    ITrafficNetworkMapOccupant* piece = FindNetworkOccupant(x, z, 0x1c49u, false);
+    if (!piece) return {};
+    unsigned found = 0;
+    for (std::uint8_t edge = 0; edge < 4; ++edge) {
+        if (!((entries >> edge) & 1)) continue;
+        TrafficTileInfo* tile = GetTileInfoAtNeighborEdge(piece, edge, false, 0);
+        found |= 1u << ApproachControl(piece, tile ? tile->occupant : nullptr, edge);
+    }
+    if (!junction && !((found >> kApproachRail) & 1)) return {};
+    static constexpr const char* kNames[4] = {"free flow", "stop sign", "traffic lights", "rail crossing"};
+    std::string text;
+    for (const int control : {kApproachLight, kApproachStop, kApproachRail, kApproachFree})
+        if ((found >> control) & 1) text += (text.empty() ? "" : ", ") + std::string(kNames[control]);
+    if (text.empty()) return {};
+    if (found & (found - 1)) return "Mixed: " + text;
+    text[0] = static_cast<char>(text[0] - 'a' + 'A');
+    return text;
+}
+
 // 0x10029c42a
 void cSC4TrafficNetworkMap::InitializeIntersectionEdge(ITrafficNetworkMapOccupant* occupant,
                                                        ITrafficNetworkMapOccupant* neighbor,
                                                        TrafficIntersectionArray& intersections,
                                                        TrafficIntersectionInfo& info, std::uint8_t edge) {
-    // A tile that is neither the common road types nor rail has no approach.
-    bool noApproach = false;
-    if (!occupant->IsOfType(0) && !occupant->IsOfType(3) && !occupant->IsOfType(1) &&
-        !occupant->IsOfType(7) && !occupant->IsOfType(8)) {
-        noApproach = !occupant->IsOfType(6);
-    }
     info = TrafficIntersectionInfo{};
     info.green = 1;
-    ITrafficNetworkMapPathInfo* pathInfo = occupant->GetPathInfo();
-    if (!pathInfo) return;
-    const int stopPoints = pathInfo->GetStopPointCount(0, edge, 0xff, 0xff);
-    if (noApproach) return;
-    if (stopPoints == 0) return;
-    const bool isRoadOrRail = occupant->IsOfType(1) || occupant->IsOfType(8);
-    if (!isRoadOrRail) {
-        if (!neighbor || !neighbor->IsOfType(3)) {
+    const int control = ApproachControl(occupant, neighbor, edge);
+    if (control == kApproachFree) return;
+    if (control != kApproachRail) {
+        if (control == kApproachLight) {
             info.type = 2;
             if (occupant->IsOfType(3)) {
                 info.otherDuration = tuning_->junctionTimeLeft;

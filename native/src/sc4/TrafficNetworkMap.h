@@ -50,6 +50,7 @@
 #include "platform/StableOrder.h"
 #include <cstdint>
 #include <list>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -408,6 +409,12 @@ public:
     void InitializeIntersectionEdge(ITrafficNetworkMapOccupant* occupant, ITrafficNetworkMapOccupant* neighbor,
                                     TrafficIntersectionArray& intersections, TrafficIntersectionInfo& info,
                                     std::uint8_t edge);   // 0x10029c42a
+    // port: the rule above, how the approach over `edge` is held (TrafficIntersectionInfo::type; `occupant` is not null)
+    static constexpr int kApproachFree = 0, kApproachStop = 1, kApproachLight = 2, kApproachRail = 3;
+    static int ApproachControl(ITrafficNetworkMapOccupant* occupant, ITrafficNetworkMapOccupant* neighbor, std::uint8_t edge);
+    // port (mod "realistic"): the road query's words for the cell's road piece, `entries` the sides cars come in over (bit per
+    // side); "" without a road piece, and at a cell that is neither a junction nor a rail crossing
+    std::string JunctionKind(int x, int z, unsigned entries, bool junction) const;
     void AddIntersection(ITrafficNetworkMapOccupant* occupant);   // 0x10029a872
     void RemoveIntersection(ITrafficNetworkMapOccupant* occupant);   // 0x10029b31a
     void AddTrainJunction(ITrafficNetworkMapOccupant* occupant);   // 0x10029ad1e

@@ -5,6 +5,7 @@
 // The roads and mass transit departments are made as cSC4TrafficSimulator::Init (i386 0x00058684): lines 1-3 only with a new
 // department, lines 4-6 refitted to a loaded one that lacks them (a loaded department without line 3 keeps lacking it, as in
 // the original). The neighbor connections, transit switches and tunnels are answered.
+#include "app/NativeMods.h"
 #include "app/NativeTraffic.h"
 #include "platform/Unwired.h"
 
@@ -303,6 +304,7 @@ public:
             if (holder && cSCPropertyHelp::GetPropertyValue(holder, 0x8a612fee, values)) out.push_back(values);
         }
     }
+    bool RealisticJunctions() override { return native::BuiltinModOn("realistic"); }
     bool OrdinanceOn(std::uint32_t id) override {
         auto* ordinances = Component<cSC4OrdinanceSimulator>(CityComponent::OrdinanceSimulator, kGZCLSID_cSC4OrdinanceSimulator);
         if (!ordinances) return false;
