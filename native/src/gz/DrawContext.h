@@ -25,6 +25,8 @@ class cIGZBuffer;
 
 namespace gz {
 
+class IFinePicture;
+
 constexpr std::uint32_t kGZIID_cIGZDrawContext = 0x2ae63219;
 
 enum class eDrawingOp : std::uint32_t {
@@ -246,6 +248,8 @@ private:
     void Resample(cIGZBuffer* source, int type, bool keyed, std::uint32_t key, bool targetKeyed, std::uint32_t targetKey,
                   const cRZRect& texels, bool tiled, const cRZRect& device, float ox, float oy, float sx, float sy,
                   std::uint32_t pictureKey, cIGZBuffer* picture);
+    void PaintFine(const IFinePicture& fine, const cRZRect* tile, const cRZRect& device, float ox, float oy, float sx, float sy,
+                   cIGZBuffer* picture);
     struct cTransform { float x, y; cRZRect clip; };            // 0x18 bytes
     struct cState { bool antialias, modulate; int alphaBlend; float thickness; int thicknessPixels; };   // 0x10 bytes
 
