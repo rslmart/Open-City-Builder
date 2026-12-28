@@ -6,7 +6,8 @@
 // Rules for the function a pass hands in (it runs on worker threads):
 //  - it reads data nothing changes during the pass and writes only its own chunk's output;
 //  - it draws no random numbers and reads no clock (platform/SimClock.h counts reads on the main thread only);
-//  - it touches no live game object, not even to AddRef it (sc4/StepCopy.h reads them: its caller has the city stand still).
+//  - it touches no live game object, not even to AddRef it (sc4/StepCopy.h and the route batches of sc4/TrafficCycle.cpp read them:
+//    their callers have the city stand still).
 //
 // The pool is installed by the application (app/NativeJobs.cpp). Without one (unit tests, SC4_THREADS=0) the chunks run in
 // order on the calling thread.

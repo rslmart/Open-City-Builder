@@ -18,7 +18,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 
+#include "jobs/ParallelFor.h"
 #include "sc4/Lot.h"
 #include "sc4/NetworkOccupant.h"
 #include "sc4/NetworkTunnelOccupant.h"
@@ -279,7 +281,7 @@ struct cSC4TrafficSimulator::HomeSearch {
     struct Full { int x, z; std::uint8_t bits; };
     std::vector<Full> full{};
     std::uint32_t searches = 0, split = 0;
-    std::int64_t work = 0;
+    std::int64_t work = 0;                     // before its first search: how many trips wait for one
 };
 
 // The city as one home sees it during its search: as it stood when the batch began, with the home's own cars and jobs. It has its own
@@ -503,6 +505,8 @@ bool cSC4TrafficSimulator::Shutdown() {
         if (*pf) { (*pf)->Release(); *pf = nullptr; }
     delete homeGraph_;
     homeGraph_ = nullptr;
+    for (HomeGraph* graph : moreGraphs_) delete graph;
+    moreGraphs_.clear();
     auto drop = [](auto*& grid) { if (grid) { grid->Release(); grid = nullptr; } };
     drop(airMap_); drop(peakVolume_); drop(commercialMap_); drop(commercialWork_); drop(tripLengthMap_);
     drop(congestionMap_); drop(peakRatio_);
@@ -2072,12 +2076,14 @@ std::int64_t cSC4TrafficSimulator::SearchBatch() {
         source.Location(x, z);
         if (graph_->InCity(x, z) && !source.IsSameLot(host_->LotAt(x, z, 0))) continue;
         std::list<cSC4TripData>* trips = source.TripList(source.TrafficSource());
-        if (!trips || std::none_of(trips->begin(), trips->end(), [](const cSC4TripData& t) { return t.kind == 0; })) {
+        const auto waiting = trips ? std::count_if(trips->begin(), trips->end(), [](const cSC4TripData& t) { return t.kind == 0; }) : 0;
+        if (waiting == 0) {
             CompleteTripSourceCalculations(source);
             continue;
         }
         homes.push_back({&source, trips});
         source.OccupiedRect(homes.back().rect);
+        homes.back().work = waiting;
     }
     // Rounds: all homes left are searched, then entered in their order, but for those whose jobs are gone by then; these are the next
     // round's. The first of a round always fits. What is left after the last round is searched and entered one by one.
@@ -2099,14 +2105,30 @@ std::int64_t cSC4TrafficSimulator::SearchBatch() {
             homes += searched.size();
             time += took;
         }
-    } once, again;
+    } once, again, alone;
     std::vector<HomeSearch*> left;
     for (HomeSearch& home : homes) left.push_back(&home);
     int rounds = 0;
     for (; !left.empty() && rounds < kBatchRounds; ++rounds) {
         const Clock::time_point start = LogClock();
-        for (HomeSearch* home : left) SearchHome(*homeGraph_, *home);   // any order, any core
-        if (Debug()) (rounds == 0 ? once : again).Add(left, LogClock() - start);
+        std::vector<HomeSearch*> order = left;   // the largest first: a single one can take as long as all the others
+        std::stable_sort(order.begin(), order.end(), [](const HomeSearch* a, const HomeSearch* b) { return a->work > b->work; });
+        std::vector<HomeGraph*> idle = moreGraphs_;
+        idle.push_back(homeGraph_);
+        std::mutex guard;   // of the two lists of graphs
+        jobs::ParallelFor(order.size(), 1, [&](std::size_t at, std::size_t, std::size_t) {
+            HomeGraph* graph = nullptr;
+            {
+                const std::lock_guard<std::mutex> lock(guard);
+                if (idle.empty()) idle.push_back(moreGraphs_.emplace_back(new HomeGraph(*this)));
+                graph = idle.back();
+                idle.pop_back();
+            }
+            SearchHome(*graph, *order[at]);
+            const std::lock_guard<std::mutex> lock(guard);
+            idle.push_back(graph);
+        });
+        if (Debug()) (rounds == 0 ? once : again).Add(order, LogClock() - start);
         std::vector<HomeSearch*> later;
         for (HomeSearch* home : left) {
             if (StillFits(*home)) EnterHome(*home);
@@ -2115,20 +2137,21 @@ std::int64_t cSC4TrafficSimulator::SearchBatch() {
         left.swap(later);
     }
     for (HomeSearch* home : left) {
+        const Clock::time_point start = LogClock();
         SearchHome(*homeGraph_, *home);
+        if (Debug()) alone.Add({home}, LogClock() - start);
         EnterHome(*home);
     }
     std::int64_t work = 0;   // each home's last search: what it takes without batches
     for (const HomeSearch& home : homes) work += home.work;
     if (Debug() && !homes.empty()) {
         const auto ms = [](Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
-        std::int64_t alone = 0;
-        for (const HomeSearch* home : left) alone += home->work;
         std::fprintf(stderr, "traffic: batch: homes %zu work %lld longest %lld on 4/8/14 cores %lld/%lld/%lld, again %zu homes work %lld, search %.3f ms enter %.3f ms, "
-                     "rounds %d, again on 4/8/14 cores %lld/%lld/%lld ms %.3f, alone %zu homes work %lld\n",
+                     "rounds %d, again on 4/8/14 cores %lld/%lld/%lld ms %.3f, alone %zu homes work %lld ms %.3f, workers %zu\n",
                      once.homes, (long long)once.work, (long long)once.longest, (long long)once.cores[0], (long long)once.cores[1], (long long)once.cores[2],
-                     again.homes, (long long)again.work, ms(once.time), ms(LogClock() - began - once.time - again.time), rounds, (long long)again.cores[0],
-                     (long long)again.cores[1], (long long)again.cores[2], ms(again.time), left.size(), (long long)alone);
+                     again.homes, (long long)again.work, ms(once.time), ms(LogClock() - began - once.time - again.time - alone.time), rounds, (long long)again.cores[0],
+                     (long long)again.cores[1], (long long)again.cores[2], ms(again.time), alone.homes, (long long)alone.work, ms(alone.time),
+                     jobs::ParallelWidth());
     }
     return work;
 }

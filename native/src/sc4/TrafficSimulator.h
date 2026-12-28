@@ -863,6 +863,7 @@ private:
     struct HomeSearch;
     struct Finders { PathGraph& graph; cSC4PathFinder& out; cSC4PathFinder& back; HomeGraph* own = nullptr; };
     HomeGraph* homeGraph_ = nullptr;   // owned; there is one while the mod is on
+    std::vector<HomeGraph*> moreGraphs_;   // owned; for the other cores, made when a batch first needs them
     bool batchRightHand_ = true, batchCarpool_ = false;   // what the searches of a batch would ask live objects for
     std::uint64_t batchNodes_ = 0;
     // the log of searches one after another (SC4_TRAFFICDEBUG), as the batch line has it: since the last line

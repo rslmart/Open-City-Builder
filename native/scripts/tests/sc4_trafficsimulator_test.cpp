@@ -12,6 +12,7 @@
 #include <tuple>
 #include <unistd.h>
 #include "gz/cIGZPersistDBSerialRecord.h"
+#include "jobs/ParallelRunner.h"
 #include "rz/cRZString.h"
 #include "sc4/DBSegment.h"
 #include "sc4/cSC4SimGrid.h"
@@ -735,6 +736,41 @@ void TestRouteBatches() {
         city.sim.SetLoadedCycleForTest(18, 1000, 1000, 1, 900);
         city.sim.DoPostCityInit();
         CHECK(city.sim.Days() == 1000 && city.sim.DayIndex() == 870);
+    }
+    {   // any number of threads: the same routes, jobs taken, cars, record and days, in mid-round and over the rounds after it
+        std::vector<std::uint64_t> first;
+        std::vector<std::uint8_t> firstRecord;
+        for (const std::size_t threads : {0, 1, 4, 14}) {
+            jobs::JobSystem pool(std::max<std::size_t>(threads, 1));
+            jobs::SetParallelPool(threads == 0 ? nullptr : &pool);
+            RouteCity city(true);
+            city.Fill(3);
+            city.sim.SetUnitsPerSlice(4);
+            std::vector<std::uint64_t> all;
+            std::vector<std::uint8_t> record;
+            const auto note = [&] {
+                all.push_back(city.Fingerprint());
+                const std::vector<std::uint8_t> bytes = ThroughFile([&](auto& os) { return city.sim.Write(os); });
+                CHECK(!bytes.empty());
+                record.insert(record.end(), bytes.begin(), bytes.end());
+            };
+            counted.clock.ns = 3'600'000'000'000ull;
+            city.ToSearches(true);
+            all.push_back(counted.clock.ns);   // later the maps' loops read it too, at a step the whole process shares
+            note();
+            for (int round = 0; round < 3; ++round) {
+                std::vector<std::uint32_t> perDay;
+                city.Round(&perDay);
+                all.insert(all.end(), perDay.begin(), perDay.end());
+                note();
+            }
+            jobs::SetParallelPool(nullptr);
+            if (threads == 0) {
+                first = all;
+                firstRecord = record;
+            }
+            CHECK(all == first && record == firstRecord);
+        }
     }
     sc4::SetSerializableFactory(nullptr);
 }
