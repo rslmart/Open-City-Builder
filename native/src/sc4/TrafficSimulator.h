@@ -380,6 +380,9 @@ struct TrafficTunables {
     float tripScaleForDisplay = 0.0f;                  // +0xf64 (also tunable 0xca76013b)
 };
 
+// port (mod "realistic"): the game's congestion curve where the mod gives 0xa92356b9 to the roads (app/BuiltinModList.cpp); in no game file
+constexpr std::uint32_t kKeptCongestionCurve = 0x4f43b9b9;
+
 // The traffic simulator's own interface (class id 0x6990c1aa, iid 0x68027f37). The recovered port calls
 // the concrete methods directly, so the interface carries only the COM identity.
 class cISC4TrafficSimulator : public cIGZUnknown {
@@ -407,6 +410,8 @@ public:
     const TrafficTunables& Tunables() const { return tunables_; }
     TrafficTunables& MutableTunables() { return tunables_; }
     cSC4ResponseCurve& CongestionToInverseSpeedCurve() { return congestionToInverseSpeed_; }
+    // port (mod "realistic"): the steeper curve is the roads' alone; stations, rail lines and the congestion map keep the game's
+    const cSC4ResponseCurve& CongestionCurve(bool road) const { return !road && keptCongestion_.PointCount() ? keptCongestion_ : congestionToInverseSpeed_; }
     cSC4ResponseCurve& FundingCurve() { return fundingCurve_; }
     cSC4ResponseCurve& AccidentByCongestionCurve() { return accidentByCongestion_; }
     cSC4ResponseCurve& AccidentByCapacityCurve() { return accidentByCapacity_; }
@@ -695,6 +700,8 @@ public:
     // One statistics row (§4.9): average volume/capacity, congested cells, the busiest cell and its ratio, records counted.
     struct TrafficStatsRow { float average = 0; std::uint32_t congested = 0; int maxX = 0, maxZ = 0; float max = 0; std::uint16_t records = 0; };
     const std::array<TrafficStatsRow, 14>& PublishedStats() const { return statsPublished_; }
+    // port: the road cells of the last whole pass since the city was opened, and those above 1, 1.5, 2 and 3 times capacity (not saved)
+    const std::array<std::uint32_t, 5>& RoadLoads() const { return roadLoads_; }
     // The statistics of the transit switches by kind (bit k of the switch's flags: 0 bus, 1 train, 2 subway, 3 elevated,
     // 4 monorail, ...): the switch cells counted, their average share of capacity in use and the cell using the least.
     struct TransitSwitchStatsRow { std::uint16_t count = 0; float average = 0; int x = 0, z = 0; float lowest = 1.01f; };
@@ -778,7 +785,7 @@ private:
     cRZRandom* random_;
     std::uint32_t refCount_ = 0;                        // COM refcount (shared by the three sub-objects)
     TrafficTunables tunables_;
-    cSC4ResponseCurve congestionToInverseSpeed_;
+    cSC4ResponseCurve congestionToInverseSpeed_, keptCongestion_;   // the second is empty without the mod "realistic"
     cSC4ResponseCurve curveF78_, fundingCurve_, accidentByCongestion_, accidentByCapacity_;
     std::array<bool, 9> travelTypeAffectedByTraffic_{};
     int lastX_ = -1, lastZ_ = -1;
@@ -933,6 +940,7 @@ private:
     std::size_t sourceIndex_ = 0;
     bool continueSearch_ = false;
     std::array<TrafficStatsRow, 14> statsWork_{}, statsPublished_{};
+    std::array<std::uint32_t, 5> roadLoadsWork_{}, roadLoads_{};
     std::array<float, 14> statsCompare_{};
     std::array<std::uint32_t, 14> statsCount_{};            // the records behind each working row's sum (+0x6b4, +0x6e8)
     std::array<TransitSwitchStatsRow, 12> switchStatsWork_{}, switchStatsPublished_{};   // +0x578 / +0x31c
@@ -1033,6 +1041,7 @@ public:
     // used-types word); also the walk-only and mass-transit totals, and freight. Read-only.
     struct ModeSplit {
         std::uint64_t commuters = 0, routed = 0, walkOnly = 0, transit = 0, freight = 0, unrouted = 0;
+        double minutes = 0;   // of all routed commuters' trips to work, in the commute limit's unit
         std::array<std::uint64_t, 9> byType{};
         std::array<std::array<std::uint64_t, 3>, 3> byStrategy{};   // [strategy][0 routed, 1 any transit, 2 car]
     };

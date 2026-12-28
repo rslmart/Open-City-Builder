@@ -23,6 +23,10 @@ constexpr std::uint32_t kResidentialGroup = 0x67bddf0c;
 constexpr std::uint32_t kCommercialGroup = 0x47bddf12;
 constexpr std::uint32_t kIndustryGroup = 0xa7bddf17;
 constexpr std::uint32_t kCivicGroup = 0x8a3858d8;
+constexpr std::uint32_t kSimulatorGroup = 0xe7e2c2db, kTrafficTuning = 0xc9133286;
+constexpr std::uint32_t kRoadCurve = 0xa92356b9;       // speed by load over capacity
+constexpr std::uint32_t kKeptCurve = 0x4f43b9b9;       // our own property (sc4/TrafficSimulator.h kKeptCongestionCurve)
+constexpr std::uint32_t kCommuteLimit = 0xa92356ba;    // the longest trip to work, in minutes
 constexpr std::uint32_t kPlacementGroup = 0x084344e0;  // the networks' placement tuning exemplars
 constexpr std::uint32_t kBridgeGroup = 0xa82ca30f;
 constexpr std::uint32_t kBridgeClearance = 0x482cb441;   // deck height over water
@@ -145,6 +149,12 @@ std::vector<Rule> RealisticCity() {
         {kIndustryGroup, 0x4400, 1.35},      // I-HT: 79.4, light industrial 47
     };
     std::vector<Rule> rules = RealisticWorkforces();
+    // Overfull roads: speed by load over capacity after the usual road formula, time = 1 + 0.15 x (load / capacity)^4 (US Bureau of Public
+    // Roads, 1964), a little milder at three times. It is a formula for roads: the game's own curve (100, 65 and 30 % at 1, 2 and 3 times)
+    // is kept beside it for stations, rail lines and the congestion map's colours.
+    rules.push_back(Fixed(Set(kSimulatorGroup, kTrafficTuning, kRoadCurve, kFloat, true, {0, 1, 0.8, 1, 1, 0.87, 1.5, 0.57, 2, 0.29, 3, 0.12})));
+    rules.push_back(Fixed(Set(kSimulatorGroup, kTrafficTuning, kKeptCurve, kFloat, true, {0, 1, 1, 1, 2, 0.65, 3, 0.3})));
+    rules.push_back(Fixed(Set(kSimulatorGroup, kTrafficTuning, kCommuteLimit, kFloat, false, {6})));   // minutes; as shipped until the runs decide
     for (const Group& g : groups)
         for (std::uint32_t type : {kExemplarType, kCohortType}) {
             Rule r = Scale(type, g.group, kCapacities, kCapacities, g.factor, 1, 2);
@@ -372,7 +382,8 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "rate takes that long to count. A small one-way roundabout (2x2 to 5x5 cells; a 4x4 or 5x5 with nothing built in its middle) "
          "loses no road capacity as other junctions do. "
          "A highway ramp of one lane carries 1,200 cars instead of 4,000, and where a highway crosses a road on a bridge each has its "
-         "own traffic, for routes and jams; the figures shown there are for both. Pointing at a road names its junction. Schools, "
+         "own traffic, for routes and jams; the figures shown there are for both. Roads filled beyond their capacity get much slower. "
+         "Pointing at a road names its junction. Schools, "
          "hospitals, landmarks, power plants and other placed buildings offer jobs in realistic numbers, and every building's jobs of each wealth reach the commute. The slider does the same for zoned "
          "buildings by their size: fewer people in low- and medium-wealth homes, more jobs in offices and industry; above 0% it "
          "replaces the Industry Jobs Multiplier. Standing buildings follow after about a month. Takes effect when the game starts.",
@@ -517,10 +528,10 @@ Choices ParseChoices(const std::string& text) {
         const auto dot = name.find('.');
         if (dot == std::string::npos) {
             if (value == "1") choices.on.insert(name);
-        } else if (name.substr(dot + 1) == "amount") {
+        } else {   // KEY.amount; any other word is a lab setting, under its whole name (WithLabSettings)
             char* end = nullptr;
             const double v = std::strtod(value.c_str(), &end);
-            if (end != value.c_str()) choices.amounts[name.substr(0, dot)] = v;
+            if (end != value.c_str()) choices.amounts[name.substr(dot + 1) == "amount" ? name.substr(0, dot) : name] = v;
         }
     }
     return choices;
@@ -539,6 +550,19 @@ std::string FormatChoices(const Choices& choices) {
     return out;
 }
 
+namespace {
+// Realistic City's settings for test runs, by hand in mods.conf (the Mods window drops them when it saves): realistic.commute=MINUTES,
+// and realistic.oldcurve=1 for the game's congestion curve on the roads too.
+std::vector<Rule> WithLabSettings(std::vector<Rule> rules, const Choices& choices) {
+    const auto setting = [&](const char* name) { const auto it = choices.amounts.find(name); return it == choices.amounts.end() ? 0.0 : it->second; };
+    if (setting("realistic.oldcurve") == 1) std::erase_if(rules, [](const Rule& r) { return r.property == kRoadCurve; });
+    if (const double minutes = setting("realistic.commute"); minutes > 0)
+        for (Rule& r : rules)
+            if (r.property == kCommuteLimit) r.values = {minutes};
+    return rules;
+}
+}  // namespace
+
 std::map<Key, Record> BuildRecords(const Choices& choices, const RecordSource& source, std::vector<std::string>* log) {
     std::map<Key, Record> records;
     const BuiltinMod* realistic = FindBuiltinMod("realistic");   // its slider sets industry's jobs instead of the multiplier
@@ -552,7 +576,7 @@ std::map<Key, Record> BuildRecords(const Choices& choices, const RecordSource& s
         const double ratio = amountSource && amountSource->amount.Present() && amountSource->amount.modded != 0
                                  ? amount / amountSource->amount.modded : 1.0;
         std::vector<Key> missing;
-        Apply(mod.rules, strength, source, records, &missing, ratio);
+        Apply(&mod == realistic ? WithLabSettings(mod.rules, choices) : mod.rules, strength, source, records, &missing, ratio);
         if (log) {
             for (const Key& key : missing) {
                 char text[160];

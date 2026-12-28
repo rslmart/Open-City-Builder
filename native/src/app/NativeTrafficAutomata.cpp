@@ -858,6 +858,12 @@ void NativeModeSplitReport(const char* label) {
     for (int i = 0; i < 3; ++i)
         std::printf("modesplit %s: strategy %s routed %llu any-transit %llu car %llu\n", label, kStrategy[i], (unsigned long long)s.byStrategy[i][0],
                     (unsigned long long)s.byStrategy[i][1], (unsigned long long)s.byStrategy[i][2]);
+    const auto& roads = simulator->RoadLoads();   // 0 cells until the first whole traffic pass after opening the city
+    const auto share = [&](std::size_t k) { return roads[0] ? 100.0 * roads[k] / roads[0] : 0.0; };
+    const auto part = [&](std::uint64_t v) { return s.commuters ? 100.0 * double(v) / double(s.commuters) : 0.0; };
+    std::printf("modesplit %s: roads %u cells, above capacity %.2f%%, 1.5 times %.2f%%, 2 times %.2f%%, 3 times %.2f%% | commuters routed %.2f%% failed or waiting "
+                "%.2f%%, mean commute %.3f of at most %g minutes\n", label, roads[0], share(1), share(2), share(3), share(4), part(s.routed), part(s.unrouted),
+                s.routed ? s.minutes / double(s.routed) : 0.0, double(simulator->GetTripScale()));
 }
 
 }  // namespace native

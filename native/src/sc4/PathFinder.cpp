@@ -690,7 +690,7 @@ int cSC4PathFinder::FindPath() {
         const float v = host_->InverseMaxSpeed(t, type);
         if (host_->AffectedByTraffic(t)) {
             const float q = (levels ? level : host_->Volume(kNetworkOfType[t], bx, bz)) * inverse;
-            cost = host_->CongestionSpeedFactor(q) * v + extra;
+            cost = host_->CongestionSpeedFactor(kNetworkOfType[t], q) * v + extra;
         } else {
             cost = v + extra;
         }
