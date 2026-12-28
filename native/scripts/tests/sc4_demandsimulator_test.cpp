@@ -383,15 +383,15 @@ void CheckModSwitches() {
         again.sim->DoDemandIndexLinks();
         CHECK(again.sim->GetDemand(0x4100, 0)->QuerySupplyValue() == 0.0f && again.sim->GetDemand(0x90003, 0)->QueryDemandValue() == 0.0f);
     }
-    // a save an older build made with the mod on: every factory counted with the mod's jobs, or only the later one
+    // a save an older build made with the mod on: every factory counted with the mod's jobs, or only the last one
     for (std::uint16_t before : {2, 1}) {
         setStrength(before);
         ModCity city(host), loaded(host);
         CHECK(city.sim->Init());
         city.Change(kFactory, true);
-        setStrength(2);
         city.Change(kFactory, true);
         city.sim->DoDemandIndexLinks();
+        setStrength(2);
         city.Change(kFactory, true);   // built on the day of the save: still pending in it
         loaded.Load(city.Save(true), city);
         loaded.sim->DoDemandIndexLinks();

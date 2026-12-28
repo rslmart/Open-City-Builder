@@ -98,7 +98,8 @@ private:
 // the share off as a pending change (the total itself stays) and a loaded city adds today's, so the total follows the numbers of the
 // day and later take-offs match. Such a record is marked. This gives the amount to add for one without the mark: saved without a mod,
 // or with one by a build from before this, the mod's numbers in the total. At most what is missing from `whole`, the capacities today.
-// Known limit: there, a total that differs for another reason (the same fault in such a build) is smoothed by up to the share.
+// Known limit: there, a total that differs for another reason (the same fault in
+// such a build, a plugin's own supply in a city saved without the mod) is smoothed by up to the share.
 float ModShareToAdd(float share, float whole, float total);
 
 }  // namespace sc4
