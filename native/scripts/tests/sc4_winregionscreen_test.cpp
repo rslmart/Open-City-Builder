@@ -414,7 +414,7 @@ int main() {
     {
         struct Nation final : INewRegionNation {
             std::vector<std::string> RegionNames() override { return {"Timbuktu", "Berlin"}; }
-            int AddNewRegion(const cIGZString&, std::uint32_t, bool) override { return -1; }
+            int AddNewRegion(const cIGZString&, std::uint32_t, int) override { return -1; }
             void NotifyNameInUse() override {}
         } nation;
         cSC4NewRegionDialog dialog(&nation);

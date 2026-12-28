@@ -633,13 +633,13 @@ public:
             }
             return names;
         }
-        int AddNewRegion(const cIGZString& name, std::uint32_t baseTerrainType, bool hugeTiles) override {
+        int AddNewRegion(const cIGZString& name, std::uint32_t baseTerrainType, int hugeSide) override {
             cISC4Nation* nation = Nation();
             if (!nation) return -1;
             const std::uint32_t index = nation->AddNewRegion(name);
             cISC4Region* region = nation->GetRegion(index);
             // port (phase 14): every tile 512x512, painted over the region's config.bmp before the region reads it
-            if (region && hugeTiles) native::MakeHugeTileRegion(RegionDirectoryOf(region));
+            if (region && hugeSide) native::MakeHugeTileRegion(RegionDirectoryOf(region), hugeSide);
             if (region) {
                 region->Init();
                 region->SetBaseTerrainType(static_cast<cISC4Region::eBaseTerrainType>(baseTerrainType));
