@@ -24,6 +24,7 @@
 #include "gz/StreamOps.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/LotConfiguration.h"
+#include "sc4/PlaceRevisions.h"
 #include "sc4/cSC4SimGrid.h"
 
 namespace {
@@ -978,7 +979,10 @@ void TestLotCreationAndQueries() {
     CHECK(placed == nullptr);
 
     cSC4Lot* shared = nullptr;
+    std::uint64_t then = NextRevision();   // the lots' blocks are marked for the automata controllers
+    const auto marked = [&then](int x, int z) { return !PlaceRevisions().SameSince(then, x, z); };
     CHECK(TrackedCreateLot(developer, 10, 10, 1, 1, 0, shared));
+    CHECK(marked(1, 1) && !marked(0, 1) && !marked(1, 0));
     CHECK(host.useSafeList == false);
     CHECK(host.lotDeveloper.emptyTextured.back() == shared);
 
@@ -988,7 +992,9 @@ void TestLotCreationAndQueries() {
     CHECK(developer->GetLot(9, 9, false) == nullptr);
     CHECK(developer->GetLotCount() == 4);
     CHECK(host.lotDeveloper.removed.size() == removedBefore + 1);
+    then = NextRevision();
     developer->DeleteLot(shared);
+    CHECK(marked(1, 1) && !marked(0, 1));
     CHECK(developer->GetLot(10, 10, false) == nullptr);
     CHECK(developer->GetLotCount() == 3);
 

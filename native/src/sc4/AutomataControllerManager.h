@@ -214,6 +214,7 @@ private:
     ControllerTime last_;                            // +0x60
     IControllerScriptSystem* script_ = nullptr;      // +0x68
     float viewPosition_[3] = {0, 0, 0};              // +0x70
+    std::uint64_t walkedView_ = 0;                   // port: the view of the last UpdateControllers (IAutomataControllerHost::ViewRevision)
     bool scrolling_ = false;                         // +0x7c
     bool enabled_ = true;                            // +0x7d
     // Both maps are keyed by the occupant's address; a fixed-step run hashes by the order of addition (platform/StableOrder.h).

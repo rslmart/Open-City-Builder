@@ -40,6 +40,7 @@
 #include "rz/cRZString.h"
 #include "sc4/AutomataGenerator.h"
 #include "sc4/Occupant.h"
+#include "sc4/Revision.h"
 #include "sc4/cSC4ResponseCurve.h"
 
 namespace sc4 {
@@ -189,6 +190,9 @@ public:
     // controllers, in which nothing is added to or removed from the city).
     virtual void BeginWalk() {}
     virtual void EndWalk() {}
+    // Port: moves when the view, the terrain object, the lots' owner or the city's size is another than when last asked (within a walk).
+    // A host that cannot tell gives a new number each time: then every controller is visited, as in the original.
+    virtual std::uint64_t ViewRevision() { return NextRevision(); }
     // ---- controller grid / queue points (cSC4ControllerGrid, tControllerQInfo)
     virtual int CityCellsX() { return 0; }                       // SL::spCity vslot 0x2e8
     virtual int CityCellsZ() { return 0; }                       // SL::spCity vslot 0x2f0
@@ -278,6 +282,8 @@ public:
     std::uint32_t Flags() const { return flags_; }
     std::uint32_t SoundHandle() const { return soundHandle_; }
     void SetAutomataCount(std::uint32_t n) { automataCount_ = n; }
+    bool SameSinceWalk(std::uint64_t view) const;   // port: a visit of the walk would change nothing (sc4/AutomataController.cpp)
+    void NoteWalk(std::uint64_t now) { walked_ = ReadWalk(); walked_.at = now; }   // port: it was just visited
     std::uint32_t tractListings = 0;   // port: how many tract lists of cSC4ControllerGrid hold this controller (the grid keeps it; not saved)
 
 protected:
@@ -298,6 +304,17 @@ protected:
     float age_ = 0.0f;                              // +0x98
     float lifetime_ = 0.0f;                         // +0x9c
     float animTimer_ = 0.0f;                        // +0xa0
+
+private:
+    struct WalkState {   // port: what a visit of the walk reads of the controller and its occupant, and what it left behind (flags, tracts)
+        std::uint64_t at = 0;   // the revision of the visit; 0: none
+        const cISC4Occupant* occupant = nullptr;
+        float position[3] = {0, 0, 0}, box[4] = {0, 0, 0, 0}, radius = 0;
+        std::uint32_t flags = 0;
+        std::uint8_t tracts[4] = {0, 0, 0, 0};
+    };
+    WalkState ReadWalk() const;
+    WalkState walked_;
 };
 
 }  // namespace sc4

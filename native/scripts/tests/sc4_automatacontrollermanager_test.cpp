@@ -13,6 +13,7 @@
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/AutomataControllerManager.h"
 #include "sc4/DBSegment.h"
+#include "sc4/PlaceRevisions.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -42,7 +43,11 @@ struct Ctl : cSC4AutomataController {
     void UpdateInView(const float*, const float*) override { ++viewChanges; }
 };
 struct Att : cSC4AutomataAttractor {
+    static inline std::vector<Att*> order;   // the manager's own, taken with "an hour passed", which goes to each and changes none
+    int id = -1;
+    cSC4AutomataControllerManager* manager = nullptr;
     std::uint32_t GetControllerType() const override { return kControllerTypeAttractor; }
+    void CheckTimeOfDay(const ControllerTime&, const ControllerTime&) override { order.push_back(this); }
 };
 
 struct Automaton final : IControllerAutomaton {
@@ -213,7 +218,7 @@ struct Lots final : Unk {
         return true;
     }
 };
-struct WalkHost final : IAutomataControllerHost {
+struct WalkHost : IAutomataControllerHost {
     Unk city;
     Hills hills;
     Lots lots;
@@ -365,6 +370,192 @@ void TestWalk(MgrHost& managerHost, int count, float side, int rounds, bool timi
     mgr->Release();
     for (Occ* o : occupants) o->Release();
 }
+
+// ---- the walk that skips what did not change, against the old one: a city with heights and lots in tables, as in the game
+struct StoredCity final : WalkHost {
+    int cells;
+    std::vector<float> ground;
+    std::vector<SC4CellRect> map;   // per cell the lot there; x1 < 0: none
+    float camera[6] = {0, 900, 0, 0, 0.6f, 300}, seen[6] = {};   // the eye, the turn, the tilt, and half of the picture's side in metres
+    std::uint64_t revision = NextRevision();
+    int asked = 0;
+    bool tells = true;   // false: a new view each time, so every controller is visited
+    explicit StoredCity(int n) : cells(n), map(static_cast<std::size_t>(n * n), SC4CellRect{0, 0, -1, -1}) {
+        side = static_cast<float>(n) * 16.0f;
+        for (int i = 0; i < (n + 1) * (n + 1); ++i) ground.push_back(hills.At(static_cast<float>(i % (n + 1)) * 16, static_cast<float>(i / (n + 1)) * 16));
+    }
+    float& Height(int x, int z) { return ground[static_cast<std::size_t>(std::min(z, cells) * (cells + 1) + std::min(x, cells))]; }
+    SC4CellRect& Lot(int x, int z) { return map[static_cast<std::size_t>(z * cells + x)]; }
+    void Put(int x, int z, int w, int d, bool lot) {   // built (over whatever is there) or bulldozed
+        const SC4CellRect r{x, z, std::min(x + w, cells) - 1, std::min(z + d, cells) - 1};
+        for (int i = r.x0; i <= r.x1; ++i) for (int k = r.z0; k <= r.z1; ++k) Lot(i, k) = lot ? r : SC4CellRect{0, 0, -1, -1};
+        PlaceRevisions().Cells(r.x0, r.z0, r.x1, r.z1);
+    }
+    void RegisterActiveController(void* c) override { auto* a = static_cast<Att*>(static_cast<cSC4AutomataController*>(c)); if (a->manager) a->manager->MoveController(a); }
+    bool GetOccupantLot(cISC4Occupant* o, SC4CellRect& r, std::uint32_t&) override {
+        float p[3];
+        o->GetPosition(p);
+        r = Lot(static_cast<int>(p[0] / 16), static_cast<int>(p[2] / 16));
+        return r.x1 >= 0;
+    }
+    float TerrainHeight(float x, float z) override {
+        const int cx = std::min(static_cast<int>(x / 16), cells - 1), cz = std::min(static_cast<int>(z / 16), cells - 1);
+        const float fx = x / 16 - static_cast<float>(cx), fz = z / 16 - static_cast<float>(cz), a = Height(cx, cz), d = Height(cx + 1, cz + 1);
+        const float b = fx <= fz ? Height(cx, cz + 1) : Height(cx + 1, cz);
+        return a + (b - a) * std::max(fx, fz) + (d - b) * std::min(fx, fz);
+    }
+    bool IsPointInViewFrustum(const float* p) override {
+        ++asked;
+        const float x = p[0] - camera[0], y = p[1] - camera[1], z = p[2] - camera[2], c = std::cos(camera[3]), s = std::sin(camera[3]);
+        return std::fabs(c * x - s * z) <= camera[5] && std::fabs(std::cos(camera[4]) * y - std::sin(camera[4]) * (z * c + x * s)) <= camera[5];
+    }
+    std::uint64_t ViewRevision() override {
+        if (!tells) return NextRevision();
+        if (std::memcmp(camera, seen, sizeof seen) != 0) { std::memcpy(seen, camera, sizeof seen); revision = NextRevision(); }
+        return revision;
+    }
+};
+void OldWalk(cSC4AutomataControllerManager* mgr) {   // UpdateControllers as it was: every active controller, in the manager's order
+    auto* hour = Msg(kCtrlMsgHourPassed);
+    Att::order.clear();
+    mgr->DoMessage(static_cast<cIGZMessage2*>(hour));
+    hour->Release();
+    for (Att* c : Att::order) {
+        if (!c->CheckFlag(kCtrlFlagActive)) continue;
+        float lo[3], hi[3];
+        c->GetGroundBox(lo, hi);
+        mgr->Grid().MoveController(c, lo, hi);
+        c->UpdateInView(lo, hi);
+    }
+}
+struct Walks {   // two managers over one city: [0] skips, [1] is walked the old way
+    StoredCity city;
+    cSC4AutomataControllerManager* mgr[2];
+    tAttractorTemplate kinds[4];
+    std::vector<Occ*> occupants;   // null: a source at a place, or bulldozed
+    std::vector<Att*> made[2];
+    std::uint32_t seed;
+    Walks(int cells, std::uint32_t s) : city(cells), seed(s) {
+        SetAutomataControllerHost(&city);
+        for (auto& m : mgr) { m = new cSC4AutomataControllerManager(); m->AddRef(); m->Init(); }
+        for (auto& k : kinds) {
+            k.classKey = k.controllerType = kControllerTypeAttractor;
+            k.radius = 25.0f * static_cast<float>(&k - kinds);
+            k.flags = kCtrlFlagReady | (&k == kinds + 3 ? kCtrlFlagFixedPosition : 0);
+        }
+    }
+    ~Walks() {
+        for (auto* m : mgr) { m->Shutdown(); m->Release(); }
+        for (Occ* o : occupants) if (o) o->Release();
+    }
+    int Below(int n) { seed = seed * 1103515245u + 12345u; return static_cast<int>((seed >> 8) & 0xffffff) % n; }
+    float Metres(float n) { return static_cast<float>(Below(1 << 20)) * n / static_cast<float>(1 << 20); }
+    void Add() {
+        const float at[3] = {Metres(city.side), 0, Metres(city.side)};
+        const int kind = Below(4);
+        if (Below(3)) city.Put(static_cast<int>(at[0] / 16), static_cast<int>(at[2] / 16), 1 + Below(4), 1 + Below(4), true);
+        Occ* occupant = Below(10) ? NewOcc(at[0], at[2]) : nullptr;
+        for (int i = 0; i < 2; ++i) {
+            made[i].push_back(static_cast<Att*>(mgr[i]->AddControllerFromTemplate(occupant, &kinds[kind], at)));
+            made[i].back()->id = static_cast<int>(occupants.size());
+            made[i].back()->manager = mgr[i];
+        }
+        occupants.push_back(occupant);
+    }
+    void Change(int what) {
+        const auto one = static_cast<std::size_t>(Below(static_cast<int>(occupants.size())));
+        Occ* o = occupants[one];
+        const int x = Below(city.cells), z = Below(city.cells);
+        const float at[3] = {static_cast<float>(x) * 16, 5, static_cast<float>(z) * 16};
+        if (!made[0][one] || (!o && (what == 5 || what == 6 || what == 7))) return;
+        if (what == 0) city.camera[Below(2) * 2] += Metres(200) - 100;                         // scroll
+        if (what == 1) city.camera[3] += 1.5707963f;                                           // turn
+        if (what == 2) city.camera[5] = 100.0f * static_cast<float>(1 << Below(4));            // zoom
+        if (what == 3) Add();                                                                  // build
+        if (what == 4) city.Put(x, z, 1 + Below(4), 1 + Below(4), Below(2) != 0);              // only a lot comes or goes
+        if (what == 5) o->hi[Below(2) * 2] += Metres(200);                                     // a larger box
+        if (what == 6) for (int axis : {0, 2}) {                                               // moved
+            const float by = std::clamp(o->pos[axis] + Metres(300) - 150, 0.0f, city.side - 1) - o->pos[axis];
+            for (float* p : {o->pos, o->lo, o->hi}) p[axis] += by;
+        }
+        if (what == 8) kinds[Below(4)].radius = Metres(150);
+        if (what > 15) {                                                                       // the ground at a corner of a source's box
+            float box[2][3];
+            made[0][one]->GetGroundBox(box[0], box[1]);
+            const float* corner = box[Below(2)];
+            const int vx = std::min(static_cast<int>(corner[0] / 16) + Below(2), city.cells), vz = std::min(static_cast<int>(corner[2] / 16) + Below(2), city.cells);
+            city.Height(vx, vz) += Metres(3000) - 1500;
+            PlaceRevisions().Vertex(vx, vz);
+        }
+        for (int i = 0; i < 2; ++i) {
+            Att*& c = made[i][one];
+            if (what == 7) { mgr[i]->RemoveControllers(o); c = nullptr; }                       // bulldozed
+            if (what == 9) c->Activate(!c->CheckFlag(kCtrlFlagActive));                        // a source switched on or off
+            if (what == 10) c->SetFlag(kCtrlFlagBoxFromPosition, !c->CheckFlag(kCtrlFlagBoxFromPosition));
+            if (what == 11) c->SetFlag(kCtrlFlagAlwaysVisible, !c->CheckFlag(kCtrlFlagAlwaysVisible));
+            if (what == 12) c->SetPosition(at);
+            if (what == 13) mgr[i]->Grid().RemoveController(c);                                // its tracts cleared from elsewhere
+            if (what == 14) mgr[i]->MoveControllers(o);
+            if (what == 15) mgr[i]->HandleViewChanged();
+        }
+        if (what == 7) { o->Release(); occupants[one] = nullptr; }
+    }
+    bool Same() {   // the flags, the tracts and the order within each tract
+        for (std::size_t i = 0; i < made[0].size(); ++i) {
+            Att *a = made[0][i], *b = made[1][i];
+            if (a && (a->Flags() != b->Flags() || a->tractListings != b->tractListings || std::memcmp(a->TractRect(), b->TractRect(), 4) != 0)) return false;
+        }
+        for (int t = 0, w = mgr[0]->Grid().Width(); t < w * w; ++t) {
+            const auto &a = mgr[0]->Grid().Tract(t % w, t / w), &b = mgr[1]->Grid().Tract(t % w, t / w);
+            if (!std::equal(a.begin(), a.end(), b.begin(), b.end(), [](auto* p, auto* q) { return static_cast<Att*>(p)->id == static_cast<Att*>(q)->id; })) return false;
+        }
+        return true;
+    }
+};
+void TestWalkSkips() {
+    long asked[2] = {0, 0}, quiets = 0;
+    for (std::uint32_t seed = 1; seed <= 60; ++seed) {
+        Walks w(64, seed * 7919);
+        for (int i = 0; i < 80; ++i) w.Add();
+        for (int round = 0, quiet = -1, last = -1; round < 60; ++round) {
+            const int changes = w.Below(4);
+            quiet = changes ? 0 : quiet + 1;
+            for (int i = 0; i < changes; ++i) w.Change(last = w.Below(24));
+            w.city.asked = 0;
+            w.mgr[0]->UpdateControllers();
+            asked[0] += w.city.asked;
+            if (quiet > 1) { ++quiets; CHECK(w.city.asked == 0); }   // nothing changed twice (a new view is noted by the second walk): nobody is visited
+            w.city.asked = 0;
+            OldWalk(w.mgr[1]);
+            asked[1] += w.city.asked;
+            if (w.Same()) continue;
+            std::printf("walks differ: seed %u, round %d, last change %d\n", seed, round, last);
+            CHECK(false);
+            break;
+        }
+    }
+    CHECK(quiets > 50 && asked[0] > 10000 && asked[0] < asked[1]);
+}
+void TimeWalks() {   // one pass over 20,000 in a 512 city, with the machine's caches full of other things before each
+    Walks w(512, 99);
+    for (int i = 0; i < 20000; ++i) w.Add();
+    std::vector<int> other(32 << 20);
+    const struct { const char* name; int what, times; } cases[4] = {{"nothing changed", 0, 0}, {"10 lots", 4, 10}, {"100 moved", 6, 100}, {"scrolling", 0, 1}};
+    for (const auto& c : cases) {
+        double took[2] = {0, 0};
+        for (int pass = 0; pass < 42; ++pass) {
+            for (int i = 0; i < c.times; ++i) w.Change(c.what);
+            for (int i : {0, 1}) {
+                w.city.tells = i == 0;   // [1]: visits all
+                for (std::size_t k = 0; k < other.size(); k += 16) other[k] += 1;
+                const auto start = std::chrono::steady_clock::now();
+                w.mgr[i]->UpdateControllers();
+                if (pass > 1) took[i] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 40;
+            }
+        }
+        std::printf("timing: 20000 controllers, %s: old walk %.3f ms, now %.3f ms\n", c.name, took[1], took[0]);
+    }
+}
 }  // namespace
 
 int main() {
@@ -372,6 +563,7 @@ int main() {
         MgrHost host;
         SetControllerManagerHost(&host);
         TestWalk(host, 20000, 8192.0f, 200, true);
+        TimeWalks();
         return 0;
     }
     CtrlHost ctrl;
@@ -766,6 +958,7 @@ int main() {
     CHECK(mgr->Release() == 3 && mgr->Release() == 2 && mgr->Release() == 1);
     mgr->Release();   // final release
     TestWalk(host, 300, 1024.0f, 30, false);
+    TestWalkSkips();
     for (Occ* o : {b1, b2, b3, shopper, shopOcc, occ1}) o->Release();
     for (tControllerTemplate* t : {templateA, shop, park, lure, static_cast<tControllerTemplate*>(att)}) delete t;   // the controllers only point at them
     std::printf(failures ? "FAILED\n" : "sc4_automatacontrollermanager OK\n");

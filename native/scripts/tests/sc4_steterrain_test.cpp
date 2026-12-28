@@ -1675,6 +1675,16 @@ int main() {
         CHECK(moved());
         CHECK(city.MinHeight() == 5.0f);
         for (const cSTETerrain::Vertex& vertex : city.Vertices()) CHECK(vertex.altitude >= 5.0f);
+        {   // the place is marked for the automata controllers: the blocks of the cells around the vertex, or with a bulk write all
+            cSTETerrain wide;
+            wide.Init(32, 24, TerrainTuning{});
+            const std::uint64_t then = NextRevision();
+            const auto same = [&](int x, int z) { return PlaceRevisions().SameSince(then, x, z); };
+            wide.RaiseVertex(static_cast<std::uint32_t>(wide.GetVertIndex(16, 9)), 1.0f);
+            CHECK(!same(1, 1) && !same(2, 1) && same(0, 1) && same(3, 1) && same(1, 0) && same(1, 2) && same(2, 2));
+            wide.AltitudesChanged();
+            CHECK(!same(0, 1) && !same(3, 2));
+        }
 
         // ChangeTerrainLevel(raise, 20) raises the whole grid and redisplays it
         host.messages.posts.clear();
