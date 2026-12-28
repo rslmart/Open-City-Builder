@@ -1014,6 +1014,32 @@ void TestLotCreationAndQueries() {
     SetZoneDeveloperHost(nullptr);
 }
 
+// The lot list keeps the order of creation through deletions, and a city full of lots shuts down (no time limit: a walk of the
+// list for each lot shows as a slow test).
+void TestLotListOrder() {
+    FakeHost host;
+    host.city.cellsX = host.city.cellsZ = 128;
+    SetZoneDeveloperHost(&host);
+    auto* developer = new cSC4ZoneDeveloper();
+    developer->AddRef();
+    CHECK(developer->Init());
+
+    std::vector<cSC4Lot*> expected;
+    for (int i = 0; i < 128 * 128 - 1; ++i) expected.push_back(CreateLotChecked(developer, i % 128, i / 128, 1, 1, 0));
+    for (std::size_t at : {std::size_t{8000}, std::size_t{8000}, std::size_t{100}, std::size_t{0}}) {
+        developer->DeleteLot(expected[at]);
+        expected.erase(expected.begin() + static_cast<std::ptrdiff_t>(at));
+    }
+    expected.push_back(CreateLotChecked(developer, 127, 127, 1, 1, 0));
+    CHECK(std::equal(expected.begin(), expected.end(), developer->Lots().begin(), developer->Lots().end()));
+    CHECK(developer->GetLotCount() == static_cast<int>(expected.size()));
+
+    developer->Shutdown();
+    CHECK(developer->GetLotCount() == 0 && developer->Lots().empty());
+    developer->Release();
+    SetZoneDeveloperHost(nullptr);
+}
+
 void TestNetworkAndOccupantSeams() {
     FakeHost host;
     SetZoneDeveloperHost(&host);
@@ -2044,6 +2070,7 @@ int main() {
     TestInitShutdown(); ReleaseCallerRefs();
     TestBoundaryRules(); ReleaseCallerRefs();
     TestLotCreationAndQueries(); ReleaseCallerRefs();
+    TestLotListOrder(); ReleaseCallerRefs();
     TestNetworkAndOccupantSeams(); ReleaseCallerRefs();
     TestDeferAndMessages(); ReleaseCallerRefs();
     TestSerialization(); ReleaseCallerRefs();

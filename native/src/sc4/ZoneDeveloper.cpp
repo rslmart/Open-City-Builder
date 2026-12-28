@@ -525,8 +525,7 @@ bool cSC4ZoneDeveloper::Read(cIGZIStream& stream) {
             if (!seen.insert(lot).second) {
                 if (adapter) adapter->Release(); else lot->Release();   // the stream handed out a second reference for a duplicate cell
             } else {
-                lots_.push_back(lot);
-                ++lotCount_;
+                AppendLot(lot);
                 if (adapter) {
                     // The stream's reference is to the save adapter, which owns the lot; the developer holds lots by their own
                     // reference (as for a lot read through the host), so it takes one on the lot and gives the adapter's back.
@@ -1295,12 +1294,10 @@ bool cSC4ZoneDeveloper::CreateLot(int x, int z, int sizeX, int sizeZ, int facing
             // iterator, so it is not bumped here (like the original).
             iterator->AddAfter(lot);
         } else {
-            lots_.push_back(lot);
-            ++lotCount_;
+            AppendLot(lot);
         }
     } else {
-        lots_.push_back(lot);
-        ++lotCount_;
+        AppendLot(lot);
     }
     // SL::spBuildingDevelopmentSim vslot 0x120 is the lot developer; its vslot 0x158 gives the new lot its empty base texture.
     if (buildingDevelopment_)
@@ -1341,9 +1338,10 @@ void cSC4ZoneDeveloper::DeleteLot(cSC4Lot* lot) {
         PlaceRevisions().Cells(x0, z0, x1, z1);
         // cSC4SafeList::Remove only unlinks the lot: the developer's reference is the one the final
         // Release below consumes (the original deletes the object there, 0x10012c0a6 does not release).
-        auto it = std::find(lots_.begin(), lots_.end(), lot);
-        if (it != lots_.end()) {
-            lots_.erase(it);
+        const auto at = lotPlaces_->find(lot);
+        if (at != lotPlaces_->end()) {
+            lots_.erase(at->second);
+            lotPlaces_->erase(at);
             if (lotCount_ > 0) --lotCount_;   // cSC4SafeList::Remove keeps the +0xe0 count
         }
         if (lot->GetUnit() != nullptr && developer) developer->ReleaseLotUnit(lot);   // 0x120 -> 0x108

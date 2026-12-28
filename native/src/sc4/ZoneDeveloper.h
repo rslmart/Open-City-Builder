@@ -54,7 +54,9 @@
 #include <cstdint>
 #include <list>
 #include <map>
+#include <memory>
 #include <set>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -657,7 +659,14 @@ private:
     std::list<cSC4Lot*> lots_;                                      // +0xb0
     std::list<void*> lotIterators_;                                 // +0xc8
     int lotCount_ = 0;                                              // +0xe0
-    [[maybe_unused]] std::uint64_t reservedE8_ = 0;                                  // +0xe8
+    // Port: each listed lot's place in lots_, so that DeleteLot does not walk the list (in place of +0xe8). A lot is listed
+    // once: CreateLot lists a new object, Read skips the cells that repeat one, and DeleteLot takes the entry out with the lot.
+    using LotPlaces = std::unordered_map<cSC4Lot*, std::list<cSC4Lot*>::iterator>;
+    std::unique_ptr<LotPlaces> lotPlaces_ = std::make_unique<LotPlaces>();
+    void AppendLot(cSC4Lot* lot) {
+        lotPlaces_->emplace(lot, lots_.insert(lots_.end(), lot));
+        ++lotCount_;
+    }
     [[maybe_unused]] std::uint64_t reservedF0_ = 0;                                  // +0xf0
     cSC4SimGrid<std::uint16_t>* capacityGrid_ = nullptr;            // +0xf8
     DemandMap demandMap_;                                           // +0x100
