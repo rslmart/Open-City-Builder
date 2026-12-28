@@ -731,11 +731,26 @@ void TestRouteBatches() {
             CHECK(again.Waiting() == 0);
         }
     }
-    {   // a record made without the mod, 899 days ahead of its quota: a month's rest, not 899 days'
+    // Records in mid-round: days, searches, day, searches done, and the days and day after the load. Without the mod, far ahead of its
+    // quota and on it: at this pace from here on. With the mod, 100 days of rest left: as it was.
+    for (const auto& r : std::vector<std::array<std::uint32_t, 6>>{{1000, 1000, 1, 900, 27, 24}, {2000, 36000, 1024, 18432, 1000, 512}, {782, 36000, 300, 18432, 782, 300}}) {
         RouteCity city(true);
-        city.sim.SetLoadedCycleForTest(18, 1000, 1000, 1, 900);
+        city.sim.SetLoadedCycleForTest(18, r[0], r[1], r[2], r[3]);
         city.sim.DoPostCityInit();
-        CHECK(city.sim.Days() == 1000 && city.sim.DayIndex() == 870);
+        CHECK(city.sim.Days() == r[4] && city.sim.DayIndex() == r[5]);
+    }
+    {   // a round begun without the mod, loaded with it past its half: no day takes more than its share or its work and a batch
+        RouteCity from(false), city(true);
+        from.Fill(1);
+        city.Fill(1);
+        city.sim.SetUnitsPerSlice(2);
+        city.sim.SetBatchHomesForTest(8);
+        const std::uint32_t waiting = std::uint32_t(city.Waiting());
+        city.sim.SetLoadedCycleForTest(18, waiting / 8, waiting * 9 / 4, waiting / 14, waiting * 5 / 4);
+        city.Load(from);
+        std::vector<std::uint32_t> perDay;
+        city.Round(&perDay);
+        CHECK(perDay.size() == 5 && *std::max_element(perDay.begin(), perDay.end()) < 60);   // else one day of 213
     }
     {   // any number of threads: the same routes, jobs taken, cars, record and days, in mid-round and over the rounds after it
         std::vector<std::uint64_t> first;

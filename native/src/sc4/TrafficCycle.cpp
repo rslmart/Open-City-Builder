@@ -1487,10 +1487,13 @@ void cSC4TrafficSimulator::DoPostCityInit() {
     // 0x100081f7f) and ignores the saved one. Port (reload routing loss, DECISIONS 2026-12-21): in a city wider than 256 cells that
     // makes days ~6x too large, so every day ends after one slice and state 18 never finishes; there a valid, non-zero saved days
     // is kept. A city up to 256 cells recomputes it as the original does. With route batches the count of days says when the next
-    // batch is due (SearchBatches), so it is kept too; a record from without them can be far ahead of its quota, and waits a month at most.
+    // batch is due (SearchBatches), so it is kept too. There neither the day nor the day the next batch is due is ever past the share of the
+    // round that is done; where one is, the round began at another pace (without the mod), and goes on from the day its searches are worth.
     days_ = (WideCells() || homeGraph_) && loaded_.valid && loaded_.days != 0 ? loaded_.days : std::uint32_t(lots.size()) / 18;
-    if (homeGraph_ && cycleState_ == 18 && total_ != 0)
-        dayIndex_ = std::uint32_t(std::max(std::int64_t(dayIndex_), std::int64_t(std::uint64_t(processed_) * days_ / total_) - kMostDaysOwed));
+    if (homeGraph_ && cycleState_ == 18 && total_ != 0 && std::max<std::uint64_t>(dayIndex_, std::uint64_t(processed_) * days_ / total_) > BatchShare()) {
+        days_ = std::uint32_t(BatchRound());
+        dayIndex_ = std::uint32_t(BatchShare());
+    }
     UpdateMassTransitBudget();
     UpdateRoadsBudget();
     UpdateIntersectionData();
@@ -2046,8 +2049,7 @@ bool cSC4TrafficSimulator::SearchBatches(std::int64_t& work) {
         return false;
     }
     while (sourceIndex_ < sources_.size()) {
-        const std::uint64_t round = std::max<std::uint32_t>(1, (total_ - passCounters_[9]) / (18 * kBatchPace));   // days, from what it began with
-        const std::uint64_t share = total_ == 0 ? 0 : processed_ * round / total_;                  // days whose share is done
+        const std::uint64_t share = BatchShare();
         if (SearchSliceSpent(work) && share > dayIndex_) {
             const std::uint64_t due = std::min(share, dayIndex_ + 1 + std::uint64_t((day / 2 - work) / day));
             days_ = std::uint32_t(std::max(due, total_ * due / (std::uint64_t(processed_) + 1) + 1));
