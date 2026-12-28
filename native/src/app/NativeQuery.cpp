@@ -73,6 +73,8 @@
 #include "sc4/ServiceLocator.h"
 #include "sc4/Simulator.h"
 #include "sc4/View3DWin.h"
+#include "app/NativePlaceLot.h"
+#include "sc4/Submenus.h"
 #include "sc4/ViewInputControlQuery.h"
 #include "sc4/NetworkOccupant.h"
 #include "sc4/PathInfo.h"
@@ -1450,6 +1452,45 @@ bool NativeSetBuildingFunding(sc4::cISCPropertyHolder* holder, std::uint32_t kin
     }
     occupant->Release();
     return done;
+}
+
+// Ours, the "Pick" key. The query tool's look-up (cSC4ViewInputControlQuery::OnMouseMove): the occupant its hover filter picks, else the cell of the
+// ground; then what PickedOf makes of the piece's networks, the cell's zone and its lot, and for a lot the row of its building as the menus list it.
+sc4::Picked PickedAt(int x, int y, bool rewardsUnlocked) {
+    IQueryHost* host = sc4::QueryHost();
+    IQueryRenderer* renderer = host ? host->Renderer() : nullptr;
+    if (!renderer || !host->QueryView()) return {};
+    int cellX = 0, cellZ = 0;
+    std::uint32_t networks = 0;
+    IOccupantFilter* filter = renderer->CreateFilter(1);
+    IPickResult* result = filter ? renderer->Pick(x, y, filter) : nullptr;
+    void* raw = nullptr;
+    if (cIGZUnknown* object = result ? result->GetObject() : nullptr; object && object->QueryInterface(kGZIID_cISC4Occupant, &raw)) {
+        auto* occupant = static_cast<sc4::cISC4Occupant*>(raw);
+        if (auto* piece = dynamic_cast<cSC4NetworkOccupant*>(occupant)) {   // a bridge and a tunnel are pieces too
+            for (std::uint32_t type = 0; type < 13; ++type) networks |= piece->IsOfType(type) ? 1u << type : 0u;
+        } else if (occupant->GetType() == kOccupantTypePowerPole) {
+            networks = 1u << 5;
+        }
+        OccupantCell(occupant, cellX, cellZ);
+        occupant->Release();
+    } else if (float at[3] = {}; host->QueryView()->PickTerrain(x, y, at, false)) {
+        host->City()->PositionToCell(at[0], at[2], cellX, cellZ);
+    } else {
+        cellX = -1;
+    }
+    if (result) result->Release();
+    if (filter) filter->Release();
+    if (cellX < 0) return {};
+    cSC4Lot* lot = NativeLotAtCell(cellX, cellZ, false);
+    cISC4LotConfigurationRef* placed = lot ? lot->GetLotConfiguration() : nullptr;
+    sc4::Picked seen = sc4::PickedOf(networks, host->ZoneTypeAt(cellX, cellZ), placed ? placed->GetID() : 0, lot ? lot->GetFacing() : 0);
+    if (seen.kind != sc4::Picked::kLot) return seen;
+    const std::uint32_t building = lot->GetBuildingType(false);
+    const std::vector<sc4::BuildingRow> rows = building ? BuildingRows({}, {}, rewardsUnlocked, {}, building) : std::vector<sc4::BuildingRow>();
+    if (rows.empty()) return {};   // not a building of the menus
+    seen.id = rows[0].id, seen.enabled = rows[0].enabled, seen.name = rows[0].name, seen.text = rows[0].description;
+    return seen;
 }
 
 }  // namespace native

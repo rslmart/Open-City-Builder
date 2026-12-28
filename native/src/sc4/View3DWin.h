@@ -102,6 +102,7 @@
 #include "platform/Unwired.h"
 #include <atomic>
 #include <cstddef>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <list>
@@ -578,6 +579,18 @@ struct BuildingRow {
     bool enabled = false;
 };
 
+// Ours, the "Pick" key: what stands under the pointer as plain values, read by the city's owner.
+struct Picked {
+    enum Kind { kNone, kLot, kNetwork, kZone } kind = kNone;
+    std::uint32_t id = 0;        // a lot's configuration (the menu item's number), a network's type, a zone's type
+    int facing = 0;              // a lot's
+    bool enabled = true;         // a lot: its menu item's; false with the item's name and its text, which ends in the reason
+    std::string name, text;
+};
+// A network piece gives its first type; a zoned cell (what grew on it too) its zone; else the lot that was placed.
+// networks: one bit for each type the piece has; zone: the cell's; lot: its configuration, 0 without one.
+Picked PickedOf(std::uint32_t networks, std::uint32_t zone, std::uint32_t lot, int facing);
+
 // ---------------------------------------------------------------------------------------------------------------
 // Everything the window reaches outside itself: one method per original call.
 // ---------------------------------------------------------------------------------------------------------------
@@ -715,7 +728,10 @@ public:
     virtual cSC4ViewInputControl* CreateObliterateCityTool() { return nullptr; }       // new cSC4ObliterateCity @ 0x100376d2c
     virtual cSC4ViewInputControl* CreateFloraTool(std::uint32_t type) { (void)type; return nullptr; }          // cSC4ViewInputControlFlora @ 0x1003b6e6e
     virtual cSC4ViewInputControl* CreateNetworkIntxTool(std::uint32_t type) { (void)type; return nullptr; }    // cSC4ViewInputControlNetworkIntxTool @ 0x10038ea4c
-    virtual cSC4ViewInputControl* CreatePlaceLotTool(std::uint32_t lot) { (void)lot; return nullptr; }         // cSC4ViewInputControlPlaceLot(0, lot, 0, false) @ 0x1003bb93c
+    // cSC4ViewInputControlPlaceLot(0, lot, 0, false) @ 0x1003bb93c. Ours: facing, the way it is turned at first (0 as the original)
+    virtual cSC4ViewInputControl* CreatePlaceLotTool(std::uint32_t lot, int facing) { (void)lot; (void)facing; return nullptr; }
+    // Ours: what the query tool would find at this place of the view, and for a lot its building's row of the menus (the city's owner).
+    virtual Picked PickedAt(int x, int y) { (void)x; (void)y; return {}; }
     // the LotPlop (kind 0) / BuildingPlop (kind 1) cheats: cSC4ViewInputControlPlaceLot(kind, 0, 0, false), the pick dialog picks
     virtual cSC4ViewInputControl* CreatePlopTool(int toolKind) { (void)toolKind; return nullptr; }
     virtual cSC4ViewInputControl* CreateGameOfLifeTool() { return nullptr; }          // new cSC4ViewInputControlGameOfLife @ 0x00238b88
@@ -1102,7 +1118,9 @@ public:
     void AddRowsToItemList(const std::vector<BuildingRow>& rows, std::uint32_t itemType, std::multimap<int, cISC4CatalogItem*>& items);
     class cSC4WinCatalogView* CreateBuildingMenu(const BuildingList& list, const submenus::Request& request, const CatalogRows& rows);   // @ 0x10078d074
     void CancelPendingMenu();
-    void InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32_t id, bool closeMenu);   // @ 0x10078410a
+    void InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32_t id, bool closeMenu, int facing = 0);   // @ 0x10078410a; ours: a lot's facing
+    void Pick();                 // ours: the key's command, on the windows' thread
+    void PickAt(int x, int y);   // ... and its step with the city, in the line of the tools' events
     void SetCursorTextPosition3D(const cS3DVector3& position) override;   // @ 0x100791cc4
 
     // --- not virtual in the original
@@ -1345,6 +1363,7 @@ protected:
     CatalogState* tertiaryState_ = nullptr;             // +0x370
     cIGZWin* tertiaryMenu_ = nullptr;                   // +0x360 (referenced)
     std::uint32_t tertiaryMenuState_ = 0;               // +0x36c
+    std::chrono::steady_clock::time_point pickTextUntil_{};   // the tools' thread: the "Pick" key's text stays to here
     platform::CityToken menuToken_;                     // port: the palette whose items the city has yet to list
     bool vehicleAsked_ = false;                         // ... or that waits for a chosen vehicle's answer
     bool menuPending_ = false;                          // ... tertiaryMenuState_ has its id meanwhile

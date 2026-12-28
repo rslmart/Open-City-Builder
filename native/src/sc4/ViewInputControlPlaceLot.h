@@ -473,6 +473,7 @@ public:
     std::uint32_t BuildingType() const { return buildingType_; }
     std::uint32_t PreviewBuildingType() const { return previewBuildingType_; }
     int Facing() const { return facing_; }
+    void SetFacing(int facing) { facing_ = initialFacing_ = facing & 3; }   // ours (the "Pick" key): as the rotate keys leave it
     int InitialFacing() const { return initialFacing_; }
     int FeedbackFacing() const { return feedbackFacing_; }
     bool TollBoothMode() const { return tollBoothMode_; }

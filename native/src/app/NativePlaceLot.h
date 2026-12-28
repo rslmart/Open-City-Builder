@@ -8,22 +8,24 @@
 #include <vector>
 
 class cIGZUnknown;
-namespace sc4 { class cISCResExemplar; class cSC4View3DWin; class IPlaceLotChooser; class IPlaceLotFilter; struct BuildingRow; }
+namespace sc4 { class cISCResExemplar; class cSC4View3DWin; class IPlaceLotChooser; class IPlaceLotFilter; struct BuildingRow; struct Picked; }
 namespace sc4::submenus { struct Request; }
 
 namespace native {
 
 // cSC4View3DWin::AddBuildingsToItemList (Mac i386 0x5228aa): one catalog item per plopped building type whose occupant groups
 // meet `include` and miss `exclude`, here as its values (the view makes the items). `rewardsUnlocked` is the view's +0x456 byte (the reward
-// cheat). With the city.
+// cheat). With the city. Ours: `only`, the one building type to look at, whatever its groups and menus (the "Pick" key).
 std::vector<sc4::BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude, bool rewardsUnlocked,
-                                           const sc4::submenus::Request& request);
+                                           const sc4::submenus::Request& request, std::uint32_t only = 0);
 
 // cSC4View3DWin::AddAutomataToItemList (Mac i386 0x0052108e): one catalog item (id = exemplar instance), here as its values, per
 // exemplar record of `manager` (a city's vehicle / aircraft / watercraft manager component) that carries property 0x8bbd735e
 // and has a name. Its icon depends on whether the city situation manager offers the record's group; it is enabled while a
 // building of the group stands (enabled items have no description). Nothing without a city situation manager. With the city.
 std::vector<sc4::BuildingRow> VehicleRows(cIGZUnknown* manager);
+// Ours, the "Pick" key (NativeQuery.cpp): the query tool's look-up at this place of the city view, and a lot's row of the menus. The city's owner.
+sc4::Picked PickedAt(int x, int y, bool rewardsUnlocked);
 
 // The exemplar records of an automata manager component (cSC4AutomataManager vslot 0x70 GetExemplarData), each with its default
 // group and the manager's GetSourceBuildingCountForAutomataGroup (vslot 0x94) for it; false when `manager` is not one

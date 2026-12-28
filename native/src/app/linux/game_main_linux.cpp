@@ -188,6 +188,9 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #include "app/NativeJobs.h"
 #include "app/NativeRuntimeWire.h"
 #include "sc4/View3DWin.h"
+#include "sc4/ViewInputControlNetworkTool.h"
+#include "sc4/ViewInputControlZone.h"
+#include "sc4/ViewInputControlPlaceLot.h"
 #include "sc4/WinCatalogView.h"
 #include "sc4/CatalogItem.h"
 #include "gz/WinBtn.h"
@@ -3338,6 +3341,15 @@ int RunScenario(const std::string& path) {
             if (view) view->RunGlobalTerrainTool(tool);
             sc4::cSC4ViewInputControl* current = view ? view->GetCurrentViewInputControl() : nullptr;
             std::printf("terraintool %d: %s, current tool %#x\n", tool, view ? "run" : "no city view", current ? current->GetID() : 0u);
+        } else if (command == "toolinhand") {   // toolinhand [TAG]: the tool on top, and what it places (a lot and its facing, a zone, a network)
+            std::string tag; words >> tag;
+            const platform::CityExclusive onCity("script");
+            sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
+            sc4::cSC4ViewInputControl* tool = view ? view->GetCurrentViewInputControl() : nullptr;
+            if (auto* lot = dynamic_cast<sc4::cSC4ViewInputControlPlaceLot*>(tool)) std::printf("toolinhand %s: lot %08x facing %d\n", tag.c_str(), lot->LotConfigurationId(), lot->InitialFacing());
+            else if (auto* zone = dynamic_cast<sc4::cSC4ViewInputControlZone*>(tool)) std::printf("toolinhand %s: zone %d\n", tag.c_str(), zone->ZoneType());
+            else if (auto* net = dynamic_cast<sc4::cSC4ViewInputControlNetworkTool*>(tool)) std::printf("toolinhand %s: network %u\n", tag.c_str(), net->NetworkType());
+            else std::printf("toolinhand %s: %s\n", tag.c_str(), tool ? typeid(*tool).name() : "none");
         } else if (command == "brushtool") {   // brushtool HEXTYPE: a terrain brush as the landscape menu opens it (InvokeLandscapeTool(type, false))
             std::string hex; words >> hex;
             const std::uint32_t type = std::uint32_t(std::strtoul(hex.c_str(), nullptr, 16));

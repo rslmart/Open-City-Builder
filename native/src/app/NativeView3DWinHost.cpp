@@ -743,7 +743,12 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
     }
     void ShowTipOfTheDay() override { native::ShowTipOfTheDayOnce(); }   // after the view took the focus (Windows 0x007ed0f0)
     cSC4ViewInputControl* CreateSignTool() override { return new cSC4ViewInputControlSignTool(); }
-    cSC4ViewInputControl* CreatePlaceLotTool(std::uint32_t lot) override { return new cSC4ViewInputControlPlaceLot(0, lot, 0, false); }
+    cSC4ViewInputControl* CreatePlaceLotTool(std::uint32_t lot, int facing) override {
+        auto* tool = new cSC4ViewInputControlPlaceLot(0, lot, 0, false);
+        tool->SetFacing(facing);
+        return tool;
+    }
+    sc4::Picked PickedAt(int x, int y) override { return native::PickedAt(x, y, RewardsUnlocked()); }
     cSC4ViewInputControl* CreatePlopTool(int toolKind) override { return new cSC4ViewInputControlPlaceLot(toolKind, 0, 0, false); }
     cSC4ViewInputControl* CreateDemolishTool() override { return native::CreateDemolishTool(); }
     cSC4ViewInputControl* CreateLabelTool() override { return native::CreateLabelTool(); }   // NativeSignLabel.cpp

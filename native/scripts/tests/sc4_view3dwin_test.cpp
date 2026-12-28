@@ -1298,7 +1298,13 @@ struct FakeHost final : IView3DWinHost {
     }
     int placeLots = 0;
     std::uint32_t lastPlaceLot = 0;
-    cSC4ViewInputControl* CreatePlaceLotTool(std::uint32_t lot) override { ++placeLots; lastPlaceLot = lot; return toolToCreate; }
+    int lastFacing = -1;
+    cSC4ViewInputControl* CreatePlaceLotTool(std::uint32_t lot, int facing) override { ++placeLots; lastPlaceLot = lot; lastFacing = facing; return toolToCreate; }
+    Picked picked;   // the "Pick" key: what stands under the pointer, asked with the city
+    int pickAsks = 0, pickX = 0;
+    Picked PickedAt(int x, int) override { platform::AssertCityOwner("the look-up under the pointer"); ++pickAsks; pickX = x; return picked; }
+    std::vector<std::uint32_t> uiSounds;
+    void PlayUISound(std::uint32_t sound) override { uiSounds.push_back(sound); }
     cSC4ViewInputControl* CreateDemolishTool() override { return toolToCreate; }
     std::vector<int> buttonTools;   // a network tool's type as 100 + type, a dispatch tool's as it is
     cSC4ViewInputControl* CreateNetworkTool(int type) override { buttonTools.push_back(100 + type); return toolToCreate; }
@@ -3060,6 +3066,66 @@ void TestMissionTexts(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host) {
     panel->Release();
 }
 
+// Ours, the "Pick" key's command (J), with the city in hand: what the host finds under the pointer becomes the tool, a lot turned as it stands.
+constexpr std::uint32_t kPick = 0x0cbc4f06u, kPickText = 0x0cbc4f07u, kNoSound = 0x495a6d86u;
+void TestPick(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host) {
+    // which tool: a piece of road and rail is a road, a pole a power line; a house and an empty cell give their zone, a farm 7, a landfill 0xe;
+    // a placed lot (zone 0xf) its lot; a tree, water, bare ground and a zone without a tool nothing
+    const auto of = [](std::uint32_t networks, std::uint32_t zone, std::uint32_t lot) { const Picked p = PickedOf(networks, zone, lot, 6); return std::tuple(p.kind, p.id, p.facing); };
+    CHECK(of(1u << 0 | 1u << 1, 0, 0) == std::tuple(Picked::kNetwork, 0u, 0) && of(1u << 5, 2, 9) == std::tuple(Picked::kNetwork, 5u, 0));
+    CHECK(of(0, 1, 9) == std::tuple(Picked::kZone, 1u, 0) && of(0, 5, 0) == std::tuple(Picked::kZone, 5u, 0) && of(0, 7, 9) == std::tuple(Picked::kZone, 7u, 0));
+    CHECK(of(0, 0xe, 9) == std::tuple(Picked::kZone, 0xeu, 0) && of(0, 0xf, 9) == std::tuple(Picked::kLot, 9u, 2));
+    CHECK(of(0, 0, 0) == std::tuple(Picked::kNone, 0u, 0) && of(0, 0xa, 0) == std::tuple(Picked::kNone, 0u, 0));
+    struct { int placeLots, zoningAsks, pickAsks; std::uint32_t lastPlaceLot; std::vector<int> buttonTools; std::vector<std::uint32_t> toolTypes; } const before{
+        host.placeLots, host.zoningAsks, host.pickAsks, host.lastPlaceLot, host.buttonTools, host.toolTypes};
+    const bool zones = std::exchange(host.canZone, true);
+    cSC4ViewInputControl* const made = std::exchange(host.toolToCreate, nullptr);
+    const int panel = std::exchange(View3DWinTestAccess::CurrentPanel(view), 1);
+    for (int facing = 0; facing < 4; ++facing) {   // a plug-in's lot has a number as any other
+        host.picked = {.kind = Picked::kLot, .id = 0x8bd88057u, .facing = facing};
+        view.ProcessViewCommand(kPick);
+        CHECK(host.lastPlaceLot == 0x8bd88057u && host.lastFacing == facing && host.pickX == 33 && host.pickAsks == before.pickAsks + facing + 1);
+    }
+    host.picked = {.kind = Picked::kNetwork, .id = 3};
+    view.ProcessViewCommand(kPick);
+    CHECK(!host.buttonTools.empty() && host.buttonTools.back() == 103);
+    host.picked = {.kind = Picked::kZone, .id = 7};
+    view.ProcessViewCommand(kPick);
+    CHECK(!host.toolTypes.empty() && host.toolTypes.back() == 7);
+    // nothing to pick: the "no" sound and no tool. A reward that stands: its menu item's name and text at the cursor, no tool either
+    const int lots = host.placeLots, asks = host.pickAsks;
+    const std::size_t sounds = host.uiSounds.size();
+    host.picked = {};
+    view.ProcessViewCommand(kPick);
+    CHECK(host.uiSounds.size() == sounds + 1 && host.uiSounds.back() == kNoSound && host.placeLots == lots);
+    host.picked = {.kind = Picked::kLot, .id = 0x77, .enabled = false, .name = "City hall", .text = "Seat.\n\nOne in Oakville only."};
+    view.ProcessViewCommand(kPick);
+    auto& texts = View3DWinTestAccess::CursorText(view);
+    CHECK(host.placeLots == lots && host.uiSounds.size() == sounds + 1 && !texts.empty() && texts.back().key == kPickText);
+    CHECK(!texts.empty() && std::string(texts.back().line1.ToChar()) == "City hall" && std::string(texts.back().line2.ToChar()) == "Seat.\n\nOne in Oakville only.");
+    host.picked = {.kind = Picked::kZone, .id = 2};   // the next one takes the text away
+    view.ProcessViewCommand(kPick);
+    CHECK(texts.empty() || texts.back().key != kPickText);
+    // not in the god panels nor in My Sim's, not while a press has the mouse, and not in a city that has no mayor yet
+    CHECK(host.pickAsks == asks + 3);
+    for (const int other : {0, 2, 4}) {
+        View3DWinTestAccess::CurrentPanel(view) = other;
+        view.ProcessViewCommand(kPick);
+    }
+    View3DWinTestAccess::CurrentPanel(view) = 1;
+    cIGZWin* const capture = std::exchange(mgr.capture, view.AsIGZWin());
+    view.ProcessViewCommand(kPick);
+    mgr.capture = capture;
+    host.canZone = false;
+    view.ProcessViewCommand(kPick);
+    CHECK(host.pickAsks == asks + 3 && host.toolTypes.back() == 2);
+    View3DWinTestAccess::CurrentPanel(view) = panel;
+    host.canZone = zones;
+    host.toolToCreate = made;
+    host.placeLots = before.placeLots, host.lastPlaceLot = before.lastPlaceLot, host.zoningAsks = before.zoningAsks;
+    host.buttonTools = before.buttonTools, host.toolTypes = before.toolTypes;
+}
+
 void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, ControlLog& log) {
     const auto wait = [](auto&& until) {
         for (const double limit = platform::PerfNowMs() + 5000; !until(); std::this_thread::sleep_for(std::chrono::milliseconds(1)))   // asked once: a second wake has the city again
@@ -3307,6 +3373,68 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
             CHECK(wait(done));
         }
         CHECK(host.lastPlaceLot == 7 && zoneLog.inits == 1);
+        const WithoutCity free;
+        CHECK(!view.ProcessViewCommand(0x6a935cf1, false) && wait(done) && !view.GetCurrentViewInputControl());
+    }
+    {   // ours, the "Pick" key (J): the main thread hears the shortcut and sends the look-up into the tools' line, where the city's owner makes it and the tool
+        host.accelerator.command = kPick;
+        const int panel = std::exchange(View3DWinTestAccess::CurrentPanel(view), 1);
+        const auto press = [&](bool hold = false) {   // the key, and the main thread's part of it; hold: its step in the tools' line waits
+            CHECK(key(0x4a, true) && wait(done));
+            hooks.stops = hold;
+            platform::ToolReplyQueue().Run();
+        };
+        host.picked = {.kind = Picked::kLot, .id = 0x8bd88057u, .facing = 3};
+        const int asks = host.pickAsks;
+        zoneLog.inits = 0;
+        platform::ToolEventQueue().Publish(view.ToolsNow());
+        {
+            const WithoutCity free;
+            CHECK(view.GZOnMouseMove(61, 20, 0));
+            press();
+            CHECK(wait(done));
+        }
+        CHECK(host.pickAsks == asks + 1 && host.pickX == 33 && host.lastPlaceLot == 0x8bd88057u && host.lastFacing == 3);
+        CHECK(zoneLog.inits == 1);
+        CHECK(view.GetCurrentViewInputControl() == host.toolToCreate);
+        // pulled down between the key and its turn: nothing is found, the "no" sound, and the tool in hand stays
+        const std::size_t sounds = host.uiSounds.size();
+        {
+            const WithoutCity free;
+            press(true);
+            CHECK(!platform::ToolEventQueue().Empty());
+        }
+        host.picked = {};
+        hooks.stops = false;
+        {
+            const WithoutCity free;
+            CHECK(wait(done));
+        }
+        CHECK(host.pickAsks == asks + 2 && host.uiSounds.size() == sounds + 1 && zoneLog.inits == 1 && view.GetCurrentViewInputControl() == host.toolToCreate);
+        // another tool taken behind the key, before its turn: both in the player's order, so the later one is in hand
+        host.picked = {.kind = Picked::kNetwork, .id = 3};
+        host.buttonTools.clear();
+        {
+            const WithoutCity free;
+            press(true);
+            CHECK(!view.ProcessViewCommand(0x6a935dc0, false));   // the road tool
+        }
+        hooks.stops = false;
+        {
+            const WithoutCity free;
+            CHECK(wait(done));
+        }
+        CHECK(host.buttonTools == std::vector<int>({103, 100}));
+        // a tool (or a text field) that takes the key keeps it: no shortcut is asked for
+        zoneLog.handleKeyDown = true;
+        {
+            const WithoutCity free;
+            press();
+            CHECK(wait(done));
+        }
+        zoneLog.handleKeyDown = false;
+        CHECK(host.pickAsks == asks + 3 && !zoneLog.keys.empty() && zoneLog.keys.back() == 0x4a);
+        View3DWinTestAccess::CurrentPanel(view) = panel;
         const WithoutCity free;
         CHECK(!view.ProcessViewCommand(0x6a935cf1, false) && wait(done) && !view.GetCurrentViewInputControl());
     }
@@ -5307,6 +5435,7 @@ int main() {
         CHECK(view->SetCurrentViewInputControl(stacked, 0));
         stacked->Release();
 
+        TestPick(*view, mgr, host);
         TestToolsOnSimThread(*view, mgr, host, stackLog);
         stacked = new TestControl(stackLog);   // that emptied the stack
         stacked->AddRef();

@@ -128,6 +128,10 @@ int main() {
         const std::vector<BuildingRow> found = rows();
         CHECK(found.size() == 1 && !found[0].enabled && found[0].id == 0x77 && found[0].description == "Teaches.\n\nOne in Oakville only.");
     }
+    {   // ours, the "Pick" key: the one building alone, whatever menu's groups are asked for (a plug-in's own too), with the same reason
+        const std::vector<BuildingRow> none = native::BuildingRows({}, {}, false, {}), one = native::BuildingRows({}, {}, false, {}, kSchool.instance);
+        CHECK(none.empty() && one.size() == 1 && !one[0].enabled && one[0].id == 0x77 && one[0].description == "Teaches.\n\nOne in Oakville only.");
+    }
     // a vehicle: its exemplar is the item; the picture says whether there is a mission, a standing building enables it and takes its text
     cSCPropertyHelp::SetPropertyValue(holder, 0x8bbd735e, std::uint32_t{1});
     cSCPropertyHelp::SetPropertyValue(holder, 0x8a2602b8, std::uint32_t{0x11});

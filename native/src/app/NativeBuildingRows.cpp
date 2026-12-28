@@ -69,7 +69,7 @@ bool AnyIn(const std::vector<std::uint32_t>& values, const std::set<std::uint32_
 }  // namespace
 
 std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude, bool rewardsUnlocked,
-                                      const sc4::submenus::Request& request) {
+                                      const sc4::submenus::Request& request, std::uint32_t only) {
     const double began = platform::PerfNowMs();   // the city's owner makes no step meanwhile
     std::vector<BuildingRow> rows;
     auto* civic = Component<cSC4CivicBuildingSimulator>(CityComponent::CivicBuildingSimulator, kGZCLSID_cSC4CivicBuildingSimulator);
@@ -82,7 +82,7 @@ std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, co
     detokenizer->AddRef();
     int rewardsListed = 0, rewardsEnabled = 0;   // SC4_DEBUG: the menu's reward items
     std::vector<std::uint32_t> types;
-    NativeAllBuildingTypes(types);
+    only ? types.push_back(only) : NativeAllBuildingTypes(types);
     for (std::uint32_t type : types) {
         const BuildingProfile* profile = NativeBuildingProfile(type);
         if (!profile || (profile->categoryFlags & 7) != 0) continue;   // R / C / I buildings grow, they are not plopped
@@ -94,7 +94,7 @@ std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, co
         // Shown when one occupant group is included and none is excluded. memo.submenus.dll (Windows 007f0073) decides first
         // where its submenus and rules place the building, the occupant groups only when they leave it open.
         std::vector<std::uint32_t> groups;
-        const int inMenu = sc4::submenus::On() ? sc4::submenus::BuildingInMenu(holder, request) : 2;
+        const int inMenu = only ? 1 : sc4::submenus::On() ? sc4::submenus::BuildingInMenu(holder, request) : 2;
         const bool listed = inMenu == 1 || (inMenu == 2 && cSCPropertyHelp::GetPropertyValue(holder, kPropOccupantGroups, groups) &&
                                             AnyIn(groups, include) && !AnyIn(groups, exclude));
         std::uint32_t lot = 0;
