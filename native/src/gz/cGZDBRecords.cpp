@@ -11,10 +11,8 @@
 
 namespace {
 constexpr std::uint32_t kInitialSpillSize = 2000001;   // constructor: records of at least this size
+constexpr std::uint32_t kTempFileBuffer = 0x10000;     // the original leaves the default 0x200
 constexpr std::uint32_t kWriteSpillSize = 2000000;     // SetFieldVoid: position+length reaching this
-// port: read and write buffer of a record's temporary file (the original leaves cRZFile's 512 bytes). A save goes back into
-// each object for its size and checksum, which costs no disk access while the object is still in the buffer.
-constexpr std::uint32_t kSpillBufferSize = 0x10000;
 }
 
 // ------------------------------------------------------------------------------------------ RAM
@@ -156,7 +154,7 @@ cGZDBWriteRecordPackedFile::cGZDBWriteRecordPackedFile(std::uint32_t fileOffset,
         if (cRZFile::MakeTempPathName(path, nullptr)) {
             tempFile_ = new cRZFile(path);
             tempFile_->AddRef();
-            tempFile_->SetBuffering(kSpillBufferSize, kSpillBufferSize);
+            tempFile_->SetBuffering(kTempFileBuffer, kTempFileBuffer);
             bool ok = tempFile_->Open(3, 3, 1);
             if (ok) {
                 std::vector<std::uint8_t> chunk(0x4000);
@@ -169,7 +167,7 @@ cGZDBWriteRecordPackedFile::cGZDBWriteRecordPackedFile(std::uint32_t fileOffset,
                     wrote = tempFile_->Write(chunk.data(), n);
                     done += n;
                 }
-                if (ok && wrote) tempFile_->SeekToPosition(0);
+                if (ok && wrote && tempFile_->Flush()) tempFile_->SeekToPosition(0);
                 else ok = false;
             }
             if (!ok) DiscardTemporaryFile();
@@ -177,7 +175,7 @@ cGZDBWriteRecordPackedFile::cGZDBWriteRecordPackedFile(std::uint32_t fileOffset,
     }
     if (!tempFile_) {
         buffer_.resize(size);
-        loaded_ = read(buffer_.data(), 0, size);
+        readFailed_ = !read(buffer_.data(), 0, size);
     }
 }
 
@@ -219,7 +217,7 @@ bool cGZDBWriteRecordPackedFile::WakeTemporaryFile() {
     if (restPath_.Strlen() == 0) return true;
     auto* file = new cRZFile(restPath_);
     file->AddRef();
-    file->SetBuffering(kSpillBufferSize, kSpillBufferSize);
+    file->SetBuffering(kTempFileBuffer, kTempFileBuffer);
     if (!file->Open(3, 2, 1)) {
         file->Release();
         return false;
@@ -256,11 +254,11 @@ bool cGZDBWriteRecordPackedFile::SpillToTemporaryFile() {
     if (!cRZFile::MakeTempPathName(path, nullptr)) return false;
     tempFile_ = new cRZFile(path);
     tempFile_->AddRef();
-    tempFile_->SetBuffering(kSpillBufferSize, kSpillBufferSize);
+    tempFile_->SetBuffering(kTempFileBuffer, kTempFileBuffer);
     if (!tempFile_->Open(3, 3, 1)) { DiscardTemporaryFile(); return false; }
     tempFile_->SeekToPosition(0);
     tempFile_->SetLength(0);
-    if (!tempFile_->Write(buffer_.data(), static_cast<std::uint32_t>(buffer_.size()))) {
+    if (!tempFile_->Write(buffer_.data(), static_cast<std::uint32_t>(buffer_.size())) || !tempFile_->Flush()) {
         DiscardTemporaryFile();
         return false;
     }

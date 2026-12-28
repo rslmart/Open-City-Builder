@@ -3,6 +3,7 @@
 // components (SL::spCity vslots 0x2b0 / 0x180 / 0x158 / 0x160), the message server, the animation tick manager and the city renderer's
 // view utilities.
 #include <cstdio>
+#include <type_traits>
 
 #include "app/NativeCheats.h"
 #include "app/NativeAnimationTicks.h"
@@ -15,6 +16,7 @@
 #include "sc4/AutomataAttractor.h"
 #include "sc4/AutomataControllerManager.h"
 #include "sc4/AutomataScriptSystem.h"
+#include "sc4/CommonIIDs.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/cSC424HourClock.h"
 #include "sc4/cSC4City.h"
@@ -27,13 +29,23 @@ using namespace sc4;
 
 template <class T> T* CityComponentAs(CityComponent component) {
     cSC4City* city = HostCity();
-    return city ? dynamic_cast<T*>(city->GetComponent(component)) : nullptr;
+    cIGZUnknown* object = city ? city->GetComponent(component) : nullptr;
+    if constexpr (!std::is_base_of_v<cIGZUnknown, T>) {   // a class kept as plain C++ is held by its adapter: only this id answers it
+        void* plain = nullptr;
+        return object && object->QueryInterface(kGZIID_PlainObject, &plain) ? static_cast<T*>(plain) : nullptr;
+    }
+    return dynamic_cast<T*>(object);
 }
 
 // The controller manager's view of the city's 24-hour clock (cISC424HourClock vslots 0x50 / 0x68: GetHour / GetMinute).
 class ClockView final : public IControllerClock {
 public:
-    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    // The save writes the clock as a reference (Windows 0x005174d0): the city's clock component answers for this view.
+    bool QueryInterface(std::uint32_t iid, void** out) override {
+        cSC4City* city = HostCity();
+        cIGZUnknown* clock = city ? city->GetComponent(CityComponent::Clock24Hour) : nullptr;
+        return iid == kGZIID_cIGZSerializable && clock && clock->QueryInterface(iid, out);
+    }
     std::uint32_t AddRef() override { return ++refs_; }
     std::uint32_t Release() override { return refs_ > 0 ? --refs_ : 0; }   // static: never deleted
     int Hour() override { cSC424HourClock* c = CityComponentAs<cSC424HourClock>(CityComponent::Clock24Hour); return c ? static_cast<int>(c->GetHour()) : 0; }

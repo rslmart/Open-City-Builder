@@ -121,9 +121,9 @@ bool cSC4UndergroundCustomView::ContinueFrom(cISC4CustomView* previous) {
     return old->ShutdownCustomView();
 }
 
-// 0x0013ad46 (Windows 0x00659500): the surface pieces of a cell turn translucent (flag 0x4000, then alpha 0x40) and tell their
-// model. The original tells it three times over (the flag's own alpha 0x80, the alpha 0x40, and the message again) and the model
-// maker builds the piece's model again for each, all three from the piece as it is by then; the port tells it once.
+// 0x0013ad46: the surface pieces of a cell turn translucent (flag 0x4000, then alpha 0x40) and tell their model. The original
+// (Windows 0x00659500) sends the same change message three times, for the flag, for the alpha and by itself, and each can have the
+// piece's model built again: here one message goes out, once the piece has both.
 void cSC4UndergroundCustomView::SetRoadsTranslucent(int x, int z) {
     if (!g_host) return;
     std::list<cISC4Occupant*> occupants;

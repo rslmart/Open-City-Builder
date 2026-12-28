@@ -20,7 +20,9 @@ public static class GameStarter
     {
         var start = new ProcessStartInfo(GameBinary) { UseShellExecute = false };
         foreach (string argument in arguments) start.ArgumentList.Add(argument);
-        if (LauncherSettings.Load().SaveFolder is { Length: > 0 } saves) start.ArgumentList.Add("-UserDir:" + saves);   // the game's own switch
+        LauncherSettings settings = LauncherSettings.Load();
+        if (settings.Language is { Length: > 0 } language && !GameLanguages.ChosenIn(arguments)) start.ArgumentList.Add("-l:" + language);
+        if (settings.SaveFolder is { Length: > 0 } saves) start.ArgumentList.Add("-UserDir:" + saves);   // the game's own switch
         start.Environment["SC4_GAME_DIR"] = gameFolder;
         return Process.Start(start) ?? throw new InvalidOperationException("The game did not start: " + GameBinary);
     }

@@ -29,6 +29,7 @@
 
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeModelMaker.h"
+#include "app/NativeRenderProperties.h"
 #include "gz/cGZPersistResourceManager.h"
 #include "gz/cIGZMessage2.h"
 #include "rz/cRZRandom.h"
@@ -189,9 +190,7 @@ public:
             DetectShores();
             CreateRipples();
         }
-        // The original also needs cSC4RenderProperties kRenderWaterEffects (bool 3, on by default); the native application
-        // has no global render properties (View3D host GlobalRenderProperties), so the default holds.
-        if (shores_.empty()) return;
+        if (shores_.empty() || !RenderBool(kRenderWaterEffects)) return;   // Windows 0x00761ff0
         if (!stateReady_) {
             state_.PackRenderState(true, false, true, false, true, 1, true, 3, 4, 5, -1, -1.0f, 1, -1);
             stateReady_ = true;

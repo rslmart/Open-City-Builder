@@ -164,6 +164,7 @@ int main() {
     setenv("SC4_SCENECHECK", "1", 1);
     LightHost host;
     SL::spRenderProperties = &host.properties;
+    host.properties.SetIntValue(native::kRenderShadowQuality, 5);   // as the game's graphics rules set it; 2 or lower is the plain pass
     cSCPropertyHelp::SetPropertyValue(host.holder, kLightingPropSunDirection, 45.0f);
     cSCPropertyHelp::SetPropertyValue(host.holder, kLightingPropSunPitch, 30.0f);
     cSC4LightingManager lighting(&host);
@@ -354,6 +355,8 @@ int main() {
         CHECK(change("light", [&](int n) { CHECK(lighting.SetTimeOfDay(n ? 0.0f : 5.5f)); }));
         CHECK(lighting.SetTimeOfDay(12.0f));
         CHECK(change("view", [&](int) { LightingManagerTunables().shadowStrength -= 0.1f; }));
+        CHECK(change("view", [&](int n) { host.properties.SetBoolValue(native::kRenderShadows, n != 0); }));
+        CHECK(change("view", [&](int n) { host.properties.SetBoolValue(native::kRenderUseSecondStage, n != 0); }));   // the plain pass
         ++frame;   // a texture's number is only asked for when it is drawn: one live picture, then the overlay is sent again
         CHECK(draw(false) && std::strcmp(ground.shadowCount.cause, "texture") == 0);
         extract();

@@ -337,7 +337,7 @@ struct BuildingDevelopment final : IPlaceLotBuildingDevelopment {
         return WithBuildingExemplar(type, [](cISCPropertyHolder* h) { return h->HasProperty(kFireStationRadius); });
     }
     // spPoliceSim / spFireProtectionSim / spResidentialSim GetOccupantCoverage(preview occupant, fraction, &radius, &ringRadius),
-    // with the building exemplar standing in for the preview occupant's property holder (its budget item is not locally funded yet:
+    // with the building exemplar standing in for the preview occupant's property holder (a building being placed is never locally funded:
     // the department's funding applies).
     bool BuildingCoverageRadius(std::uint32_t type, int category, float fraction, float& radius, float& ringRadius) override {
         return WithBuildingExemplar(type, [&](cISCPropertyHolder* holder) {

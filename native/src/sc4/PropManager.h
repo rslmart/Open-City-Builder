@@ -108,6 +108,9 @@ public:
     // spView3D vslot 0x48 GetCurrentViewFilterInfo: the view's filter object (one reference), or null.
     virtual cIGZUnknown* CurrentViewFilter() { return nullptr; }
     virtual float TerrainAltitude(float x, float z) { (void)x; (void)z; return 0.0f; }   // spTerrain vslot 0x30
+    // SL::spOccupantManager / SL::spLotManager, borrowed: the save names both (Windows 0x004a2430).
+    virtual cIGZUnknown* OccupantManagerObject() { return nullptr; }
+    virtual cIGZUnknown* LotManagerObject() { return nullptr; }
     // new cSC4TextDecalOccupant (the TextDecal command's label); null without text decals
     virtual cISC4TextDecalOccupant* NewTextDecal() { return nullptr; }
 };

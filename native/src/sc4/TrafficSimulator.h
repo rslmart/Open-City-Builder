@@ -453,13 +453,16 @@ public:
     std::uint8_t SwitchModeMaskAt(int x, int z) const;
     const std::unordered_map<std::uint32_t, TransitSwitch>& TransitSwitches() const { return transitSwitches_; }
     // traffic-network.md §4.7.2: the rules of a property's raw bytes (4 per rule) for a lot facing, with the flags and the "to" mask.
-    static void ReadTransitSwitchRules(TransitSwitch& out, const std::vector<std::uint8_t>& bytes, int facing);
+    // They replace the switch's rules, or with `append` follow the ones a saved switch already has.
+    static void ReadTransitSwitchRules(TransitSwitch& out, const std::vector<std::uint8_t>& bytes, int facing, bool append = false);
     bool ActivateTransitSwitch(ITrafficLot* lot);                  // §4.7.1 steps 1-5; true when a switch was made
     bool DeactivateTransitSwitch(const SC4RectInt32& rect);        // §4.7.5 step 1 without the rebuild
     void ApplyTransitSwitches(const SC4RectInt32& r1);             // §4.7.4, the switch phase of DoConnectionsChanged
     void FerryConnectionsChanged(const SC4RectInt32& r1);          // §4.9.2, the ferry phase of DoConnectionsChanged
     // An id over one cell of the switch grid (what a loaded record's grid gives).
     void SetSwitchIdAt(int x, int z, std::uint32_t id);
+    std::size_t LoadedSwitchCount() const { return loaded_.switches.size(); }                                       // tests
+    cIGZUnknown* LoadedSwitchBuilding(std::size_t i) const { return loaded_.switches[i].building.get(); }
     std::list<TransitStationRecord>& TransitStations() { return transitStations_; }   // +0x1e8
     // 0x10008d8bc: the switch under the cell, or the station whose lot covers it; false when there is neither.
     bool GetTransitSwitchQueryData(int x, int z, TransitSwitchQueryData& out);
@@ -970,8 +973,9 @@ private:
     bool ReduceEdgeDensities(const cSC4LimitTimer& timer);   // state 6 (0x007110B0)
     void ReduceTransitSwitches();                    // state 3
     void BumpCellCount(int type, bool inserted);
-    void NetworkBookkeeping(cSC4NetworkOccupant* occupant, bool inserted, bool budgets);   // §3.6
+    void NetworkBookkeeping(cSC4NetworkOccupant* occupant, bool inserted);   // §3.6
     void SyncBudgetCounters();
+    void RestoreTransitSwitches(std::vector<std::unique_ptr<ITrafficLot>>& lots);   // the saved table and grids become live
     template <class T> cSC4SimGrid<T>* MakeGrid(std::uint32_t id, int tract);
     template <class T> void AdoptSavedGrid(cSC4SimGrid<T>*& member, std::uint32_t id);   // Init keeps what Read loaded
     // §3.5: the record's cycle position and accumulators, kept by Read (which runs before Init) for DoPostCityInit to resume from
@@ -992,10 +996,13 @@ private:
         std::vector<std::pair<std::uint16_t, cSCPropertyHolder>> pools;   // capacities and arrivals per neighbouring city
         std::vector<std::vector<std::uint8_t>> destinations;                // the destination map, [x + 1][z + 1]
         std::array<std::uint32_t, 4> freeDestinations{};
-        // The saved transit switches' traffic, by building: the port activates the switches afresh from their lots
-        // (DoPostCityInit) and gives each its saved load and counters back.
-        struct SwitchTraffic { cRetainedReference building; float traffic = 0, usage = 0, percent = 0; };
-        std::vector<SwitchTraffic> switches;
+        // The transit switch table with each switch's building, and the two grids over the switches' cells; DoPostCityInit
+        // makes them live (RestoreTransitSwitches).
+        struct SavedSwitch { std::uint32_t id = 0; cRetainedReference building; TransitSwitch entry; };
+        std::vector<SavedSwitch> switches;
+        cRetainedReference switchModeGrid, switchIdGrid;
+        std::uint32_t nextSwitchId = 1;
+        std::uint8_t continueSearch = 0;             // +0x880: only read and written, never used (the live flag is +0x881)
         // Every grid the record referenced (Init adopts the ones the port models, by instance id).
         std::vector<cRetainedReference> grids;
         // Fields the port does not model, written back as the file had them (traffic-simulator.md §6.1: "an internal

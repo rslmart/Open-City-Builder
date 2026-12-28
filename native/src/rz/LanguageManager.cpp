@@ -552,6 +552,7 @@ bool cRZLanguageManager::SetCurrentLanguage(std::uint32_t language) {   // 0x100
         cRZString locale;
         if (GetLanguageRuntimeLibraryName(locale, language)) {
             std::setlocale(LC_ALL, locale.ToChar());
+            std::setlocale(LC_NUMERIC, "C");   // the game's data and scripts write numbers with a period
             return true;
         }
     }

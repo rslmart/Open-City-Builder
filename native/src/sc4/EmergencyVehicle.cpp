@@ -80,7 +80,7 @@ bool cSC4EmergencyVehicle::Read(cIGZIStream& stream) {
 bool cSC4EmergencyVehicle::DoAnimationTick(std::uint32_t unknown, float milliseconds) {
     const bool result = cSC4Vehicle::DoAnimationTick(unknown, milliseconds);
     if (CheckAutomataFlag(0x80) && !GetMarkedForRemove()) {
-        RemoveSurroundingAutomata(networkOccupant_, 0);
+        RemoveSurroundingAutomata(networkOccupant_, emergencyHost_ ? emergencyHost_->Tuning().surroundingDepth : 0);   // Windows 0x0052f425
         if (emergencyHost_) {
             float position[3];
             GetPosition(position);

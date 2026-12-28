@@ -5,7 +5,6 @@
 //
 // FindPipeOccupant / FindPipeConnectionOccupant (0x0012cca4 / 0x0012cbb8) are the network manager's pipe queries (its host forwards
 // them here with the city's occupant manager, which the original reads from SL::spOccupantManager).
-// The destructor traps as the underground tool's does: the tool is never destroyed.
 #pragma once
 #include <cstdint>
 

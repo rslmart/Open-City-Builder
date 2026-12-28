@@ -263,6 +263,32 @@ int main() {
     }, &ctx);
     CHECK(ctx.visited == 3 && root->GetChildCount() == 2 && !root->ChildExists(1u));
 
+    {   // a filter that closes its window: the message's pass leaves the filters and the window alone
+        struct Closer final : cIGZWinMessageFilter {
+            cGZWin* parent = nullptr;
+            int refs = 1, asked = 0;
+            bool answer = false;
+            bool QueryInterface(std::uint32_t, void**) override { return false; }
+            std::uint32_t AddRef() override { return ++refs; }
+            std::uint32_t Release() override { return --refs; }
+            bool DoMessage(cIGZWin* window, cGZMessage&) override { ++asked; parent->ChildDelete(window); return answer; }
+        };
+        for (bool answer : {false, true}) {
+            Closer first, second;
+            first.parent = second.parent = root;
+            first.answer = answer;
+            auto* closing = new cGZWin(&mgr);
+            root->ChildAdd(closing);
+            closing->Init();
+            closing->AddMessageFilter(&first);
+            closing->AddMessageFilter(&second);
+            cGZMessage m{};
+            m.type = kGZMsgCommand;
+            CHECK(root->SendMsg(closing, m));
+            CHECK(first.asked == 1 && second.asked == 0 && first.refs == 1 && second.refs == 1);
+        }
+    }
+
     // teardown: deleting all children
     CHECK(root->ChildDeleteAll() && root->GetChildCount() == 0);
     root->Release();

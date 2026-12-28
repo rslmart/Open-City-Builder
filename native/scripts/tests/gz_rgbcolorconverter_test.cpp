@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "gz/ColorConversion.h"
 #include "gz/RGBColorConverter.h"
 
 static int failures = 0;
@@ -81,6 +82,23 @@ int main() {
         std::uint8_t d1 = 5; const std::uint8_t s1 = 9;
         bad.Convert(&d1, 1, &s1, 1, 1, 1);
         CHECK(d1 == 5);
+    }
+    // the hue conversions round each byte to nearest
+    {
+        std::uint8_t r = 0, g = 0, b = 0;
+        nGZColor::HSBToRGB(0.0f, 0.0f, 0.503f, r, g, b);   // 128.265
+        CHECK(r == 128 && g == 128 && b == 128);
+        nGZColor::HSBToRGB(0.0f, 0.0f, 0.501f, r, g, b);   // 127.755
+        CHECK(r == 128 && g == 128 && b == 128);
+        std::uint8_t h = 0, s = 0, v = 0;
+        nGZColor::RGBToHSB(std::uint8_t(0), std::uint8_t(255), std::uint8_t(0), h, s, v);   // 120 degrees = 85
+        CHECK(h == 85 && s == 255 && v == 255);
+        nGZColor::RGBToHSB(std::uint8_t(255), std::uint8_t(255), std::uint8_t(0), h, s, v);   // 60 degrees = 42.5: the even byte
+        CHECK(h == 42);
+        nGZColor::RGBToHSB(std::uint8_t(255), std::uint8_t(0), std::uint8_t(255), h, s, v);   // 300 degrees = 212.5
+        CHECK(h == 212);
+        nGZColor::RGBToHSB(std::uint8_t(255), std::uint8_t(16), std::uint8_t(0), h, s, v);   // 3.76 degrees = 2.67
+        CHECK(h == 3);
     }
     if (failures == 0) std::printf("gz_rgbcolorconverter OK\n");
     return failures == 0 ? 0 : 1;

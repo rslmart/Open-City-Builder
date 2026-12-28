@@ -162,7 +162,7 @@ bool cRZFile::Open(int access, int creation, int shareFlags) {
     shareFlags_ = shareFlags;
     fdPosition_ = position_ = static_cast<int>(::lseek(fd_, 0, SEEK_CUR));
     readWindowOffset_ = readWindowCount_ = 0;
-    writeFileOffset_ = writeFill_ = writeAt_ = 0;
+    writeFileOffset_ = writeFill_ = 0;
     writeFailed_ = false;
     return true;
 }
@@ -247,19 +247,14 @@ bool cRZFile::FlushWriteBuffer() {
             break;
         }
     }
-    // The whole buffer went out, but the write position was inside it: the descriptor goes back there
-    if (ok && writeAt_ != writeFill_ && ::lseek(fd_, writeAt_ - writeFill_, SEEK_CUR) == -1) {
-        NoteErrno();
-        ok = false;
-    }
     if (ok) {
-        fdPosition_ += writeAt_;
+        fdPosition_ += done;
     } else {
         writeFailed_ = true;
         fdPosition_ = static_cast<int>(::lseek(fd_, 0, SEEK_CUR));
     }
     writeFileOffset_ = fdPosition_;
-    writeFill_ = writeAt_ = 0;
+    writeFill_ = 0;
     return ok;
 }
 
@@ -308,18 +303,16 @@ std::uint32_t cRZFile::Seek(int offset, int origin) {
     if (origin != 0 && origin != 2) {
         if (origin != 1) return static_cast<std::uint32_t>(Position());
         // Relative seek: honour buffered (logical) position when it differs from the descriptor's.
-        bool same = fdPosition_ == position_;
+        bool same = fdPosition_ == position_ && writeFill_ == 0;
         int base = same ? 0 : position_;
         origin = same ? 1 : 0;
         offset += base;
     }
-    // Port: a seek to a place among the bytes still waiting in the write buffer only moves the write position (the original
-    // empties the buffer at every seek). A save goes back into each object to fill in its size and checksum.
-    const std::int64_t target = origin == 1 ? std::int64_t{position_} + offset : offset;
-    if (writeFill_ != 0 && !writeFailed_ && origin != 2 && target >= writeFileOffset_ && target <= std::int64_t{writeFileOffset_} + writeFill_) {
-        position_ = static_cast<int>(target);
-        writeAt_ = position_ - writeFileOffset_;
-        return static_cast<std::uint32_t>(position_);
+    // The original empties the write buffer at every seek (Windows 0x0091895a). A save goes back into each object it writes to fill
+    // in its size and checksum: a place that is still in the buffer is reached without writing it out.
+    if (origin == 0 && InWriteBuffer(offset)) {
+        position_ = offset;
+        return static_cast<std::uint32_t>(offset);
     }
     FlushWriteBuffer();
     int result = static_cast<int>(::lseek(fd_, offset, origin));
@@ -365,15 +358,17 @@ bool cRZFile::FillReadBuffer() {
 bool cRZFile::ReadWithCount(void* destination, std::uint32_t& count) {
     if (!open_) return false;
     if (count == 0) return true;
-    if (access_ == 3 && !writeFailed_ && count <= static_cast<std::uint32_t>(writeFill_ - writeAt_)) {   // port: all of it still waits in the write buffer
-        std::memcpy(destination, writeBuffer_.data() + writeAt_, count);
-        writeAt_ += static_cast<int>(count);
+    auto* out = static_cast<std::uint8_t*>(destination);
+    if (InWriteBuffer(position_) && count <= static_cast<std::uint32_t>(writeFileOffset_ + writeFill_ - position_)) {
+        std::memcpy(out, writeBuffer_.data() + (position_ - writeFileOffset_), count);
         position_ += static_cast<int>(count);
         return true;
     }
-    if (writeFill_ != 0) FlushWriteBuffer();
+    if (writeFill_ != 0) {
+        FlushWriteBuffer();
+        if (!SyncDescriptor()) return false;
+    }
 
-    auto* out = static_cast<std::uint8_t*>(destination);
     if (readBufferSize_ == 0) {  // unbuffered
         ssize_t n = ::read(fd_, out, count);
         bool ok = static_cast<int>(n) != -1;
@@ -427,31 +422,49 @@ bool cRZFile::Write(const void* source, std::uint32_t byteCount) {
     return ok && count == byteCount;
 }
 
+// After the buffer is written out the descriptor stands at its end, the position may be inside it.
+bool cRZFile::SyncDescriptor() {
+    if (fdPosition_ == position_) return true;
+    if (static_cast<int>(::lseek(fd_, position_, SEEK_SET)) != position_) {
+        NoteErrno();
+        writeFailed_ = true;   // port: the next bytes would go to another place than asked
+        return false;
+    }
+    fdPosition_ = position_;
+    return true;
+}
+
 bool cRZFile::FillWriteBuffer(const std::uint8_t* data, int count) {
     bool ok = true;
     if (count <= 0) return ok;
+    if (writeFill_ != 0 && position_ != writeFileOffset_ + writeFill_) {   // a seek went back into the buffer
+        const int at = position_ - writeFileOffset_;
+        const int inside = std::min(count, writeFill_ - at);
+        std::memcpy(writeBuffer_.data() + at, data, static_cast<std::size_t>(inside));
+        data += inside;
+        count -= inside;
+        if (count == 0) return ok;
+    }
     if (writeBuffer_.empty()) writeBuffer_.resize(writeBufferSize_);
     if (writeFill_ == 0) writeFileOffset_ = fdPosition_;
     int capacity = static_cast<int>(writeBufferSize_);
-    if (capacity < writeAt_ + count) {
+    if (capacity < writeFill_ + count) {
         while (true) {
-            int chunk = std::min(count, capacity - writeAt_);
+            int chunk = std::min(count, capacity - writeFill_);
             if (chunk != 0) {
-                std::memcpy(writeBuffer_.data() + writeAt_, data, static_cast<std::size_t>(chunk));
+                std::memcpy(writeBuffer_.data() + writeFill_, data, static_cast<std::size_t>(chunk));
                 count -= chunk;
-                writeAt_ += chunk;
-                writeFill_ = std::max(writeFill_, writeAt_);
+                writeFill_ += chunk;
                 data += chunk;
                 capacity = static_cast<int>(writeBufferSize_);
             }
-            if (writeAt_ == capacity) ok = FlushWriteBuffer();
+            if (writeFill_ == capacity) ok = FlushWriteBuffer();
             if (count == 0 || !ok) break;
             capacity = static_cast<int>(writeBufferSize_);
         }
     } else {
-        std::memcpy(writeBuffer_.data() + writeAt_, data, static_cast<std::size_t>(count));
-        writeAt_ += count;
-        writeFill_ = std::max(writeFill_, writeAt_);
+        std::memcpy(writeBuffer_.data() + writeFill_, data, static_cast<std::size_t>(count));
+        writeFill_ += count;
     }
     return ok;
 }
@@ -489,7 +502,7 @@ bool cRZFile::WriteWithCount(const void* source, std::uint32_t& count) {
 bool cRZFile::Flush() {
     if (!open_) return false;
     FlushWriteBuffer();
-    return !writeFailed_;
+    return SyncDescriptor() && !writeFailed_;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -585,7 +598,10 @@ bool cRZFile::SetBuffering(std::uint32_t readSize, std::uint32_t writeSize) {
     if (!readBuffer_.empty()) readBuffer_.resize(r);
 
     std::uint32_t w = NormalizeBufferSize(writeSize);
-    if (w < writeBufferSize_) FlushWriteBuffer();
+    if (w < writeBufferSize_) {
+        FlushWriteBuffer();
+        if (open_) SyncDescriptor();
+    }
     writeBufferSize_ = w;
     if (!writeBuffer_.empty()) writeBuffer_.resize(w);
     return true;

@@ -76,7 +76,7 @@ namespace {
 // reference count is the test's own so the object survives the tool's Release() calls for later inspection.
 struct TestOccupant final : cSC4UndergroundOccupant {
     TestOccupant() { fakeRefs = 1; All().push_back(this); }
-    // The tool never releases what it was given (it is never destroyed), so main frees every fake.
+    // The tool never releases what it was given (its lists are dropped as they are), so main frees every fake.
     static std::vector<TestOccupant*>& All() { static std::vector<TestOccupant*> v; return v; }
     tCustomGeometryInfo info{};
     const tCustomGeometryInfo* GetCustomGeometryInfo() const override { return &info; }
@@ -468,10 +468,6 @@ struct TestTool final : cSC4UndergroundNetworkTool {
 // ============================================================================================================
 // fixture
 // ============================================================================================================
-// The tools live until the program ends, as in the game (their destructor is the original's ud2 trap): kept reachable here,
-// with everything they hold, instead of dropped.
-std::vector<void*>& gLiveTools = *new std::vector<void*>;   // never destroyed: the leak check runs after static destructors
-
 struct Fixture {
     explicit Fixture(std::uint32_t networkType = kNetworkPipe, std::uint32_t gziid = kGZIID_cSC4PipeOccupant) {
         baseHost.worldCache = &cache;
@@ -481,13 +477,12 @@ struct Fixture {
         SetNetworkToolHost(&baseHost);
         SetUndergroundNetworkToolHost(&host);
         tool = new TestTool(networkType, gziid);
-        gLiveTools.push_back(tool);
     }
     ~Fixture() {
+        delete tool;
         SetUndergroundNetworkToolHost(nullptr);
         SetNetworkToolHost(nullptr);
         if (baseHost.preview != nullptr) delete baseHost.preview;
-        // The tool stays in gLiveTools: its destructor is the original's ud2 trap by design.
     }
     Fixture(const Fixture&) = delete;
     Fixture& operator=(const Fixture&) = delete;
@@ -1297,7 +1292,6 @@ void TestPipeToolCreatesPipe() {
     Fixture f;
     f.baseHost.typeInfo.placement.unknownA8[9] = 125;
     auto* tool = new cSC4PipeTool();
-    gLiveTools.push_back(tool);
     CHECK(tool->Init());
     CHECK(tool->NetworkGZIID() == kGZCLSID_cSC4PipeOccupant);
     cSC4NetworkCellInfo cell;
@@ -1341,7 +1335,7 @@ void TestPipeToolCreatesPipe() {
     CHECK_NEAR(terrain[3], 113.0f);
     made->Release();
     tool->Shutdown();
-    // The tool is never destroyed (its destructor is the original's trap).
+    delete tool;
 }
 
 // cSC4SubwayTool::CreateNetworkOccupant (i386 0x0012c46c): the pipe tool's body with a subway piece (type 7, model offset
@@ -1351,7 +1345,6 @@ void TestSubwayToolCreatesSubway() {
     Fixture f;
     f.baseHost.typeInfo.placement.unknownA8[9] = 250;
     auto* tool = new cSC4SubwayTool();
-    gLiveTools.push_back(tool);
     CHECK(tool->Init());
     CHECK(tool->NetworkGZIID() == kGZCLSID_cSC4SubwayOccupant);
     cSC4NetworkCellInfo cell;
@@ -1396,6 +1389,7 @@ void TestSubwayToolCreatesSubway() {
     if (raw) subway->Release();
     made->Release();
     tool->Shutdown();
+    delete tool;
 }
 
 }  // namespace

@@ -1157,16 +1157,21 @@ void cSC4Automaton::StartNamedEffects(const cRZString& effect, int transition, b
     if (IAutomatonEffects* effects = EnsureEffects()) effects->StartNamed(effect, transition, loop);
 }
 
+// Stopping, toggling and recreating end with UpdateEffects (Windows 0x004fae00, 0x004fae30, 0x004fae60); starting does not.
+// A vehicle at rest never moves, so the haze effect its drive tick stops is what places the effects of its held keys.
 void cSC4Automaton::StopNamedEffects(const cRZString& effect, int transition) {
     if (IAutomatonEffects* effects = EnsureEffects()) effects->StopNamed(effect, transition);
+    UpdateEffects();
 }
 
 void cSC4Automaton::ToggleNamedEffects(const cRZString& effect, int transition, bool on) {
     if (IAutomatonEffects* effects = EnsureEffects()) effects->ToggleNamed(effect, transition, on);
+    UpdateEffects();
 }
 
 void cSC4Automaton::RecreateNamedEffects(const cRZString& effect, int transition, bool on) {
     if (IAutomatonEffects* effects = EnsureEffects()) effects->RecreateNamed(effect, transition, on);
+    UpdateEffects();
 }
 
 // i386 0x000be656: the effects of the group's player-drive keys stop, except those whose key is held (the drive record's

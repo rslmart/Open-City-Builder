@@ -7,6 +7,7 @@
 //
 // PARTIAL: the building words of a reward subject.
 #include <algorithm>
+#include <type_traits>
 #include <cctype>
 #include <filesystem>
 #include "platform/ToolEvents.h"
@@ -83,6 +84,10 @@ const bool kTrace = std::getenv("SC4_ADVISORDEBUG") != nullptr;
 template <class T> T* Comp(CityComponent c) {
     cSC4City* city = HostCity();
     cIGZUnknown* object = city ? city->GetComponent(c) : nullptr;
+    if constexpr (!std::is_base_of_v<cIGZUnknown, T>) {   // a class kept as plain C++ is held by its adapter: only this id answers it
+        void* plain = nullptr;
+        return object && object->QueryInterface(kGZIID_PlainObject, &plain) ? static_cast<T*>(plain) : nullptr;
+    }
     void* raw = nullptr;
     if (!object || !object->QueryInterface(0xe4fda3d4, &raw) || !raw) return nullptr;
     auto* serializable = static_cast<cIGZSerializable*>(raw);

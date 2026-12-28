@@ -1,8 +1,7 @@
 // The small vehicles derived straight from cSC4Vehicle: cSC4CarjackedVehicle (0x1006d6864.., class id 0xcbb32b0a),
 // cSC4GetawayVan (0x100507244.., id 0xea863423) and cSC4MayorLimo (0x1006f3580.., id 0x4c0dd224). RECOVERED here: constructors
-// and the stream / identity members, the PostInit of the first two (Mac i386 0x0049d9a8 / 0x0039189c) and the limo's Init
-// (0x004b1536). NOT recovered: the limo's TranslatePlayerDriveCommands (0x004b142c: the player throws money, which costs
-// the budget `cost` and raises the aura around the limo by `auraMagnitude` within `auraRadius`).
+// and the stream / identity members, the PostInit of the first two (Mac i386 0x0049d9a8 / 0x0039189c), the limo's Init
+// (0x004b1536) and its TranslatePlayerDriveCommands (Windows 0x0053cd30: the player throws money).
 // Also cSC4Bus (Mac i386 0x003913ec..0x00391774, class id 0xaa9f4a3d): a vehicle that takes waiting pedestrians on at a
 // station.
 #pragma once
@@ -38,6 +37,18 @@ public:
 IGetawayVanHost* GetawayVanHost();
 void SetGetawayVanHost(IGetawayVanHost* host);
 
+// What the limo asks the city when the player throws money (SL::spBudgetSim, spView3D, spAuraSim).
+class IMayorLimoHost {
+public:
+    virtual ~IMayorLimoHost() = default;
+    virtual bool TotalFunds(std::int64_t& funds) = 0;                          // budget vslot 0x18; false without a budget simulator
+    virtual void WithdrawFunds(std::int64_t amount) = 0;                       // budget vslot 0x20
+    // the view's cost text for a paid cost, at a world position (view vslots 0xac, 0xc8, 0xb0)
+    virtual void ShowPaidCost(std::uint32_t cost, const cS3DVector3& position) = 0;
+    virtual void AddAura(float x, float z, float radius, float magnitude) = 0;   // aura vslot 0x1c
+};
+void SetMayorLimoHost(IMayorLimoHost* host);
+
 // Version 1 around the vehicle record.
 class cSC4CarjackedVehicle : public cSC4Vehicle {
 public:
@@ -70,6 +81,7 @@ public:
                   IVehicleHost* vehicleHost = nullptr, const cGZPersistResourceKey& modelKey = {})
         : cSC4Vehicle(host, automatonHost, vehicleHost, modelKey) {}          // @ 0x1006f3580
     bool Init() override;                                                     // @ i386 0x004b1536
+    bool TranslatePlayerDriveCommands(tAutomataStatePlayerDrive* state, float milliseconds) override;   // @ Windows 0x0053cd30
     bool HandlePlayerDriveCommand(std::uint32_t command, bool on) override {   // 0x1e0 @ 0x1006f3706 (just the vehicle's)
         return cSC4Vehicle::HandlePlayerDriveCommand(command, on);
     }

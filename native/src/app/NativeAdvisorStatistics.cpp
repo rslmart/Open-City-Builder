@@ -27,6 +27,7 @@
 #include "sc4/CrimeSimulator.h"
 #include "sc4/DemandSimulator.h"
 #include "sc4/FireProtectionSimulator.h"
+#include "sc4/HistoryWarehouse.h"
 #include "sc4/LandfillDeveloper.h"
 #include "sc4/NeighborConnection.h"
 #include "sc4/NeighborsSimulator.h"
@@ -296,6 +297,8 @@ void Safety() {
     }
     if (crime) {
         G("ga_crime", crime->GetAverageCrime());
+        if (auto* history = Comp<cSC4HistoryWarehouse>(CityComponent::HistoryWarehouse))
+            history->RecordHistoryData(0xaa662693, crime->GetAverageCrime());   // Windows 0x004166b0
         crime->GetCrimeHotspot(&v, &x, &z);   // the same v, x, z, not zeroed again (quirk kept)
         LocalAtCell("l_crime_h", v, x, z);
         G("g_crime_commited_count", static_cast<double>(static_cast<std::uint32_t>(crime->GetMonthlyCrimeCount())));

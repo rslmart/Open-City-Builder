@@ -9,9 +9,11 @@ namespace sc4 {
 
 namespace {
 IGetawayVanHost* g_getawayVanHost = nullptr;
+IMayorLimoHost* g_mayorLimoHost = nullptr;
 }
 IGetawayVanHost* GetawayVanHost() { return g_getawayVanHost; }
 void SetGetawayVanHost(IGetawayVanHost* host) { g_getawayVanHost = host; }
+void SetMayorLimoHost(IMayorLimoHost* host) { g_mayorLimoHost = host; }
 
 // Mac i386 0x0049d9a8: the carjacked car leaves town at once, with the struggling figures on it and the alarm sound.
 bool cSC4CarjackedVehicle::PostInit() {
@@ -84,6 +86,29 @@ bool cSC4MayorLimo::Init() {
     if (!values.empty()) cost_ = static_cast<std::uint32_t>(static_cast<std::int32_t>(values[0]));
     if (values.size() > 1) auraRadius_ = values[1];
     if (values.size() > 2) auraMagnitude_ = values[2];
+    return true;
+}
+
+// Windows 0x0053cd30: every second the fire command is held, the mayor throws $50 to the crowd: the budget pays it, the cost
+// rises from the limo, and the mayor rating around the limo goes up. With $50 or less in the treasury the throwing stops, but
+// the last second still counts for the rating (quirk kept). The three amounts are constants here: the values Init reads from
+// the exemplar are never used.
+bool cSC4MayorLimo::TranslatePlayerDriveCommands(tAutomataStatePlayerDrive* state, float milliseconds) {
+    constexpr int kFire = tAutomataStatePlayerDrive::kFireCommand;
+    constexpr float kThrowMilliseconds = 1000.0f, kAuraRadius = 48.0f, kAuraMagnitude = 10.0f;
+    constexpr std::uint32_t kThrownMoney = 50;
+    cSC4Vehicle::TranslatePlayerDriveCommands(state, milliseconds);
+    if (!state || !(state->history[kFire] > kThrowMilliseconds)) return true;
+    std::int64_t funds = 0;
+    if (g_mayorLimoHost && g_mayorLimoHost->TotalFunds(funds) && funds > kThrownMoney) {
+        g_mayorLimoHost->WithdrawFunds(kThrownMoney);
+        g_mayorLimoHost->ShowPaidCost(kThrownMoney, position_);
+    } else {
+        StopKeyEffects();
+        state->keyEffectOn205[kFire] = 0;
+    }
+    if (g_mayorLimoHost) g_mayorLimoHost->AddAura(position_.x, position_.z, kAuraRadius, kAuraMagnitude);
+    state->history[kFire] = 0.0f;
     return true;
 }
 

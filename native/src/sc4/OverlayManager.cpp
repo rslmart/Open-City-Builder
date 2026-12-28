@@ -1081,7 +1081,7 @@ void cSTEOverlayManager::DrawShadowsRough(const cS3DMatrix4& inverseView, IOverl
     for (std::uint32_t id : ids) {
         cOverlay& overlay = overlays_[id];
         if (overlay.freeLink != -1 || (overlay.flags & 9u) != 9u) continue;
-        const cS3DMatrix4 transform = inverseView * overlay.texMatrix;
+        const cS3DMatrix4 transform = inverseView * overlay.shadowMatrix;   // Windows 0x007379d9: the mask's matrix (+0x5c)
         dc.SetTexTransform4(transform, 0);
         DrawRect(dc, overlay.rect);
         ++shadowsDrawn_;
@@ -1107,7 +1107,7 @@ void cSTEOverlayManager::DrawShadows(const cS3DMatrix4& inverseView, IOverlayDra
         dc.SetAlphaFunc(6, intensity * scale);
     }
     dc.SetTexFiltering(1, 1);
-    dc.SetTexCombiner(shadowCombiner0_, 0);
+    dc.SetTexCombiner(roughShadowCombiner_, 0);   // Windows 0x00736cca: +0x38, the texture's alpha times the color's
     if (shadowTexture_) {
         const int stage = secondStage_ != 4 ? 1 : 0;
         dc.EnableTextureStateFlag(true, stage);
@@ -1127,9 +1127,7 @@ void cSTEOverlayManager::DrawShadows(const cS3DMatrix4& inverseView, IOverlayDra
             dc.SetTexTransform4(transform, 0);
         } else {
             dc.SetTexture(overlay.texture ? overlay.texture->GlTextureId() : 0, 0);
-            // Windows 0x00736dbb..0x00736dd1 tests flag 2 only, so a shadow is clamped unless it is turned or scaled. (The Mac tests
-            // 0xa, 0x10072b121, which every shadow passes: repeat.)
-            const int wrap = (overlay.flags & kOverlayFlagTransformed) != 0 ? 3 : 2;
+            const int wrap = (overlay.flags & kOverlayFlagTransformed) != 0 ? 3 : 2;   // Windows 0x00736dbe: flag 2 alone
             dc.SetTexWrapModes(wrap, wrap, 0);
             const cS3DMatrix4 transform = inverseView * overlay.texMatrix;
             dc.SetTexTransform4(transform, 0);

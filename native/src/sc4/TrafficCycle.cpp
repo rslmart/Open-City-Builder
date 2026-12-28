@@ -766,9 +766,10 @@ std::uint8_t cSC4TrafficSimulator::SwitchModeMaskAt(int x, int z) const {
 }
 
 // §4.7.2: four bytes per rule: 0x82 = kind 1 (else 0), the side bits (bit 7 - i = the i-th side, turned by the lot's facing), from, to.
-// The rules REPLACE the switch's (the original appends on a reload; nothing rebuilt depends on the duplicates).
-void cSC4TrafficSimulator::ReadTransitSwitchRules(TransitSwitch& out, const std::vector<std::uint8_t>& bytes, int facing) {
-    out.rules.clear();
+// After a load the original (0x00715cb0) puts the building's rules behind the saved ones, so the list grows with each load. The
+// duplicates change no connection.
+void cSC4TrafficSimulator::ReadTransitSwitchRules(TransitSwitch& out, const std::vector<std::uint8_t>& bytes, int facing, bool append) {
+    if (!append) out.rules.clear();
     out.toMask = 0;
     out.flags = 0;
     for (std::size_t i = 0; i + 4 <= bytes.size(); i += 4) {
@@ -841,6 +842,60 @@ bool cSC4TrafficSimulator::ActivateTransitSwitch(ITrafficLot* lot) {
     }
     transitSwitches_[id] = std::move(entry);
     return true;
+}
+
+// 0x00720430 (the first steps of DoPostCityInit): the saved switches keep their ids, load, capacity, time factor, toll and access
+// point, and the grids say which cells they cover. Each building's rules are read again behind the saved ones; a subway switch
+// without an access point gets its building's first cell.
+void cSC4TrafficSimulator::RestoreTransitSwitches(std::vector<std::unique_ptr<ITrafficLot>>& lots) {
+    const auto identity = [](cIGZUnknown* object) -> void* {   // the object's cIGZUnknown, whatever interface points at it
+        void* unknown = nullptr;
+        if (!object || !object->QueryInterface(1, &unknown)) return object;
+        static_cast<cIGZUnknown*>(unknown)->Release();
+        return unknown;
+    };
+    nextSwitchId_ = std::max(loaded_.nextSwitchId, 1u);
+    if (loaded_.switches.empty()) return;
+    std::unordered_map<void*, ITrafficLot*> lotOf;
+    for (auto& lot : lots)
+        if (cIGZUnknown* object = lot->Building() ? host_->BuildingObject(lot->Building()) : nullptr) lotOf[identity(object)] = lot.get();
+    for (const LoadedCycle::SavedSwitch& saved : loaded_.switches) {
+        const auto found = saved.building.get() ? lotOf.find(identity(saved.building.get())) : lotOf.end();
+        if (saved.id == 0 || found == lotOf.end()) continue;   // port guard: a switch whose building is gone
+        ITrafficLot* lot = found->second;
+        TransitSwitch entry = saved.entry;
+        entry.occupant = lot->Building();
+        std::vector<std::uint8_t> bytes;
+        if (const cISCPropertyHolder* building = host_->LotBuildingProperties(lot)) cSCPropertyHelp::GetPropertyValue(building, kPropertySwitchRules, bytes);
+        ReadTransitSwitchRules(entry, bytes, lot->Facing(), true);
+        if (!(entry.flags & 0x04)) {
+            entry.hasAccessPoint = false;
+        } else if (!entry.hasAccessPoint) {
+            entry.hasAccessPoint = true;
+            void* occupant = nullptr;
+            if (saved.building.get()->QueryInterface(kGZIID_cISC4Occupant, &occupant) && occupant) {
+                SC4CellRect cells{};
+                static_cast<cISC4Occupant*>(occupant)->GetBoundingCityCells(cells);
+                static_cast<cISC4Occupant*>(occupant)->Release();
+                entry.accessX = std::uint16_t(cells.x0);
+                entry.accessZ = std::uint16_t(cells.z0);
+            }
+        }
+        nextSwitchId_ = std::max(nextSwitchId_, saved.id + 1);
+        transitSwitches_[saved.id] = std::move(entry);
+    }
+    const auto* ids = dynamic_cast<cSC4SimGrid<std::uint32_t>*>(loaded_.switchIdGrid.get());
+    const auto* modes = dynamic_cast<cSC4SimGrid<std::uint8_t>*>(loaded_.switchModeGrid.get());
+    if (!ids || !modes) return;
+    const int width = std::min({ids->GetTractCountX(), modes->GetTractCountX(), cellsX_});
+    const int height = std::min({ids->GetTractCountZ(), modes->GetTractCountZ(), cellsZ_});
+    for (int x = 0; x < width; ++x)
+        for (int z = 0; z < height; ++z) {
+            const std::uint32_t id = ids->GetTractValue(x, z);
+            if (id == 0 || !transitSwitches_.count(id)) continue;
+            SetSwitchIdAt(x, z, id);
+            switchModes_[CellIndex(x, z)] = modes->GetTractValue(x, z);
+        }
 }
 
 // §4.7.5 step 1: the switch at the rectangle's NW cell goes, with its cells of both grids.
@@ -1158,7 +1213,7 @@ void cSC4TrafficSimulator::SyncBudgetCounters() {
 }
 
 // §3.6: the per-type cell counts (and the department costs from them) and the intact / damaged road and rail cell sets.
-void cSC4TrafficSimulator::NetworkBookkeeping(cSC4NetworkOccupant* occupant, bool inserted, bool budgets) {
+void cSC4TrafficSimulator::NetworkBookkeeping(cSC4NetworkOccupant* occupant, bool inserted) {
     float position[3] = {};
     static_cast<const cSC4NetworkOccupant*>(occupant)->GetPosition(position);
     int x = 0, z = 0;
@@ -1168,7 +1223,7 @@ void cSC4TrafficSimulator::NetworkBookkeeping(cSC4NetworkOccupant* occupant, boo
     auto roadChanged = [&](int t) {   // DoRoadChanged 0x007155D0
         BumpCellCount(t, inserted);
         SyncBudgetCounters();
-        if (budgets) UpdateRoadsBudget();
+        UpdateRoadsBudget();
         if (t == 2 || t == 12) return;
         if (inserted) healthyRoads_.Insert(key), ++roadPotholeTotal_;
         else {
@@ -1201,12 +1256,12 @@ void cSC4TrafficSimulator::NetworkBookkeeping(cSC4NetworkOccupant* occupant, boo
             }
         }
         SyncBudgetCounters();
-        if (budgets) UpdateMassTransitBudget();
+        UpdateMassTransitBudget();
     }
     if (occupant->IsOfType(7) && !(occupant->GetNetworkFlag() & 0x80000000u)) {
         BumpCellCount(7, inserted);
         SyncBudgetCounters();
-        if (budgets) UpdateMassTransitBudget();
+        UpdateMassTransitBudget();
     }
 }
 
@@ -1268,7 +1323,7 @@ void cSC4TrafficSimulator::DoTunnelChanged(cSC4NetworkOccupant* portal, bool ins
 
 // §3.6 bookkeeping, then the network part (traffic-network.md §3).
 void cSC4TrafficSimulator::DoNetworkOccupantChanged(cSC4NetworkOccupant* occupant, bool inserted) {
-    NetworkBookkeeping(occupant, inserted, true);
+    NetworkBookkeeping(occupant, inserted);
     float position[3] = {};
     static_cast<const cSC4NetworkOccupant*>(occupant)->GetPosition(position);
     int x = 0, z = 0;
@@ -1375,12 +1430,9 @@ void cSC4TrafficSimulator::DoPostCityInit() {
     if (!initialized_ || cellsX_ <= 0) return;
     const auto t0 = std::chrono::steady_clock::now();
     if (std::getenv("SC4_TRAFFICDUMP")) DumpTrips("trips_saved.txt");
-    // The saved cell counts and pothole sets are not read (the record is replayed as loaded): the pieces give them again, with the
-    // occupant-message rules of §3.6.
-    cellCounts_.fill(0);
-    healthyRoads_.Clear(); damagedRoads_.Clear(); healthyRail_.Clear(); damagedRail_.Clear();
-    roadPotholeTotal_ = railPotholeTotal_ = 0;
-    roadPotholeCount_ = railPotholeCount_ = 0;
+    // The cell counts and the damage sets are the record's (Read). The original can recount the pieces here (Windows 0x007208a5),
+    // but nothing ever sets the flag that asks for it.
+    SyncBudgetCounters();
     // the saved edge densities; DoConnectionsChanged below adds the missing network cells and drops cells that lost their network
     if (loaded_.valid) {
         for (const auto& [key, record] : loaded_.edgeDensities) edgeDensities_[key] = record;
@@ -1391,16 +1443,7 @@ void cSC4TrafficSimulator::DoPostCityInit() {
                 if (loaded_.destinations[row].size() == cellTripFlags_[row].size())
                     for (std::size_t column = 0; column < cellTripFlags_.Columns(); ++column) cellTripFlags_.Set(row, column, loaded_.destinations[row][column]);
     }
-    {
-        std::vector<cSC4NetworkOccupant*> all;
-        host_->NetworkOccupantsInRect(0, 0, cellsX_ - 1, cellsZ_ - 1, all);
-        for (cSC4NetworkOccupant* occupant : all) {
-            NetworkBookkeeping(occupant, true, false);
-            occupant->Release();
-        }
-    }
-    // The transit switches: the original restores its table from the record and re-reads every switch's rules from its building;
-    // here each lot with the rules property is activated afresh (the ids and the loads start over).
+    // The transit switches: the record's table, or without a record one switch for each lot with the rules property.
     transitSwitches_.clear();
     switchIds_.clear();
     switchModes_.clear();
@@ -1408,31 +1451,10 @@ void cSC4TrafficSimulator::DoPostCityInit() {
     {
         std::vector<std::unique_ptr<ITrafficLot>> lots;
         host_->AllLots(lots);
-        for (auto& lot : lots) ActivateTransitSwitch(lot.get());
-        // the saved load and counters of each switch, found by its building (the original keeps them in its switch table)
-        std::size_t restored = 0;
-        const auto identity = [](cIGZUnknown* object) -> void* {   // the object's cIGZUnknown, whatever interface points at it
-            void* unknown = nullptr;
-            if (!object || !object->QueryInterface(1, &unknown)) return object;
-            static_cast<cIGZUnknown*>(unknown)->Release();
-            return unknown;
-        };
-        if (loaded_.valid)
-            for (auto& [id, sw] : transitSwitches_) {
-                void* building = identity(sw.occupant ? host_->BuildingObject(sw.occupant) : nullptr);
-                if (!building) continue;
-                for (const LoadedCycle::SwitchTraffic& saved : loaded_.switches)
-                    if (identity(saved.building.get()) == building) {
-                        sw.traffic = saved.traffic;
-                        sw.usage = saved.usage;
-                        sw.percent = saved.percent;
-                        ++restored;
-                        break;
-                    }
-            }
+        if (loaded_.valid) RestoreTransitSwitches(lots);
+        else for (auto& lot : lots) ActivateTransitSwitch(lot.get());
         if (Debug())
-            std::fprintf(stderr, "traffic: %zu transit switches from %zu lots, %zu of %zu saved loads restored\n", transitSwitches_.size(), lots.size(), restored,
-                         loaded_.switches.size());
+            std::fprintf(stderr, "traffic: %zu transit switches, %zu saved, %zu lots\n", transitSwitches_.size(), loaded_.switches.size(), lots.size());
     }
     realisticJunctions_ = host_->RealisticJunctions();
     const auto shipped = [this](int k) { return std::fabs(tunables_.inverse_e58[std::size_t(k)] * kShippedHighwayCapacity - 1.0f) < 1e-4f; };
@@ -1567,7 +1589,8 @@ void cSC4TrafficSimulator::ResumeLoadedCycle() {
     cycleState_ = state;
     // the sliced states go on from the cell the file's scanning iterator stood at
     ResetScan();
-    if (L.scanState >= 0 && L.scanState <= 2 && L.scanX >= 0 && L.scanX <= lastX_ && L.scanZ >= 0 && L.scanZ <= lastZ_) {
+    // (a finished walk stands past the last row, and stays finished)
+    if (L.scanState == 2 || (L.scanState >= 0 && L.scanState < 2 && L.scanX >= 0 && L.scanX <= lastX_ && L.scanZ >= 0 && L.scanZ <= lastZ_)) {
         scan_.state = L.scanState;
         scan_.x = L.scanX;
         scan_.z = L.scanZ;

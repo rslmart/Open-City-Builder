@@ -1207,8 +1207,8 @@ bool ModelBased(const cSC4ParticlesDescription& description) { return (descripti
 // @ i386 0x00406246. Kind 0 = particle systems (count of them, each delayed by the record's spacing; model-based ones
 // can chain), 1 = a decal from the pool, 2 = another visual effect, by the record's name (a pooled effect like any
 // other: the manager builds its components on the next activation round and ticks it itself, on top of the tick it gets
-// as a component, as the original does), 3..15 = the component description tables (Instantiate). Dynamic particles
-// (16) are not ported: the component stays empty and the caller drops it. Bit 0 of the record's type marks the
+// as a component, as the original does), 3..15 = the component description tables (Instantiate), 16 = a dynamic
+// particle from the pool. Bit 0 of the record's type marks the
 // component "not needed to finish".
 void cSC4EffectsManager::CreateComponentFromDescription(const cSC4EffectDescription::cDescriptionRec& record,
                                                         cSC4VisualEffect::cComponentRec* component,

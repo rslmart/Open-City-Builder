@@ -16,7 +16,11 @@ int GetCurrentSystemCodePage() {
         g_systemCodePage = 0;
         const char* locale = std::setlocale(LC_ALL, nullptr);
         if (locale) {
-            if (std::strcmp(locale, "C") == 0 && std::setlocale(LC_ALL, "") == nullptr) return g_systemCodePage;
+            if (std::strcmp(locale, "C") == 0) {
+                const bool changed = std::setlocale(LC_ALL, "") != nullptr;
+                std::setlocale(LC_NUMERIC, "C");   // the game's data and scripts write numbers with a period
+                if (!changed) return g_systemCodePage;
+            }
             if (const char* dot = std::strchr(locale, '.')) g_systemCodePage = std::atoi(dot + 1);
         }
     }

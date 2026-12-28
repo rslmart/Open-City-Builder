@@ -26,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "gz/cGZDBSegmentPackedFile.h"
@@ -278,14 +279,10 @@ private:
     struct cClassInfo {
         std::uint32_t expected = 0;   // count in the class table (load) — +0x28
         std::uint32_t actual = 0;     // objects registered this session — +0x2c
-        std::map<std::uint64_t, cRZAutoRefCount<cIGZSerializable>> objects;   // by the file's id; in a save (mode 2) empty
-        // A save's objects, each once, in the order they were first named. That is the order of their ids (WriteIdOf counts up), so of
-        // the original's map. Those from `written` on are still to be written; more may come while one is.
-        struct cNamed {
-            std::uint32_t id;
-            cRZAutoRefCount<cIGZSerializable> object;
-        };
-        std::vector<cNamed> named;
+        std::map<std::uint64_t, cRZAutoRefCount<cIGZSerializable>> objects;   // loading: the objects read so far
+        // Saving: the objects in the order they were first named, which is the order of their ids (WriteIdOf counts up), and
+        // the first one not written yet. The original keeps them in two sorted maps.
+        std::vector<std::pair<std::uint32_t, cRZAutoRefCount<cIGZSerializable>>> named;
         std::size_t written = 0;
     };
     void Reset();

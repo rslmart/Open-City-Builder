@@ -372,7 +372,7 @@ void cSC4ZoneDeveloper::DeferOccupantOperations(bool defer) {
 
 // @ 0x10012959a (i386 0x000e2d6c). An occupant removed from a lot deletes the lot and refills its zoned cells with lot
 // remnants; a removed road (kind 1, 2) or rail (kind 3) reconnects the streets next to it; the plop-all-lots cheat plops
-// every lot type. PARTIAL: PlopAllBuildingTypes (0x10012ad80) is not recovered.
+// every lot type or every building type.
 bool cSC4ZoneDeveloper::DoMessage(cIGZMessage2* message) {
     if (!message) return false;
     auto* standard = dynamic_cast<cIGZMessage2Standard*>(message);

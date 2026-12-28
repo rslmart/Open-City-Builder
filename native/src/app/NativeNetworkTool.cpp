@@ -18,7 +18,9 @@
 #include "sc4/AutoHelpers.h"
 #include "sc4/BudgetSimulator.h"
 #include "sc4/NetworkTool.h"
+#include "sc4/PipeTool.h"
 #include "sc4/SubwayOccupant.h"
+#include "sc4/SubwayTool.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/NetworkToolUI.h"
 #include "sc4/NetworkPreview.h"
@@ -715,11 +717,11 @@ public:
 class InputHost final : public sc4::INetworkInputToolHost {
 public:
     sc4::cISC4View3DWin* View() override { return g_view; }
-    // GetNetworkTool(type, true): cSC4NetworkTool for the surface types, the pipe tool for type 4 (kept, never destroyed),
-    // the power line tool (cSC4PowerLineTool, its own pole solver) for type 5, the subway tool for type 7 (kept like the pipe tool).
+    // GetNetworkTool(type, true), a new tool each time: cSC4NetworkTool for the surface types, the pipe tool for type 4,
+    // the power line tool (cSC4PowerLineTool, its own pole solver) for type 5, the subway tool for type 7.
     sc4::cISC4NetworkTool* CreateNetworkTool(std::uint32_t type) override {
-        sc4::cSC4NetworkTool* tool = type == 4 ? NativePipeTool(true)
-                                   : type == sc4::kSubwayNetworkType ? NativeSubwayTool(true)
+        sc4::cSC4NetworkTool* tool = type == sc4::kPipeNetworkType ? static_cast<sc4::cSC4NetworkTool*>(new sc4::cSC4PipeTool())
+                                   : type == sc4::kSubwayNetworkType ? static_cast<sc4::cSC4NetworkTool*>(new sc4::cSC4SubwayTool())
                                    : type == sc4::kNetworkPowerLine ? static_cast<sc4::cSC4NetworkTool*>(new sc4::cSC4PowerLineTool())
                                                                     : new sc4::cSC4NetworkTool(type);
         tool->AddRef();
@@ -1185,8 +1187,7 @@ public:
         manager->GetCursorPos(window, x, y);
         return true;
     }
-    // The graphics system object behind SL::spGS is not recovered; its two calls have nothing to reach here.
-    void GraphicsSystemUpdate() override {}
+    void FlushInputMessageQueue() override { sc4::GetGamePauseServices().flushInput(); }
 
 private:
     class TerrainView final : public sc4::INetworkInputToolTerrainView {

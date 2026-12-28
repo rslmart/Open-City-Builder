@@ -1213,6 +1213,38 @@ void TestMayorLimo() {
     CHECK_NEAR(limo->AuraMagnitude(), 10.0f);
     limo->Init();   // false without a model key: Init answers LoadModels (i386 0x000c089a)   // no exemplar: the constructor's values stay
     CHECK(limo->Cost() == 50);
+
+    // the fire command held for over a second throws $50: paid, shown at the limo, and the rating rises around it
+    struct LimoHost final : IMayorLimoHost {
+        std::int64_t funds = 1000;
+        int shown = 0, auras = 0;
+        float at[4] = {};
+        bool TotalFunds(std::int64_t& f) override { f = funds; return true; }
+        void WithdrawFunds(std::int64_t amount) override { funds -= amount; }
+        void ShowPaidCost(std::uint32_t cost, const cS3DVector3& p) override { shown += cost == 50 && p.x == 100.0f && p.z == 200.0f; }
+        void AddAura(float x, float z, float radius, float magnitude) override { ++auras; at[0] = x; at[1] = z; at[2] = radius; at[3] = magnitude; }
+    } city;
+    SetMayorLimoHost(&city);
+    const cS3DVector3 place = Vec(100.0f, 5.0f, 200.0f);
+    limo->SetPosition(&place.x);
+    constexpr int kFire = tAutomataStatePlayerDrive::kFireCommand;
+    tAutomataStatePlayerDrive drive;
+    drive.keyEffectOn205[kFire] = 1;
+    drive.history[kFire] = 1000.0f;   // not past the second yet
+    CHECK(limo->TranslatePlayerDriveCommands(&drive, 16.0f));
+    CHECK(city.funds == 1000 && city.shown == 0 && city.auras == 0 && drive.history[kFire] == 1000.0f);
+    drive.history[kFire] = 1001.0f;
+    CHECK(limo->TranslatePlayerDriveCommands(&drive, 16.0f));
+    CHECK(city.funds == 950 && city.shown == 1 && city.auras == 1);
+    CHECK(city.at[0] == 100.0f && city.at[1] == 200.0f && city.at[2] == 48.0f && city.at[3] == 10.0f);
+    CHECK(drive.history[kFire] == 0.0f && drive.keyEffectOn205[kFire] == 1);
+    // $50 in the treasury is not enough: nothing is paid and the throwing stops, but the rating still rises (quirk kept)
+    city.funds = 50;
+    drive.history[kFire] = 1001.0f;
+    CHECK(limo->TranslatePlayerDriveCommands(&drive, 16.0f));
+    CHECK(city.funds == 50 && city.shown == 1 && city.auras == 2);
+    CHECK(drive.history[kFire] == 0.0f && drive.keyEffectOn205[kFire] == 0);
+    SetMayorLimoHost(nullptr);
     limo->Shutdown();
     limo->Release();
 }

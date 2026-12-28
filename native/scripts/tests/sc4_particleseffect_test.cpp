@@ -995,8 +995,21 @@ void TestTerrainForcesAndCollision() {
     CHECK(effect.ApplyTerrainForces(particle, cS3DVector3{1.0f, 3.0f, 1.0f}, 0.1f));
     hosts.terrain.nearest = 4.0f;
     CHECK(!effect.ApplyTerrainForces(particle, cS3DVector3{1.0f, 3.0f, 1.0f}, 0.1f));
-    description.terrainDrag = 0.0f;
+    // A bounce in an effect turned 90 degrees (local x = world -z, local z = world x): the landing point and the ground's
+    // normal go back into local space through the transposed rotation.
     description.terrainBounce[5] = 0.0f;
+    effect.SetDescription(&description);
+    cS3DTransform turned;
+    turned.flags = 1;
+    const float turn[3][3] = {{0.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}};
+    for (int row = 0; row < 3; ++row)
+        for (int column = 0; column < 3; ++column) turned.rotation[row][column] = turn[row][column];
+    effect.SetTransforms(turned, turned);
+    particle->alive = 1;
+    CHECK(effect.ApplyTerrainForces(particle, cS3DVector3{5.0f, 3.0f, 7.0f}, 0.1f));
+    CHECK(particle->position.x == -7.0f && particle->position.z == 5.0f);
+    effect.SetTransforms(cS3DTransform{}, cS3DTransform{});
+    description.terrainDrag = 0.0f;
     particle->alive = 1;
     hosts.effects.hasMaps = false;
     description.flags = 0;

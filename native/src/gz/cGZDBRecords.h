@@ -87,7 +87,7 @@ public:
 
     // Copies the record into the segment at [fileOffset, fileOffset+size).
     bool WriteRecordToParent(std::uint32_t fileOffset, std::uint32_t size);
-    bool Loaded() const { return loaded_; }   // port: false, the existing bytes could not be read (the original does not look)
+    bool ReadFailed() const { return readFailed_; }
     // port: false when the disk refused a write to the temporary file, which then holds old bytes (the original does not look).
     bool FlushTemporaryFile() { return !tempFile_ || tempFile_->Flush(); }
     // port, for a write that is held (cGZDBSegmentPackedFile::HoldWrites): a record that has this one's bytes, its memory or its
@@ -102,7 +102,6 @@ private:
     bool SpillToTemporaryFile();
     void DiscardTemporaryFile();
     bool RestTemporaryFile();   // closes it; false: it is not whole
-    bool loaded_ = true;
     bool WakeTemporaryFile();
 
     cGZDBSegmentPackedFile* packed_;
@@ -111,5 +110,6 @@ private:
     cRZFile* tempFile_ = nullptr;
     cRZString restPath_;            // the temporary file while it is closed ...
     std::uint32_t restSize_ = 0;    // ... and its size
+    bool readFailed_ = false;       // port: the bytes there were could not be read (the original does not look)
     bool triedSpill_ = false;
 };

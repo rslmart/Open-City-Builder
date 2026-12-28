@@ -2974,6 +2974,27 @@ int main() {
             TerrainRect rect{};
             erosion.ApplyWaterErosionBrush(ctx, 4, rect);
             CHECK(rect.left <= 4 && rect.right >= 4 && rect.top <= 4 && rect.bottom >= 4);
+            // the strength is rounded to the nearest number of passes: 0.6 erodes once, 0.4 not at all
+            const std::vector<std::uint32_t> flowSteps = cSTETerrain::Statics().numFlowStepsPerWaterErosionBrushApplication;
+            cSTETerrain::Statics().numFlowStepsPerWaterErosionBrushApplication = {200};
+            const auto erodes = [&](float strength) {
+                cSTETerrain hill;
+                hill.Init(8, 8, brushTuning);
+                for (std::size_t i = 0; i < hill.Vertices().size(); ++i) hill.Vertices()[i].altitude = 300.0f + 40.0f * static_cast<float>(i % 9);
+                hill.RecomputeWaterLevel({0, 0, 8, 8});
+                std::vector<float> before;
+                for (const cSTETerrain::Vertex& vertex : hill.Vertices()) before.push_back(vertex.altitude);
+                ctx.strength = strength;
+                TerrainRect area{};
+                hill.ApplyWaterErosionBrush(ctx, 4, area);
+                for (std::size_t i = 0; i < before.size(); ++i)
+                    if (hill.Vertices()[i].altitude != before[i]) return true;
+                return false;
+            };
+            CHECK(erodes(1.0f));
+            CHECK(erodes(0.6f));
+            CHECK(!erodes(0.4f));
+            cSTETerrain::Statics().numFlowStepsPerWaterErosionBrushApplication = flowSteps;
             TerrainRect padded{4, 4, 4, 4};
             erosion.DoPostBrushApplicationOperation(2, ctx, padded);
             CHECK(padded.left == 3 && padded.right == 5 && padded.top == 3 && padded.bottom == 5);
@@ -3416,6 +3437,50 @@ int main() {
             if (Near(edges.GetAltitudeAtVertex(64, static_cast<std::int32_t>(z)), 30.0f)) edgeRaised = true;
         CHECK(edgeRaised);
         CHECK(!host.messages.posts.empty() && host.messages.posts.back().type == 0xca63d517);
+        // a 2x2 city in the middle of a 4x4 region: all four sides are compared along their whole length
+        {
+            cSTETerrain large;
+            large.Init(128, 128, edgeTuning);
+            for (cSTETerrain::Vertex& vertex : large.Vertices()) vertex.altitude = 10.0f;
+            host.region.bounds = {0, 0, 4, 4};
+            host.regionalCityX = host.regionalCityZ = 1;
+            host.regionalCityWidth = host.regionalCityHeight = 2;
+            host.region.lookups.clear();
+            std::map<int, float> found;
+            large.ComputeEdgeVerticesToReconcile(found, true);
+            CHECK((host.region.lookups == std::vector<std::pair<int, int>>{{0, 1}, {0, 2}, {1, 0}, {2, 0}, {3, 1}, {3, 2}, {1, 3}, {2, 3}}));
+            CHECK(found.size() == 4 * 128);
+            for (const auto& entry : found) {
+                const int x = entry.first % 129, z = entry.first / 129;
+                CHECK((x == 0 || z == 0 || x == 128 || z == 128) && Near(entry.second, 30.0f));
+            }
+            // a neighbor that touches the city in two tiles is read once
+            FakeRegionalCity neighbor;
+            neighbor.savePath = "neighbor.sc4";
+            host.region.cities = {{{0, 1}, &neighbor}, {{0, 2}, &neighbor}};
+            host.openedSaveGames.clear();
+            found.clear();
+            large.ComputeEdgeVerticesToReconcile(found, true);
+            CHECK(host.openedSaveGames.size() == 1);
+            host.region.cities.clear();
+            host.region.slot = {};
+            host.region.bounds = {0, 0, 1, 1};
+            host.regionalCityX = host.regionalCityZ = 0;
+            host.regionalCityWidth = host.regionalCityHeight = 1;
+        }
+        // the smoothing radius is rounded to nearest: 1.6 reaches two vertices each way, 1.4 only one
+        {
+            const auto reached = [&](float radius) {
+                statics.edgeReconciliationSmoothingRadiusCurve = {{0.0f, radius}, {100.0f, radius}};
+                std::unordered_set<int> cells, verts;
+                std::map<int, float> changed;
+                changed[20 * 65 + 20] = 50.0f;
+                edges.ComputeCellsAndVertsAffectedByReconcilliation(changed, cells, verts);
+                return verts.size();
+            };
+            CHECK(reached(1.6f) == 25);
+            CHECK(reached(1.4f) == 9);
+        }
         // the pure edge helper: two side-by-side 1x1 cities share the vertical line at x = 64
         TerrainPointI aEdge, bEdge;
         CHECK(cSTETerrain::GetEdgeSharedWithNeighboringCity({0, 0, 64, 64}, {64, 0, 128, 64}, aEdge, bEdge));

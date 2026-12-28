@@ -40,7 +40,29 @@ public partial class MainWindow : Window
         if (Program.Notice is { } notice) Status.Text = notice;
     }
 
-    void OnSelectionChanged(object? sender, SelectionChangedEventArgs e) => Play.IsEnabled = Installs.SelectedItem is GameInstall;
+    async void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        Play.IsEnabled = Installs.SelectedItem is GameInstall;
+        if (Installs.SelectedItem is not GameInstall install) return;
+        List<GameLanguage> languages = await Task.Run(() => GameLanguages.Find(install.Folder));   // file system: off the UI thread
+        if (!Equals(Installs.SelectedItem, install)) return;   // another copy was picked meanwhile
+        string? saved = LauncherSettings.Load().Language;
+        showingLanguages = true;
+        Languages.ItemsSource = languages;
+        Languages.SelectedItem = languages.FirstOrDefault(l => l.SwitchName == saved) ?? languages.FirstOrDefault();   // the game's own choice: English first
+        showingLanguages = false;
+        LanguageRow.IsVisible = languages.Count > 1;
+    }
+
+    bool showingLanguages;   // the list is being filled: not the player's choice
+
+    void OnLanguageChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (showingLanguages || Languages.SelectedItem is not GameLanguage language) return;
+        LauncherSettings settings = LauncherSettings.Load();
+        settings.Language = language.SwitchName;
+        settings.Save();
+    }
 
     async void OnBrowse(object? sender, RoutedEventArgs e)
     {

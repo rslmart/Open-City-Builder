@@ -891,8 +891,10 @@ int main() {
         const fs::path data = root / "scenario8_data";
         fs::create_directories(directory);
         MakeRegionTree(directory, "alpha", "beta");
-        fs::create_directories(data / "Regions" / "alpha");
-        WriteFile(data / "Regions" / "alpha" / "extra.ini", "x");
+        fs::create_directories(directory / "mine");
+        WriteFile(directory / "mine" / "region.ini", "[Regional Settings]\nMinWaterHeight=40\nMaxWaterHeight=100\n");
+        fs::create_directories(data / "Regions" / "Alpha");
+        WriteFile(data / "Regions" / "Alpha" / "extra.ini", "x");   // the registry says "alpha"
 
         FakeNationHost host;
         host.regionDirectory = cRZString((directory.string() + "/").c_str());
@@ -920,7 +922,7 @@ int main() {
         CHECK(nation.LoadRegions());
         const int betaIndex = IndexOfRegion(nation, "beta");
         CHECK(betaIndex >= 0);
-        nation.SetActiveRegion(static_cast<std::uint32_t>(betaIndex));
+        nation.SetActiveRegion(static_cast<std::uint32_t>(IndexOfRegion(nation, "mine")));   // the player's own region
 
         // the first record read fails, the second one succeeds with a city at (3,4)
         FakeCity city("Tutorial", 3, 4);
@@ -942,6 +944,8 @@ int main() {
         CHECK(host.records[1] == std::string(directory.string()) + "/beta/Tutorial-City-" + "00002345.sc4");
         // alpha had no city files, so it was deleted and created again, and the data directory's files were copied
         CHECK(FileExists(directory / "alpha" / "extra.ini"));
+        // the tutorial region is the active one, so that is where MoveCity saves its city
+        CHECK(nation.GetActiveRegionIndex() == IndexOfRegion(nation, "beta"));
         // the city was handed to the region through MoveCity
         CHECK(host.citySavePaths.size() == 1);
         CHECK(host.cityPositions.size() == 1 && host.cityPositions[0] == "3,4");

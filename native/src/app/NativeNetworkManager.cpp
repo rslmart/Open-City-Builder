@@ -103,7 +103,7 @@ sc4::INetworkManagerOccupant* NetworkOccupantView(sc4::cISC4Occupant* occupant) 
 class ManagerRoadTool final : public sc4::INetworkManagerTool {
 public:
     explicit ManagerRoadTool(std::uint32_t type) : type_(type) {}
-    ~ManagerRoadTool() { if (tool_ && type_ != sc4::kPipeNetworkType && type_ != sc4::kSubwayNetworkType) tool_->Release(); }
+    ~ManagerRoadTool() { if (tool_) tool_->Release(); }
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return ++refs_; }
     std::uint32_t Release() override {
@@ -113,9 +113,11 @@ public:
     }
     bool Init() override {
         if (!tool_ && type_ == sc4::kPipeNetworkType) {
-            tool_ = NativePipeTool(false);
+            tool_ = new sc4::cSC4PipeTool();
+            tool_->AddRef();
         } else if (!tool_ && type_ == sc4::kSubwayNetworkType) {
-            tool_ = NativeSubwayTool(false);
+            tool_ = new sc4::cSC4SubwayTool();
+            tool_->AddRef();
         } else if (!tool_ && type_ == sc4::kNetworkPowerLine) {
             tool_ = new sc4::cSC4PowerLineTool();   // GetNetworkTool case 5: operator new(0x400) + cSC4PowerLineTool()
             tool_->AddRef();
@@ -382,25 +384,6 @@ public:
 } g_host;
 
 }  // namespace
-
-// The pipe tool (cSC4PipeTool, network type 4) and the subway tool (7): their destructor traps, so they are kept for the
-// program, two of each. The network manager Inits and Shuts down its own around demolitions and height updates, which
-// must not reach the one the player holds (the original's input control asks for a new tool, Windows 0x00662160).
-template <class Tool> static Tool* KeptTool() {
-    Tool* made = new Tool();
-    made->AddRef();
-    return made;
-}
-
-sc4::cSC4NetworkTool* NativeSubwayTool(bool held) {
-    static sc4::cSC4SubwayTool* tools[2] = {KeptTool<sc4::cSC4SubwayTool>(), KeptTool<sc4::cSC4SubwayTool>()};
-    return tools[held];
-}
-
-sc4::cSC4NetworkTool* NativePipeTool(bool held) {
-    static sc4::cSC4PipeTool* tools[2] = {KeptTool<sc4::cSC4PipeTool>(), KeptTool<sc4::cSC4PipeTool>()};
-    return tools[held];
-}
 
 void InstallNetworkManagerHost() {
     RegisterPathInfoFactory();

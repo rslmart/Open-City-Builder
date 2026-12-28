@@ -43,6 +43,8 @@ public:
 
     virtual bool Init();
     virtual bool Shutdown();
+    // Port (autosave): whether Init brings the tool back as the player chose it after a Shutdown, which leaves nothing of it in the city.
+    virtual bool CanRestart() const { return false; }
     virtual std::uint32_t GetID() { return id_; }
     virtual void SetID(std::uint32_t id) { id_ = id; }
     virtual cIGZCursor* GetCursor();
@@ -66,8 +68,6 @@ public:
     virtual bool CapturesOnPress() { return false; }   // OnMouseDownL captures the mouse
     virtual bool HearsCharacters() { return false; }   // there is an OnCharacter
     virtual bool TakesRightButton() { return false; }   // OnMouseDownR and OnMouseUpR do, wherever the tool hears the moves: the view does not pan
-    // Port (autosave): after a Shutdown, Init brings the tool back as the player chose it, and Shutdown leaves nothing of it in the city.
-    virtual bool ComesBack() { return false; }
     virtual bool OnMouseWheel(int, int, std::uint32_t, int) { return false; }
     virtual bool OnMouseExit() { return false; }
     virtual void Activate() {}

@@ -192,18 +192,32 @@ const TextureBinding* PinnedTextureRecord(std::uint32_t group, std::uint32_t ins
     return binding;
 }
 
-// RebuildDynamicTexture's tinted texture (model-maker.md 11.2): the FSH `instance` of the model texture group, every texel's
-// colour multiplied by the tint, (p * c + 128) >> 8 per channel. The DXT3 kernel copies the alpha block, so alpha is kept.
-// Approximation: the original tints the DXT colour endpoints and uploads the blocks; this tints the decoded texels (the same up
-// to rounding) and uploads those.
+// A level of a model texture times the tint, on the stored texels, with the kernel Windows 0x00492cc0 picks by format. The block
+// kernels work on the 5-bit end colors, so a full tint of 255 still darkens by 1/32, and the one for the 16-byte blocks takes the
+// color indices from the alpha half of the block (0x008d0e96 reads +4 and stores at +0xc): the grain of a tinted texture comes from
+// its alpha. As the original does, a level is passed as one row of pixels (of blocks).
+void TintLevel(std::uint32_t code, const std::uint8_t* from, std::size_t bytes, std::uint8_t* to, std::uint32_t argb) {
+    const auto n = static_cast<std::uint32_t>(bytes);
+    switch (code) {
+        case 0x7d: nRZSimGL::TintTexture_ARGB8888(to, 0, from, 0, n / 4, 1, argb); break;
+        case 0x7f: nRZSimGL::TintTexture_RGB888(to, 0, from, 0, n / 3, 1, argb); break;
+        case 0x7e: nRZSimGL::TintTexture_ARGB1555(to, 0, from, 0, n / 2, 1, argb); break;
+        case 0x6d: nRZSimGL::TintTexture_ARGB4444(to, 0, from, 0, n / 2, 1, argb); break;
+        case 0x60: nRZSimGL::TintTexture_DXT1(to, 0, from, 0, n / 8 * 4, 4, argb); break;
+        case 0x61: case 0x62: nRZSimGL::TintTexture_DXT2345(to, 0, from, 0, n / 16 * 4, 4, argb); break;
+        default: break;
+    }
+}
+
+// RebuildDynamicTexture's tinted texture (model-maker.md 11.2): the FSH `instance` of the model texture group times the tint.
 // One texture per instance, tinted again in place when the light colour changes (the sun's colour moves through the day, so a
 // texture per tint would pile up): the binding the models hold stays the same.
 const TextureBinding* TintedTextureRecord(std::uint32_t instance, std::uint32_t argb) {
     struct Tinted {
         TextureBinding binding;
-        std::vector<s3d::FshLevel> base;   // the decoded levels, RGBA
+        s3d::FshFile file;
         std::uint32_t argb = 0;
-        bool tried = false;
+        bool tried = false, usable = false;
     };
     static std::map<std::uint32_t, std::unique_ptr<Tinted>> cache;
     auto& entry = cache[instance];
@@ -214,18 +228,18 @@ const TextureBinding* TintedTextureRecord(std::uint32_t instance, std::uint32_t 
         t.binding.group = kModelTextureGroup;
         t.binding.instance = instance;
         std::vector<std::uint8_t> bytes;
-        s3d::FshFile file;
-        if (!g_driver || !LoadResourceBytes(kFshType, kModelTextureGroup, instance, bytes) || !file.Open(bytes.data(), bytes.size()) ||
-            file.FrameCount() == 0 || !file.DecodeLevels(0, t.base))
-            t.base.clear();
+        t.usable = g_driver && LoadResourceBytes(kFshType, kModelTextureGroup, instance, bytes) && t.file.Open(bytes.data(), bytes.size()) &&
+                   t.file.FrameCount() != 0;
     }
-    if (t.base.empty() || !g_driver) return &t.binding;
+    if (!t.usable || !g_driver) return &t.binding;
     if (t.binding.id != 0 && t.argb == argb) return &t.binding;
-    std::vector<s3d::FshLevel> levels = t.base;
-    const std::uint32_t tint[3] = {(argb >> 16) & 0xff, (argb >> 8) & 0xff, argb & 0xff};
-    for (s3d::FshLevel& level : levels)
-        for (std::size_t p = 0; p + 3 < level.rgba.size(); p += 4)
-            for (int c = 0; c < 3; ++c) level.rgba[p + c] = static_cast<std::uint8_t>((level.rgba[p + c] * tint[c] + 128) >> 8);
+    std::vector<s3d::FshLevel> levels;
+    if (!t.file.DecodeLevels(0, levels, 0xffffffffu, false, [argb](std::uint32_t code, const std::uint8_t* from, std::size_t bytes, std::uint8_t* to) {
+            TintLevel(code, from, bytes, to, argb);
+        })) {
+        t.usable = false;
+        return &t.binding;
+    }
     if (t.binding.id == 0) {
         t.binding.id = CreateFshTexture(*g_driver, levels);
         CountTexture(TextureKind::Model, levels);
@@ -960,7 +974,7 @@ public:
         lots->Release();   // the city keeps it; the model maker takes its own reference
         return lots;
     }
-    cIGZUnknown* BuildingDevelopmentSim() override { return CurrentCity() ? CurrentCity()->GetComponent(sc4::CityComponent::BuildingDevelopmentSimulator) : nullptr; }
+    cIGZUnknown* LotDeveloper() override { return CurrentCity() ? CurrentCity()->GetComponent(sc4::CityComponent::LotDeveloper) : nullptr; }
     cIGZUnknown* Terrain() override { return CurrentCity() ? CurrentCity()->GetComponent(sc4::CityComponent::Terrain) : nullptr; }
     // CreateOccupantShadow i386 0x0024696c: the render property kShadowQuality (int 12; the Graphic Options shadow setting, through
     // Graphics Rules.sgr). Dev override SC4_SHADOWQ.

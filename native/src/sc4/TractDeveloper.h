@@ -68,8 +68,8 @@
 // Recovered growth path: Grow's pass loop, the existing-lot candidate search (ListCandidateLots_Existing, IsLotSuitable,
 // IsLotConfigurationCompatible, TestForCornerLot, FindNetworks) and the build (Build, PickBuilding, IsBuildingCompatible). They
 // are transcriptions of the decompile and disassembly; the engine calls go through ITractDeveloperHost, so they are not
-// byte-exact. TakeOverAbandoned and Decline are recovered too. Not recovered (PARTIAL, to-do TRACT-2): the aggregation and
-// subdivision searches and their Perform* steps, IsAggregationLegal, BuildFarm and UpdatePopulation.
+// byte-exact. TakeOverAbandoned, Decline, the aggregation and subdivision searches with their Perform* steps,
+// IsAggregationLegal, BuildFarm and UpdatePopulation are recovered too.
 #pragma once
 
 #include <cstddef>
@@ -567,7 +567,6 @@ public:
     int IsBuildingCompatible(std::uint32_t buildingType, CandidateLot* candidate);       // @ 0x10013b436
 
     int TakeOverAbandoned();                               // @ 0x1001369ae (Mac i386 0x000e9d9c)
-    // PARTIAL: not recovered (see the header note and notes/ledger_pending/cSC4TractDeveloper.txt).
     int ListCandidateLots_Aggregation();                   // @ 0x100137b04
     int ListCandidateLots_Subdivision();                   // @ 0x100137f44
     int BuildFarm(CandidateLot* candidate);                // @ 0x10013845e

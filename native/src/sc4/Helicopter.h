@@ -341,7 +341,7 @@ public:
     bool DoPlayerDriveTick(float milliseconds) override;             // @ 0x1006f0222 (vslot 0x3d0)
     bool HandleEnterState(tAutomataState* state) override;           // @ 0x1006f1a44 (vslot 0x3a8)
     bool HandleExitState(const tAutomataState* state) override;      // @ 0x1006f1ac6 (vslot 0x3b0)
-    void UpdateEffects();                                            // @ 0x1006f1756 (vslot 0x378)
+    void UpdateEffects() override;                                   // @ 0x1006f1756 (vslot 0x378)
     void SetDispatchState(std::uint32_t state) override;                      // @ 0x1006f1d70 (vslot 0xc8)
     std::uint32_t GetDispatchState() const override;                          // @ 0x1006f1ece (vslot 0xd0)
     std::uint16_t GetCallNumber() const override;                             // @ 0x1006f1eb2 (vslot 0xb8)

@@ -75,6 +75,7 @@ struct ShadowView {
     float strength = 0.0f, sea = 0.0f;
     std::uint8_t rgb[3] = {};
     bool snapshot = false;                  // a region thumbnail's picture
+    bool shown = true, plain = false;       // render properties: no shadows at all; the soft-edge mask alone, at full strength everywhere
     bool untextured = false, red = false;   // dev: SC4_SHADOWDBG
     bool pieces = true;                     // dev: SC4_NOPIECESHADOWS leaves the shadow decals out
     int maxX = 0, maxZ = 0;                 // the city's cells
@@ -82,7 +83,7 @@ struct ShadowView {
 };
 inline bool SameView(const ShadowView& a, const ShadowView& b) {
     return a.strength == b.strength && a.sea == b.sea && std::equal(a.rgb, a.rgb + 3, b.rgb) && a.snapshot == b.snapshot &&
-           a.untextured == b.untextured && a.red == b.red && a.pieces == b.pieces && a.maxX == b.maxX && a.maxZ == b.maxZ &&
+           a.shown == b.shown && a.plain == b.plain && a.untextured == b.untextured && a.red == b.red && a.pieces == b.pieces && a.maxX == b.maxX && a.maxZ == b.maxZ &&
            SameRows(a.rows, b.rows);
 }
 
@@ -100,10 +101,13 @@ using ShadowBatches = std::map<ShadowLook, std::vector<GroundVertex>>;
 struct ShadowArrays {
     ShadowBatches batches;
     std::size_t live = 0;   // shadows there are, seen or not
+    bool plain = false;     // ShadowView::plain: every batch takes the mask as its texture
 };
 
 template <class Source>
 void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out) {
+    out.plain = in.plain;
+    if (!in.shown) return;
     // The model shadows, then the shadow decals of the terrain view's static land and water managers (where the pre-built network
     // pieces' UpdateShadow puts them). The water one lies on the water surface without the land pass's falloff (DrawShadows with
     // drawWaterPass_). All take DrawRect's inclusive cell rectangle (Windows 0x00737828 -> 0x00735720, which adds one to right and
@@ -125,11 +129,12 @@ void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out) {
             if (x1 <= x0 || z1 <= z0) continue;
             // DrawShadows: the strength falls off with the location of the rectangle's centre (land pass), and a faint shadow is skipped
             const cS3DVector2 centre{8.0f * static_cast<float>(overlay.rect.left + overlay.rect.right), 8.0f * static_cast<float>(overlay.rect.top + overlay.rect.bottom)};
-            const float strengthHere = std::clamp(water ? in.strength : in.strength * source.Falloff(centre), 0.0f, 1.0f);
-            if (strengthHere < 0.05f) continue;
+            const float strengthHere = std::clamp(water || in.plain ? in.strength : in.strength * source.Falloff(centre), 0.0f, 1.0f);
+            if (!in.plain && strengthHere < 0.05f) continue;
             const std::uint8_t overlayAlpha = static_cast<std::uint8_t>(strengthHere * 255.0f);
             const int textureId = source.TextureId(overlay);
-            std::vector<GroundVertex>& triangles = out.batches[{in.untextured ? 0 : source.ResourceId(overlay), overlayAlpha, in.untextured ? 0 : textureId}];
+            const bool oneTexture = in.untextured || in.plain;
+            std::vector<GroundVertex>& triangles = out.batches[{oneTexture ? 0 : source.ResourceId(overlay), overlayAlpha, oneTexture ? 0 : textureId}];
             // world position -> texture coordinates through a row-vector matrix (the texture transform of DrawShadows, which the
             // original applies to the camera-space position after the inverse view: the same as applying it to the world position)
             const auto project = [](const cS3DMatrix4& m, float wx, float wy, float wz, float& u, float& v) {
@@ -141,7 +146,7 @@ void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out) {
             const auto vertex = [&](int x, int z) {
                 const float wx = x * 16.0f, wz = z * 16.0f, wy = water ? std::max(source.Height(x, z), in.sea) : source.Height(x, z);
                 GroundVertex corner{wx, wy, wz, {in.red ? std::uint8_t(255) : in.rgb[0], in.red ? std::uint8_t(0) : in.rgb[1], in.red ? std::uint8_t(0) : in.rgb[2], in.red ? std::uint8_t(255) : overlayAlpha}, 0, 0, 0, 0};
-                project(overlay.texMatrix, wx, wy, wz, corner.u, corner.v);
+                project(in.plain ? overlay.shadowMatrix : overlay.texMatrix, wx, wy, wz, corner.u, corner.v);
                 project(overlay.shadowMatrix, wx, wy, wz, corner.u1, corner.v1);
                 return corner;
             };

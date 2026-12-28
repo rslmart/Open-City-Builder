@@ -87,6 +87,7 @@ int main() {
     CHECK(manager->GetLanguageUtility(4) != nullptr && manager->GetLanguageUtility(1) == nullptr);
     CHECK(!manager->SetCurrentLanguage(9) && manager->GetCurrentLanguage() == 4);   // not in the available set
     CHECK(manager->SetCurrentLanguage(4));                                           // unchanged
+    CHECK_STR(std::localeconv()->decimal_point, ".");                                // the game's data uses periods in every language
     manager->RemoveAvailableLanguage(1); manager->RemoveAvailableLanguage(4);
     manager->SetCurrentLanguage(1);
     std::setlocale(LC_ALL, "C");

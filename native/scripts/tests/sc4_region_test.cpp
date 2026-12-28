@@ -480,8 +480,10 @@ int main() {
         host.byPath[oldCity->savePath.ToChar()] = replacement;
         region->InsertCity(oldCity);
         cRZAutoRefCount<cISC4RegionalCity>* holder = region->GetCity(0, 0);
+        cRZAutoRefCount<cISC4RegionalCity>* const kept = holder;
         region->ReloadCity(holder);
         CHECK(holder == region->GetCity(0, 0) && holder->get() == replacement);
+        CHECK(holder == kept);   // the application keeps the open city's holder
         CHECK(oldCity->shutdowns == 1);
         CHECK(std::strcmp(replacement->savePath.ToChar(), oldCity->savePath.ToChar()) == 0);
         region->RemoveCity(holder);   // frees the holder the region allocated

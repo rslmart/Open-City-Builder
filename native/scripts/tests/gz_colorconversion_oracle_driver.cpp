@@ -22,6 +22,12 @@ void oracle_10061fcc0(void*, u8, u8, u8, u8*, u8*, u8*);
 }
 static long bad = 0;
 static void Fail(const char* what, unsigned a, unsigned b, unsigned c) { if (++bad < 20) std::printf("MISMATCH %s (%u,%u,%u)\n", what, a, b, c); }
+// The HSB conversions round to nearest where the decompiled code cuts off: a byte may be one higher (lower when negative).
+static bool Rounded(const u8* x, const u8* y, int count) {
+    for (int i = 0; i < count; ++i)
+        if (u8(x[i] - y[i] + 1) > 2) return false;
+    return true;
+}
 static bool SameBits(float a, float b) { return std::memcmp(&a, &b, 4) == 0; }
 static float RandFloat(float lo, float hi) { return lo + (hi - lo) * (float(rand()) / float(RAND_MAX)); }
 
@@ -33,14 +39,14 @@ int main() {
                 u8 x[3], y[3];
                 RGBToHSB(u8(a), u8(b), u8(c), x[0], x[1], x[2]);
                 oracle_1006184aa(nullptr, u8(a), u8(b), u8(c), &y[0], &y[1], &y[2]);
-                if (std::memcmp(x, y, 3)) Fail("RGBToHSB u8", a, b, c);
+                if (!Rounded(x, y, 1) || std::memcmp(x + 1, y + 1, 2)) Fail("RGBToHSB u8", a, b, c);
                 float fx[3], fy[3];
                 RGBToHSB(u8(a), u8(b), u8(c), fx[0], fx[1], fx[2]);
                 oracle_1006185c0(nullptr, u8(a), u8(b), u8(c), &fy[0], &fy[1], &fy[2]);
                 if (!SameBits(fx[0], fy[0]) || !SameBits(fx[1], fy[1]) || !SameBits(fx[2], fy[2])) Fail("RGBToHSB float", a, b, c);
                 HSBToRGB(u8(a), u8(b), u8(c), x[0], x[1], x[2]);
                 oracle_1006186c6(nullptr, u8(a), u8(b), u8(c), &y[0], &y[1], &y[2]);
-                if (std::memcmp(x, y, 3)) Fail("HSBToRGB u8", a, b, c);
+                if (!Rounded(x, y, 3)) Fail("HSBToRGB u8", a, b, c);
                 RGBToHLS(u8(a), u8(b), u8(c), fx[0], fx[1], fx[2]);
                 oracle_1006187d8(nullptr, u8(a), u8(b), u8(c), &fy[0], &fy[1], &fy[2]);
                 if (!SameBits(fx[0], fy[0]) || !SameBits(fx[1], fy[1]) || !SameBits(fx[2], fy[2])) Fail("RGBToHLS float", a, b, c);
@@ -81,7 +87,7 @@ int main() {
         u8 x[3], y[3];
         HSBToRGB(h, s, v, x[0], x[1], x[2]);
         oracle_10061faf0(nullptr, h, s, v, &y[0], &y[1], &y[2]);
-        if (std::memcmp(x, y, 3)) Fail("HSBToRGB float", unsigned(h), unsigned(s * 100), unsigned(v * 100));
+        if (!Rounded(x, y, 3)) Fail("HSBToRGB float", unsigned(h), unsigned(s * 100), unsigned(v * 100));
         if (mode != 1 || (h > -3000 && s == s)) {
             if (v >= 0 && v <= 1.1f) {
                 HLSToRGB(h, v, s, x[0], x[1], x[2]);

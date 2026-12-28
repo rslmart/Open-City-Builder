@@ -101,6 +101,7 @@ bool cGZDBSegmentPackedFile::Open(bool read, bool write) {
     recordWriteFailed_ = false;
     FileChanged();
     file_.SetPath(path_);
+    if (write) file_.SetBuffering(readBuffering_, writeBuffering_ == 0xffffffffu ? 0x10000u : writeBuffering_);   // the original leaves the default 0x200
     if (!file_.Open(static_cast<int>(openFlags_), write ? 3 : 2, 1)) {
         openFlags_ = 0;
         readable_.Put({});
@@ -774,7 +775,7 @@ bool cGZDBSegmentPackedFile::DoOpenRecordForWrite(const cGZPersistResourceKey& k
         record = new cGZDBWriteRecordPackedFile(plain.data(), static_cast<std::uint32_t>(plain.size()), key, this, true);
     }
     record->AddRef();
-    if (!record->Loaded()) {   // port: what is added would follow bytes that are not the record's. The save fails
+    if (record->ReadFailed()) {   // the original goes on with zeros in place of the stored bytes; here the save fails
         record->Release();
         recordWriteFailed_ = true;
         return false;

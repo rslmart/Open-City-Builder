@@ -4,6 +4,7 @@
 #include "app/NativeSnapshot.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -281,39 +282,99 @@ struct Host final : ISnapshotHost {
 struct BMPViewHost final : IWinBMPViewHost {
     cIGZBuffer* DrawBuffer(cGZWin&) override { return nullptr; }
     cGZGimexFactory* CreateGimexFactory() override { return NewImageFactory(); }
-    // The fit-to-view downscale. The original's two-pass tent filter (0x1003c938c..0x1003c9c60) is not recovered; this
-    // averages each destination pixel's source area (a box filter) into an A8R8G8B8 buffer that keeps the picture's
-    // aspect inside width x height (inferred: the original's window-sized buffer is filled the same way).
+    // The fit-to-view scaling (Windows 0x007c1500 / 0x007c10f0): the picture fills a width x height A8R8G8B8 buffer whatever its
+    // aspect. A separable cubic filter, widened by the reduction, with 16 sub-pixel phases of 2.14 fixed-point weights; the rows are
+    // filtered first, then the columns, each pass rounding and clamping the channels to bytes. Pixels past an edge repeat the edge.
     cIGZBuffer* DownscaleImageToFit(cIGZBuffer* image, int width, int height) override {
         if (!image || width <= 0 || height <= 0) return nullptr;
         const int sw = static_cast<int>(image->Width()), sh = static_cast<int>(image->Height());
         if (sw <= 0 || sh <= 0 || image->GetColorType().type != kBufferColorARGB8888) return nullptr;
-        const double scale = std::min(double(width) / sw, double(height) / sh);
-        const int dw = std::max(1, static_cast<int>(sw * scale)), dh = std::max(1, static_cast<int>(sh * scale));
         if (!image->Lock(static_cast<cIGZBuffer::eLockFlags>(0x8040))) return nullptr;
         const auto* source = static_cast<const std::uint8_t*>(image->GetColorSurfaceBits());
         const std::uint32_t sourceStride = image->GetColorSurfaceStride();
         auto* out = new cGZBuffer();
         out->AddRef();
-        out->Init(dw, dh, cGZBufferColorType{kBufferColorARGB8888, 32});
+        out->Init(width, height, cGZBufferColorType{kBufferColorARGB8888, 32});
         auto* bits = static_cast<std::uint8_t*>(out->GetColorSurfaceBits());
         const std::uint32_t stride = out->GetColorSurfaceStride();
-        for (int y = 0; y < dh; ++y) {
-            const int y0 = y * sh / dh, y1 = std::max(y0 + 1, (y + 1) * sh / dh);
-            for (int x = 0; x < dw; ++x) {
-                const int x0 = x * sw / dw, x1 = std::max(x0 + 1, (x + 1) * sw / dw);
-                std::uint64_t sum[4] = {0, 0, 0, 0};
-                for (int sy = y0; sy < y1; ++sy) {
-                    const std::uint8_t* row = source + std::size_t(sy) * sourceStride;
-                    for (int sx = x0; sx < x1; ++sx)
-                        for (int c = 0; c < 4; ++c) sum[c] += row[sx * 4 + c];
+
+        const float ratioX = static_cast<float>(width) / static_cast<float>(sw), ratioY = static_cast<float>(height) / static_cast<float>(sh);
+        const float scaleX = std::min(1.0f, ratioX), scaleY = std::min(1.0f, ratioY);
+        const int tapsX = (static_cast<int>(std::ceil(4.0f / scaleX)) + 1) & ~1, tapsY = (static_cast<int>(std::ceil(4.0f / scaleY)) + 1) & ~1;
+        const std::vector<std::int32_t> weightsX = FilterWeights(tapsX, scaleX), weightsY = FilterWeights(tapsY, scaleY);
+        const int stepX = static_cast<int>(65536.0f / ratioX), stepY = static_cast<int>(65536.0f / ratioY);   // 16.16 source pixels
+        const int startX = (stepX >> 1) - (tapsX << 15) + 0x8000;
+        const int startY = (stepY >> 1) - (tapsX << 15) + 0x8000;   // the original centers the columns with the row filter's width too
+
+        // every source row filtered to the new width once (the original filters a destination row's source rows again each time)
+        std::vector<std::uint8_t> rows(std::size_t(width) * std::size_t(sh) * 4);
+        for (int y = 0; y < sh; ++y) {
+            const std::uint8_t* row = source + std::size_t(y) * sourceStride;
+            int at = startX;
+            for (int x = 0; x < width; ++x, at += stepX) {
+                const std::int32_t* weights = &weightsX[std::size_t((at >> 12) & 15) * std::size_t(tapsX)];
+                std::int32_t sum[4] = {0x2000, 0x2000, 0x2000, 0x2000};
+                for (int k = 0; k < tapsX; ++k) {
+                    const std::uint8_t* pixel = row + std::size_t(std::clamp((at >> 16) + k, 0, sw - 1)) * 4;
+                    for (int c = 0; c < 4; ++c) sum[c] += pixel[c] * weights[k];
                 }
-                const std::uint64_t n = std::uint64_t(y1 - y0) * std::uint64_t(x1 - x0);
-                for (int c = 0; c < 4; ++c) bits[std::size_t(y) * stride + x * 4 + c] = static_cast<std::uint8_t>(sum[c] / n);
+                for (int c = 0; c < 4; ++c) rows[(std::size_t(y) * width + x) * 4 + c] = static_cast<std::uint8_t>(std::clamp(sum[c] >> 14, 0, 255));
             }
         }
         image->Unlock(static_cast<cIGZBuffer::eLockFlags>(0x8040));
+        int at = startY;
+        for (int y = 0; y < height; ++y, at += stepY) {
+            const std::int32_t* weights = &weightsY[std::size_t((at >> 12) & 15) * std::size_t(tapsY)];
+            // the first row reads on from row -tapsY, so a start past row 0 leaves its window that much further down
+            const int first = (at >> 16) + (y == 0 ? std::max(0, at >> 16) : 0);
+            for (int x = 0; x < width; ++x) {
+                std::int32_t sum[4] = {0x2000, 0x2000, 0x2000, 0x2000};
+                for (int k = 0; k < tapsY; ++k) {
+                    const std::uint8_t* pixel = &rows[(std::size_t(std::clamp(first + k, 0, sh - 1)) * width + x) * 4];
+                    for (int c = 0; c < 4; ++c) sum[c] += pixel[c] * weights[k];
+                }
+                for (int c = 0; c < 4; ++c) bits[std::size_t(y) * stride + std::size_t(x) * 4 + c] = static_cast<std::uint8_t>(std::clamp(sum[c] >> 14, 0, 255));
+            }
+        }
         return out;
+    }
+
+private:
+    // Windows 0x007bf7b0: the cubic with a = -0.5.
+    static double Cubic(double x) {
+        x = std::fabs(x);
+        if (x < 1.0) return (1.5 * x - 2.5) * x * x + 1.0;
+        if (x < 2.0) return ((-0.5 * x + 2.5) * x - 4.0) * x + 2.0;
+        return 0.0;
+    }
+    // Windows 0x007c0b80 (0x007aa860, 0x007bff20): `taps` weights for each of the 16 phases, normalized to 0x4000 and truncated. The
+    // truncation error is then spread over the weights with its own sign, as the original does, so a phase sums to a little under 0x4000.
+    static std::vector<std::int32_t> FilterWeights(int taps, float scale) {
+        std::vector<std::int32_t> weights;
+        weights.reserve(std::size_t(taps) * 16);
+        std::vector<float> phase(static_cast<std::size_t>(taps));
+        float start = -(static_cast<float>(taps / 2 - 1) * scale);
+        for (int p = 0; p < 16; ++p, start -= scale / 16.0f) {
+            float sum = 0.0f, x = start;
+            for (float& w : phase) {
+                w = static_cast<float>(Cubic(x));
+                sum += w;
+                x += scale;
+            }
+            const float unit = 16384.0f / sum;
+            int error = -0x4000, left = taps;
+            for (float& w : phase) {
+                w *= unit;
+                error += static_cast<int>(w);
+            }
+            for (const float w : phase) {
+                const int share = (error < 0 ? error - left + 1 : error + left - 1) / left;
+                weights.push_back(static_cast<int>(w) + share);
+                error -= share;
+                --left;
+            }
+        }
+        return weights;
     }
 };
 

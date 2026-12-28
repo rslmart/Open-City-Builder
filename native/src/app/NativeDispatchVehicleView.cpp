@@ -4,9 +4,6 @@
 // (CreateDispatchVehicleView, then the renderer's view-object list 5 at priority 1000); the city situations, the MySim, the
 // player-drive tool and the automata cheat all reach it the way the original does, through SL::spDispatchManager vslot 0xb0
 // GetDispatchVehicleView.
-//   PARTIAL: nsTexUtil::SetupTexture / ReleaseTexture (the upload of a cIGZBuffer as a driver texture) and RZ::WCM()'s call
-//   number font are not recovered (the call boxes, sc4/PylonOccupant, stop at the same place): the indicators draw their
-//   icons and arrows, but no call number digits and no MySim / situation pictures.
 #include <cstdint>
 #include <fstream>
 #include <iterator>

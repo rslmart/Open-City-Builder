@@ -530,7 +530,7 @@ public:
     virtual bool PostInit();                                          // 0x360 @ 0x100108016
     void SendCallbackMessage(std::uint32_t event, std::uint32_t data);   // 0x368 @ 0x10010bf22
     virtual void UpdateAnimation(float milliseconds);                         // 0x370 @ 0x100108136
-    void UpdateEffects();                                             // 0x378 @ 0x10010b956
+    virtual void UpdateEffects();                                     // 0x378 @ 0x10010b956
     virtual void UpdateAttraction();                                          // 0x380 @ 0x10010bbfa
     void InitLighting();                                              // 0x388 @ 0x10010a9b4 (Windows 0x005093a0)
     void UpdateLighting();                                            // 0x390 @ 0x10010a858 (Windows 0x00509290)

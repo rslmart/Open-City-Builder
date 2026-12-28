@@ -15,7 +15,6 @@
 #include "gz/StreamOps.h"
 #include "rz/cRZPath.h"
 #include "sc4/DBSegment.h"
-#include "sc4/TutorialSystem.h"
 
 // cSC4RegionalCity — see RegionalCity.h for the object layout and the list of quirks.
 //
@@ -982,7 +981,7 @@ bool cSC4RegionalCity::Read(cIGZIStream& stream) {
     stream.GetSint32(tutorialGUID_);
     // Quirk: the difficulty level read from the record only sticks for an established city.
     if (established_) difficultyLevel_ = difficulty;
-    tutorialGUID_ = sc4::TutorialWhichToGUID(tutorialGUID_);   // the registry's WhichToGUID (Windows 0x004ac7f0)
+    if (host_) tutorialGUID_ = host_->TutorialGUIDFromStoredValue(tutorialGUID_);
 
     const auto readPopulationMap = [&stream](std::map<std::uint32_t, int>& map) {
         std::uint32_t count = 0;

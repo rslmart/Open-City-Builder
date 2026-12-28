@@ -7,6 +7,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace s3d {
@@ -47,7 +48,9 @@ public:
     bool DecodeRgba8(std::uint32_t index, std::vector<std::uint8_t>& rgba, int& width, int& height) const;
     // Decode a frame's levels, the full size first: all the file holds, or `most`. False when not even the first decodes.
     // `blocks`: a DXT frame's levels are not decoded, they point at their blocks.
-    bool DecodeLevels(std::uint32_t index, std::vector<FshLevel>& levels, std::uint32_t most = 0xffffffffu, bool blocks = false) const;
+    // `rewrite`, when given, turns each level's stored bytes (code, source, byte count, destination) into the bytes to decode.
+    using LevelRewrite = std::function<void(std::uint32_t, const std::uint8_t*, std::size_t, std::uint8_t*)>;
+    bool DecodeLevels(std::uint32_t index, std::vector<FshLevel>& levels, std::uint32_t most = 0xffffffffu, bool blocks = false, const LevelRewrite& rewrite = {}) const;
 
 private:
     std::vector<std::uint8_t> data_;

@@ -4,6 +4,7 @@
 #include "app/NativeTutorial.h"
 
 #include <cstdio>
+#include <type_traits>
 #include <cstdlib>
 
 #include "app/NativeBoot.h"
@@ -70,6 +71,10 @@ template <class T> T* Component(CityComponent c) {
     cSC4City* city = HostCity();
     cIGZUnknown* object = city ? city->GetComponent(c) : nullptr;
     if (!object) return nullptr;
+    if constexpr (!std::is_base_of_v<cIGZUnknown, T>) {   // a class kept as plain C++ is held by its adapter: only this id answers it
+        void* plain = nullptr;
+        return object && object->QueryInterface(kGZIID_PlainObject, &plain) ? static_cast<T*>(plain) : nullptr;
+    }
     if (T* direct = dynamic_cast<T*>(object)) return direct;
     void* raw = nullptr;
     if (!object->QueryInterface(0xe4fda3d4, &raw) || !raw) return nullptr;
@@ -107,7 +112,7 @@ struct SystemHost final : ITutorialSystemHost {
         if (Trace()) std::fprintf(stderr, "tutorial: item %08x %s\n", static_cast<unsigned>(guid), item ? (item->active ? "active" : "finished") : "unknown");
         return item && item->active;
     }
-    int TutorialGUIDFromStoredValue(int value) override { return sc4::TutorialWhichToGUID(value); }
+    int TutorialGUIDFromStoredValue(int value) override { return sc4::TutorialGUIDFromStored(value); }
     cISCLua* ScriptingContext() override { return CityLua(); }
     void CloseTertiaryMenu() override { if (cSC4View3DWin* view = CityView3DWin()) view->CloseTertiaryMenu(); }
     void CloseSecondaryMenu() override { if (cSC4View3DWin* view = CityView3DWin()) view->CloseSecondaryMenu(); }

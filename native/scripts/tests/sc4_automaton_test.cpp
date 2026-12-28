@@ -1472,6 +1472,23 @@ int main() {
         CHECK(automaton->Release() == 0);
     }
 
+    {   // stopping, toggling and recreating a named effect place the running effects again; starting one does not
+        FakeHost host;
+        cSC4Automaton* automaton = MakeAutomaton(host);
+        const cRZString name("sample_effect");
+        automaton->StartNamedEffects(name, 0, true);
+        const int before = host.effects.updates;
+        automaton->StartNamedEffects(name, 0, true);
+        CHECK(host.effects.updates == before);
+        automaton->StopNamedEffects(name, 0);
+        CHECK(host.effects.updates == before + 1);
+        automaton->ToggleNamedEffects(name, 0, true);
+        CHECK(host.effects.updates == before + 2);
+        automaton->RecreateNamedEffects(name, 0, true);
+        CHECK(host.effects.updates == before + 3);
+        CHECK(automaton->Release() == 0);
+    }
+
     for (FakeModel* model : std::vector<FakeModel*>(g_models)) delete model;
     if (failures == 0) std::printf("PASS sc4_automaton\n");
     else std::printf("FAIL sc4_automaton (%d checks)\n", failures);

@@ -29,6 +29,6 @@ cISC4RegionalCity* NativeCurrentRegionalCity();   // the open city's regional ci
 
 // Creates the nation (one reference) and initialises it: the regions directory is scanned and the active region chosen from the
 // preferences. Call after InstallRegionServices and after the application's Init.
-cISC4Nation* CreateNation();
+cISC4Nation* CreateNation(cSC4App& app);
 
 }  // namespace native

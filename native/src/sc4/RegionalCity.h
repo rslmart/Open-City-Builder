@@ -163,6 +163,8 @@ public:
     // --- save-file helper / tutorial registry / string service --------------------------------------
     // SC4CreateSavePathForCity(cityName, serial, out) @ 0x1001e98a4.
     virtual void CreateSavePathForCity(const cIGZString& cityName, std::uint32_t serial, cRZString& out) = 0;
+    // cSC4TutorialRegistry::WhichToGUID @ 0x100643874, reached through SL::spSC4 vslot 0x178.
+    virtual int TutorialGUIDFromStoredValue(int value) = 0;
     // RZ::LM() vslot 0x38 (GetCurrentLanguage), used for the localized string records.
     virtual int UILanguage() = 0;
     // SC4ReadStringRecord(segment, group, instance, out) @ 0x1001e9453.

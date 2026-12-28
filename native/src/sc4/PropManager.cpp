@@ -211,8 +211,8 @@ bool cSC4PropManager::DoMessage(cIGZMessage2* message) {
 
 bool cSC4PropManager::Write(cIGZOStream& stream) const {
     stream.SetUint16(1);
-    SC4WriteGZSerializable(stream, nullptr);   // the tool the manager keeps (not modelled)
-    SC4WriteGZSerializable(stream, nullptr);   // the lot manager
+    SC4WriteGZSerializable(stream, g_host ? g_host->OccupantManagerObject() : nullptr);
+    SC4WriteGZSerializable(stream, g_host ? g_host->LotManagerObject() : nullptr);
     return !stream.GetError();
 }
 
@@ -220,7 +220,7 @@ bool cSC4PropManager::Read(cIGZIStream& stream) {
     std::uint16_t version = 0;
     stream.GetUint16(version);
     if (version != 1) return false;
-    // the two objects the manager keeps (a tool and the lot manager) are references of the record: consumed here, the port keeps neither
+    // the occupant manager and the lot manager are references of the record: consumed here, the port asks the city for both
     for (std::uint32_t iid : {0xc6bb8334u, 0x681905bdu}) {
         void* raw = nullptr;
         SC4ReadGZSerializable(stream, iid, &raw, false);

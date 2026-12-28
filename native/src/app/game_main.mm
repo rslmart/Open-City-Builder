@@ -416,8 +416,8 @@ void Frame() {
         static std::uint32_t tickNumber = 0;
         native::TickSimulatorServices(++tickNumber);
     }
-    // In a city the animation tick manager is ticked here (the region screen ticks it from its GZPaint; the city view's per-frame call is
-    // not recovered). Init is idempotent: the region screen shut it down when the city replaced it.
+    // In a city the animation tick manager is ticked here (the region screen ticks it from its GZPaint). Init is idempotent: the region
+    // screen shut it down when the city replaced it.
     if (gAppWindow && gAppWindow->View3D() && native::StartAnimationTicks()) native::TickAnimation();
     native::EndFrameJobs();
     native::TickAudio();   // the framework's tick of the radio and the soundscape and ambience managers
@@ -507,8 +507,7 @@ bool Boot() {
             preferences[sc4::kPrefsCloudsVisible] = 1;
             preferences[sc4::kPrefsEdgeScrollEnabled] = 1;
         }
-        cISC4Nation* nation = native::CreateNation();
-        app->SetNation(nation);
+        cISC4Nation* nation = native::CreateNation(*app);
         std::printf("nation: regions dir \"%s\"\n", cSC4Nation::msRegionDirectory.ToChar());
         std::printf("nation: %u regions, active %d\n", nation->GetRegionCount(), nation->GetActiveRegionIndex());
         if (std::getenv("SC4_DEBUG")) {

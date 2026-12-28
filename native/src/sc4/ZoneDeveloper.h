@@ -45,8 +45,7 @@
 // reached through IZoneDeveloperHost, one method per original call with its vtable slot. cSC4Lot is
 // used directly (recovered in Lot.h); mapping the calls to its slots is noted in the .cpp.
 //
-// Not recovered here (see the PARTIAL/SKIPPED sections of notes/ledger_pending/cSC4ZoneDeveloper.txt):
-// PlopAllBuildingTypes (needs the spiral-position walk that lives in SpiralIterator.cpp), the safe-list
+// Not recovered here (see the PARTIAL/SKIPPED sections of notes/ledger_pending/cSC4ZoneDeveloper.txt): the safe-list
 // iterator and CanCreatePloppedLot/CheckLotTerrainConstraints (need DecodeNetworkConnectionObject and
 // the surface water).
 #pragma once
@@ -593,7 +592,7 @@ public:
     void ConnectRoadToAnyAdjacentStreets(cISC4Occupant* occupant);            // @ 0x10012a040
     void ConnectStreetsAcrossRail(cISC4Occupant* occupant);                   // @ 0x10012a534
     void PlopAllLotTypes();                                                   // @ 0x10012abe4
-    void PlopAllBuildingTypes();                                              // @ 0x10012ad80 (PARTIAL)
+    void PlopAllBuildingTypes();                                              // @ 0x10012ad80
     void ClearLotMap();                                                      // @ 0x1001294de
     void ClearHighlight();                                                   // @ 0x10012b0aa
     void DeferOccupantOperations(bool defer);                                // @ 0x10012bdac

@@ -350,6 +350,7 @@ protected:
     std::list<cIGZWinMessageFilter*> filters_;       // +0xd8 (each holds a reference)
     std::list<cIGZWinMessageFilter*> pendingRemove_; // +0xf0
     bool dispatching_ = false;         // +0x108
+    void StopFilterPass();             // DoMessage's passes through the filters of a window that closes under them
     int fadeInMs_ = 500, fadeOutMs_ = 500;   // +0x10c, +0x110
     std::uint32_t keyEquivalent_ = 0;  // +0x114
     int mouseDownX_ = 0, mouseDownY_ = 0;    // +0x118

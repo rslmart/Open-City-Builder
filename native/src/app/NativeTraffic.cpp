@@ -722,5 +722,25 @@ void NativeFerryReport() {
     std::printf("ferries: %zu routes in use\n", inUse.size());
 }
 
+// Kit command `roadfunding [PERCENT]`: the road and mass transit departments' funding (as the budget window sets it), then the damaged
+// and intact cells and the cell count of every network type.
+void NativeRoadFunding(int percent) {
+    cSC4BudgetSimulator* budget = Budget();
+    for (const std::uint32_t id : {kRoadsDepartment, kMassTransitDepartment}) {
+        cSC4DepartmentBudget* department = budget ? budget->GetDepartmentBudget(id) : nullptr;
+        if (department && percent >= 0) department->SetFundingPercentage(static_cast<float>(percent) * 0.01f, 0);
+        std::printf("roadfunding: department %08x funding %.2f\n", id, department ? department->GetFundingPercentage() : -1.0f);
+    }
+    cSC4TrafficSimulator* traffic = Traffic();
+    if (!traffic) { std::printf("roadfunding: no traffic simulator\n"); return; }
+    std::uint32_t keys = 0;   // which cells are damaged, whatever their order
+    for (std::size_t i = 0; i < traffic->DamagedRoadCells().Size(); ++i) keys += traffic->DamagedRoadCells().At(i) * 2654435761u;
+    std::printf("roadfunding: road cells intact %zu damaged %zu (count %d, sum %08x), rail damaged %zu (count %d)\n", traffic->HealthyRoadCells().Size(),
+                traffic->DamagedRoadCells().Size(), traffic->RoadPotholeCount(), keys, traffic->DamagedRailCells().Size(), traffic->RailPotholeCount());
+    std::printf("roadfunding: cell counts");
+    for (int type = 0; type < 13; ++type) std::printf(" %u", traffic->CellCount(type));
+    std::printf("\n");
+}
+
 }  // namespace native
 

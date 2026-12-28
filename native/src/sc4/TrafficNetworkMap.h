@@ -377,7 +377,7 @@ public:
     std::size_t TileCount() const;   // test helper: live TileInfo nodes
     // What the map holds, as the persistence record carries it (debug report and round-trip checks).
     struct Counts {
-        std::size_t tiles = 0, tilesWithPiece = 0, laneTicks = 0, frequencies = 0, intersections = 0, intersectionAutomata = 0,
+        std::size_t tiles = 0, tilesWithPiece = 0, tileAutomata = 0, laneTicks = 0, frequencies = 0, intersections = 0, intersectionAutomata = 0,
                     unusableCells = 0, unusableRoads = 0, trainJunctions = 0, trainJunctionKeys = 0;
         bool operator==(const Counts&) const = default;
     };

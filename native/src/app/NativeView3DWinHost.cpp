@@ -917,7 +917,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         high = terrain->MaxHeight();
         return true;
     }
-    std::uint32_t SimulationFrameCounter() override { return {}; }
+    std::uint32_t DoAnimationTick() override { return 0; }   // made by the frame, before it prepares the scene (or by the simulation thread's step)
     bool FilterUiCommandMessage(cGZMessage& message) override { return native::NativeTutorialFilterUiCommand(message); }
     bool TutorialCatalogOpened(cISC4WinCatalogView* catalog) override { return native::NativeTutorialCatalogOpened(catalog); }
     void AfterButtonActivated() override { native::NativeTutorialAfterButton(); }
@@ -976,8 +976,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         button->Release();
     }
     void SetDrawContextFrameMarker(void* drawContext, std::uint32_t frame) override {}
-    // port: the host outlives the city, the original's mark is a byte of the view, cleared by its constructor
-    void OnView3DCreate(cISC4View3DWin* view) override { rewardsUnlocked_ = false; }
+    void OnView3DCreate(cISC4View3DWin* view) override { rewardsUnlocked_ = false; }   // a cheat lasts as long as its city view
     void OnView3DShutdown() override {
         platform::ToolEventQueue().Drop();
         platform::ToolReplyQueue().Drop();

@@ -86,6 +86,7 @@ namespace sc4 {
 struct View3DWinTestAccess {
     static std::uint32_t ToolChoices(const cSC4View3DWin& v) { return v.toolChoices_; }
     static bool& PaintEnabled(cSC4View3DWin& v) { return v.paintEnabled_; }
+    static bool& CityLoading(cSC4View3DWin& v) { return v.cityLoading_; }
     static std::uint32_t& CatalogSelected(cSC4View3DWin& v, int i) { return v.catalogStates_[i].selected; }
     static float& FrameTimeThreshold(cSC4View3DWin& v) { return v.frameTimeThreshold_; }
     static std::list<cRZAutoRefCount<cIGZMessage2>>& Deferred(cSC4View3DWin& v) { return v.deferredMessages_; }
@@ -1283,7 +1284,7 @@ struct FakeHost final : IView3DWinHost {
     std::vector<std::function<void()>> cityWork;
     void AskCity(std::function<void()> call) override { holdCityWork ? cityWork.push_back(std::move(call)) : call(); }
     bool PopupModalDialogsEnabled() override { return popupEnabled; }
-    std::uint32_t SimulationFrameCounter() override { return frameCounter; }
+    std::uint32_t DoAnimationTick() override { return frameCounter; }
     bool FilterUiCommandMessage(cGZMessage&) override { ++uiFilters; return true; }
     int tutorialCatalogs = 0;
     bool TutorialCatalogOpened(cISC4WinCatalogView*) override { ++tutorialCatalogs; return false; }
@@ -1343,7 +1344,7 @@ struct ControlLog {
     bool handleDownL = false, handleDownR = false, handleUpL = false, handleUpR = false, handleMove = false;
     bool selfScrolling = false;
     bool initResult = true;
-    bool captures = false, hearsChars = false, takesRight = false, comesBack = false;
+    bool captures = false, hearsChars = false, takesRight = false, canRestart = false;
     std::uint32_t cursor = 0;
     std::string heard;   // of the left button, and from which thread
     std::vector<std::uint32_t> drawn;   // the automaton that was drawn there, with each
@@ -1402,7 +1403,7 @@ struct TestControl final : cSC4ViewInputControl {
     bool OnMouseMove(int x, int y, std::uint32_t) override { ++log_.moves; log_.points.emplace_back(x, y); log_.lastX = x; log_.Hear("move"); return log_.handleMove; }
     bool OnMouseExit() override { if (!platform::OnMainThread()) log_.Hear("exit"); ++log_.mouseExits; return true; }
     bool CapturesOnPress() override { return log_.captures; }
-    bool ComesBack() override { return log_.comesBack; }
+    bool CanRestart() const override { return log_.canRestart; }
     ControlLog& log_;
 };
 
@@ -1734,7 +1735,7 @@ void TestSaveBeside(cSC4View3DWin& view, FakeHost& host) {
     enum class Drag { None, Held, Lost };
     for (const Drag drag : {Drag::None, Drag::Held, Drag::Lost}) {
         ControlLog kept;
-        kept.comesBack = kept.captures = true;
+        kept.canRestart = kept.captures = true;
         const cRZAutoRefCount<TestControl> chosen(new TestControl(kept));
         CHECK(view.SetCurrentViewInputControl(chosen, 0));
         platform::BehindStep([&] {
@@ -1745,13 +1746,13 @@ void TestSaveBeside(cSC4View3DWin& view, FakeHost& host) {
             }
             if (drag == Drag::Lost) view.ToolsHandle({platform::ToolEventKind::Move, 30, 10});
             CHECK(platform::ToolEventQueue().Captured() == (drag == Drag::Held));
-            const std::vector<cSC4ViewInputControl*> aside = view.PutToolsAside();
+            view.SuspendViewInputControls();
             cRZMessage2Standard message;
             message.AddRef();
             message.SetType(0x26c63343);
             view.DoMessage(&message);
             depth = view.ToolsNow().depth;
-            view.TakeToolsBack(aside);
+            view.ResumeViewInputControls();
         });
         CHECK(LetTheOwner([] { return platform::ToolEventQueue().Empty(); }));
         CHECK(depth == 0 && view.ToolsNow().depth == (drag == Drag::Held ? 0 : 1) && kept.inits == (drag == Drag::Held ? 1 : 2) && !platform::ToolEventQueue().Captured());
@@ -3171,6 +3172,8 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     hooks.stops = false;
     // the cost and the text at the pointer, from the simulation thread: nothing until the main thread's next frame
     host.funds = 100;
+    host.projectResult = true;
+    host.projectedPoint = {12.0f, 34.0f, 0.0f};
     std::atomic<bool> said{false};
     struct Says final : cSC4ViewInputControl {
         cSC4View3DWin& view;
@@ -3180,6 +3183,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
             const cRZString text("12 buildings");
             view.SetCursorText(77, 0, nullptr, &text, 0);
             view.SetCostIndicator(400);
+            view.SetCursorTextPosition3D({});
             said = true;
             return true;
         }
@@ -3190,10 +3194,12 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
     {
         const WithoutCity free;
         CHECK(view.GZOnMouseMove(20, 20, 0) && wait([&] { return said.load(); }));
-        CHECK(View3DWinTestAccess::CostState(view) == 0);
+        CHECK(View3DWinTestAccess::CostState(view) == 0 && View3DWinTestAccess::CursorTextX(view) != 12);
         platform::ToolReplyQueue().Run();
+        CHECK(View3DWinTestAccess::CursorTextX(view) == 12);
         CHECK(View3DWinTestAccess::CostState(view) == 1 && View3DWinTestAccess::CostColorState(view) == 1 && View3DWinTestAccess::CursorText(view).size() == 1);
     }
+    host.projectResult = false;
     view.ClearCursorText(77);
     view.ClearCostIndicator(false);
     CHECK(view.RemoveCurrentViewInputControl(false));
@@ -4731,7 +4737,7 @@ int main() {
 
     {   // port (autosave): the player's save takes every tool away, as the original's; the auto save leaves those that can begin again, as they were
         ControlLog keptLog, goneLog;
-        keptLog.comesBack = true;
+        keptLog.canRestart = true;
         cRZMessage2Standard started;
         started.AddRef();
         started.SetType(0x26c63343);
@@ -4743,15 +4749,16 @@ int main() {
         choose(keptLog);
         CHECK(view->DoMessage(&started) && View3DWinTestAccess::Tools(*view).empty());
         keptLog = {};
-        keptLog.comesBack = true;
+        keptLog.canRestart = true;
         cSC4ViewInputControl* const kept = choose(keptLog);
         choose(goneLog);
         const int exits = keptLog.mouseExits;
-        const std::vector<cSC4ViewInputControl*> aside = view->PutToolsAside();
+        view->SuspendViewInputControls();
         host.server.posted.clear();
         CHECK(keptLog.shutdowns == 1 && keptLog.mouseExits == exits + 1 && goneLog.shutdowns == 0);   // nothing of it is there when the save begins
         CHECK(view->DoMessage(&started) && View3DWinTestAccess::Tools(*view).empty());
-        view->TakeToolsBack(aside);
+        view->ResumeViewInputControls();
+        view->ResumeViewInputControls();   // nothing left to resume
         CHECK((View3DWinTestAccess::Tools(*view) == std::vector<cSC4ViewInputControl*>{kept}) && keptLog.inits == 2 && keptLog.activations == 2);
         CHECK(host.server.posted.empty() || host.server.lastVoid2 != kept);   // the tool that went is told of, as ever
         CHECK(!view->RemoveAllViewInputControls(false) && keptLog.shutdowns == 3);
@@ -5148,6 +5155,12 @@ int main() {
         CHECK(view->GZPaint());
         CHECK(host.frameMarkers == 1 && host.lastFrameMarker == host.frameCounter);
         CHECK(renderer.draws == 1 && renderer.drawContextMarker == host.frameCounter);
+        // no animation tick while a city loads, and ticks again once it is up
+        View3DWinTestAccess::CityLoading(*view) = true;
+        CHECK(view->GZPaint() && host.lastFrameMarker == 0 && renderer.draws == 2);
+        View3DWinTestAccess::CityLoading(*view) = false;   // DoPostCityInit does it, see below
+        CHECK(view->GZPaint() && host.lastFrameMarker == host.frameCounter);
+        renderer.draws = 1;
         // The frame only resumes the simulation once the hidden timeout has passed (2 s by default, so
         // the pause started above survives this frame).
         View3DWinTestAccess::SimHidden(*view) = false;
@@ -5949,7 +5962,8 @@ int main() {
             auto* init = new cRZMessage2Standard();
             init->AddRef();
             init->SetType(0x26d31ec1);
-            CHECK(view->DoMessage(static_cast<cIGZMessage2*>(init)));
+            View3DWinTestAccess::CityLoading(*view) = true;
+            CHECK(view->DoMessage(static_cast<cIGZMessage2*>(init)) && !View3DWinTestAccess::CityLoading(*view));
             init->Release();
             View3DWinTestAccess::ProgressScreen(*view) = progressScreen;
             CHECK(front() == wallClock);

@@ -487,7 +487,7 @@ void DragOnSimThread() {
     ChooserInFreeFrames();
     platform::CityShutdownRelease();
     control->Shutdown();
-    CHECK(control->ComesBack() && control->Init());   // around an auto save (cSC4View3DWin::TakeToolsBack)
+    CHECK(control->CanRestart() && control->Init());   // around an auto save (cSC4View3DWin::ResumeViewInputControls)
     CHECK(control->OnMouseMove(1, 1, 0) && control->Shutdown());
     control->Release();
 }

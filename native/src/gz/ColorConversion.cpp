@@ -8,7 +8,7 @@
 namespace nGZColor {
 
 namespace {
-inline u8 ToByte(float v) { return u8(long(v)); }
+inline u8 ToByte(float v) { return u8(std::lrintf(v)); }   // the HSB conversions round to nearest (Windows 0x0098a32e, 0x0098a01f)
 
 // Piecewise hue ramp of the HLS model; `q` is the high value, `p` the low value, `t` the hue offset in degrees.
 // The arithmetic after the comparisons runs in double, like the original.
@@ -44,7 +44,7 @@ void RGBToHSB(u8 r, u8 g, u8 b, u8& hue, u8& saturation, u8& brightness) {
     else if (max == g) h = (float)int(b - r) / (float)delta + 2.0f;
     else h = (float)int(r - g) / (float)delta + 4.0f;
     h = h * 60.0f;
-    hue = u8(long((h < 0.0f ? h + 360.0f : h) * 0.7083333f));
+    hue = ToByte((h < 0.0f ? h + 360.0f : h) * 0.7083333f);
 }
 
 void RGBToHSB(u8 r, u8 g, u8 b, float& hue, float& saturation, float& brightness) {

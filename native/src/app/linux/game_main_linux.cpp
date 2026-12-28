@@ -263,8 +263,9 @@ bool gScriptPresent = false;
 // A scenario or shot run (no player): only the scenario verb `focus` changes the window focus. A real focus change of the
 // hidden window under Xvfb comes or not with the machine's load, and the game pauses on focus loss (a gate kit sat paused).
 bool gScripted = false;
-bool gCloseWaits = false;   // the window's close button, Cmd+Q, the system's quit
-bool gAsksToClose = false;  // AskToClose presses the quit button now
+bool gCloseRequested = false;   // the window's close button, Cmd+Q, the system's quit
+bool gScriptedCloseAsks = false;   // the verb closewindow: closed as in a player's run
+bool gAsksToClose = false;  // HandleCloseRequest presses the quit button now
 constexpr Sint32 kScriptedFocus = 0x0cb5;   // SDL_Event window.data1 of the focus verb's events
 void Present();
 float GameToWindowX(float x);   // a game point in window points (where FramePlacement puts the frame)
@@ -1157,7 +1158,7 @@ struct SplashHost final : sc4::ISplashScreenHost {
 // audio director is installed before the boot (NativeAudioDirector.cpp).
 bool gAudioWanted = false;
 bool gInteractive = false;   // a player's run (no --script / --shot): the startup alerts show their message box
-bool gQuit = false;   // ends the main loop (the window's close button, the game's own quit)
+bool gQuit = false;   // ends the main loop (the window's close button on the region screen, the game's own quit)
 void Quit() { gQuit = platform::ToolEventQueue().quit = true; }
 
 // SC4_FRAMEPROF (stderr) / SC4_PERFLOG=<file>: milliseconds spent in each part of every frame, the time since the previous
@@ -1919,7 +1920,7 @@ bool Boot() {
             if (std::getenv("SC4_DEBUG")) std::fprintf(stderr, "app: scripted dialog %08x window %08x\n", instance, window);
             const int answer = static_cast<int>(nSC4UI::DoScriptedModalDialog(instance, window));
             // asked whether to quit: also a close under the question is done with (the second question, for a city that is not saved, is also "to the region"'s)
-            if (instance == 0x0a55161du || (gAsksToClose && instance == 0x4a89b3f2u)) gCloseWaits = false;
+            if (instance == 0x0a55161du || (gAsksToClose && instance == 0x4a89b3f2u)) gCloseRequested = false;
             return answer;
         };
         app->CityHooks().quitFramework = &Quit;
@@ -1941,8 +1942,7 @@ bool Boot() {
             preferences[sc4::kPrefsCloudsVisible] = 1;
             preferences[sc4::kPrefsEdgeScrollEnabled] = 1;
         }
-        cISC4Nation* nation = native::CreateNation();
-        app->SetNation(nation);
+        cISC4Nation* nation = native::CreateNation(*app);
         if (const char* wanted = std::getenv("SC4_REGION")) {   // development: open this region's folder (the boot picks the first one listed)
             for (std::uint32_t i = 0; i < nation->GetRegionCount(); ++i) {
                 cISC4Region* region = nation->GetRegion(i);
@@ -2163,10 +2163,11 @@ std::uint32_t ControlCharacter(const SDL_KeyboardEvent& key) {
     }
 }
 
-// With a city open a close presses the options bar's quit button, which asks whether to save; until that can ask, the close waits.
-void AskToClose() {
-    if (!gCloseWaits) return;
-    if (gScripted || !gAppWindow || !gAppWindow->View3D()) { Quit(); return; }
+// Closing the window with a city open asks the game's own quit question, so the city can be saved or the close canceled: it presses the options
+// bar's quit button, and waits until that can ask. Without a city, and in a scenario run, the game ends.
+void HandleCloseRequest() {
+    if (!gCloseRequested) return;
+    if ((gScripted && !gScriptedCloseAsks) || !gAppWindow || !gAppWindow->View3D()) { Quit(); return; }
     if (gMgr->IsModal()) return;
     sc4::cSC4PanelUIWinProc options;
     cGZMessage press{kGZMsgCommand, 0x287259f6u, 0x26c10a3eu, 0};
@@ -2179,7 +2180,7 @@ void HandleEvent(const SDL_Event& e) {
     native::AutoSaveSawInput(e);
     switch (e.type) {
     case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-        gCloseWaits = true;
+        gCloseRequested = true;
         if (gScripted || !gAppWindow || !gAppWindow->View3D()) break;
         if (SDL_GetWindowFlags(gWindow) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(gWindow);   // quit from the Dock, a log-off: the question is seen
         SDL_RaiseWindow(gWindow);
@@ -2306,7 +2307,7 @@ void PumpEvents() {
     gLaps.Part("between");
     kInput.Pump();
     gLaps.Part("events");
-    AskToClose();
+    HandleCloseRequest();
 }
 
 // A script's input verbs with the simulation thread (app/ScriptView.h): what they push, pump or command arrives as a player's input does.
@@ -2781,8 +2782,9 @@ int RunScenario(const std::string& path) {
                     }
                 }
             });
-        } else if (command == "sdldrag") {   // sdldrag X0 Y0 X1 Y1 [held]: a real SDL left-button drag (window points) as tools/obinput.c's
+        } else if (command == "sdldrag") {   // sdldrag X0 Y0 X1 Y1 [held | HOLDMS]: a real SDL left-button drag (window points) as tools/obinput.c's
             // `drag` gives the original: pressed at the start, 30 moves 30 ms apart to the end, released 100 ms later (held: by sdlrelease)
+            // (HOLDMS: the button stays down that long at the end with small moves, so a drag to the edge scrolls the view)
             float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
             std::string held;
             words >> x0 >> y0 >> x1 >> y1 >> held;
@@ -2805,6 +2807,8 @@ int RunScenario(const std::string& path) {
                 push(SDL_EVENT_MOUSE_MOTION, x0, y0); hold(80);
                 push(SDL_EVENT_MOUSE_BUTTON_DOWN, x0, y0);
                 for (int step = 1; step <= 30; ++step) { hold(30); push(SDL_EVENT_MOUSE_MOTION, x0 + (x1 - x0) * step / 30, y0 + (y1 - y0) * step / 30); }
+                const double holdEnd = ScriptNowMs() + std::atoi(held.c_str());   // "held": 0
+                for (int step = 0; ScriptNowMs() < holdEnd; ++step) { hold(60); push(SDL_EVENT_MOUSE_MOTION, x1, y1 + float(step % 2 ? 0 : 2)); }
                 hold(100);
                 if (held != "held") push(SDL_EVENT_MOUSE_BUTTON_UP, x1, y1);
                 PlayedFrames(5);
@@ -3399,6 +3403,10 @@ int RunScenario(const std::string& path) {
             int percent = 100;
             words >> percent;
             native::NativeSetPowerFunding(percent);
+        } else if (command == "roadfunding") {   // roadfunding [PERCENT]: the road and mass transit departments' funding, then the damaged cells and the cell counts
+            int percent = -1;
+            if (!(words >> percent)) percent = -1;
+            native::NativeRoadFunding(percent);
         } else if (command == "demolish") {   // demolish X0 Z0 X1 Z1 [PRIVILEGE]: the bulldozer's commit on a cell rectangle (default the player's privilege 1; 0 = as the tutorial asks), effects on
             sc4::DemolitionRegion region;
             words >> region.bounds.x0 >> region.bounds.z0 >> region.bounds.x1 >> region.bounds.z1;
@@ -4395,6 +4403,13 @@ int RunScenario(const std::string& path) {
         } else if (command == "citystate") {   // citystate [TAG]: the city's date, funds and residential population
             std::string tag; words >> tag;
             native::CityStateReport(tag);
+        } else if (command == "closewindow") {   // the window's close button, answered as in a player's run
+            SDL_Event e{};
+            e.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+            gScriptedCloseAsks = true;
+            HandleEvent(e);
+            HandleCloseRequest();
+            std::printf("closewindow: %s\n", gCloseRequested ? "waiting" : gQuit ? "the game ends" : "asked");
         } else if (command == "savecity") {   // savecity [main]: what the Save menu item does (app/NativeCitySave.h) without the "saved" message box. main: with the mod
             // "simthread" too the main thread writes it (cSC4App::RequestSaveCity), with new pictures
             std::string where; words >> where;

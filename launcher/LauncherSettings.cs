@@ -12,6 +12,9 @@ public sealed class LauncherSettings
     /// the default (Diagnostics.DefaultSaveFolder).</summary>
     public string? SaveFolder { get; set; }
 
+    /// <summary>The language the player chose, by the name the game's -l switch knows (GameLanguages); null = the game's own choice.</summary>
+    public string? Language { get; set; }
+
     /// <summary>The newest crash report the launcher has already told the player about (its file name).</summary>
     public string? SeenCrashReport { get; set; }
 

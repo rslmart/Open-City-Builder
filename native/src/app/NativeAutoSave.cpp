@@ -208,9 +208,13 @@ SaveBeside::Rest SaveAutoSave(cSC4App* app, cISC4City* city, sc4::SavePictures p
     const std::string target = (std::filesystem::path(folder) / AutoSaveFileName(cityFile, stamp)).string();
     std::function<bool()> rest;
     sc4::cSC4View3DWin* const view = CityView3DWin();
-    const auto aside = view ? view->PutToolsAside() : std::vector<sc4::cSC4ViewInputControl*>();   // the player keeps the tool in hand
+    if (view) view->SuspendViewInputControls();   // the player keeps the tool in hand
     const bool collected = app->SaveCityCopy(cRZString(target.c_str()), pictures, rest);
-    if (view) view->TakeToolsBack(aside);
+    if (view) view->ResumeViewInputControls();
+    if (view && std::getenv("SC4_DEBUG")) {
+        sc4::cSC4ViewInputControl* tool = view->GetCurrentViewInputControl();
+        std::printf("autosave: tool in hand %08x\n", tool ? tool->GetID() : 0u);
+    }
     return [collected, rest = std::move(rest), folder, cityFile, target] {
         const bool saved = collected && (!rest || rest());
         std::error_code failed;
@@ -320,7 +324,7 @@ void TickAutoSave(double nowMs, bool mouseHeld, void (*over)()) {
     static bool saving = false;   // the failure message runs a modal loop: no second autosave from inside it
     if (saving) return;
     if (beside) return gBeside.Ask();
-    if (platform::ToolEventQueue().Unfinished()) return;   // a click or a key: PutToolsAside would make it inside the save, and it may leave the city
+    if (platform::ToolEventQueue().Unfinished()) return;   // a click or a key: SuspendViewInputControls would make it inside the save, and it may leave the city
     const double asked = platform::PerfNowMs();
     const platform::CityExclusive whole("save");   // port (simthread): this is the frame's input boundary; the city is taken for the save
     TakeCameraMail();   // where the drawing's camera went

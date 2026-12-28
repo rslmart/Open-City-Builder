@@ -240,10 +240,10 @@ public:
     // The message server (SL::spMS2) and the animation tick manager (SL::ATM(), notifications on channel 0xc0).
     virtual cIGZMessageServer2* MessageServer() = 0;
     virtual cIGZMessageServer2* AnimationTickManager() = 0;
-    // The managers DoPostCityInit takes (SL::spOccupantManager / spLotManager / spBuildingDevelopmentSim / spTerrain).
+    // The managers DoPostCityInit takes (SL::spOccupantManager / spLotManager / the lot developer of spBuildingDevelopmentSim / spTerrain).
     virtual cISC4OccupantManager* OccupantManager() = 0;
     virtual cISC4LotManager* LotManager() = 0;
-    virtual cIGZUnknown* BuildingDevelopmentSim() = 0;
+    virtual cIGZUnknown* LotDeveloper() = 0;
     virtual cIGZUnknown* Terrain() = 0;
     // The current view filter (view vslot 0x90 -> cSC4ViewFilterInformation::filter); returns one reference.
     virtual cISC4OccupantFilter* CurrentViewFilter() = 0;
@@ -590,7 +590,7 @@ private:
     cSC4OccupantTypesFilterHashed* terrainHidingFilter_ = nullptr;   // +0x88
     cISC4OccupantFilter* zoomRotationFilter_ = nullptr;          // +0x90
     cISC4LotManager* lotManager_ = nullptr;         // +0x98
-    cIGZUnknown* buildingDevelopment_ = nullptr;    // +0xa0
+    cIGZUnknown* lotDeveloper_ = nullptr;           // +0xa0
     cIGZUnknown* terrain_ = nullptr;                // +0xa8
     IModelAnimationCoordinator* animationCoordinator_ = nullptr;    // +0xb0
     int loadRadius_[5] = {};                        // +0xb8

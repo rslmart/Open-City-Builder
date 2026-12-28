@@ -53,9 +53,8 @@ cSC4UndergroundNetworkTool::cSC4UndergroundNetworkTool(std::uint32_t networkType
     // The two lists are constructed empty by their own constructors.
 }
 
-// 0x1001a9ab2 (complete) / 0x1001a9ab8 (deleting): both are `push rbp; mov rbp, rsp; ud2`. The tool is never
-// destroyed in the game; the port aborts so a mistaken delete cannot silently run the base destructor.
-cSC4UndergroundNetworkTool::~cSC4UndergroundNetworkTool() { std::abort(); }
+// Windows 0x00658250: the two lists go, then the base tool.
+cSC4UndergroundNetworkTool::~cSC4UndergroundNetworkTool() { Shutdown(); }
 
 // 0x1001a754c
 bool cSC4UndergroundNetworkTool::Init() {

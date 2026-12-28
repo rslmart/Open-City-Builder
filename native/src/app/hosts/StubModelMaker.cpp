@@ -13,7 +13,7 @@ struct StubModelMaker final : IModelMakerHost {
     cIGZMessageServer2* AnimationTickManager() override { SC4_UNWIRED("StubModelMaker::AnimationTickManager"); return {}; }
     cISC4OccupantManager* OccupantManager() override { SC4_UNWIRED("StubModelMaker::OccupantManager"); return {}; }
     cISC4LotManager* LotManager() override { SC4_UNWIRED("StubModelMaker::LotManager"); return {}; }
-    cIGZUnknown* BuildingDevelopmentSim() override { SC4_UNWIRED("StubModelMaker::BuildingDevelopmentSim"); return {}; }
+    cIGZUnknown* LotDeveloper() override { SC4_UNWIRED("StubModelMaker::LotDeveloper"); return {}; }
     cIGZUnknown* Terrain() override { SC4_UNWIRED("StubModelMaker::Terrain"); return {}; }
     cISC4OccupantFilter* CurrentViewFilter() override { SC4_UNWIRED("StubModelMaker::CurrentViewFilter"); return {}; }
     void RefreshViewFilter() override { SC4_UNWIRED("StubModelMaker::RefreshViewFilter"); }

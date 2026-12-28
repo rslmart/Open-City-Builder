@@ -227,7 +227,7 @@ cSC4ModelMaker::~cSC4ModelMaker() {
     // the original's view adopts the saved one, so its Shutdown always releases these) gives back what Read took.
     if (!initialized_) {
         release(terrain_);
-        release(buildingDevelopment_);
+        release(lotDeveloper_);
         release(lotManager_);
         release(occupantManager_);
         if (renderer_) {
@@ -310,7 +310,7 @@ bool cSC4ModelMaker::Shutdown() {
     }
     release(animationTimer_);      // +0x30
     release(terrain_);             // +0xa8
-    release(buildingDevelopment_); // +0xa0
+    release(lotDeveloper_); // +0xa0
     release(lotManager_);          // +0x98
     release(occupantManager_);     // +0x70
     if (renderer_) {
@@ -418,7 +418,7 @@ bool cSC4ModelMaker::Write(cIGZOStream& stream) const {
     stream.SetUint32(stream58_);                                           // +0x58
     WriteSerializable(stream, reinterpret_cast<cIGZUnknown*>(occupantManager_));   // +0x70
     WriteSerializable(stream, reinterpret_cast<cIGZUnknown*>(lotManager_));        // +0x98
-    WriteSerializable(stream, buildingDevelopment_);                       // +0xa0
+    WriteSerializable(stream, lotDeveloper_);                       // +0xa0
     WriteSerializable(stream, terrain_);                                   // +0xa8
     stream.SetFloat32(yaw_);                                               // +0x15c
     stream.SetFloat32(rotationAngle_);                                     // +0x160
@@ -447,7 +447,7 @@ bool cSC4ModelMaker::Read(cIGZIStream& stream) {
     stream.GetUint32(stream58_);                                           // +0x58
     ReadSerializable(stream, 0xc6bb8334, reinterpret_cast<cIGZUnknown**>(&occupantManager_));   // +0x70
     ReadSerializable(stream, 0x681905bd, reinterpret_cast<cIGZUnknown**>(&lotManager_));        // +0x98
-    ReadSerializable(stream, 0x4818e5d2, &buildingDevelopment_);           // +0xa0
+    ReadSerializable(stream, 0x4818e5d2, &lotDeveloper_);           // +0xa0
     ReadSerializable(stream, 0xc70bd37e, &terrain_);                       // +0xa8
     stream.GetFloat32(yaw_);                                               // +0x15c
     stream.GetFloat32(rotationAngle_);                                     // +0x160
@@ -2244,9 +2244,9 @@ void cSC4ModelMaker::DoPostCityInit() {
         lotManager_ = g_host->LotManager();
         if (lotManager_) lotManager_->AddRef();
     }
-    if (!buildingDevelopment_) {
-        buildingDevelopment_ = g_host->BuildingDevelopmentSim();
-        if (buildingDevelopment_) buildingDevelopment_->AddRef();
+    if (!lotDeveloper_) {
+        lotDeveloper_ = g_host->LotDeveloper();
+        if (lotDeveloper_) lotDeveloper_->AddRef();
     }
     if (!terrain_) {
         terrain_ = reinterpret_cast<cIGZUnknown*>(g_host->Terrain());

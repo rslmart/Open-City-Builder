@@ -137,6 +137,15 @@ int main() {
     n->SetTranslucency(false, 0x40);
     CHECK((n->ModelDrawAttributes().flags & 2u) == 0 && n->ModelDrawAttributes().shade[3] == 1.0f);
     CHECK(n->Corner(0).color[3] == 0xff);
+    // the mark of a turned view clears the flag that says the piece is lit; the lighting sets it again
+    struct Light final : INetworkOccupantLighting {
+        void TerrainLighting(const float*, std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) override { r = g = b = 77; }
+        void SurfaceLighting(const float*, const float*, std::uint8_t& r, std::uint8_t& g, std::uint8_t& b) override { r = g = b = 78; }
+    } light;
+    n->UpdateLighting(light);
+    CHECK(n->HasNetworkFlag(kNetworkFlagLightingDone) && n->Corner(0).color[0] == 77);
+    n->MarkLightingUpdateNeeded();
+    CHECK(!n->HasNetworkFlag(kNetworkFlagLightingDone));
     n->Release();
     std::puts(failures ? "sc4_networkoccupant: FAILED" : "sc4_networkoccupant ok");
     return failures != 0;

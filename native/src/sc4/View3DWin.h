@@ -861,7 +861,7 @@ public:
     // The city terrain's lowest and highest altitude (cSTETerrain +0x90 / +0x94); false without a terrain.
     virtual bool TerrainHeightRange(float& low, float& high) { (void)low; (void)high; return false; }
     virtual bool PopupModalDialogsEnabled() = 0;                      // SC4GetPopupModalDialogsEnabled
-    virtual std::uint32_t SimulationFrameCounter() = 0;               // (+0x170) vslot 0x48
+    virtual std::uint32_t DoAnimationTick() = 0;                      // SL::ATM() (+0x170) vslot 0x48
     virtual bool FilterUiCommandMessage(cGZMessage& message) = 0;     // nsSC4TutorialSystem @ 0x10006008e (true = keep it)
     virtual bool HandleUrl(cIGZString* link) = 0;                     // cSC4HTMLLinkHandler::DoURL @ 0x1001f22b6
     virtual void ProcessCheatCode(std::uint32_t id, const char* cmdLine) = 0;   // @ 0x10078526a (takes a cRZCmdLine)
@@ -871,7 +871,7 @@ public:
     // from the command server (vslot 0x14), executed with no output set.
     virtual void ExecuteAcceleratorCommand(std::uint32_t command, std::uint32_t param1, std::uint32_t param2, std::uint32_t param3) = 0;
     virtual void Update24HourClockHover() = 0;                        // @ 0x1007858a2
-    // Writes the frame counter into the draw context's native colour 1 (draw context +0x1c).
+    // Writes the animation tick's time into the draw context (+0x1c).
     virtual void SetDrawContextFrameMarker(void* drawContext, std::uint32_t frame) = 0;
     // --- service locator (src/sc4/ServiceLocator.cpp)
     virtual void OnView3DCreate(cISC4View3DWin* view) = 0;            // SL::OnView3DCreate  @ 0x100040fec
@@ -974,9 +974,10 @@ public:
     bool SetCurrentViewInputControl(cSC4ViewInputControl* control, int operation) override;   // @ 0x1007823ae
     bool RemoveCurrentViewInputControl(bool keepCursor) override;  // @ 0x100782660
     bool RemoveAllViewInputControls(bool keepCursor) override;     // @ 0x100782790
-    // port (autosave): the tools, with their references, out of the reach of a save that is not the player's, and of its file and picture
-    std::vector<cSC4ViewInputControl*> PutToolsAside();
-    void TakeToolsBack(const std::vector<cSC4ViewInputControl*>& aside);
+    // Port (autosave): the tools are shut down for the save, as a save does, and started again after it. A tool that
+    // cannot start again is removed.
+    void SuspendViewInputControls();
+    void ResumeViewInputControls();
     bool AddPersistentViewInputControl(cSC4ViewInputControl* control) override;      // @ 0x1007827b8
     bool RemovePersistentViewInputControl(cSC4ViewInputControl* control) override;   // @ 0x10078283e
     bool RemoveAllPersistentViewInputControls() override;          // @ 0x1007828c6
@@ -1205,7 +1206,7 @@ protected:
 
     // ---- original members (offsets are the original's; the port's cGZWin is at +0x18 like the original's)
     bool initialized_ = false;                          // +0x168
-    bool deferredPumpEnabled_ = false;                  // +0x169 (i386 +0xf1: DoPreCityInit sets it; GZPaint then skips the frame counter)
+    bool cityLoading_ = false;                          // +0x169 (i386 +0xf1, Windows +0xe5): from DoPreCityInit to DoPostCityInit; GZPaint skips the animation tick
     void WindowMove(int x, int y);                      // the window's own parts of a move, before and after the tools'
     void EdgeScrollMove(int x, int y, bool allowed, bool selfScrolling);
     cIGZUnknown* cameraObject_ = nullptr;               // +0x178 (cS3DCamera, referenced)
@@ -1244,6 +1245,7 @@ protected:
     bool terrainQueryEnabled_ = false;                  // +0x1ca
     INotificationHelper3D* notifications_ = nullptr;    // +0x1d0 (borrowed from the host, like the inline object)
     std::vector<cSC4ViewInputControl*> tools_;           // +0x1e8 (each holds one reference)
+    std::vector<cSC4ViewInputControl*> suspendedTools_;  // port: SuspendViewInputControls took them off tools_, with their references
     std::vector<cSC4ViewInputControl*> persistentTools_; // +0x200 (each holds one reference)
     std::list<cRZAutoRefCount<cIGZMessage2>> deferredMessages_;   // +0x218
     double deferredAt_ = 0;                             // port: from then on a paint without the city posts them again (PerfNowMs)

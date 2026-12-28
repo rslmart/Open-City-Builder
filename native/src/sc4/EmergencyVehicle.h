@@ -12,9 +12,8 @@
 //
 // RECOVERED here: Init, DoTeleportTick, CloseEnoughToDispatchDestination, HandleReachedRouteDestination, ReturnToSourceOccupant, ValidateNetworkOccupant, DoRepathingTick, SendPathBlockedMessage, SetDispatchState, constructor, Shutdown, Write / Read, the accessors, ShouldCollide, DoStateTick, DoEnRouteTick,
 // DoAnimationTick, DoHandlingEventTick, DoPlayerDriveTick, UpdateAttraction, HandlePlayerDriveCommand, HandleEnterState,
-// HandleExitState, HandleNetworkOccupantRemoved, ShowMotionBlur. NOT recovered yet (see notes/next_class_emergency_vehicle.md):
-// AppendRouteToNearbyRoad (HandleDispatched is recovered up to the call into it), ReturnToSourceOccupant, GetDebugExtraText,
-// CloseEnoughToDispatchDestination, ShowEmergencyLights. They need the argument registers Ghidra lost; the disassembly decides.
+// HandleExitState, HandleNetworkOccupantRemoved, ShowMotionBlur, HandleDispatched, AppendRouteToNearbyRoad. ShowEmergencyLights is the
+// host's (app/NativeDispatch.cpp). Not here: GetDebugExtraText (the debug label).
 #pragma once
 #include <cstdint>
 

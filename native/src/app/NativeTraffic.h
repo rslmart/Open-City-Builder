@@ -17,4 +17,5 @@ std::uint32_t NativeTrafficConnectedDestinationCount(const sc4::cISCPropertyHold
 
 void NativeAccidentCheck(int tries);   // kit command `accidentcheck N`
 void NativeFerryReport();              // kit command `ferries`
+void NativeRoadFunding(int percent);   // kit command `roadfunding [PERCENT]` (below 0: only the report)
 }  // namespace native

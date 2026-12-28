@@ -130,6 +130,8 @@ public:
 
 private:
     bool FlushWriteBuffer();
+    bool InWriteBuffer(int position) const { return writeFill_ != 0 && writeFileOffset_ <= position && position <= writeFileOffset_ + writeFill_; }
+    bool SyncDescriptor();
     bool FillReadBuffer();
     bool FillWriteBuffer(const std::uint8_t* data, int count);
     void NoteErrno();
@@ -151,6 +153,5 @@ private:
     std::vector<std::uint8_t> writeBuffer_;
     int writeFileOffset_ = 0;
     int writeFill_ = 0;
-    int writeAt_ = 0;        // port: where in the write buffer the next byte goes; below writeFill_ after a seek back into it
     bool writeFailed_ = false;
 };

@@ -50,6 +50,7 @@
 #include "sc4/ISC4App.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4audio/AEMSEvents.h"
+#include "sc4/SpecialVehicles.h"
 #include "sc4/View3DWin.h"
 #include "sc4/cSC4City.h"
 #include <memory>
@@ -168,6 +169,24 @@ public:
         return aura;
     }
 } g_aura;
+// The money the mayor throws from the limo (sc4/SpecialVehicles.h).
+class MayorLimoHost final : public IMayorLimoHost {
+public:
+    bool TotalFunds(std::int64_t& funds) override {
+        cSC4BudgetSimulator* b = SituationBudget::Budget();
+        if (b) funds = b->GetTotalFunds();
+        return b != nullptr;
+    }
+    void WithdrawFunds(std::int64_t amount) override { if (cSC4BudgetSimulator* b = SituationBudget::Budget()) b->WithdrawFunds(amount); }
+    void ShowPaidCost(std::uint32_t cost, const cS3DVector3& position) override {
+        cSC4View3DWin* v = CityView3DWin();
+        if (!v) return;
+        v->SetCostIndicator(cost);
+        v->SetCursorTextPosition3D(position);
+        v->ClearCostIndicator(true);
+    }
+    void AddAura(float x, float z, float radius, float magnitude) override { g_aura.AddAura(x, z, radius, magnitude); }
+} g_mayorLimo;
 
 // SL::ATM(): the manager joins the animation ticks (AddTickableObject) and gets 0x86ad10ee every frame.
 class SituationTicks final : public ISituationAutomatonNotifier {
@@ -577,6 +596,7 @@ public:
 void InstallCitySituationManager() {
     SetCitySituationManagerHost(&g_host);
     sc4::SetCitySituationsToolHost(&g_toolHost);
+    sc4::SetMayorLimoHost(&g_mayorLimo);
 }
 
 // The kit's `situations` verb: the manager's state as the query windows read it (read-only).

@@ -151,7 +151,7 @@ class cSC4AdvisorBase : public cSC4Advisor {
 public:
     cSC4AdvisorBase();                                   // @ 0x100444c9c
     ~cSC4AdvisorBase() override;                         // @ 0x100444cfa
-    std::uint32_t GetGZCLSID() const override { return kGZCLSID_cSC4AdvisorBase; }   // @ 0x100444c90
+    // GetGZCLSID stays cSC4Advisor's (Windows vtable 0x00a81260, slot 5 = 0x0040d380): these advisors are saved as class 0xeac937b4.
 
     bool Init(int advisorType) override;                 // @ 0x100444d3c
     bool Shutdown() override;                            // @ 0x100444dee

@@ -31,8 +31,6 @@
 // which the base Init calls through the virtual slot +0x288.
 //
 // Quirks kept on purpose (addresses are the original functions):
-//  * the destructor slots are `ud2` traps (0x1001a9ab2 / 0x1001a9ab8): the tool is never destroyed. The port's
-//    destructor aborts the same way; tests must not delete a tool.
 //  * GetNetworkHeightForTerrainHeight subtracts the depth even for a terrain height below it (0x1001930a0).
 //  * InsertRangeConstraintsForCell bypasses the underground constraints for a buildable cell and calls the base
 //    implementation instead (0x1001a7643 tail call).
@@ -135,8 +133,7 @@ IUndergroundNetworkToolHost* GetUndergroundNetworkToolHost();
 class cSC4UndergroundNetworkTool : public cSC4NetworkTool {
 public:
     explicit cSC4UndergroundNetworkTool(std::uint32_t networkType);   // 0x1001a74c8
-    // 0x1001a9ab2 / 0x1001a9ab8 are `push rbp; mov rbp,rsp; ud2`; see the quirk note above.
-    ~cSC4UndergroundNetworkTool() override;                           // traps
+    ~cSC4UndergroundNetworkTool() override;                           // Windows 0x00658250
 
     // --- cISC4NetworkTool overrides (original slot in the comment) ---
     bool Init() override;                                              // [3]  0x1001a754c

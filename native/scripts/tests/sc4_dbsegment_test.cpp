@@ -341,6 +341,20 @@ void TestHeld(const std::string& path) {
 }  // namespace
 
 int main() {
+    {   // the save's checksum, eight bytes a step, against the plain bit-by-bit form for every length around a step
+        std::vector<unsigned char> bytes(300);
+        for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<unsigned char>(i * 37 + (i >> 3) * 11 + 5);
+        bool same = true;
+        for (std::uint32_t length = 0; length < bytes.size(); ++length) {
+            std::uint32_t crc = 0xffffffffu;
+            for (std::uint32_t i = 0; i < length; ++i) {
+                crc ^= std::uint32_t(bytes[i]) << 24;
+                for (int bit = 0; bit < 8; ++bit) crc = (crc << 1) ^ ((crc & 0x80000000u) ? 0x04c11db7u : 0u);
+            }
+            same = same && nRZHash::CRC32(bytes.data(), length) == crc;
+        }
+        CHECK(same);
+    }
     Factory factory;
     SetSerializableFactory(&factory);
     std::string path = "/tmp/sc4_dbsegment_test_" + std::to_string(getpid()) + ".sc4";

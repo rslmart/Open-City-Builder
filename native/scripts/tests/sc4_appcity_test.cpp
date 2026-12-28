@@ -266,8 +266,8 @@ ShownCity g_shownCity([](CityFigures& out) {
     out.saveDisabled = g_app && g_app->GetCity() && g_app->GetCity()->IsSaveDisabled();
 });
 }  // namespace native
-std::vector<sc4::cSC4ViewInputControl*> sc4::cSC4View3DWin::PutToolsAside() { return g_tool->PutAside(); }
-void sc4::cSC4View3DWin::TakeToolsBack(const std::vector<cSC4ViewInputControl*>& aside) { ToolInHand::TakeBack(aside); }
+void sc4::cSC4View3DWin::SuspendViewInputControls() { g_tool->PutAside(); }
+void sc4::cSC4View3DWin::ResumeViewInputControls() { g_tool->TakeBack(); }
 void sc4::cSC4Lot::GetBoundingRect(std::int32_t*) const {}   // no lot is under it
 int g_dialogs = 0;   // of failed saves, by the main thread
 void nSC4UI::GenericNotificationDialog(const cIGZString&, const cIGZString&) { g_dialogs += platform::OnMainThread() ? 1 : 100; }

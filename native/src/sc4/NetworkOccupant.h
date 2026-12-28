@@ -35,7 +35,7 @@ constexpr std::uint32_t kNetworkFlagUsable = 0x10000000;
 constexpr std::uint32_t kNetworkFlagLit = 0x20000000;
 constexpr std::uint32_t kNetworkFlagSupportPylon = 0x40000000;
 constexpr std::uint32_t kNetworkFlagGeometryDirty = 0x00002000;
-constexpr std::uint32_t kNetworkFlagLightingDone = 0x00008000;
+constexpr std::uint32_t kNetworkFlagLightingDone = 0x00008000;     // clear = the next draw lights the piece
 
 // property ids kept on the occupant's property holder
 constexpr std::uint32_t kNetworkPropEdgeTypes = 0x4835c6a7;       // u32[2]
@@ -149,6 +149,11 @@ public:
     bool HasAnyNetworkFlag(std::uint32_t flags) const { return (networkFlags_ & flags) != 0; }
     virtual void SetNetworkFlag(std::uint32_t flags);   // cISC4NetworkOccupant vslot 0x50
     virtual void ClearNetworkFlag(std::uint32_t flags); // cISC4NetworkOccupant vslot 0x58
+    // SetNetworkFlag(0x4000), then the alpha, with one change message in place of one for each
+    void SetTranslucentFlag(std::uint8_t alpha) {
+        networkFlags_ |= kNetworkFlagTranslucent;
+        SetTranslucency(true, alpha);
+    }
     std::uint32_t GetNetworkFlag() const { return networkFlags_; }
     bool GetConnectionNodeEdgeTypes(std::uint32_t& a, std::uint32_t& b);
     void SetConnectionNodeEdgeTypes(std::uint32_t a, std::uint32_t b);
@@ -207,15 +212,9 @@ public:
     virtual void GetNormal(float x, float z, float out[3]) const;
     void GetOccupiedCell(std::uint32_t& x, std::uint32_t& z) const;
     virtual void SetTranslucency(bool on, std::uint8_t alpha);
-    // Port: flag 0x4000 with an alpha of the caller's, and one changed message. SetNetworkFlag(0x4000) then SetTranslucency end the
-    // same way with two messages, and the first is for an alpha (0x80) nobody sees.
-    void SetTranslucentFlag(std::uint8_t alpha) {
-        networkFlags_ |= kNetworkFlagTranslucent;
-        SetTranslucency(true, alpha);
-    }
     // Port: the piece's own part of SetTranslucency, with flag 0x4000. Its models are left as they are, for whoever builds them anew.
     void MarkTranslucent(bool on, std::uint8_t alpha);
-    void MarkLightingUpdateNeeded() { ClearNetworkFlag(kNetworkFlagLightingDone); }
+    void MarkLightingUpdateNeeded() { ClearNetworkFlag(kNetworkFlagLightingDone); }   // Windows 0x00619540 (vslot 0x2c)
     void UpdateLighting(INetworkOccupantLighting& lighting);   // i386 0x001344b2 (vslot 0x188)
     // Port: lit again if due: flag 0x8000 clear (an added part), or the view has turned since. (The original clears every piece's
     // flag at a turn, 0x619540, and the next draw lights it, 0x61a850.)

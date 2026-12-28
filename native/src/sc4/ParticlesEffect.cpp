@@ -1636,8 +1636,8 @@ void cSC4ParticlesEffect::ApplyTractorForce(cSC4EffectsParticle* particle, float
 }
 
 // 0x1005f83da
-// PARTIAL: the water kill switch and both terrain branches (follow the ground, bounce with drag) are recovered; the
-// vertical-plane bounce of flag 0x400 reads the effect maps, which the port does not hand out, and is left out.
+// The water kill switch, the two terrain branches (follow the ground, bounce with drag) and flag 0x400's push away from the
+// effect map (Windows 0x005b8dc0).
 bool cSC4ParticlesEffect::ApplyTerrainForces(cSC4EffectsParticle* particle, const cS3DVector3& position,
                                              float step) {
     const cSC4ParticlesDescription* desc = description_;
@@ -1707,31 +1707,20 @@ bool cSC4ParticlesEffect::ApplyTerrainForces(cSC4EffectsParticle* particle, cons
                 if (!bounce) {
                     alive = false;
                 } else {
-                    // Place the particle on the surface, back in the effect's local space.
+                    // Place the particle on the surface, back in the effect's local space (the transpose, as above).
+                    const auto& r = sourceTransform_.rotation;
                     const float invScale = 1.0f / sourceTransform_.scale;
                     const float localX = (position.x - sourceTransform_.translation[0]) * invScale;
                     const float localY = (height - sourceTransform_.translation[1]) * invScale;
                     const float localZ = (position.z - sourceTransform_.translation[2]) * invScale;
-                    particle->position.x = (sourceTransform_.rotation[0][2] * localZ +
-                                            sourceTransform_.rotation[0][1] * localY +
-                                            sourceTransform_.rotation[0][0] * localX);
-                    particle->position.y = (sourceTransform_.rotation[1][2] * localZ +
-                                            sourceTransform_.rotation[1][1] * localY +
-                                            sourceTransform_.rotation[1][0] * localX);
-                    particle->position.z = (sourceTransform_.rotation[2][2] * localZ +
-                                            sourceTransform_.rotation[2][1] * localY +
-                                            sourceTransform_.rotation[2][0] * localX);
+                    particle->position.x = r[0][0] * localX + r[1][0] * localY + r[2][0] * localZ;
+                    particle->position.y = r[0][1] * localX + r[1][1] * localY + r[2][1] * localZ;
+                    particle->position.z = r[0][2] * localX + r[1][2] * localY + r[2][2] * localZ;
                     cS3DVector3 normal{};
                     if (terrain_) terrain_->TerrainNormal(position.x, position.z, normal);
-                    const float nx = sourceTransform_.rotation[0][2] * normal.z +
-                                     sourceTransform_.rotation[0][1] * normal.y +
-                                     sourceTransform_.rotation[0][0] * normal.x;
-                    const float ny = sourceTransform_.rotation[1][2] * normal.z +
-                                     sourceTransform_.rotation[1][1] * normal.y +
-                                     sourceTransform_.rotation[1][0] * normal.x;
-                    const float nz = sourceTransform_.rotation[2][2] * normal.z +
-                                     sourceTransform_.rotation[2][1] * normal.y +
-                                     sourceTransform_.rotation[2][0] * normal.x;
+                    const float nx = r[0][0] * normal.x + r[1][0] * normal.y + r[2][0] * normal.z;
+                    const float ny = r[0][1] * normal.x + r[1][1] * normal.y + r[2][1] * normal.z;
+                    const float nz = r[0][2] * normal.x + r[1][2] * normal.y + r[2][2] * normal.z;
                     const float dot = (nz * particle->velocity.z + ny * particle->velocity.y +
                                        nx * particle->velocity.x) *
                                       (desc->terrainDrag + 1.0f);

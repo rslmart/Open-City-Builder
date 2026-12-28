@@ -35,14 +35,13 @@ bool cSTEEdgeReconcileDialog::GZOnButtonActivate(std::uint32_t id) {
 bool cSTEEdgeReconcileDialog::DoDialog(cIGZWin* appWindow, std::uint8_t* preferences, void (*savePreferences)()) {
     if (!appWindow) return false;
     AddRef();
-    // Windows 0x734fe0 / 0x734e10 / 0x735120: the window with the focus is remembered and gets it back when the box ends (Display
-    // gives it to the desktop), else the arrow keys no longer reach the city.
-    cIGZWinMgr* windows = appWindow->GetWindowManager();
-    cIGZWin* focus = windows->GZGetFocus();
+    // The window that had the keyboard gets it back, unless the dialog's answer closed it.
+    cIGZWinMgr* manager = appWindow->GetWindowManager();
+    cIGZWin* focus = manager ? manager->GZGetFocus() : nullptr;
     if (focus) focus->AddRef();
     const bool yes = Display(appWindow) == kYes;
     if (focus) {
-        if (windows->IsWindowValid(focus)) windows->GZSetFocus(focus);
+        if (manager->IsWindowValid(focus)) manager->GZSetFocus(focus);
         focus->Release();
     }
     if (kind_ == EdgeReconcileDialog::kMismatch && boxSeen_ && preferences) {

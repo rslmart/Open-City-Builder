@@ -92,7 +92,7 @@ public:
     bool HandleEnterState(tAutomataState* state) override;            // @ 0x1006d2160 (vslot 0x3a8)
     bool HandleExitState(const tAutomataState* state) override;       // @ 0x1006d224a (vslot 0x3b0)
     bool HandlePlayerDriveCommand(std::uint32_t command, bool on) override;    // @ 0x1006d22a6 (vslot 0x1e0)
-    void UpdateEffects();                                             // @ 0x1006d1e62 (vslot 0x378)
+    void UpdateEffects() override;                                    // @ 0x1006d1e62 (vslot 0x378)
     void SetDispatchState(std::uint32_t state) override;                       // @ 0x1006d54c6 (vslot 0xc8)
     std::uint32_t GetDispatchState() const override;                           // @ 0x1006d5514 (vslot 0xd0)
     std::uint16_t GetCallNumber() const override;                              // @ 0x1006d54f8 (vslot 0xb8)

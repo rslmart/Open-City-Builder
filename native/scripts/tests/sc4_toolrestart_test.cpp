@@ -1,4 +1,4 @@
-// Every tool that an auto save puts aside (cSC4ViewInputControl::ComesBack): Shutdown gives back what Init took, so any number of auto saves leaves
+// Every tool that an auto save puts aside (cSC4ViewInputControl::CanRestart): Shutdown gives back what Init took, so any number of auto saves leaves
 // each count as one Init does.
 #include <cstdint>
 #include <cstdio>
@@ -198,7 +198,7 @@ struct IntersectionHost final : INetworkIntxToolHost {
     void PlaySound(std::uint32_t) override {}
     bool LoadString(std::uint32_t, std::uint32_t, cIGZString&) override { return false; }
     bool CursorPosition(int&, int&) override { return false; }
-    void GraphicsSystemUpdate() override {}
+    void FlushInputMessageQueue() override {}
 } g_intersectionHost;
 
 struct BrushHost final : ITerrainScrubberHost {
@@ -259,7 +259,7 @@ int main() {
     for (const auto& [name, make] : tools) {
         cSC4ViewInputControl* const tool = make();
         tool->AddRef();
-        CHECK(g_held.empty() && tool->ComesBack() && tool->Init());
+        CHECK(g_held.empty() && tool->CanRestart() && tool->Init());
         const Counts once = g_held;
         CHECK(once.count("view") && once.count("window manager"));
         for (int save = 0; save < 2; ++save) {

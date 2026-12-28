@@ -204,6 +204,11 @@ scene::ShadowView ReadView(const ShadowColour& light, scene::ViewRows rows) {
     const float rgb[3] = {light.colour.x, light.colour.y, light.colour.z};
     for (int c = 0; c < 3; ++c) view.rgb[c] = static_cast<std::uint8_t>(std::clamp(rgb[c], 0.0f, 1.0f) * 255.0f);
     view.snapshot = native::RenderBool(native::kRenderSnapshot);
+    // Windows 0x00739332: no shadow is drawn with RenderShadows off, and quality 2 or lower (or UseSecondStage off) takes the plain pass
+    // (0x00737870): the soft-edge mask alone through the shadowMatrix, at full strength wherever it falls. The game's own graphics
+    // rules only set the qualities 0, 3 and 5.
+    view.shown = native::RenderBool(native::kRenderShadows);
+    view.plain = g_host.RenderQuality() <= 2 || !native::RenderBool(native::kRenderUseSecondStage);
     view.untextured = dbg;
     view.red = red;
     view.pieces = pieceShadows;
@@ -284,6 +289,7 @@ const char* WhyRebuild(const ShadowInputs& in) {
     if (in.view.strength != was.view.strength || !std::equal(in.view.rgb, in.view.rgb + 3, was.view.rgb)) return "colour";
     if (in.view.sea != was.view.sea) return "sea level";
     if (in.view.snapshot != was.view.snapshot) return "snapshot";
+    if (in.view.shown != was.view.shown || in.view.plain != was.view.plain) return "render properties";
     if (rows.known != wasRows.known || rows.rowBegin != wasRows.rowBegin || rows.rowEnd != wasRows.rowEnd) return "view";
     if (rows.known && rows.rowBegin < rows.rowEnd && (!std::equal(g_kept.colStart.begin(), g_kept.colStart.end(), rows.colStart + rows.rowBegin) ||
                                                       !std::equal(g_kept.colEnd.begin(), g_kept.colEnd.end(), rows.colEnd + rows.rowBegin))) return "view";
@@ -403,7 +409,7 @@ private:
         context.SetTexCombiner(combiner, 0);
         // stage 1: the soft-edge mask (DrawShadows with a second stage: enable, texture, point filtering, clamp, combiner 0)
         static const bool useMask = std::getenv("SC4_NOSHADOWMASK") == nullptr;
-        const int mask = useMask && !dbg ? MaskTexture() : 0;
+        const int mask = useMask && !dbg && !arrays.plain ? MaskTexture() : 0;
         if (mask) {
             context.EnableTextureStateFlag(true, 1);
             context.SetTexture(mask, 1);
@@ -414,14 +420,12 @@ private:
         context.SetDepthOffset(std::getenv("SC4_SHADOWDEPTH") ? std::atoi(std::getenv("SC4_SHADOWDEPTH")) : 3);   // DrawShadows (0x10072aee0): 3, toward the camera like the decals' 2
         std::size_t total = 0;
         for (const auto& batch : byTexture) {
-            // The original tests tex.a * mask.a (the terrain vertices' alpha is 0xff) against threshold * a, a = strength * falloff;
-            // here a is also in the vertex alpha, so the same test is tex.a * mask.a * a >= threshold * a * a.
+            // Windows stage 0 (combiner 0x01030200 / 0x01020001) multiplies the texture's alpha by the shadow color's, a = strength * falloff,
+            // and the test compares the result with threshold * a; a is in the vertex alpha here.
             const float a = static_cast<float>(batch.first.alpha) / 255.0f;
-            if (threshold > 0.0f) context.SetAlphaFunc(6, threshold * a * a);
-            context.SetTexture(batch.first.texture, 0);
-            // Windows DrawShadows (0x00736dbb): 3 with flag 2, else 2 (GD 2 is clamp, 3 repeat). No shadow has flag 2 here: AddShadow
-            // gives 8 alone, and AddShadowDecal's decal is neither turned in scale nor repeated.
-            context.SetTexWrapModes(2, 2, 0);
+            if (threshold > 0.0f) context.SetAlphaFunc(6, threshold * a);
+            context.SetTexture(arrays.plain && !dbg ? MaskTexture() : batch.first.texture, 0);
+            context.SetTexWrapModes(2, 2, 0);   // Windows 0x00736dbb: repeat only for an overlay with flag 2 (repeated decals); a shadow has flag 8 alone, so clamp
             if (prepared) context.LendVertices(batch.second.data(), batch.second.size() * sizeof batch.second[0]);
             for (std::size_t n = 0; n < batch.second.size(); n += 3000)
                 context.DrawPrims(0, 11, static_cast<int>(std::min<std::size_t>(3000, batch.second.size() - n)), batch.second.data() + n);

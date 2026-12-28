@@ -1878,6 +1878,7 @@ cSC4TrafficNetworkMap::Counts cSC4TrafficNetworkMap::GetCounts() const {
         for (TrafficTileInfo* tile = head; tile != nullptr; tile = tile->next) {
             ++counts.tiles;
             counts.tilesWithPiece += tile->occupant != nullptr;
+            counts.tileAutomata += tile->automata.size();
             for (const std::vector<TrafficLaneTick>& entries : tile->laneTicks) counts.laneTicks += entries.size();
             counts.frequencies += tile->frequencies.size();
         }
@@ -1899,9 +1900,9 @@ namespace {
 void ReportCounts(const char* what, std::uint16_t version, const cSC4TrafficNetworkMap::Counts& c, bool ok) {
     if (!std::getenv("SC4_DEBUG")) return;
     std::fprintf(stderr,
-                 "traffic map: %s version %u%s: %zu tiles (%zu with a network piece), %zu lane ticks, %zu frequencies, "
+                 "traffic map: %s version %u%s: %zu tiles (%zu with a network piece, %zu automata), %zu lane ticks, %zu frequencies, "
                  "%zu intersections (%zu automata), %zu unusable cells (%zu roads), %zu train junctions (%zu keys)\n",
-                 what, version, ok ? "" : " FAILED", c.tiles, c.tilesWithPiece, c.laneTicks, c.frequencies, c.intersections,
+                 what, version, ok ? "" : " FAILED", c.tiles, c.tilesWithPiece, c.tileAutomata, c.laneTicks, c.frequencies, c.intersections,
                  c.intersectionAutomata, c.unusableCells, c.unusableRoads, c.trainJunctions, c.trainJunctionKeys);
 }
 
@@ -1912,12 +1913,17 @@ void WriteOccupantReference(cIGZOStream& stream, ITrafficNetworkMapOccupant* occ
     SC4WriteGZSerializable(stream, occupant ? static_cast<const cIGZUnknown*>(occupant->AsOccupant()) : nullptr);
 }
 
+// The automata listed on a tile or an intersection: the count, then a reference to each, first to last.
+void WriteAutomata(cIGZOStream& stream, const std::list<ITrafficNetworkMapAutomaton*>& automata) {
+    stream.SetUint32(static_cast<std::uint32_t>(automata.size()));
+    for (ITrafficNetworkMapAutomaton* automaton : automata)
+        SC4WriteGZSerializable(stream, static_cast<const cIGZUnknown*>(automaton->MapOccupantOfAutomaton()));
+}
+
 }  // namespace
 
 // 0x10029e972 (i386 0x001eb14a) — the version-7 record. Every reference is a serializer reference (SC4WriteGZSerializable):
-// the tile's network piece, the intersection, unusable-road and train-junction occupants. One deviation: the original
-// also writes a reference per traffic automaton listed on a tile and on an intersection; the port writes those lists empty
-// (count 0, which the original's Read takes) because its read side cannot hand a loaded car back to the map (see Read).
+// the tile's network piece and automata, the intersection and its automata, the unusable-road and train-junction occupants.
 bool cSC4TrafficNetworkMap::Write(cIGZOStream& stream) const {
     stream.SetUint16(7);
     const std::uint32_t cellCount = static_cast<std::uint32_t>(cellsX_) * static_cast<std::uint32_t>(cellsZ_);
@@ -1941,7 +1947,7 @@ bool cSC4TrafficNetworkMap::Write(cIGZOStream& stream) const {
                     stream.SetFloat32(static_cast<float>(entry.laneTick));
                 }
             }
-            stream.SetUint32(0);   // the automata on the tile (see above)
+            WriteAutomata(stream, tile->automata);
             stream << false;
             stream.SetUint32(tile->roadMask);
             stream.SetUint32(tile->occupancyMask);
@@ -1964,7 +1970,7 @@ bool cSC4TrafficNetworkMap::Write(cIGZOStream& stream) const {
     for (const auto& entry : intersections_) {
         WriteOccupantReference(stream, entry.first);
         stream << (entry.second.flag50 != 0);
-        stream.SetUint32(0);   // the automata on the intersection (see above)
+        WriteAutomata(stream, entry.second.automata);
         for (const TrafficIntersectionInfo& approach : entry.second.approaches) {
             stream.SetUint32(static_cast<std::uint32_t>(approach.type));
             stream << (approach.green != 0);
@@ -2005,13 +2011,15 @@ bool cSC4TrafficNetworkMap::Write(cIGZOStream& stream) const {
 
 // 0x10029eeaa (i386 0x001ec0d6). The tiles, intersections, unusable roads, train junctions, view rectangle and stoplight state
 // are rebuilt as the original does; every occupant reference goes through the host's AsMapOccupant (the port's network
-// occupants do not answer 0xa821ef94). One deviation: the traffic automata listed on tiles and intersections are read and
-// released, not kept, because the port's loaded cars have no map view yet (the original pushes them onto the lists).
+// occupants do not answer 0xa821ef94). The traffic automata go back onto the lists of their tiles and intersections.
 bool cSC4TrafficNetworkMap::Read(cIGZIStream& stream) {
-    const auto skipReference = [&stream]() {
+    const auto readAutomaton = [&stream](std::list<ITrafficNetworkMapAutomaton*>& automata) {
         void* raw = nullptr;
         SC4ReadGZSerializable(stream, kGZIID_cIGZSerializable, &raw, false);
-        if (raw) static_cast<cIGZUnknown*>(raw)->Release();
+        if (!raw) return;
+        auto* object = static_cast<cIGZUnknown*>(raw);
+        if (auto* automaton = dynamic_cast<ITrafficNetworkMapAutomaton*>(object)) automata.push_back(automaton);   // the list keeps the reference
+        else object->Release();
     };
     // SC4ReadGZSerializable(stream, 0xa821ef94, ...): one reference to the network piece, or null
     const auto readOccupant = [this, &stream]() -> ITrafficNetworkMapOccupant* {
@@ -2079,7 +2087,7 @@ bool cSC4TrafficNetworkMap::Read(cIGZIStream& stream) {
         std::uint32_t automata = 0;
         stream.GetUint32(automata);
         if (automata > kMaxStreamedList) return fail(version);
-        for (std::uint32_t a = 0; a < automata; ++a) skipReference();   // the traffic automata on the tile (see above)
+        for (std::uint32_t a = 0; a < automata; ++a) readAutomaton(tile->automata);
         bool unused = false;
         stream >> unused;
         stream.GetUint32(tile->roadMask);
@@ -2150,7 +2158,9 @@ bool cSC4TrafficNetworkMap::Read(cIGZIStream& stream) {
             std::uint32_t automata = 0;
             stream.GetUint32(automata);
             if (automata > kMaxStreamedList) return fail(version);
-            for (std::uint32_t a = 0; a < automata; ++a) skipReference();   // the automata on the intersection (see above)
+            for (std::uint32_t a = 0; a < automata; ++a) readAutomaton(array->automata);
+            if (array == &scratch)
+                for (ITrafficNetworkMapAutomaton* automaton : scratch.automata) automaton->Release();
         }
         for (TrafficIntersectionInfo& approach : array->approaches) {
             std::uint32_t type = 0;

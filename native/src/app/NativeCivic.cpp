@@ -3,6 +3,7 @@
 // agents, the building development simulator's building keys, the lot a state-change message or an occupant belongs to, and the
 // automata controller manager that gives a landmark its occupant group's controllers.
 #include <cstdint>
+#include <type_traits>
 
 #include "app/NativeCity.h"
 #include "app/NativeGameData.h"
@@ -26,7 +27,12 @@ using namespace sc4;
 
 template <class T> T* CityAs(CityComponent component) {
     cSC4City* city = HostCity();
-    return city ? dynamic_cast<T*>(city->GetComponent(component)) : nullptr;
+    cIGZUnknown* object = city ? city->GetComponent(component) : nullptr;
+    if constexpr (!std::is_base_of_v<cIGZUnknown, T>) {   // a class kept as plain C++ is held by its adapter: only this id answers it
+        void* plain = nullptr;
+        return object && object->QueryInterface(kGZIID_PlainObject, &plain) ? static_cast<T*>(plain) : nullptr;
+    }
+    return dynamic_cast<T*>(object);
 }
 
 // A lot as the civic simulator reads it: its building (lot vslot 0x180) and its condition (vslots 0x118 / 0x120). The simulator

@@ -481,7 +481,7 @@ bool cSC4COMSerializer::OnSetGZSerializable(const cIGZSerializable* object, std:
     }
     cClassInfo& info = classIt->second;
     cRZAutoRefCount<cIGZSerializable> held(const_cast<cIGZSerializable*>(object));
-    if (mode_ == 2) info.named.push_back({id, std::move(held)});
+    if (mode_ == 2) info.named.emplace_back(id, std::move(held));
     else if (!info.objects.emplace(id, std::move(held)).second) return true;   // already registered
     ++info.actual;
     ++totalObjects_;
@@ -587,6 +587,9 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
     versionVariant->Release();
     if (mode_ != 1 || classesLoaded_) return false;
 
+    // the debug switches, read once: a large city has hundreds of thousands of objects
+    const bool debug = std::getenv("SC4_DEBUG") != nullptr, dumpFail = std::getenv("SC4_DUMPFAIL") != nullptr;
+    const char* const dumpFull = std::getenv("SC4_DUMPFULL");   // a directory, or /tmp for any other value
     bool result = false;
     cISC4DBSegmentIStream* table = nullptr;
     const cGZPersistResourceKey tableKey{kClassTableType, kClassObjectGroup, 0};
@@ -609,14 +612,10 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
         const bool tableError = table->GetError();
         const bool closed = segment_->CloseIStream(table);
         result = !tableError && tableVersion == 1 && closed;
-        if (!result && std::getenv("SC4_DEBUG")) std::fprintf(stderr, "LoadClassObjects: class table failed (version %u error %d closed %d)\n", tableVersion, int(tableError), int(closed));
+        if (!result && debug) std::fprintf(stderr, "LoadClassObjects: class table failed (version %u error %d closed %d)\n", tableVersion, int(tableError), int(closed));
         table->Release();
 
         if (result) {
-            // the debug switches, read once: getenv walks the whole environment, and a big city has hundreds of thousands of objects
-            const bool debug = std::getenv("SC4_DEBUG") != nullptr;
-            const bool dumpFail = std::getenv("SC4_DUMPFAIL") != nullptr;
-            const char* const dumpFull = std::getenv("SC4_DUMPFULL");
             const float classTotal = static_cast<float>(classes_.size());
             std::uint32_t index = 0;
             for (auto& [classId, info] : classes_) {
@@ -679,9 +678,8 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                                 if (debug && (!readOk || stream->GetError() || record->GetPosition() != position + size))
                                     std::fprintf(stderr, "LoadClassObjects: class %08x object %u read %s, error %d, consumed %d of %u\n", classId, info.expected - n, readOk ? "ok" : "FAILED", int(stream->GetError()), int(record->GetPosition()) - int(position), size);
                                 if (!whole.empty() && (!readOk || record->GetPosition() != position + size)) {
-                                    const char* dir = dumpFull;   // a directory, or /tmp for any other value
                                     char name[512];
-                                    std::snprintf(name, sizeof name, "%s/payload_%08x.bin", dir[0] == '/' ? dir : "/tmp", classId);
+                                    std::snprintf(name, sizeof name, "%s/payload_%08x.bin", dumpFull[0] == '/' ? dumpFull : "/tmp", classId);
                                     if (FILE* f = std::fopen(name, "wb")) { std::fwrite(whole.data(), 1, whole.size(), f); std::fclose(f); }
                                 }
                                 if (!readOk && !peek.empty()) std::fprintf(stderr, "payload %08x:%s\n", classId, peek.c_str());
@@ -749,8 +747,8 @@ bool cSC4COMSerializer::SaveClassObjects() {
             cIGZPersistDBSerialRecord* record = stream->GetRecord();
             // objects written below may register further objects, of this class too: the list grows, and moves, under the loop
             while (info.written < info.named.size()) {
-                const std::uint32_t id = info.named[info.written].id;
-                const cIGZSerializable* const object = info.named[info.written].object;   // the list keeps it
+                const std::uint32_t id = info.named[info.written].first;
+                const cIGZSerializable* const object = info.named[info.written].second;   // the list keeps it
                 const std::uint32_t start = block.Start(record);
                 if (!g_saveNumberByNumber) stream->Collect(&block);
                 stream->SetUint32(0);
@@ -773,7 +771,8 @@ bool cSC4COMSerializer::SaveClassObjects() {
                     stream->SetUint32(size);
                     record->SeekAbsolute(start + 8);
                     std::uint32_t crc = 0;
-                    if (!GetCRC(record, CrcSpan(size), crc)) failed = true;   // port: what was just written cannot be read back
+                    // the original stores a checksum of 0 for an object it cannot read back, which the next load refuses
+                    if (!GetCRC(record, CrcSpan(size), crc)) failed = true;
                     record->SeekAbsolute(start + 4);
                     stream->SetUint32(crc);
                     record->SeekAbsolute(end);

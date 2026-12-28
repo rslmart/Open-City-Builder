@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 
 #include "gz/CommandParameterSet.h"
 #include "gz/CommandServer.h"
@@ -3338,7 +3339,7 @@ void cSTETerrain::ApplyBrushComponents(TerrainBrushDescription& description, Ter
             fn = &cSTETerrain::BrushFnLevel;
             break;
         case 6:
-            ApplyWaterErosionBrush(context, static_cast<std::int32_t>(strength * 0.0625f), rect);
+            ApplyWaterErosionBrush(context, static_cast<std::int32_t>(std::lrintf(strength * 0.0625f)), rect);   // Windows 0x0074d9cf: rounded to nearest
             DoPostBrushApplicationOperation(component.type, context, rect);
             UnionRect(parameters.rect, parameters.rect, rect);
             continue;
@@ -3746,7 +3747,7 @@ void cSTETerrain::ApplyWaterErosionBrush(TerrainBrushContext& context, std::int3
     const std::int32_t cellZ = static_cast<std::int32_t>(context.z * 0.0625f);
     rect = {cellX, cellZ, cellX, cellZ};
     PadRectangle(rect, pad / 2);
-    const std::int32_t iterations = static_cast<std::int32_t>(context.strength);
+    const std::int32_t iterations = static_cast<std::int32_t>(std::lrintf(context.strength));   // Windows 0x00747a03: rounded to nearest
     const auto& steps = Statics().numFlowStepsPerWaterErosionBrushApplication;
     const std::uint32_t stepIndex = static_cast<std::uint32_t>(context.zoom);
     const std::int32_t flowSteps = stepIndex < steps.size() ? static_cast<std::int32_t>(steps[stepIndex]) : 0;
@@ -4411,6 +4412,7 @@ void cSTETerrain::ComputeEdgeVerticesToReconcile(TerrainEdgeHeights& heights, bo
     host->RegionalCitySize(*city, cityWidth, cityHeight);     // vslot 0x38
     float defaultHeight = 0.0f;
     if (host->NewCityBaseAltitude(defaultHeight)) defaultHeight *= Statics().imageImportScaleFactor;   // i386 0x004e7816
+    std::set<const cISC4RegionalCity*> compared;   // a neighbor that spans several tiles is read once
     for (int edge = 0; edge < 4; ++edge) {
         std::int32_t count = 0, x = cityX, z = cityZ;
         if ((edge | 2) == 2) {
@@ -4430,11 +4432,12 @@ void cSTETerrain::ComputeEdgeVerticesToReconcile(TerrainEdgeHeights& heights, bo
                     UpdateMaxHeightsForEdgeVerticesAssumingDefaultNeighborHt(edge, cityX, cityZ, x, z,
                                                                             defaultHeight, heights);
                 }
-            } else {
+            } else if (compared.insert(neighbour).second) {
                 ComputeMaxHeightsForEdgeVertices(edge, cityVertRect, neighbour, heights);
             }
-            // along the edge (Windows 0x00ab3ee0 / 0x00ab3ed0): down the west and east edges, right on the north and south ones
-            ((edge & 1) == 0 ? z : x) += 1;
+            // along the side: down the west and east edges, across the north and south ones
+            if ((edge & 1) == 0) ++z;
+            else ++x;
         }
     }
     // Drop the vertices that already match (or are within the threshold) when at least one vertex really
@@ -4467,8 +4470,8 @@ void cSTETerrain::ComputeCellsAndVertsAffectedByReconcilliation(const TerrainEdg
         const std::int32_t row = index / static_cast<std::int32_t>(vertsX_);
         const std::int32_t column = index % static_cast<std::int32_t>(vertsX_);
         const float difference = std::fabs(entry.second - vertices_[static_cast<std::size_t>(index)].altitude);
-        // rounded, as Windows does (fistp, 0x0074b134); the Mac cuts it off
-        const std::int32_t radius = RoundToNearestInt(EvaluateCurve(Statics().edgeReconciliationSmoothingRadiusCurve, difference));
+        const std::int32_t radius =   // Windows 0x0074b134: rounded to nearest
+            static_cast<std::int32_t>(std::lrintf(EvaluateCurve(Statics().edgeReconciliationSmoothingRadiusCurve, difference)));
         // vertices (vertsX stride): rows row-radius..row+radius, clamped to cellsZ
         std::int32_t rowStart = row - radius;
         if (rowStart < 0) rowStart = 0;
@@ -4579,8 +4582,9 @@ void cSTETerrain::UpdateMaxHeightsForEdgeVerticesAssumingDefaultNeighborHt(int e
     // hold a higher value.
     std::int32_t index = 0;
     const std::int32_t width = static_cast<std::int32_t>(vertsX_);
-    const std::int32_t step = (edge & 1) == 0 ? width : 1;
+    std::int32_t step = 1;
     if ((edge & 1) == 0) {
+        step = width;
         index = (z - startZ) * width * 0x40;
         if (edge == 2) index += static_cast<std::int32_t>(cellsX_);
     } else {
@@ -4591,8 +4595,8 @@ void cSTETerrain::UpdateMaxHeightsForEdgeVerticesAssumingDefaultNeighborHt(int e
         // PORT-ONLY guard: the original's index formula assumes the edge is 64 terrain cells long; a fixture
         // grid can be smaller, so stop at the end of the vertex array instead of writing out of bounds.
         if (index < 0 || static_cast<std::uint32_t>(index) >= totalVerts_) break;
-        float& value = heights[index];
-        if (value <= defaultHeight && value != defaultHeight) value = defaultHeight;
+        const auto [entry, added] = heights.try_emplace(index, defaultHeight);
+        if (!added && entry->second < defaultHeight) entry->second = defaultHeight;
         index += step;
     }
 }

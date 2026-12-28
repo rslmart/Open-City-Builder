@@ -209,9 +209,10 @@ cRZAutoRefCount<cISC4RegionalCity>* cSC4Region::GetCity(int x, int z) {
 void cSC4Region::InsertCity(cISC4RegionalCity* city) { InsertHolder(new cRZAutoRefCount<cISC4RegionalCity>(city)); }
 
 void cSC4Region::InsertHolder(cRZAutoRefCount<cISC4RegionalCity>* holder) {
+    cISC4RegionalCity* city = holder->get();
     int x = 0, z = 0, width = 0, height = 0;
-    RegionHost()->GetCityPosition(holder->get(), x, z);
-    RegionHost()->GetCitySize(holder->get(), width, height);
+    RegionHost()->GetCityPosition(city, x, z);
+    RegionHost()->GetCitySize(city, width, height);
     for (int i = 0; i < width; ++i)
         for (int j = 0; j < height; ++j) citiesByCell_[sc4::SC4PointT<int>{x + i, z + j}] = holder;
 }
@@ -251,18 +252,22 @@ void cSC4Region::DeleteCity(cRZAutoRefCount<cISC4RegionalCity>*& city) {
     object->Release();
 }
 
-// @ 0x1002a4a5c (Windows 0x004a5030). Port: the holder stays and gets the city read again, or keeps the one it has when the
-// save file cannot be read. The original frees it first and makes another, but the application keeps its address while the city
-// is open (cSC4App +0x98), so a tutorial reset of the open city left it a freed one.
+// @ 0x1002a4a5c (Windows 0x004a5030).
+// The original frees the holder and makes a new one. The application keeps the open city's holder until the city closes, so a
+// tutorial reset inside its own lesson left it a freed one: here the holder stays and takes the city that was read. Port: it keeps
+// the city it has when the save file cannot be read; the original leaves the caller a freed holder then too.
 void cSC4Region::ReloadCity(cRZAutoRefCount<cISC4RegionalCity>*& city) {
     cRZString path;
     RegionHost()->GetCitySaveFilePath(city->get(), path);
     cISC4RegionalCity* object = nullptr;
     if (RegionHost()->ReadRegionalCity(path, &object)) {
-        auto* old = new cRZAutoRefCount<cISC4RegionalCity>(std::move(*city));   // the one that RemoveCity frees
-        RemoveCity(old);
-        RegionHost()->SetCitySaveFilePath(object, path);
+        int x = 0, z = 0, width = 0, height = 0;
+        RegionHost()->GetCityPosition(city->get(), x, z);
+        RegionHost()->GetCitySize(city->get(), width, height);
+        EraseCityCells(citiesByCell_, x, z, width, height);
+        city->get()->Shutdown();
         *city = object;
+        RegionHost()->SetCitySaveFilePath(object, path);
         InsertHolder(city);
     }
     if (object) object->Release();
@@ -505,8 +510,7 @@ bool cSC4Region::MoveCity(cISC4Region* source, cISC4RegionalCity* city, int x, i
     if (other) other->Shutdown();
     Shutdown();
 
-    // Port: in this region's folder. The original asks for the active region's, which is this one in all its callers; here the
-    // nation resets the tutorials of a first start before the app knows it, so none was active and they went into Regions/.
+    // Port: in this region's folder. The original asks for the active region's, which is this one in all its callers.
     const cRZString directory(RegionDirectoryPath());
     cRZString newPath;
     RegionHost()->CreateSavePathForCity(directory, cityName, serial, newPath);

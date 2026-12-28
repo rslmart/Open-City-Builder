@@ -102,9 +102,11 @@ INetworkModelHost* NetworkModelHost() { return g_host; }
 void SetNetworkModelHost(INetworkModelHost* host) { g_host = host; }
 
 cSC4NetworkOccupantModel::cSC4NetworkOccupantModel(cSC4NetworkOccupant& occupant) : occupant_(occupant) {
-    occupant_.AddRef();
+    static_cast<cISC4Occupant&>(occupant_).AddRef();
     SetOwner(static_cast<cISC4Occupant*>(&occupant));
 }
+
+cSC4NetworkOccupantModel::~cSC4NetworkOccupantModel() { static_cast<cISC4Occupant&>(occupant_).Release(); }
 
 void cSC4NetworkOccupantModel::GetWorldBounds(cS3DBoundingBox& out) { occupant_.GetBoundingBox(out.min, out.max); }
 

@@ -381,12 +381,12 @@ int main() {
     };
     std::vector<Outcome> expected;
     for (const auto& make : tools) expected.push_back(Try(make, direct));
-    // Around an auto save (cSC4View3DWin::PutToolsAside, TakeToolsBack): the tool that hovered is as one just chosen, and what follows comes to the same
+    // Around an auto save (cSC4View3DWin::SuspendViewInputControls, ResumeViewInputControls): the tool that hovered is as one just chosen, and what follows comes to the same
     for (int i = 0; i < 4; ++i) {
         bool aside = false;
         const Outcome got = Try(tools[i], [&](cSC4ViewInputControl& tool, const std::vector<ToolEvent>& events) {
             if (!std::exchange(aside, true)) {
-                CHECK(tool.ComesBack());
+                CHECK(tool.CanRestart());
                 Hand(tool, {Move, 40, 40});
                 tool.OnMouseExit();
                 tool.Deactivate();

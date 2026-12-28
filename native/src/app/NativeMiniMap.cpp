@@ -130,6 +130,7 @@ public:
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return 1; }
     std::uint32_t Release() override { return 1; }
+    std::uint32_t RequiredOccupantType() const override { return sc4::kOccupantTypeNetwork; }   // the others are passed over without asking
     bool IsOccupantIncluded(sc4::cISC4Occupant* occupant) override {
         auto* network = occupant->AsNetworkOccupant();   // asked for every occupant of the city, many times over, when the map is built
         return network && network->HasAnyNetworkFlag(0x1f4f);

@@ -1037,9 +1037,9 @@ static void TestDrawPass(FakeHost& host) {
         } accurate;
         manager.Update(accurate);
         CHECK(accurate.Has("filter1/1/0"));
-        CHECK(accurate.Has("comb01030100/0"));
+        CHECK(accurate.Has("comb01030200/0") && accurate.Has("comb01030100/1"));
         CHECK(accurate.Has("texstate1/1"));
-        CHECK(accurate.Has("wrap2/2/1") && accurate.Has("wrap2/2/0") && !accurate.Has("wrap3/3/0"));   // mask and model texture clamped
+        CHECK(accurate.Has("wrap2/2/1") && accurate.Has("wrap2/2/0"));   // both textures are clamped: a shadow has no repeat flag
         CHECK(accurate.Has("xform1/0.031,-1.500"));                   // inverseView * shadowMatrix (texture v * 0.5 + 0.25)
         CHECK(accurate.Has("afunc6/1.000"));                          // scale * falloff * intensity
         bool fadedAlpha = false;                                      // the colour's alpha carries scale * falloff (0.5)

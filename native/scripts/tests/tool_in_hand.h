@@ -37,16 +37,13 @@ struct ToolInHand final : sc4::IViewInputHost, sc4::IDemolishToolHost {
         building.Write(stream);
         return stream.bytes;
     }
-    // What the city view does with it around an auto save (cSC4View3DWin::PutToolsAside, TakeToolsBack).
-    std::vector<sc4::cSC4ViewInputControl*> PutAside() {
+    // What the city view does with it around an auto save (cSC4View3DWin::SuspendViewInputControls, ResumeViewInputControls).
+    void PutAside() {
         tool->OnMouseExit();
         tool->Deactivate();
         tool->Shutdown();
-        return {tool.get()};
     }
-    static void TakeBack(const std::vector<sc4::cSC4ViewInputControl*>& aside) {
-        for (sc4::cSC4ViewInputControl* control : aside) control->Init(), control->Activate();
-    }
+    void TakeBack() { tool->Init(), tool->Activate(); }
 
     FakeMgr manager;
     sc4::cSC4Occupant building;

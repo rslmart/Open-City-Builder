@@ -895,6 +895,22 @@ int main() {
         CHECK(fixture.source.revokeCalls == 3);   // EndDispatch ran for the failed dispatch
         fixture.host.automataManager = &fixture.automataManager;
 
+        // with the dispatch tool running and no active pylon, the call box with the station's number goes to the dispatch,
+        // which takes over the list's reference
+        {
+            DispatchInfo matched;
+            fixture.StationOffers(0x1, 0, 1);
+            CHECK(manager.BeginDispatchTool(kDispatchTypeFire));
+            FakePylon* box = fixture.host.pylons.back().get();
+            fixture.source.nearestCallNumber = box->callNumber;
+            const std::uint32_t matchedId = manager.Dispatch(kDispatchTypeFire, 3.0f, 4.0f);
+            CHECK(matchedId != 0 && manager.GetDispatchInfo(matchedId, matched));
+            CHECK(matched.pylon == box);
+            CHECK(box->refs == 1 && !box->shutDown);
+            CHECK(manager.RevokeDispatchByID(matchedId));
+            CHECK(manager.EndDispatchTool(kDispatchTypeFire));
+        }
+
         // quirk: with the dispatch tool running, no active pylon and no matching call box the manager creates a
         // call box, drops it without a Release and still reports success
         DispatchInfo info;

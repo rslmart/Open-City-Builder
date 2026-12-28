@@ -34,24 +34,17 @@ cRZRect WinBufferPixelRect(IWinBuffer* buffer, const cRZRect& rect) {
 void SetWinClock(WinClockFn fn) { g_clock = fn; }
 
 namespace {
-constexpr std::uint32_t kFadeAlphaKey = 0xe6e998fb, kFadeStartKey = 0xe6e998fc, kFadePeriodKey = 0xe6e998fd;
-
-// A message on its way through a window's filters. The window's mark keeps a filter that is removed meanwhile in the list. A filter may also delete
-// the window (Reconcile Edges closes the menu that its click came from): `gone` says so, and nothing of the window may be touched any more.
+// The passes of DoMessage through a window's filters that are under way, the innermost first (the windows live on one thread).
 struct FilterPass {
-    FilterPass(const cGZWin* window, bool& dispatching)
-        : window(window), dispatching(dispatching), was(dispatching), outer(innermost) { dispatching = true; innermost = this; }
-    ~FilterPass() { if (!gone) dispatching = was; innermost = outer; }
-    FilterPass(const FilterPass&) = delete;
-    FilterPass& operator=(const FilterPass&) = delete;
-
-    const cGZWin* const window;
-    bool& dispatching;
-    const bool was;
-    FilterPass* const outer;
-    bool gone = false;
-    static inline FilterPass* innermost = nullptr;   // of all windows: messages and painting are the main thread's
+    explicit FilterPass(cGZWin* w);
+    ~FilterPass();
+    cGZWin* window;   // null once the window closed
+    FilterPass* outer;
 };
+FilterPass* g_filterPass = nullptr;
+FilterPass::FilterPass(cGZWin* w) : window(w), outer(g_filterPass) { g_filterPass = this; }
+FilterPass::~FilterPass() { g_filterPass = outer; }
+constexpr std::uint32_t kFadeAlphaKey = 0xe6e998fb, kFadeStartKey = 0xe6e998fc, kFadePeriodKey = 0xe6e998fd;
 }
 
 cGZWin::cGZWin(cIGZWinMgr* mgr, cIGZKeyboard* keyboard)
@@ -62,12 +55,11 @@ cGZWin::cGZWin(cIGZWinMgr* mgr, cIGZKeyboard* keyboard)
 
 cGZWin::~cGZWin() {
     OCB_LIVE_DEC("cGZWin");
-    for (FilterPass* pass = FilterPass::innermost; pass; pass = pass->outer)
-        if (pass->window == this) pass->gone = true;
     ChildDeleteAll();
     Shutdown();
     mgr_->CleanUpWindowReferences(this);
     mgr_->RemoveWindowFromValidList(this);
+    StopFilterPass();
     delete children_;
     for (cIGZWinMessageFilter* f : filters_) f->Release();
     for (cIGZWinMessageFilter* f : pendingRemove_) f->Release();
@@ -97,6 +89,14 @@ bool cGZWin::Init() {
     return true;
 }
 
+void cGZWin::StopFilterPass() {
+    for (FilterPass* pass = g_filterPass; pass; pass = pass->outer)
+        if (pass->window == this) {
+            pass->window = nullptr;
+            dispatching_ = false;
+        }
+}
+
 bool cGZWin::Shutdown() {
     if (GetFlag(kWinInitialized)) {
         SetFlag(kWinInitialized, false);
@@ -104,6 +104,7 @@ bool cGZWin::Shutdown() {
             accelerator_->Release();
             accelerator_ = nullptr;
         }
+        StopFilterPass();
         for (cIGZWinMessageFilter* f : filters_) f->Release();
         filters_.clear();
         for (cIGZWinMessageFilter* f : pendingRemove_) f->Release();
@@ -605,10 +606,20 @@ void cGZWin::InvalidateSelfAndParents() {
 
 bool cGZWin::DoMessage(cGZMessage& m) {
     platform::AssertMainSide("cGZWin::DoMessage");
-    {
-        FilterPass pass(this, dispatching_);
-        for (cIGZWinMessageFilter* filter : filters_)
-            if (filter->DoMessage(this, m) || pass.gone) return true;
+    // A filter may close the window (a button of the menu it filters), which frees the filters and often the window itself: the
+    // pass is told (StopFilterPass), and leaves without touching either.
+    if (!filters_.empty()) {
+        FilterPass pass(this);
+        const bool wasDispatching = dispatching_;
+        dispatching_ = true;
+        bool consumed = false;
+        for (cIGZWinMessageFilter* filter : filters_) {
+            consumed = filter->DoMessage(this, m);
+            if (consumed || !pass.window) break;
+        }
+        if (!pass.window) return true;
+        dispatching_ = wasDispatching;
+        if (consumed) return true;
     }
     const int a = static_cast<int>(m.param1), b = static_cast<int>(m.param2);
     const short sa = static_cast<short>(m.param1), sb = static_cast<short>(m.param2);
@@ -617,15 +628,16 @@ bool cGZWin::DoMessage(cGZMessage& m) {
         case kGZMsgDeleteChild: return ChildDelete(reinterpret_cast<cIGZWin*>(m.param1));
         case kGZMsgCommand: return GZOnCommand(static_cast<std::uint32_t>(a), m.param2);
         case kGZMsgCharacter: return GZOnCharacter(static_cast<char>(m.param1));
+        // Windows 0x0099cd8a / 0x0099cdad: the accelerator is looked at before the handler; a handled key may have deleted the window.
         case kGZMsgKeyDown: {
+            const bool accelerated = accelerator_ != nullptr;
             const bool handled = GZOnKeyDown(a, b);
-            if (!handled && accelerator_) return AccelerateKeyboardMsg(m);   // handled: the window may be gone (the photo frame's Escape)
-            return handled;
+            return accelerated && !handled ? AccelerateKeyboardMsg(m) : handled;
         }
         case kGZMsgKeyUp: {
+            const bool accelerated = accelerator_ != nullptr;
             const bool handled = GZOnKeyUp(a, b);
-            if (!handled && accelerator_) return AccelerateKeyboardMsg(m);
-            return handled;
+            return accelerated && !handled ? AccelerateKeyboardMsg(m) : handled;
         }
         case kGZMsgMouseDownL: return GZOnMouseDownL(sa, sb, flags16);
         case kGZMsgMouseDownR: return GZOnMouseDownR(sa, sb, flags16);
@@ -1173,13 +1185,16 @@ bool cGZWin::PlotComposite() {
     paint.type = kGZMsgPaint;
     paint.param1 = paint.param2 = paint.param3 = 0;
     bool consumed = false;
-    {
-        FilterPass pass(this, dispatching_);
+    if (!filters_.empty()) {   // as in DoMessage
+        FilterPass pass(this);
+        const bool wasDispatching = dispatching_;
+        dispatching_ = true;
         for (cIGZWinMessageFilter* filter : filters_) {
             consumed = filter->DoMessage(this, paint);
-            if (pass.gone) return true;
-            if (consumed) break;
+            if (consumed || !pass.window) break;
         }
+        if (!pass.window) return true;
+        dispatching_ = wasDispatching;
     }
     if (!dispatching_) {
         // filters removed while dispatching are dropped now

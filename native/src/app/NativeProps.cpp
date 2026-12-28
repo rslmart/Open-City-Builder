@@ -165,6 +165,8 @@ public:
             else SL::spMS2->RemoveNotification(&g_propManagerTarget, type);
         }
     }
+    cIGZUnknown* OccupantManagerObject() override { return Component(CityComponent::OccupantManager); }
+    cIGZUnknown* LotManagerObject() override { return Component(CityComponent::ZoneDeveloper); }   // the lot manager is the zone developer
     void RegisterTextDecalCommand(bool on) override {
         cIGZCommandServer* server = GameCommandServer();
         if (!server) return;

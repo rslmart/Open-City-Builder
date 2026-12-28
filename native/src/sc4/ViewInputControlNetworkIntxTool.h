@@ -57,8 +57,9 @@ public:
     virtual bool LoadString(std::uint32_t group, std::uint32_t instance, cIGZString& out) = 0;   // SC4LoadString
     // The view window's window manager vslot 0x88: the cursor position in the view (false without one).
     virtual bool CursorPosition(int& x, int& y) = 0;
-    // SL::spGS vslot 0x3c, then vslot 0x48 on its result: the move's last call (the graphics system is not recovered).
-    virtual void GraphicsSystemUpdate() = 0;
+    // The move's last call (Windows 0x00661d4a): the canvas's FlushInputMessageQueue drops the input that piled up while the
+    // preview was worked out.
+    virtual void FlushInputMessageQueue() = 0;
 };
 INetworkIntxToolHost* NetworkIntxToolHost();
 void SetNetworkIntxToolHost(INetworkIntxToolHost* host);
@@ -70,7 +71,7 @@ public:
 
     bool Init() override;                                                 // 0x002aed7e
     bool Shutdown() override;                                             // 0x002af150
-    bool ComesBack() override { return true; }
+    bool CanRestart() const override { return true; }
     bool OnKeyDown(std::uint32_t key, std::uint32_t modifiers) override;  // 0x002aee1e
     bool OnMouseDownL(int x, int y, std::uint32_t modifiers) override;    // 0x002aefa6
     bool OnMouseUpL(int x, int y, std::uint32_t modifiers) override;      // 0x002aec00

@@ -7,7 +7,7 @@
         WindowStartupLocation="CenterScreen" Icon="avares://open-city-builder/Assets/logo-256.png">
   <Border Margin="14" CornerRadius="12" BorderBrush="{StaticResource PanelEdgeDark}" BorderThickness="2" BoxShadow="0 3 10 0 #60000000">
    <Border Background="{StaticResource PanelBrush}" CornerRadius="10" BorderBrush="{StaticResource PanelEdgeLight}" BorderThickness="1.5">
-    <Grid RowDefinitions="Auto,Auto,*,Auto,Auto,Auto" Margin="18,14">
+    <Grid RowDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto" Margin="18,14">
       <StackPanel Orientation="Horizontal" Spacing="12">
         <Image Source="avares://open-city-builder/Assets/logo-256.png" Width="48" Height="48" />
         <StackPanel VerticalAlignment="Center">
@@ -46,8 +46,13 @@
         <Button Grid.Column="5" Classes="sc4" Content="Autosaves…" Margin="10,0,0,0" Click="OnAutoSaves"
                 ToolTip.Tip="The game's autosaves of your cities: put one back as the city's save" />
       </Grid>
-      <TextBlock Grid.Row="4" x:Name="Status" Margin="2,8,2,0" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource DimTextBrush}" />
-      <Grid Grid.Row="5" ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" Margin="0,12,0,0">
+      <StackPanel Grid.Row="4" x:Name="LanguageRow" Orientation="Horizontal" Margin="0,10,0,0" IsVisible="False">
+        <TextBlock Text="Language:" FontWeight="Bold" VerticalAlignment="Center" Foreground="{StaticResource TextBrush}" />
+        <ComboBox x:Name="Languages" Margin="8,0,0,0" MinWidth="180" SelectionChanged="OnLanguageChanged"
+                  ToolTip.Tip="The language of the game's text, from the ones your copy has; used from the next start" />
+      </StackPanel>
+      <TextBlock Grid.Row="5" x:Name="Status" Margin="2,8,2,0" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource DimTextBrush}" />
+      <Grid Grid.Row="6" ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" Margin="0,12,0,0">
         <Button Classes="sc4" Content="Browse…" Click="OnBrowse" />
         <Button Grid.Column="1" Classes="sc4" Content="Logs Folder" Margin="10,0,0,0" Click="OnLogs"
                 ToolTip.Tip="The game's session logs and crash reports: attach the newest to a bug report" />
