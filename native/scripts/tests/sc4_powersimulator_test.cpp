@@ -83,8 +83,9 @@ public:
     std::vector<std::uint32_t> posted;
     std::map<std::uint32_t, std::int64_t> history;
     std::int64_t generationCost = -1;
-    int CityCellsX() override { return kCells; }
-    int CityCellsZ() override { return kCells; }
+    int cells = kCells;
+    int CityCellsX() override { return cells; }
+    int CityCellsZ() override { return cells; }
     float CellSizeX() override { return 16.0f; }
     float CellSizeZ() override { return 16.0f; }
     void OccupantsInRect(const PowerRect& rect, std::vector<cISC4Occupant*>& out) override {
@@ -171,6 +172,24 @@ void MakePlant(Building& b, std::uint32_t output) {
 
 void RunPass(cSC4PowerSimulator& power) {
     for (int i = 0; i < 6 && !(power.IdleState() == 4 && !power.RefreshRequested()); ++i) power.DoIdle();
+}
+
+// a power city of `cells` a side, established, with a one cell wide wire winding from (left, 40) along row 40, back along row 60
+// and out again along row 80 to (right, 80): 3 * (right - left) + 40 cells long
+cSC4PowerSimulator* WindingCity(Host& host, cRZRandom& random, int cells, int left, int right) {
+    host.cells = cells;
+    auto* power = new cSC4PowerSimulator(&host, &random);
+    power->AddRef();
+    CHECK(power->Init());
+    power->SetEnabled(true);
+    for (int z : {40, 60, 80}) power->SetWireBits({left, z, right, z});
+    power->SetWireBits({right, 40, right, 60});
+    power->SetWireBits({left, 60, left, 80});
+    return power;
+}
+void Insert(Host& host, cSC4PowerSimulator& power, Building& b) {
+    host.occupants.push_back(&b);
+    power.DoOccupantInserted(&b);
 }
 }  // namespace
 
@@ -363,6 +382,40 @@ int main() {
     }
     CHECK(power->Shutdown());
     power->Release();
+    {   // a city larger than 256: the grid is marked to its end, past the original's 600 rounds
+        Host big;
+        cSC4PowerSimulator* grid = WindingCity(big, random, 1024, 40, 340);
+        Building first(40, 40, 41, 41), second(100, 80, 101, 81), middle(340, 50, 340, 50), end(340, 80, 340, 80);
+        MakePlant(first, 100);
+        MakePlant(second, 100);
+        MakeConsumer(middle, 10);   // 310 cells along the wire from the first plant
+        MakeConsumer(end, 5);       // 940
+        Insert(big, *grid, first);
+        Insert(big, *grid, middle);
+        Insert(big, *grid, end);
+        RunPass(*grid);
+        CHECK(grid->IsPowered(340, 80) && grid->GetMonthlyDemand() == 15);
+        Insert(big, *grid, second);   // 700 cells from the first: the same grid, so the demand counts once
+        RunPass(*grid);
+        CHECK(grid->GetMonthlyDemand() == 15 && grid->GetPoweredConsumerCount() == 2);
+        grid->UpdatePowerGrid(200, 39);   // an unwired seed (a neighbour connection) beside the wire stays unwired
+        CHECK(grid->IsMarked(340, 80) && !grid->IsWired(200, 39));
+        CHECK(grid->Shutdown());
+        grid->Release();
+    }
+    {   // at 256 and below the original's limit stays
+        Host small;
+        cSC4PowerSimulator* grid = WindingCity(small, random, 256, 20, 240);
+        Building plantAt(20, 40, 21, 41), end(240, 80, 240, 80);
+        MakePlant(plantAt, 100);
+        MakeConsumer(end, 5);       // 700 cells along the wire
+        Insert(small, *grid, plantAt);
+        Insert(small, *grid, end);
+        RunPass(*grid);
+        CHECK(grid->IsPowered(20, 40) && !grid->IsPowered(240, 80));
+        CHECK(grid->Shutdown());
+        grid->Release();
+    }
     std::printf(failures ? "FAILED\n" : "sc4_powersimulator: all passed\n");
     return failures ? 1 : 0;
 }

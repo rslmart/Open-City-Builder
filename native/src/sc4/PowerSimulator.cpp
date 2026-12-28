@@ -584,7 +584,12 @@ void cSC4PowerSimulator::UpdatePowerGrid(int x, int z) {
     Bit1_Clear(markBits_, size);
     SetMarkBit(x, z);
     int zMin = z, zMax = z + 1;
-    Bit1_SelectionGrow(markBits_, wireBits_, size, 600, &zMin, &zMax);
+    // The original's 600 rounds reach across its largest city, 256 cells. A larger one: until nothing changes. The seed may be
+    // unwired (a neighbour connection), and Bit1_SelectionGrow counts a selected cell outside its mask as a change every round.
+    const bool addSeed = size > 256 && !IsWired(x, z);
+    if (addSeed) SetWireBits({x, z, x, z});
+    Bit1_SelectionGrow(markBits_, wireBits_, size, size > 256 ? size * size : 600, &zMin, &zMax);
+    if (addSeed) ResetWireBits({x, z, x, z});
     if (zMax < zMin) { zMin = z; zMax = z + 1; }
     if (host_->CityCellsZ() <= zMax) zMax = host_->CityCellsZ() - 1;
 
