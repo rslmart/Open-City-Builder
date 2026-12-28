@@ -45,6 +45,7 @@ public:
     void Line(const Path& path, float width, Colour c);                          // round ends and joins, on both sides of the outline
     void Shadow(const Path& path, float blur, Colour c);
     void Clip(const Path& path);                                                 // keeps what is inside of all drawn so far
+    void Fade(float from, float to, float y0, float y1);                         // all drawn so far, its share going from y0 to y1
     // Straight ARGB; `clear` where nothing was drawn.
     void Write(std::uint32_t* pixels, std::uint32_t strideBytes, std::uint32_t clear) const;
 

@@ -1,6 +1,7 @@
 // The interface's own look (app/UiLook.h, app/UiKit.h, gz/FinePicture.h): a picture of ours answers its old size and is drawn at the
 // screen's own pixels at every scale; every recipe has the old picture's size and lets clicks through where the old one did (read
 // from the player's own game files, SC4_TEST_GAME_DIR); a pack's picture wins; the setting survives the others.
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -141,6 +142,16 @@ bool ReadOld(const dbpf::Package& game, std::uint32_t group, std::uint32_t insta
     return png_image_finish_read(&image, nullptr, out.bgra.data(), 0, nullptr) != 0;
 }
 
+// The second picture of the Mayor's figures is only ever seen in these pieces (the texts' windows, script 2bc90671): elsewhere
+// its old shape answers no click.
+bool Shown(std::uint32_t instance, int x, int y) {
+    constexpr int kPieces[4][4] = {{95, 28, 260, 52}, {270, 28, 310, 52}, {109, 85, 251, 104}, {122, 111, 250, 129}};
+    if (instance != 0x14015545) return true;
+    for (const auto& p : kPieces)
+        if (x >= p[0] && y >= p[1] && x < p[2] && y < p[3]) return true;
+    return false;
+}
+
 void TestRecipes() {
     const char* dir = std::getenv("SC4_TEST_GAME_DIR");
     dbpf::Package game;
@@ -163,7 +174,7 @@ void TestRecipes() {
             for (int y = 0; y < std::min(h, old.h); ++y)
                 for (int x = 0; x < std::min(w, old.w); ++x) {
                     const bool clear = ours->IsPixelTransparent(std::uint32_t(x), std::uint32_t(y)), was = old.Key(x, y);
-                    if (clear == was) continue;
+                    if (clear == was || !Shown(recipe.instance, x, y)) continue;
                     ++moved;   // only on the old outline: next to a pixel of the other kind
                     const bool edge = (x > 0 && old.Key(x - 1, y) == clear) || (x + 1 < w && old.Key(x + 1, y) == clear) ||
                                       (y > 0 && old.Key(x, y - 1) == clear) || (y + 1 < h && old.Key(x, y + 1) == clear);
@@ -219,9 +230,15 @@ void TestDoors() {
         CHECK(text == (changed ? yes : line));
         return changed;
     };
+    const auto column = [](std::uint32_t instance) {   // a tool column's own window names a button's picture too
+        char line[128];
+        std::snprintf(line, sizeof line, "<LEGACY clsid=GZWinGen winflag_alphablend=no image={46a006b0,%08x} >", instance);
+        std::string text = line;
+        return !native::UiLookScript(text) && text == line;
+    };
     CHECK(!shown(kOwn) && !blended(kOwn));   // Original: nothing is ours
     native::SetSessionUiLook(UiLook::Faithful);
-    CHECK(shown(kOwn) && blended(kOwn));
+    CHECK(shown(kOwn) && blended(kOwn) && column(kOwn));
     CHECK(shown(kPanel) && !blended(kPanel));   // its window holds texts
     for (const std::uint32_t instance : {kPlain, kBeside, kPlugin, kNamedAlike, 0x13d14c10u}) CHECK(!shown(instance) && !blended(instance));   // the last: in no file
     SL::spRM = nullptr;
@@ -250,33 +267,59 @@ void TestSetting() {
     std::filesystem::remove_all(native::g_settings);
 }
 
-// UILOOK_SHEET=file.png: every recipe at three times its size on a plain ground, to look at
+// UILOOK_SHEET=file.png: every recipe with all its states at three times its size on a grass ground, to look at. Also how long all
+// pictures take at the start and at scale 2, and their memory.
 void Sheet(const char* path) {
-    constexpr int kScale = 3, kWidth = 820;
+    constexpr int kScale = 3, kWidth = 2660, kGap = 12;
     std::vector<std::uint32_t> all;
-    int height = 0;
+    int x0 = kGap, y0 = kGap, row = 0;
     for (const native::uikit::Recipe& recipe : native::UiLookRecipes()) {
         cGZBuffer* picture = native::uikit::MakePicture(recipe);
-        const int w = std::min(kWidth, int(picture->Width()) * kScale), h = int(picture->Height()) * kScale;
+        const int w = int(picture->Width()) * kScale, h = int(picture->Height()) * kScale;
         std::vector<std::uint32_t> pixels(std::size_t(w * h));
         dynamic_cast<const gz::IFinePicture*>(picture)->Paint({w, h, 0, 0, 1.0 / kScale, 1.0 / kScale}, pixels.data(), std::uint32_t(w) * 4);
-        all.resize(std::size_t(kWidth) * std::size_t(height + h + 6), 0xff303030u);
+        if (x0 + w + kGap > kWidth) {
+            x0 = kGap;
+            y0 += row + kGap;
+            row = 0;
+        }
+        row = std::max(row, h);
+        all.resize(std::size_t(kWidth) * std::size_t(y0 + row + kGap), 0xff5b7a32u);
         for (int y = 0; y < h; ++y)
             for (int x = 0; x < w; ++x) {
                 const std::uint32_t p = pixels[std::size_t(y * w + x)], a = (p & 0xffffff) == kKey ? 0 : p >> 24;
+                std::uint32_t& to = all[std::size_t((y0 + y) * kWidth + x0 + x)];
                 std::uint32_t out = 0xff000000u;
-                for (int shift = 0; shift < 24; shift += 8) out |= ((p >> shift & 255) * a + (0x9cb0a0u >> shift & 255) * (255 - a)) / 255 << shift;
-                all[std::size_t((height + y) * kWidth + x)] = out;
+                for (int shift = 0; shift < 24; shift += 8) out |= ((p >> shift & 255) * a + (to >> shift & 255) * (255 - a)) / 255 << shift;
+                to = out;
             }
-        height += h + 6;
+        x0 += w + kGap;
         picture->Release();
     }
     png_image image{};
     image.version = PNG_IMAGE_VERSION;
     image.width = kWidth;
-    image.height = std::uint32_t(height);
+    image.height = std::uint32_t(all.size() / kWidth);
     image.format = PNG_FORMAT_BGRA;
     png_image_write_to_file(&image, path, 0, all.data(), 0, nullptr);
+    double start = 0, fine = 0;
+    std::size_t plain = 0, doubled = 0;
+    for (const native::uikit::Recipe& recipe : native::UiLookRecipes()) {
+        const auto t0 = std::chrono::steady_clock::now();
+        cGZBuffer* picture = native::uikit::MakePicture(recipe);
+        const auto t1 = std::chrono::steady_clock::now();
+        const int w = int(picture->Width()) * 2, h = int(picture->Height()) * 2;
+        std::vector<std::uint32_t> pixels(std::size_t(w * h));
+        dynamic_cast<const gz::IFinePicture*>(picture)->Paint({w, h, 0, 0, 0.5, 0.5}, pixels.data(), std::uint32_t(w) * 4);
+        const auto t2 = std::chrono::steady_clock::now();
+        start += std::chrono::duration<double, std::milli>(t1 - t0).count();
+        fine += std::chrono::duration<double, std::milli>(t2 - t1).count();
+        plain += std::size_t(w * h);   // bytes: w and h are the doubled sizes
+        doubled += std::size_t(w * h) * 4;
+        picture->Release();
+    }
+    std::printf("app_uilook: %zu pictures: %.0f ms and %zu kB at their own size, %.0f ms and %zu kB at scale 2\n", native::UiLookRecipes().size(), start,
+                plain / 1024, fine, doubled / 1024);
 }
 }  // namespace
 

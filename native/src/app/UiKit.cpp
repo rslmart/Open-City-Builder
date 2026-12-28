@@ -223,6 +223,13 @@ void Canvas::Clip(const Path& path) {
         pixels_[i] = {pixels_[i].r * s, pixels_[i].g * s, pixels_[i].b * s, pixels_[i].a * s};
     }
 }
+void Canvas::Fade(float from, float to, float y0, float y1) {
+    for (std::size_t i = 0; i < pixels_.size(); ++i) {
+        const float y = float(view_.top + (double(i / std::size_t(view_.width)) + 0.5) * view_.stepY);
+        const float s = from + (to - from) * std::clamp((y - y0) / (y1 - y0), 0.0f, 1.0f);
+        pixels_[i] = {pixels_[i].r * s, pixels_[i].g * s, pixels_[i].b * s, pixels_[i].a * s};
+    }
+}
 void Canvas::Write(std::uint32_t* pixels, std::uint32_t strideBytes, std::uint32_t clear) const {
     const auto byte = [](float v) { return static_cast<std::uint32_t>(std::clamp(v * 255.0f + 0.5f, 0.0f, 255.0f)); };
     for (int y = 0; y < view_.height; ++y) {
