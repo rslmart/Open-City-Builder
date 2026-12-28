@@ -347,6 +347,7 @@ bool cSC4TrafficSimulator::Shutdown() {
     initialized_ = false;
     sources_.clear();
     ShutdownWaterPathFinder();
+    DropMapDensities();
     for (cSC4PathFinder** pf : {&pf_, &pf2_})
         if (*pf) { (*pf)->Release(); *pf = nullptr; }
     auto drop = [](auto*& grid) { if (grid) { grid->Release(); grid = nullptr; } };
@@ -949,11 +950,13 @@ void cSC4TrafficSimulator::DoNetworkOccupantChanged(cSC4NetworkOccupant* occupan
         }
     }
     if (!takesPart || unsigned(x) >= unsigned(cellsX_) || unsigned(z) >= unsigned(cellsZ_)) return;
-    if (!inserted)
+    if (!inserted) {
         for (int t = 0; t < 9; ++t) {
             edgeDensities_.erase(EdgeDensityKey(x, z, t, false));
             edgeDensities_.erase(EdgeDensityKey(x, z, t, true));
         }
+        if (!mapDensities_.empty()) mapDensities_[std::size_t(x) * std::size_t(cellsZ_) + std::size_t(z)] = {};   // a map pass between two slices
+    }
     DoConnectionsChanged(x, z, x, z);
 }
 
@@ -1288,6 +1291,7 @@ void cSC4TrafficSimulator::EnterState(std::uint32_t state) {
 // The scanning iterator the sliced states share (Windows +0x818; 0x0060c860 puts it at a cell): the city's cells row by
 // row. A walk that has not started hands out its own cell first.
 void cSC4TrafficSimulator::ResetScan() {
+    DropMapDensities();   // a pass starts, or goes on after a load
     scan_.rect.left = 0;
     scan_.rect.top = 0;
     scan_.rect.right = lastX_;
@@ -1855,14 +1859,30 @@ bool cSC4TrafficSimulator::CreateMaps(const cSC4LimitTimer& timer) {
                 for (auto& column : volume_[std::size_t(n)]->GetGridData()) for (float v : column) sums[n] += v;
         std::fprintf(stderr, "traffic: volume before maps: walk %.0f road %.0f rail %.0f subway %.0f el %.0f mono %.0f\n", sums[0], sums[1], sums[2], sums[3], sums[4], sums[5]);
     }
-    auto usage = [&](int x, int z, int t, bool evening) -> std::uint16_t {
-        const auto it = edgeDensities_.find(WideCells() ? EdgeDensityKey(x, z, t, evening) : EdgeDensityKey(x & 0xff, z & 0xff, t, evening));
-        return it == edgeDensities_.end() ? 0 : it->second.density;
-    };
-    auto cellValue = [&](int x, int z, bool evening) -> std::uint16_t {
-        const std::uint16_t road = std::uint16_t(usage(x, z, 1, evening) + usage(x, z, 2, evening) + usage(x, z, 4, evening));
-        return std::max({road, usage(x, z, 7, evening), usage(x, z, 8, evening)});
-    };
+    // port: each stored density is read once into a table, where the original looks up the 48 cells around every block, about
+    // 480 look-ups a block. The read is sliced by the map's buckets; a rehash moves entries, so then it starts over.
+    // A block's cells reach past the east edge; up to 256 cells the original's x wraps there (x & 0xff).
+    // A slice can end before the first block is written, and a block shows the roads as they are when it is written, as before
+    // (when that is has always depended on the clock).
+    const bool wide = WideCells();
+    const int tableX = wide ? cellsX_ + 5 : std::min(cellsX_ + 5, 256);
+    if (mapDensities_.empty() || (mapBucket_ < mapBuckets_ && mapBuckets_ != edgeDensities_.bucket_count())) {
+        mapDensities_.assign(std::size_t(tableX) * std::size_t(cellsZ_), {});
+        mapBuckets_ = edgeDensities_.bucket_count();
+        mapBucket_ = 0;
+    }
+    for (; mapBucket_ < mapBuckets_; ++mapBucket_) {
+        if (!platform::FixedStep() && check.Expired()) return false;   // a fixed-step run counts clock reads: none are added there
+        for (auto it = edgeDensities_.cbegin(mapBucket_); it != edgeDensities_.cend(mapBucket_); ++it) {   // EdgeDensityKey taken apart
+            const std::uint64_t key = it->first, type = key >> (wide ? 32 : 16) & 0xff, evening = key >> (wide ? 40 : 24);
+            const int x = int(wide ? key >> 16 & 0xffff : key >> 8 & 0xff), z = int(wide ? key & 0xffff : key & 0xff);
+            if (x >= tableX || z >= cellsZ_ || evening > 1) continue;
+            std::array<std::uint16_t, 4>& cell = mapDensities_[std::size_t(x) * std::size_t(cellsZ_) + std::size_t(z)];
+            const std::uint16_t density = it->second.density;
+            if (type == 1 || type == 2 || type == 4) cell[evening] = std::uint16_t(cell[evening] + density);
+            else if (type == 7 || type == 8) cell[2 + evening] = std::max(cell[2 + evening], density);
+        }
+    }
     const float commercialScale = tunables_.commercialTrafficScale;   // +0xd0c, property 0x0caaaeb8
     int x = 0, z = 0;
     for (;;) {
@@ -1876,8 +1896,9 @@ bool cSC4TrafficSimulator::CreateMaps(const cSC4LimitTimer& timer) {
                 const bool blockRow = z0 <= wz && wz < z0 + 4;
                 const int fromX = blockRow ? std::max(0, x0 - 2) : x0, toX = blockRow ? x0 + 5 : x0 + 3;
                 for (int wx = fromX; wx <= toX; ++wx) {
-                    maxM = std::max(maxM, cellValue(wx, wz, false));
-                    maxE = std::max(maxE, cellValue(wx, wz, true));
+                    const auto& cell = mapDensities_[std::size_t(wide ? wx : wx & 0xff) * std::size_t(cellsZ_) + std::size_t(wz)];
+                    maxM = std::max({maxM, cell[0], cell[2]});
+                    maxE = std::max({maxE, cell[1], cell[3]});
                 }
             }
             const std::uint16_t v = std::uint16_t(maxM + maxE);
@@ -1946,6 +1967,7 @@ bool cSC4TrafficSimulator::CreateMaps(const cSC4LimitTimer& timer) {
         peakRatio_->SetTractValue(x, z, d);
     }
     // the walk is done: the sums become averages, the working rows are published and the cell counts replaced
+    DropMapDensities();
     for (std::size_t s = 0; s < statsWork_.size(); ++s) {
         TrafficStatsRow& row = statsWork_[s];
         if (statsCount_[s] != 0) row.average /= float(statsCount_[s]);

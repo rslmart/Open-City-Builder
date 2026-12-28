@@ -1,10 +1,12 @@
 #include <algorithm>
 #include <set>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <cstdio>
 #include <map>
+#include <random>
 #include <string>
 #include <tuple>
 #include <unistd.h>
@@ -14,6 +16,7 @@
 #include "sc4/cSC4SimGrid.h"
 
 #include "sc4/Lot.h"
+#include "sc4/NetworkOccupant.h"
 #include "sc4/PathFinder.h"
 #include "sc4/SCProperty.h"
 #include "sc4/TrafficSimulator.h"
@@ -1950,6 +1953,107 @@ int main() {
         }
         sc4::SetSimGridCity(nullptr);
         clock.on = wasOn;
+    }
+
+    // ==== the commercial traffic map (state 2): every block as with the original's 48 cells looked up around it ====
+    struct SizedCity final : sc4::ISimGridCity {
+        int size;
+        explicit SizedCity(int cells) : size(cells) { sc4::SetCityCellCounts(cells, cells); sc4::SetSimGridCity(this); }
+        ~SizedCity() override { sc4::SetSimGridCity(nullptr); sc4::SetCityCellCounts(256, 256); }
+        std::int32_t CitySizeXInCells() const override { return size; }
+        std::int32_t CitySizeZInCells() const override { return size; }
+        float CellSizeXMeters() const override { return 16.0f; }
+        float CellSizeZMeters() const override { return 16.0f; }
+    };
+    for (const int size : {64, 256, 512, 1024}) {
+        const SizedCity grids(size);
+        Host mapHost;
+        mapHost.cellsX = mapHost.cellsZ = size;
+        cSC4TrafficSimulator city(&mapHost, &random);
+        CHECK(city.Init());
+        const bool wide = size > 256;
+        std::mt19937 draw(static_cast<unsigned>(size));
+        // one cell in eight has every travel type, past the east edge too; every other 32-cell square has small values only
+        for (int x = 0; x < (wide ? size + 2 : std::min(size + 2, 256)); ++x)
+            for (int z = 0; z < size; ++z) {
+                if (draw() % 8 != 0) continue;
+                for (int type = 0; type < 9; ++type)
+                    for (const bool evening : {false, true}) {
+                        const unsigned shift = ((x ^ z) & 32) ? 8 : draw() % 16;
+                        city.EdgeDensityEntry(x, z, type, evening).density = std::uint16_t((draw() & 0xffff) >> shift);
+                    }
+            }
+        const auto density = [&](int x, int z, int type, bool evening) {
+            return city.GetTrafficEdgeDensity(wide ? x : x & 0xff, wide ? z : z & 0xff, type, evening).density;
+        };
+        const auto value = [&](int x, int z, bool evening) {   // the pass as it was
+            const std::uint16_t road = std::uint16_t(density(x, z, 1, evening) + density(x, z, 2, evening) + density(x, z, 4, evening));
+            return std::max({road, density(x, z, 7, evening), density(x, z, 8, evening)});
+        };
+        for (const float scale : {1.0f / 256, 1.0f}) {   // large values, then small ones exactly
+            city.MutableTunables().commercialTrafficScale = scale;
+            city.SetLoadedCycleForTest(2, 0, 0, 0, 0);
+            city.DoPostCityInit();
+            auto began = std::chrono::steady_clock::now();
+            // at 512 a 1 ms slice ends in the table read; more traffic then grows the hash table under it, so it starts over
+            if (size == 512 && scale < 1) {
+                CHECK(!city.WorkOnSimCycle(cSC4LimitTimer(1)));
+                const TrafficEdgeDensity* none = &city.GetTrafficEdgeDensity(0, 0, 100, false);
+                for (int x = 0; x < size; ++x)
+                    for (int z = 0; z < size; ++z) {
+                        if (&city.GetTrafficEdgeDensity(x, z, 1, false) != none) continue;   // empty cells: nothing read changes
+                        for (const int type : {1, 7})
+                            for (const bool evening : {false, true})
+                                city.EdgeDensityEntry(x, z, type, evening).density = std::uint16_t((draw() & 0xffff) >> (draw() % 16));
+                    }
+            }
+            CHECK(city.WorkOnSimCycle(cSC4LimitTimer::Unlimited()) && city.CycleState() == 4);
+            const double passMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+            int differ = 0;
+            began = std::chrono::steady_clock::now();
+            for (int x0 = 0; x0 < size; x0 += 4)
+                for (int z0 = 0; z0 < size; z0 += 4) {
+                    std::uint16_t maxM = 0, maxE = 0;
+                    for (int wz = std::max(0, z0 - 2); wz < std::min(size, z0 + 6); ++wz) {
+                        const bool blockRow = z0 <= wz && wz < z0 + 4;
+                        for (int wx = blockRow ? std::max(0, x0 - 2) : x0; wx <= (blockRow ? x0 + 5 : x0 + 3); ++wx) {
+                            maxM = std::max(maxM, value(wx, wz, false));
+                            maxE = std::max(maxE, value(wx, wz, true));
+                        }
+                    }
+                    const float v = std::nearbyint(float(std::uint16_t(maxM + maxE)) * scale);
+                    differ += city.GetCommercialTrafficMap()->GetTractValue(x0 / 4, z0 / 4) != std::uint8_t(std::min(v, 255.0f));
+                }
+            const double oldMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+            CHECK(differ == 0);
+            if (size == 1024) std::printf("state 2 at 1024: whole pass %.0f ms; the old look-ups alone %.0f ms\n", passMs, oldMs);
+        }
+    }
+    {   // a road bulldozed between two slices of the pass: the blocks still to come no longer count its traffic
+        const SizedCity grids(256);
+        Host mapHost;
+        mapHost.cellsX = mapHost.cellsZ = 256;
+        cSC4TrafficSimulator city(&mapHost, &random);
+        CHECK(city.Init());
+        city.EdgeDensityEntry(1, 1, 1, false).density = 500;
+        city.EdgeDensityEntry(253, 253, 1, false).density = 500;
+        city.SetLoadedCycleForTest(2, 0, 0, 0, 0);
+        city.DoPostCityInit();
+        platform::FixedStepClock& clock = platform::FixedStepState();
+        const bool wasOn = clock.on;
+        clock.on = true;
+        clock.owner = std::this_thread::get_id();
+        CHECK(!city.WorkOnSimCycle(cSC4LimitTimer(1)));   // a slice: the first cells only
+        clock.on = wasOn;
+        const float corners[4][3] = {{4048, 0, 4048}, {4064, 0, 4048}, {4064, 0, 4064}, {4048, 0, 4064}};   // cell 253, 253
+        auto* road = new cSC4NetworkOccupant;
+        road->AddRef();
+        CHECK(road->Init(corners));
+        road->SetNetworkFlag(cSC4NetworkOccupant::FlagForNetworkType(0));
+        city.DoNetworkOccupantChanged(road, false);
+        road->Release();
+        CHECK(city.WorkOnSimCycle(cSC4LimitTimer::Unlimited()));
+        CHECK(city.GetCommercialTrafficMap()->GetTractValue(0, 0) == 64 && city.GetCommercialTrafficMap()->GetTractValue(63, 63) == 0);
     }
 
     if (failures) return 1;
