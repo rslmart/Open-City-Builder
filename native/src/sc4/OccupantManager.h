@@ -43,6 +43,9 @@ public:
     // Port only: the one occupant type this filter accepts, or 0 when it accepts several or looks at something else. The
     // occupant manager skips the occupants of other types without asking the filter, which must be free of side effects.
     virtual std::uint32_t RequiredOccupantType() const { return 0; }
+    // Port only: the same for several types: what this filter answers (IsOccupantTypeIncluded) before it looks at an occupant at all, or null.
+    // A query by box asks it with the type that the grid holds, and does not touch the occupants it leaves out.
+    virtual cISC4OccupantFilter* TypesFirst() const { return nullptr; }
 };
 
 class cSC4OccupantFilter : public cISC4OccupantFilter, public cIGZSerializable {

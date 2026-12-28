@@ -71,7 +71,7 @@ bool cSC4ComplexViewOccupantFilter::IsOccupantIncluded(cISC4Occupant* occupant) 
     if (included) {
         if (type != kNetworkOccupantType) return true;
         // The original asks for cISC4NetworkOccupant (0xa821ef94); the port's pieces are the class itself.
-        auto* network = dynamic_cast<cSC4NetworkOccupant*>(occupant);
+        auto* network = occupant->AsNetworkOccupant();
         if (!network) return true;
         bool networkIncluded = includeUnlistedNetworks_;
         for (std::uint32_t networkType : networkTypes_) {
@@ -98,7 +98,7 @@ bool cSC4ComplexViewOccupantFilter::IsOccupantIncluded(cISC4Occupant* occupant) 
 
 // 0x0012ca8e: a surface network piece, a pipe connection, or a building the property test keeps.
 bool cSC4WaterOccupantFilter::IsOccupantIncluded(cISC4Occupant* occupant) {
-    if (auto* network = dynamic_cast<cSC4NetworkOccupant*>(occupant); network && (network->GetNetworkFlag() & kSurfaceNetworkMask) != 0)
+    if (auto* network = occupant->AsNetworkOccupant(); network && (network->GetNetworkFlag() & kSurfaceNetworkMask) != 0)
         return true;
     void* raw = nullptr;
     if (occupant->QueryInterface(kGZCLSID_cSC4PipeConnectionOccupant, &raw) && raw) {
@@ -121,7 +121,7 @@ bool cSC4WaterOccupantFilter::IsPropertyHolderIncluded(cISCPropertyHolder* holde
 // train (a vehicle occupant in group 0x4217 or 0x4208), or an occupant whose property holder the filter keeps.
 bool cSC4SubwayOccupantFilter::IsOccupantIncluded(cISC4Occupant* occupant) {
     // The original asks for cISC4NetworkOccupant (0xa821ef94); the port's pieces are the class itself.
-    if (auto* network = dynamic_cast<cSC4NetworkOccupant*>(occupant); network && (network->GetNetworkFlag() & kSurfaceNetworkMask) != 0)
+    if (auto* network = occupant->AsNetworkOccupant(); network && (network->GetNetworkFlag() & kSurfaceNetworkMask) != 0)
         return true;
     void* raw = nullptr;
     if (occupant->QueryInterface(kGZCLSID_cSC4SubwayConnectionOccupant, &raw) && raw) {

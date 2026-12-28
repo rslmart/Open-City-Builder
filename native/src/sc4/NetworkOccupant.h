@@ -114,6 +114,8 @@ public:
     virtual std::uint32_t Turns() { return 0; }   // port: grows at each turn of the view the light above is worked out for
 };
 
+class cSC4UndergroundOccupant;
+
 class cSC4NetworkOccupant : public cSC4Occupant {   // not final: cSC4UndergroundOccupant derives from it
 public:
     cSC4NetworkOccupant();
@@ -136,6 +138,7 @@ public:
     bool Read(cIGZIStream& stream) override;
     std::uint32_t GetGZCLSID() const override { return kGZCLSID_cSC4NetworkOccupant; }
     cSC4NetworkOccupant* AsNetworkOccupant() override { return this; }
+    virtual const cSC4UndergroundOccupant* AsUndergroundOccupant() const { return nullptr; }   // port: the piece itself, as AsNetworkOccupant
     void SetHighlight(int highlight, bool post) override { cSC4Occupant::SetHighlight(highlight, post); }
 
     // cISC4NetworkOccupant

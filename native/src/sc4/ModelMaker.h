@@ -288,6 +288,11 @@ public:
     // rect, 0).) The cell flags: 1 / 2 hide the cell's two triangles, 4 the cell is covered by an opaque lot texture, 8 the
     // cell's diagonal is flipped.
     virtual std::uint32_t TerrainCellFlags(int x, int z) = 0;
+    // port: those of a rectangle, column by column (x, then z): the whole city's are read twice when a view opens or closes
+    virtual void TerrainCellFlagsIn(const SC4RectT<int>& cells, std::uint32_t* out) {
+        for (int x = cells.x0; x <= cells.x1; ++x)
+            for (int z = cells.z0; z <= cells.z1; ++z) *out++ = TerrainCellFlags(x, z);
+    }
     virtual void TerrainSetCellFlags(int x, int z, std::uint32_t flags) = 0;
     virtual void TerrainRedisplay(const SC4RectT<int>& cells) = 0;
     // What DoTerrainHidingForCells asks of the occupants on a cell (i386 0x00246020); the defaults answer "not that kind".

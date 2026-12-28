@@ -38,6 +38,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
@@ -1058,6 +1059,12 @@ public:
         if (HidingOff()) return 0;
         return t && x >= 0 && z >= 0 ? t->GetTerrainCellFlags(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z)) : 0;
     }
+    void TerrainCellFlagsIn(const sc4::SC4RectT<int>& cells, std::uint32_t* out) override {   // the terrain asked for once
+        sc4::cSTETerrain* t = HidingOff() ? nullptr : native::Terrain();
+        for (int x = cells.x0; x <= cells.x1; ++x)
+            for (int z = cells.z0; z <= cells.z1; ++z)
+                *out++ = t && x >= 0 && z >= 0 ? t->GetTerrainCellFlags(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z)) : 0;
+    }
     void TerrainSetCellFlags(int x, int z, std::uint32_t flags) override {
         sc4::cSTETerrain* t = native::Terrain();
         if (!t || x < 0 || z < 0 || HidingOff()) return;
@@ -1089,8 +1096,8 @@ public:
     bool LotFlagsAt(int x, int z, std::uint32_t& flags) override { return TerrainHidingLotFlagsAt(x, z, flags); }
     bool BaseTextureCellCovered(sc4::cISC4Occupant* occupant, int x, int z, bool& covered) override {
         covered = false;
-        auto* texture = dynamic_cast<sc4::cSC4LotBaseTextureOccupant*>(occupant);
-        return texture && texture->IsCellCovered(x, z, &covered);
+        if (typeid(*occupant) != typeid(sc4::cSC4LotBaseTextureOccupant)) return false;   // a final class; asked of every cell of every lot
+        return static_cast<sc4::cSC4LotBaseTextureOccupant*>(occupant)->IsCellCovered(x, z, &covered);
     }
     bool TerrainPointHidden(float x, float z) override { sc4::cSTETerrain* t = native::Terrain(); return t && t->IsPointHidden(x, z); }
     void TerrainNormalAt(float x, float z, float out[3]) override {

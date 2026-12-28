@@ -20,17 +20,17 @@ namespace native {
 // cISC4NetworkOccupant::HasNetworkFlag for each bit of `mask`; false when the occupant is not a network piece.
 bool TerrainHidingNetworkFlags(sc4::cISC4Occupant* occupant, std::uint32_t mask, std::uint32_t& flags) {
     flags = 0;
-    auto* piece = dynamic_cast<sc4::cSC4NetworkOccupant*>(occupant);
+    const sc4::cSC4NetworkOccupant* piece = occupant->AsNetworkOccupant();   // asked of every piece of the city when a view opens or closes
     if (!piece) return false;
-    for (std::uint32_t bit = 1; bit != 0; bit <<= 1)
-        if ((mask & bit) != 0 && piece->HasNetworkFlag(bit)) flags |= bit;
+    flags = piece->GetNetworkFlag() & mask;
     return true;
 }
 
 // cISC4UndergroundOccupant::GetHiddenTriangles: the two triangles of its cell an underground piece hides.
 bool TerrainHidingUndergroundTriangles(sc4::cISC4Occupant* occupant, bool& even, bool& odd) {
     even = odd = false;
-    auto* piece = dynamic_cast<sc4::cSC4UndergroundOccupant*>(occupant);
+    const sc4::cSC4NetworkOccupant* network = occupant->AsNetworkOccupant();
+    const sc4::cSC4UndergroundOccupant* piece = network ? network->AsUndergroundOccupant() : nullptr;
     if (!piece) return false;
     bool first = false;
     piece->GetHiddenTriangles(first, even, odd);

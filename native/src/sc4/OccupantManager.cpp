@@ -681,12 +681,13 @@ bool cSC4OccupantManager::CollectByBBox(OccupantList& out, const float* min, con
     // through the view's filter, and most of a 64 m cell's occupants stand elsewhere. Flora is asked in the original's order: its
     // first GetBoundingBox gives it the exemplar the filter looks at.
     const bool boxFirst = f && f->AskAfterBox();
+    cISC4OccupantFilter* const types = f ? f->TypesFirst() : nullptr;
     for (int x = x0; x <= x1; ++x) {
         for (int z = z0; z <= z1; ++z) {
             const Cell* cell = CellAt(x, z);
             if (!cell) continue;
             for (const Entry& entry : *cell) {
-                if (entry.Excluded(required)) continue;
+                if (entry.Excluded(required) || (types && entry.type != 0 && !types->IsOccupantTypeIncluded(entry.type))) continue;
                 cISC4Occupant* o = entry.Occupant();
                 const auto first = [&] { return single || entry.Single() || seen.insert(o); };
                 // One result per occupant either way: a filter for one type can be asked again, so the set of the occupants

@@ -1837,8 +1837,8 @@ bool cSC4ModelMaker::DoTerrainHidingForCells(const SC4RectT<int>& rect, bool hid
     if (sizeX <= 0 || sizeZ <= 0) return false;
     std::vector<std::uint32_t> wanted(static_cast<std::size_t>(sizeX) * static_cast<std::size_t>(sizeZ));
     const auto at = [&wanted, sizeZ](int x, int z) -> std::uint32_t& { return wanted[static_cast<std::size_t>(x) * static_cast<std::size_t>(sizeZ) + static_cast<std::size_t>(z)]; };
-    for (int x = 0; x < sizeX; ++x)
-        for (int z = 0; z < sizeZ; ++z) at(x, z) = g_host->TerrainCellFlags(rect.x0 + x, rect.z0 + z) & 0xfffffff8u;
+    g_host->TerrainCellFlagsIn(rect, wanted.data());
+    for (std::uint32_t& flags : wanted) flags &= 0xfffffff8u;
     if (occupantManager_) {
         OccupantList occupants;
         const int low[2] = {rect.x0, rect.z0}, high[2] = {rect.x1, rect.z1};
@@ -1854,6 +1854,7 @@ bool cSC4ModelMaker::DoTerrainHidingForCells(const SC4RectT<int>& rect, bool hid
                 return (!types || types->IsOccupantTypeIncluded(occupant->GetType())) && (!view || view->IsOccupantIncluded(occupant));
             }
             bool AskAfterBox() const override { return boxFirst; }
+            cISC4OccupantFilter* TypesFirst() const override { return boxFirst ? nullptr : types; }   // else the box is asked of every type
         } filter;
         filter.AddRef();
         filter.types = terrainHidingFilter_;
@@ -1909,9 +1910,12 @@ bool cSC4ModelMaker::DoTerrainHidingForCells(const SC4RectT<int>& rect, bool hid
         occupantManager_->ReleaseOccupantList(occupants);
     }
     bool changed = false;
+    std::vector<std::uint32_t> now(wanted.size());   // setting a cell's flags changes no other cell's
+    g_host->TerrainCellFlagsIn(rect, now.data());
+    const std::uint32_t* was = now.data();
     for (int x = 0; x < sizeX; ++x) {
         for (int z = 0; z < sizeZ; ++z) {
-            if (g_host->TerrainCellFlags(rect.x0 + x, rect.z0 + z) == at(x, z)) continue;
+            if (*was++ == at(x, z)) continue;
             g_host->TerrainSetCellFlags(rect.x0 + x, rect.z0 + z, at(x, z));
             changed = true;
         }

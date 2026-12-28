@@ -223,6 +223,8 @@ public:
     cSC4UndergroundOccupant();                  // 0x1001aa4b0
     ~cSC4UndergroundOccupant() override;        // 0x1001aa61c (+ deleting 0x1001aa71e and the thunks)
 
+    const cSC4UndergroundOccupant* AsUndergroundOccupant() const override { return this; }
+
     // cSC4Occupant / cSC4NetworkOccupant
     bool QueryInterface(std::uint32_t iid, void** out) override;              // 0x1001abdba
     std::uint32_t AddRef() override { return cSC4NetworkOccupant::AddRef(); }   // 0x1001ae4be

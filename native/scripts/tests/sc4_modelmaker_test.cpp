@@ -21,8 +21,12 @@
 #include "rz/cRZVersion.h"
 #include "sc4/Lot.h"
 #include "sc4/ModelBackgroundLoader.h"
+#include "sc4/ComplexViewOccupantFilter.h"
 #include "sc4/ModelMaker.h"
+#include "sc4/NetworkBridgeOccupant.h"
 #include "sc4/NetworkOccupant.h"
+#include "sc4/NetworkTunnelOccupant.h"
+#include "sc4/PipeOccupant.h"
 #include "sc4/LotBaseTextureOccupant.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/SCProperty.h"
@@ -39,6 +43,13 @@ namespace SL {
 cIGZPersistResourceManager* spRM = nullptr;
 cIGZMessageServer2* spMS2 = nullptr;
 }  // namespace SL
+namespace sc4 { class cSC4City; }
+namespace native {   // app/NativeTerrainHiding.cpp
+bool TerrainHidingNetworkFlags(sc4::cISC4Occupant* occupant, std::uint32_t mask, std::uint32_t& flags);
+bool TerrainHidingUndergroundTriangles(sc4::cISC4Occupant* occupant, bool& even, bool& odd);
+sc4::cSC4City* HostCity();
+sc4::cSC4City* HostCity() { return nullptr; }
+}  // namespace native
 
 namespace {
 
@@ -667,7 +678,7 @@ struct FakeMessageServer final : cIGZMessageServer2 {
 };
 
 // The host seam: every value scripted, every call recorded.
-struct FakeHost final : sc4::IModelMakerHost {
+struct FakeHost : sc4::IModelMakerHost {
     int foundationCalls = 0;
     float foundationX = 0.0f, foundationZ = 0.0f;
     void EnsureBuildingFoundation(sc4::cISC4Occupant*, sc4::cISC4BuildingOccupant*, float x, float z) override {
@@ -741,7 +752,9 @@ struct FakeHost final : sc4::IModelMakerHost {
     std::vector<std::pair<s3d::cIS3DModelInstance*, int>> changeCodes;
 
     cIGZUnknown* Renderer() override { return reinterpret_cast<cIGZUnknown*>(resources); }
+    cISC4OccupantFilter* givenView = nullptr;   // a real filter instead
     cISC4OccupantFilter* CurrentViewFilter() override {
+        if (givenView) return givenView->AddRef(), givenView;
         if (!viewFilter) return nullptr;
         viewFilter->AddRef();
         return viewFilter;
@@ -1106,6 +1119,211 @@ struct FakeIStream final : cIGZIStream {
     cIGZVariant* GetUserData() override { return nullptr; }
 };
 
+// ---- the terrain hiding as it was before the city was listed by type and the pieces answered without a cast ------------
+struct TextureHost final : sc4::ILotBaseTextureHost {
+    sc4::cSC4Lot* LotAtCell(int, int) override { return nullptr; }
+    float TerrainAltitudeAtVertex(int, int) override { return 0; }
+    sc4::ILotBaseTextureBinding* CreateTextureBinding(std::uint32_t) override { return nullptr; }
+    int ViewZoom() override { return 0; }
+    void RendererRemoveModel(sc4::cIS3DModelInstance*) override {}
+    void RendererMoveModel(sc4::cIS3DModelInstance*) override {}
+    void RendererChangeModel(sc4::cIS3DModelInstance*, int) override {}
+    sc4::ILotBaseTextureViewSet* AcquireViewSet() override { return nullptr; }
+    void MoveOccupant(cISC4Occupant*) override {}
+    sc4::ILotCellTextureModel* CreateCellTextureModel(const sc4::LotBaseTextureSpecification&) override { return nullptr; }
+};
+
+std::vector<const void*> g_boxes;   // the occupants asked for their boxes, in order
+template <class Base>
+struct Boxed : Base {
+    void GetBoundingBox(float* low, float* high) override {
+        g_boxes.push_back(static_cast<const cISC4Occupant*>(this));
+        Base::GetBoundingBox(low, high);
+    }
+};
+struct Plain : sc4::cSC4Occupant {   // a plant, a prop, a building, a connection
+    float at[2] = {}, size = 0;
+    void Place(std::uint32_t type, float x, float z, float width) { type_ = type, at[0] = x, at[1] = z, size = width; }
+    void GetBoundingBox(float* low, float* high) override {
+        low[0] = at[0], low[1] = 0, low[2] = at[1], high[0] = at[0] + size, high[1] = 9, high[2] = at[1] + size;
+    }
+};
+struct Pipe : Boxed<sc4::cSC4PipeOccupant> {
+    bool even = false, odd = false;
+    void GetHiddenTriangles(bool& a, bool& b, bool& c) const override { a = false, b = even, c = odd; }
+};
+
+struct HidingHost final : FakeHost {   // app/NativeTerrainHiding.cpp's answers, or those of before
+    bool before = false;
+    cISC4OccupantManager* manager = nullptr;
+    cISC4OccupantManager* OccupantManager() override { return manager; }
+    bool NetworkPieceFlags(cISC4Occupant* occupant, std::uint32_t mask, std::uint32_t& flags) override {
+        if (!before) return native::TerrainHidingNetworkFlags(occupant, mask, flags);
+        flags = 0;
+        auto* piece = dynamic_cast<sc4::cSC4NetworkOccupant*>(occupant);
+        for (std::uint32_t bit = 1; piece && bit != 0; bit <<= 1)
+            if ((mask & bit) != 0 && piece->HasNetworkFlag(bit)) flags |= bit;
+        return piece != nullptr;
+    }
+    bool UndergroundHiddenTriangles(cISC4Occupant* occupant, bool& even, bool& odd) override {
+        if (!before) return native::TerrainHidingUndergroundTriangles(occupant, even, odd);
+        bool first = even = odd = false;
+        auto* piece = dynamic_cast<sc4::cSC4UndergroundOccupant*>(occupant);
+        if (piece) piece->GetHiddenTriangles(first, even, odd);
+        return piece != nullptr;
+    }
+    bool BaseTextureCellCovered(cISC4Occupant* occupant, int x, int z, bool& covered) override {
+        auto* texture = dynamic_cast<sc4::cSC4LotBaseTextureOccupant*>(occupant);
+        return texture && texture->IsCellCovered(x, z, &covered);
+    }
+};
+
+void HideTerrainAsBefore(HidingHost& host, cISC4OccupantFilter* types, cISC4OccupantFilter* view, const sc4::SC4RectT<int>& rect) {
+    struct Filter final : sc4::cSC4OccupantFilter {
+        cISC4OccupantFilter *types, *view;
+        bool boxFirst;
+        bool IsOccupantIncluded(cISC4Occupant* occupant) override {
+            return types->IsOccupantTypeIncluded(occupant->GetType()) && (!view || view->IsOccupantIncluded(occupant));
+        }
+        bool AskAfterBox() const override { return boxFirst; }
+    } filter;
+    filter.AddRef();
+    filter.types = types, filter.view = view;
+    filter.boxFirst = !(rect.x1 - rect.x0 + 1 == host.terrainX && rect.z1 - rect.z0 + 1 == host.terrainZ) && view && view->AskAfterBox();
+    std::map<std::pair<int, int>, std::uint32_t> wanted;
+    for (int x = rect.x0; x <= rect.x1; ++x)
+        for (int z = rect.z0; z <= rect.z1; ++z) wanted[{x, z}] = host.TerrainCellFlags(x, z) & 0xfffffff8u;
+    sc4::OccupantList list;
+    const int low[2] = {rect.x0, rect.z0}, high[2] = {rect.x1, rect.z1};
+    host.manager->GetOccupantsByStandardCityCells(list, low, high, &filter, 0xffffffffu);
+    for (cISC4Occupant* occupant : list) {
+        const std::uint32_t type = occupant->GetType();
+        SC4CellRect cells{};
+        occupant->GetBoundingCityCells(cells);
+        std::uint32_t keep = 0xffffffffu, bits = 0, flags = 0;
+        if (type == sc4::kModelOccupantTypeNetwork) {
+            if (host.NetworkPieceFlags(occupant, 0xf004000u, flags) && (flags & 0x4000u) == 0) {
+                if (flags & 0x1000000u) bits |= 8;
+                if ((flags & 0x8000000u) == 0) bits |= ((flags & 0x2000000u) == 0 ? 1u : 0u) | ((flags & 0x4000000u) == 0 ? 2u : 0u);
+                keep = 0xfffffff7u;
+            }
+            bool even = false, odd = false;
+            if (host.UndergroundHiddenTriangles(occupant, even, odd)) bits |= (even ? 1u : 0u) | (odd ? 2u : 0u);
+        } else if (type == sc4::kModelOccupantTypeUnderground || type == sc4::kModelOccupantTypeMiscA) {
+            bits = 3;
+        }
+        for (int x = std::max(cells.x0, rect.x0); x <= std::min(cells.x1, rect.x1); ++x)
+            for (int z = std::max(cells.z0, rect.z0); z <= std::min(cells.z1, rect.z1); ++z) {
+                bool covered = false;
+                if (type == sc4::kModelOccupantTypeLotBaseTexture && host.BaseTextureCellCovered(occupant, x - rect.x0, z - rect.z0, covered) && covered)
+                    wanted[{x, z}] |= 4;
+                wanted[{x, z}] = (wanted[{x, z}] & keep) | bits;
+            }
+    }
+    host.manager->ReleaseOccupantList(list);
+    for (const auto& [cell, flags] : wanted)
+        if (host.TerrainCellFlags(cell.first, cell.second) != flags) host.TerrainSetCellFlags(cell.first, cell.second, flags);
+}
+
+void TestTerrainHidingAsBefore() {
+    TextureHost textures;
+    sc4::SetLotBaseTextureHost(&textures);
+    auto* manager = new sc4::cSC4OccupantManager();
+    manager->AddRef();
+    manager->SetCitySize(1024, 1024);
+    manager->Init();
+    std::vector<sc4::cSC4Occupant*> occupants;
+    std::uint32_t seed = 1;
+    const auto any = [&seed](int below) { return static_cast<int>((seed = seed * 1103515245u + 12345u) >> 16) % below; };
+    const auto add = [&](sc4::cSC4Occupant* occupant) { occupant->AddRef(); occupants.push_back(occupant); };
+    for (int i = 0; i < 1500; ++i) {
+        const int cx = any(62), cz = any(62), kind = any(12);
+        const float x = static_cast<float>(cx) * 16, z = static_cast<float>(cz) * 16;
+        if (kind < 6) {   // roads, a bridge, a tunnel, a pipe
+            sc4::cSC4NetworkOccupant* piece = nullptr;
+            if (kind == 5) {
+                auto* pipe = new Pipe();
+                pipe->even = any(2) != 0, pipe->odd = any(2) != 0;
+                piece = pipe;
+            } else if (kind == 4) {
+                piece = new Boxed<sc4::cSC4NetworkTunnelOccupant>();
+            } else if (kind == 3) {
+                piece = new Boxed<sc4::cSC4NetworkBridgeOccupant>();
+            } else {
+                piece = new Boxed<sc4::cSC4NetworkOccupant>();
+            }
+            add(piece);
+            const float width = kind == 3 ? 48.0f : 16.0f, corners[4][3] = {{x, 0, z}, {x, 0, z + 16}, {x + width, 0, z + 16}, {x + width, 0, z}};
+            piece->sc4::cSC4NetworkOccupant::Init(corners);
+            piece->ClearNetworkFlag(0xf004000u);
+            piece->SetNetworkFlag((kind == 5 ? (any(2) != 0 ? 0x10u : 0x80u) : 1u) | (static_cast<std::uint32_t>(any(16)) << 24) | (any(4) == 0 ? 0x4000u : 0u));
+        } else if (kind == 6) {
+            auto* texture = new sc4::cSC4LotBaseTextureOccupant();
+            add(texture);
+            sc4::LotBaseTextureSpecification cells[4];
+            for (int c = 0; c < 4; ++c) {
+                cells[c].cellX = static_cast<std::uint16_t>(cx + c % 2), cells[c].cellZ = static_cast<std::uint16_t>(cz + c / 2);
+                cells[c].textureId = 7, cells[c].alpha = any(3) != 0 ? 0xff : 0x40;
+            }
+            texture->SetTextureSpecification(cells, 4, nullptr);
+        } else {
+            static const std::uint32_t kTypes[] = {sc4::kModelOccupantTypeFlora, sc4::kModelOccupantTypeProp, sc4::kModelOccupantTypeBuilding,
+                                                   sc4::kModelOccupantTypeMiscA, sc4::kModelOccupantTypeUnderground};
+            auto* plain = new Boxed<Plain>();
+            plain->Place(kTypes[kind - 7], x + 2, z + 2, kind == 9 ? 40.0f : 5.0f);
+            add(plain);
+        }
+    }
+    for (sc4::cSC4Occupant* occupant : occupants) CHECK(manager->InsertOccupant(occupant, 0));
+
+    HidingHost host;
+    host.manager = manager;
+    host.terrainX = host.terrainZ = 64;
+    sc4::cSC4DefaultOccupantFilter normal;   // without the underground pieces
+    sc4::cSC4ComplexViewOccupantFilter pipes;
+    sc4::cSC4WaterOccupantFilter water;
+    normal.AddRef(), pipes.AddRef(), water.AddRef();
+    pipes.SetIncludeUnlistedTypes(true);
+    pipes.SetIncludeUnlistedNetworks(true);
+    pipes.NetworkTypes().push_back(7);
+    pipes.SetForceIncludePipeOccupants(&water);
+    std::map<std::pair<int, int>, std::uint32_t> first;
+    for (int x = 0; x < 64; ++x)
+        for (int z = 0; z < 64; ++z) first[{x, z}] = static_cast<std::uint32_t>(any(16));
+    for (cISC4OccupantFilter* view : {static_cast<cISC4OccupantFilter*>(nullptr), static_cast<cISC4OccupantFilter*>(&normal), static_cast<cISC4OccupantFilter*>(&pipes)}) {
+        host.givenView = view;
+        sc4::SetModelMakerHost(&host);
+        auto* maker = new sc4::cSC4ModelMaker();
+        maker->AddRef();
+        maker->Init();
+        maker->DoPostCityInit();
+        for (const sc4::SC4RectT<int>& rect : {sc4::SC4RectT<int>{0, 0, 63, 63}, sc4::SC4RectT<int>{0, 0, 30, 17}, sc4::SC4RectT<int>{21, 9, 40, 33}, sc4::SC4RectT<int>{12, 12, 12, 12}}) {
+            std::map<std::pair<int, int>, std::uint32_t> flags[2];
+            std::vector<std::pair<int, int>> set[2];
+            std::vector<const void*> boxes[2];
+            for (const bool before : {true, false}) {
+                host.before = before;
+                host.cellFlags = first;
+                host.setCellFlags.clear();
+                g_boxes.clear();
+                if (before) HideTerrainAsBefore(host, maker->TerrainHidingFilter(), view, rect);
+                else maker->DoTerrainHidingForCells(rect, false);
+                flags[before] = host.cellFlags, set[before] = host.setCellFlags, boxes[before] = g_boxes;
+            }
+            CHECK(flags[0] == flags[1] && flags[0] != first);
+            CHECK(set[0] == set[1]);         // the same cells written, in the same order
+            CHECK(boxes[0] == boxes[1] && !boxes[0].empty());
+        }
+        maker->Release();
+        sc4::SetModelMakerHost(nullptr);
+    }
+    pipes.SetForceIncludePipeOccupants(nullptr);
+    manager->Shutdown();
+    manager->Release();
+    for (sc4::cSC4Occupant* occupant : occupants) occupant->Release();
+    sc4::SetLotBaseTextureHost(nullptr);
+}
+
 }  // namespace
 
 // ================================================================================================================
@@ -1114,6 +1332,7 @@ struct FakeIStream final : cIGZIStream {
 int main() {
     FakeVersionPlatform platform;
     SetRZVersionPlatform(&platform);
+    TestTerrainHidingAsBefore();
 
     // ---- 1. the constructor's defaults ------------------------------------------------------------------------
     {
