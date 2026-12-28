@@ -754,12 +754,14 @@ public:
     void TakeCameraMail();                              // the city's side: before what goes by the camera
     // Where the caller's view is on the screen (cSC4CameraControl::LevelOffset), and which one it is.
     // A zoom that is shown before it is made is none that the city has ever had: what is noted on it is on no place there.
-    std::pair<cS3DVector2, std::uint32_t> ViewPlace() const { return {ViewAt(), !Drawing() ? cityView_.load() : preview_ || storeStale_ ? ~0u : shownView_.load()}; }
+    std::pair<cS3DVector2, std::uint32_t> ViewPlace() const { return {ViewAt(), !Drawing() ? cityView_.load() : preview_ || storeStale_ || ShowsOldView() ? ~0u : shownView_.load()}; }
     static inline double zoomAheadMs = 150.0;           // how long a zoom that was asked for may take before it is shown so (ShowAskedZoom)
     static inline double zoomAheadCostMs = 50.0;        // ... and what its picture may cost at most: the main thread draws all of the view for it
     void RedrawForLight();                              // the city's side: ForceFullRedraw for the daylight alone, which the drawing may take in parts
     bool RedrawSwept();                                 // the drawing's: the next picture draws all of the view, if parts of it were drawn for a new light
-    static inline double sweepPictureMs = 4.0;          // what a picture draws of that at least (SweepLight)
+    static inline double partsFromMs = 50.0;            // what takes longer is drawn in parts, and the old picture stays until they are whole (BeginParts)
+    static inline double partsPictureMs = 20.0;         // ... so much of it by a picture,
+    static inline double sweepPictureMs = 4.0;          // ... or for a new light so much at least
     static inline double sweepFromMs = 20.0;            // ... where the whole view takes so long; else it is drawn at once
     static inline double sweepBusyMs = 20.0;            // ... but nothing where the picture has drawn for so long already
     static inline double sweepSoonMs = 1000.0;          // after so long twice that, and also in busier pictures
@@ -974,7 +976,8 @@ private:
     std::uint32_t StaticNumber(s3d::cIS3DModelInstance* model);   // plus one; 0: it is not in the static view
     void TakeStep(double now);
     bool DrawKeptStatics(bool takes);
-    void DrawStaticPart(bool cleanup, bool dirty);
+    void DrawOverStore(double begin, bool shown);
+    void DrawStaticPart(bool cleanup, bool dirty, bool inParts = false);
     bool CleanupIsDue();
     bool DirtyIsDue() const;
     bool NeedsCity(std::uint32_t thing);          // it is not drawn from a record
@@ -1036,28 +1039,47 @@ private:
     std::optional<CameraLook> leftOut_;             // the zoom that waits and is not shown ahead for its cost
     bool drewWhole_ = false;                        // DrawStaticPart drew all of the view
     double ExpectedMs(const CameraLook& look) const;
-    // The daylight changes every 2 to 3 seconds at dusk and dawn. Where all of the static view takes long the kept pictures go on with the store
-    // and its light, and each draws a part of the view with the new one into a second store; then the two change places.
-    struct LightSweep {
+    // What takes too long for one picture is drawn in parts, one or more by each kept picture, into a second store; then the two change places.
+    // Light: the daylight changes every 2 to 3 seconds at dusk and dawn. The kept pictures go on with the shown store and its light, and what is drawn
+    // into that one is drawn into the other too. Places: the same, for what has changed. View: a zoom, a turn or a far jump. The picture that is shown
+    // stands still, all that is drawn goes into the other store, and the view counts as asked for until that is shown (held_).
+    enum class PartsFor : std::uint8_t { Light, Places, View };
+    struct Sweep {
+        PartsFor what = PartsFor::Light;
+        CameraLook look;
         scene::Daylight to;                         // the new light; the shown store has storeLight_
-        double begun = 0.0;
+        double begun = 0.0, since = 0.0;            // the second: since when the old view stands still
+        double expected = 0.0, most = 0.0;          // what all of the view would take at once; what one picture may take
+        double pace = 0.0;                          // pixels in a ms, for the size of the next part
         std::vector<cRZRect> todo;                  // of the view, for the second store
         std::vector<cRZRect> again;                 // what was drawn into the shown one since the last picture, or came into view
+        std::vector<cRZRect> later;                 // large places that changed meanwhile: in parts of their own after these
         int pictures = 0, parts = 0;                // for the log, as these
         double ms = 0.0, longest = 0.0;
-        cRZRect Next(int width);
+        cRZRect Next(int width, double pixels);
         void Move(int dx, int dy, int width, int height, bool part);
     };
-    std::optional<LightSweep> sweep_;
+    std::optional<Sweep> sweep_;
+    bool ShowsOldView() const { return sweep_ && sweep_->what == PartsFor::View; }
+    void AlsoInSecond(const cRZRect& rect) {
+        if (sweep_ && !sweeping_ && !ShowsOldView()) sweep_->again.push_back(rect);
+    }
     scene::Daylight storeLight_;                    // that all of the shown store was last drawn with
     bool storeLit_ = false;                         // there was one
     bool sweeping_ = false;                         // the second store is being drawn
     bool swept_ = false;                            // the shown store was
+    bool atOnce_ = false;                           // the next whole view is not to be
+    bool keepsPicture_ = false, pictured_ = false;  // the second store is to get the next picture as it is on the screen; it has the last one
+    double clickedAt_ = -1.0;                       // when the view was asked for that is not shown yet, for the log; 0: not by a click; -1: none
     bool second_ = false;                           // it is there, and was last needed then:
     double sweptAt_ = 0.0;
-    bool BeginLightSweep();
-    bool SweepLight(double since);
-    bool DropLightSweep(const char* by);
+    bool BeginParts(PartsFor what);
+    bool PutOff(bool all);
+    bool DrawParts(double since);
+    void EndParts(double now);
+    bool DropParts(const char* by);
+    bool KeepsPictureFirst();
+    bool KeepPicture();
     void ShowAskedZoom(double now);
     static void NotePreview(const Preview& p, const char* by);   // the log's line (SC4_PERFLOG)
     void EndPreview(const char* by);
