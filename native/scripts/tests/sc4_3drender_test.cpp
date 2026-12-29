@@ -2008,6 +2008,9 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                     CHECK(!costs(49.0).empty() && shows(at + 0.03125f, 4));
                     tilts(0.03125f);
                     CHECK(!costs(51.0).empty() && shows(at + 0.03125f, 4));
+                    std::ranges::fill(render->wholeMs, 51.0);
+                    render->wholeMs[1] = 49.0;   // nor does the kept zoom come back for the angle
+                    CHECK(!frame(false).empty() && shows(at + 0.03125f, 4));
                     render->AskCamera({.level = 1});
                     cSC43DRender::zoomAheadMs = 1.0e9;
                     cSC43DRender::zoomAheadCostMs = any;
