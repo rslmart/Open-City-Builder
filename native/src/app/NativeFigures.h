@@ -42,8 +42,8 @@ struct FiguresChoice {
 FiguresChoice ParseFigures(const std::string& line);
 std::string FormatFigures(const FiguresChoice& choice);
 
-// The window's script, from the lines of the Select A Bridge chooser (frame, title, button) and of Play Options (a text and a check
-// box). False: one of them is not as shipped.
+// The window's script, from the lines of the Select A Bridge chooser (window, title, button) and of Play Options (a text and a check
+// box), with a plain frame of the game's for a picture. False: one of them is not as shipped.
 bool FiguresScript(const std::string& chooser, const std::string& options, std::string& out);
 // The key's command: opens the panel in a founded city, closes it if it is there.
 void ToggleFigures(sc4::cSC4View3DWin& view, FiguresHost& host);

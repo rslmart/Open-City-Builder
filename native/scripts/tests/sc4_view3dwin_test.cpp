@@ -4461,6 +4461,8 @@ void TestFigures(FakeHost& host) {
     }
     std::string script;
     CHECK(native::FiguresScript(ScriptText(game, 0xebd0d36c), ScriptText(game, 0x0a7df315), script));
+    // the plain frame, which stretches to any size: not the chooser's picture, whose list box and ferry do not
+    CHECK(script.find(" image={46a006b0,144161e4} blttype=edge ") != std::string::npos && script.find("8c0e0f2d") == std::string::npos);
     native::WinMgr mgr;
     CHECK(mgr.Init());
     native::SetActiveWinMgr(&mgr);

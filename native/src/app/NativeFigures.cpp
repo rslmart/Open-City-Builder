@@ -25,6 +25,9 @@ constexpr DemandName kDemandNames[] = {{0x1010, 0xcc05b999}, {0x1020, 0xcc05b99a
                                        {0x3120, 0xcc05b99d}, {0x3130, 0xcc05b99e}, {0x3320, 0xcc05b99f}, {0x3330, 0xcc05b9a0},
                                        {0x4200, 0xcc05b9a2}, {0x4300, 0xcc05b9a3}, {0x4400, 0xcc05b9a4}};
 static_assert(std::size(kDemandNames) == std::size(kShownDemands));
+// The frame: a border and a body and nothing else, in thirds (the game's Exit to Region questions have it). The chooser's own has its
+// list box and ferry drawn into the picture at a fixed height.
+constexpr const char* kFrameImage = "{46a006b0,144161e4}";
 constexpr std::uint32_t kTextGroup = 0x6a231eaa, kDemandTextGroup = 0x6a3ff01c;
 constexpr std::uint32_t kDateText = 0xea946efc, kPeopleText = 0x8a8b9b26, kMoneyText = 0x6a551dfc, kRatingText = 0x6a551c4d;
 
@@ -216,7 +219,7 @@ bool FiguresScript(const std::string& chooser, const std::string& options, std::
                       button = Model(from, "id=0x00002000");
     if (lines.empty() || word.empty() || box.empty() || button.empty()) return false;
     // the panel moves itself (within the picture), and nothing in it takes the keyboard
-    lines.front() = SetKey(SetKey(lines.front(), "moveable", "no"), "winflag_moveable", "no");
+    lines.front() = SetKey(SetKey(SetKey(lines.front(), "moveable", "no"), "winflag_moveable", "no"), "image", kFrameImage);
     const auto put = [&lines](const std::string& line, std::uint32_t id, bool mouse) {
         lines.push_back(Control(SetKey(line, "winflag_acceptfocus", "no"), id, 0, 0, 16, 16, mouse));
     };
