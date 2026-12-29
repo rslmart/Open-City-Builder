@@ -1314,10 +1314,13 @@ sc4::cSC43DRender* PlotWindows() {
 void PlotFrame() {
     sc4::cSC43DRender* const render = PlotWindows();
     native::NoteSceneMemory();   // without the mod: the allocator's numbers, if SC4_PERFMEM asks
+    const sc4::cSC43DRender* const city = render || platform::CityWorkerExists() ? render : native::CityRenderer();   // without the thread: PlotWindows gives none
+    if (city && platform::PerfLogOn()) {
+        static float shownPitch = 0.0f;   // of the last picture that had another one
+        static unsigned pitches = 0;      // how many had
+        if (const float pitch = city->ShownPitch(); pitch != 0.0f && std::exchange(shownPitch, pitch) != pitch) platform::PerfNote("pitch shown: %.6f, %u so far", static_cast<double>(pitch), ++pitches);
+    }
     if (!render || !gLaps.on) return;
-    static float shownPitch = 0.0f;   // of the last picture that had another one
-    static unsigned pitches = 0;      // how many had
-    if (const float pitch = render->ShownPitch(); pitch != 0.0f && std::exchange(shownPitch, pitch) != pitch) platform::PerfNote("pitch shown: %.6f, %u so far", static_cast<double>(pitch), ++pitches);
     static unsigned locked = 0;   // pictures drawn with the city
     const sc4::cSC43DRender::MovingStats& stats = render->movingStats;
     if (!stats.open) ++locked;
