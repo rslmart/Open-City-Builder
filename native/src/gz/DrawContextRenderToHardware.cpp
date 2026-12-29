@@ -192,7 +192,7 @@ void cGZDrawContextRenderToHardware::SetGradientTransform(const float (*matrix)[
 }
 
 // 0x1006551ce: installs a blit source, tells the backend about it and fills in the destination rectangle. The rectangle
-// is the target area scaled by (sx, sy) — rounded with the original's magic sequence — shifted by the truncated origin.
+// is the source's area scaled by (sx, sy) — rounded with the original's magic sequence — shifted by the truncated origin.
 bool cGZDrawContextRenderToHardware::SetBltSource(cIGZUnknown* source, float x, float y, float sx, float sy,
                                                  cRZRect& clip) {
     dirty_ = true;
@@ -212,7 +212,7 @@ bool cGZDrawContextRenderToHardware::SetBltSource(cIGZUnknown* source, float x, 
             bltScaleY_ = sy;
             bltScaled_ = std::fabs(sx - 1.0f) + std::fabs(sy - 1.0f) > 1e-05f;
             cRZRect area;
-            target_->GetBufferArea(area);
+            bltSource_->GetBufferArea(area);   // [+0x30] vslot 0x70, at 0x1006552aa
             cRZRect destination;
             if (!bltScaled_) {
                 destination = area;
@@ -225,9 +225,11 @@ bool cGZDrawContextRenderToHardware::SetBltSource(cIGZUnknown* source, float x, 
             const int originX = static_cast<int>(x);
             const int originY = static_cast<int>(y);
             destination.left += originX;
-            destination.right += originX;
             destination.top += originY;
-            destination.bottom += originY;
+            // Port: a window or glyph drawn at the frame's detail starts on a frame pixel, which at 1.5 is between two game pixels:
+            // its last pixels end past the truncated origin's edge (the original truncates the origin for all four edges).
+            destination.right += bltScaled_ ? static_cast<int>(std::ceil(x)) : originX;
+            destination.bottom += bltScaled_ ? static_cast<int>(std::ceil(y)) : originY;
             clip = destination;
             return true;
         }
