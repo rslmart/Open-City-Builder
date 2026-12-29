@@ -212,6 +212,9 @@ struct View final : sc4::cISC4View3DWin {
     std::uint32_t AddRef() override { return 1; }
     std::uint32_t Release() override { return 1; }
     bool PickTerrain(int x, int y, float* out, bool) override { out[0] = float(x) * 16; out[1] = 0; out[2] = float(y) * 16; return true; }
+    std::string text = "none";   // at the pointer
+    void SetCursorText(std::uint32_t, std::uint32_t, const cIGZString*, const cIGZString* line, int icon) override { text = line->Data() + std::string(icon ? "!" : ""); }
+    void ClearCursorText(std::uint32_t) override { text = "none"; }
 } g_uiView;
 struct UiControl final : sc4::cSC4ViewInputControl {   // hands its UI the events
     sc4::cSC4NetworkToolUI* ui = nullptr;
@@ -260,16 +263,19 @@ struct CircleTool final : AskTool {
     bool can = true;
     bool ToggleTrafficCircle(const sc4::SC4PointU& cell) override { Note("circle" + std::to_string(cell.x) + "," + std::to_string(cell.z)); return can; }
 };
+// The mods "realistic" and "roadstyles".
+struct RoadMods final : sc4::INetworkOccupantHost {
+    bool on = true;
+    void PostMessage(std::uint32_t, sc4::cISC4Occupant*, std::uint32_t) override {}
+    void RegisterWithNetworkManager(sc4::cISC4Occupant*) override {}
+    bool IntersectionPieceId(std::uint32_t) override { return false; }
+    void ReadPersistRef(cIGZIStream&, std::uint32_t, cIGZUnknown*&) override {}
+    void WritePersistRef(cIGZOStream&, cIGZUnknown*) override {}
+    bool TrafficCircles() override { return on; }
+    bool RoadVariants() override { return true; }
+};
 void CircleClick() {
-    struct Mod final : sc4::INetworkOccupantHost {
-        bool on = true;
-        void PostMessage(std::uint32_t, sc4::cISC4Occupant*, std::uint32_t) override {}
-        void RegisterWithNetworkManager(sc4::cISC4Occupant*) override {}
-        bool IntersectionPieceId(std::uint32_t) override { return false; }
-        void ReadPersistRef(cIGZIStream&, std::uint32_t, cIGZUnknown*&) override {}
-        void WritePersistRef(cIGZOStream&, cIGZUnknown*) override {}
-        bool TrafficCircles() override { return on; }
-    } mod;
+    RoadMods mod;
     sc4::SetNetworkOccupantHost(&mod);
     sc4::SetNetworkToolUIHost(&g_uiHost);
     auto* tool = new CircleTool();
@@ -300,6 +306,39 @@ void CircleClick() {
     CHECK(click(6, 2).starts_with("begin "));   // the avenue tool
     mod.on = false;
     CHECK(click(0, 2).starts_with("begin "));   // the mod off: Ctrl is nothing
+    tool->Release();
+    sc4::SetNetworkToolUIHost(nullptr);
+    sc4::SetNetworkOccupantHost(nullptr);
+}
+
+// Tab with the road tool (mod "roadstyles"): the pointer names the next road, and in a drag the one that is no ordinary road unless
+// the drag fails; in a drag the key does nothing.
+void NextRoad() {
+    RoadMods mod;
+    struct RoadTool final : AskTool {
+        const char* why = "";
+        void GetFailureReasonString(cIGZString& out) override { out.AssignFromCString(why); }
+    };
+    sc4::SetNetworkOccupantHost(&mod);
+    sc4::SetNetworkToolUIHost(&g_uiHost);
+    auto* tool = new RoadTool();
+    tool->AddRef();
+    auto* ui = new sc4::cSC4NetworkToolUI();
+    ui->AddRef();
+    ui->Init(tool, 0);
+    ui->AttachToView(&g_uiView);
+    CHECK(ui->NextRoadVariant() && g_uiView.text == "Road with turning lane");
+    CHECK(ui->NextRoadVariant() && g_uiView.text == "Road");
+    ui->NextRoadVariant();
+    ui->OnMouseDownL(1, 1, 0);
+    CHECK(!ui->NextRoadVariant() && tool->RoadVariantName() && g_uiView.text == "Road with turning lane");
+    tool->why = "steep";
+    ui->OnMouseMove(5, 1, 0);
+    CHECK(g_uiView.text == "steep!");
+    ui->AbortPlacement();
+    CHECK(g_uiView.text == "none" && ui->NextRoadVariant() && !tool->RoadVariantName());
+    ui->Shutdown();
+    ui->Release();
     tool->Release();
     sc4::SetNetworkToolUIHost(nullptr);
     sc4::SetNetworkOccupantHost(nullptr);
@@ -536,6 +575,7 @@ void DragOnSimThread() {
     }
     ReleaseAsks();
     CircleClick();
+    NextRoad();
     BridgePreview();
     ChooserInFreeFrames();
     platform::CityShutdownRelease();

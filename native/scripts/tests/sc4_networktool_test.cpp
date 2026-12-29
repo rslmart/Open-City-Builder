@@ -1782,6 +1782,106 @@ int main() {
         SetNetworkOccupantHost(nullptr);
     }
 
+    // ---- the road with a turning lane (mod "roadstyles"): drags in a small city, as PlaceNetwork makes them once a drag is solved -----
+    {
+        struct Mod final : INetworkOccupantHost {
+            bool on = true;
+            void PostMessage(std::uint32_t, cISC4Occupant*, std::uint32_t) override {}
+            void RegisterWithNetworkManager(cISC4Occupant*) override {}
+            bool IntersectionPieceId(std::uint32_t) override { return false; }
+            void ReadPersistRef(cIGZIStream&, std::uint32_t, cIGZUnknown*&) override {}
+            void WritePersistRef(cIGZOStream&, cIGZUnknown*) override {}
+            bool RoadVariants() override { return on; }
+        } mod;
+        SetNetworkOccupantHost(&mod);
+        struct City final : FakeHost {   // a new piece takes the old one's place
+            int InsertNetworkOccupant(cSC4NetworkOccupant* piece, std::uint32_t) override {
+                std::uint32_t x = 0, z = 0;
+                piece->GetOccupiedCell(x, z);
+                cSC4NetworkOccupant*& at = pieces[x | (z << 16)];
+                piece->AddRef();
+                if (at) at->Release();
+                at = piece;
+                return 1;
+            }
+        } city;
+        city.typeInfo.penX = 1;
+        city.typeInfo.placement.unknownA8[5] = 10;   // a road cell's price
+        SetNetworkToolHost(&city);
+        auto* tool = new cSC4NetworkTool(kNetworkRoad);
+        tool->AddRef();
+        CHECK(tool->Init());
+        using A = NetworkToolTestAccess;
+        // The drag's price; -1: not drawn. `bridge`: a step that is one.
+        const auto drag = [&](SC4PointU from, SC4PointU to, bool place, int bridge = -1) {
+            tool->Reset();
+            if (!tool->DrawNetworkLine(from, to, true, kNetworkRoad)) return -1;
+            A::SetPlacing(*tool, place);
+            tool->SetValidStepCount(A::TotalSteps(*tool));
+            if (bridge >= 0) A::Steps(*tool)[static_cast<std::size_t>(bridge)].direction = 1;
+            tool->CreateCellInfosForCurrentPlacementTiles(kNetworkRoad);
+            tool->AssignEdgeMajorTypes(kNetworkRoad);
+            A::SolveSet(*tool).clear();
+            tool->BuildSetOfCellsToBeSolved();
+            std::vector<tSolvedCell>& solved = A::SolvedCellList(*tool);
+            solved.clear();
+            for (const std::uint32_t key : A::SolveSet(*tool)) solved.push_back({0x4b00, 0, {}, key});
+            const int price = tool->GetCostOfSolution();
+            std::list<cSC4NetworkOccupant*> placed;
+            tool->InsertOccupantsForSolvedCells(solved, &placed, false);
+            for (cSC4NetworkOccupant* piece : placed) piece->Release();
+            A::SetPlacing(*tool, false);
+            return price;
+        };
+        const auto marks = [&](SC4PointU from, SC4PointU to) {   // two digits a cell
+            std::string text;
+            for (std::uint32_t z = from.z; z <= to.z; ++z)
+                for (std::uint32_t x = from.x; x <= to.x; ++x) {
+                    char digits[4];
+                    std::snprintf(digits, sizeof digits, "%02x ", city.pieces.count(x | (z << 16)) ? city.pieces[x | (z << 16)]->RoadVariantMark() : 0xff);
+                    text += digits;
+                }
+            return text;
+        };
+        const auto road = [&] { return marks({3, 5}, {9, 5}); };
+        // Shown and taken: the same, 10 a cell. Until it is really placed there is no piece. The lines close before the two ends.
+        CHECK(!tool->RoadVariantName() && std::string(tool->NextRoadVariant()) == "Road with turning lane" && tool->RoadVariantName());
+        CHECK(drag({3, 5}, {9, 5}, false) == 70 && city.pieces.empty());
+        CHECK(drag({3, 5}, {9, 5}, true) == 70 && road() == "01 11 01 01 01 41 01 ");
+        // An ordinary road across it, and one that ends on it: both leave its mark, and its lines close before the crossings.
+        CHECK(std::string(tool->NextRoadVariant()) == "Road" && !tool->RoadVariantName());
+        const std::string before = road();
+        CHECK(drag({6, 2}, {6, 8}, false) == 70 && road() == before);   // a cancelled drag
+        CHECK(drag({6, 2}, {6, 8}, true) == 70 && marks({6, 2}, {6, 8}) == "00 00 00 a1 00 00 00 " && road() == "01 11 41 a1 11 41 01 ");
+        CHECK(drag({9, 2}, {9, 5}, true) == 40 && marks({9, 2}, {9, 4}) == "00 00 00 " && road() == "01 11 41 a1 11 01 21 ");
+        CHECK(drag({4, 5}, {4, 5}, true) != -1 && road() == "01 11 41 a1 11 01 21 ");   // a click on it
+        // Dragged along with the ordinary road it is one again, the crossing too, at the same price; and back.
+        CHECK(drag({3, 5}, {9, 5}, true) == 70 && road() == "00 00 00 00 00 00 00 ");
+        tool->NextRoadVariant();
+        CHECK(drag({3, 5}, {9, 5}, true) == 70 && road() == "01 11 41 a1 11 01 21 " && marks({6, 2}, {6, 4}) == "00 00 00 ");
+        // A bridge is an ordinary road, and the lines close before it.
+        CHECK(drag({3, 12}, {9, 12}, true, 3) != -1 && marks({3, 12}, {9, 12}) == "01 11 41 ff 11 41 01 ");
+        cSC4NetworkCellInfo* deck = A::Cell(*tool, 6 | (12 << 16));
+        A::SetPlacing(*tool, true);
+        cSC4NetworkOccupant* bridge = A::Create(*tool, deck, kGZCLSID_cSC4NetworkBridgeOccupant);
+        CHECK((deck->marks & kCellMarkTurningLane) && bridge->RoadVariantMark() == 0);
+        bridge->Release();
+        A::SetPlacing(*tool, false);
+        // The choice is the road tool's, with the mod on.
+        mod.on = false;
+        CHECK(!tool->NextRoadVariant());
+        mod.on = true;
+        auto* street = new cSC4NetworkTool(kNetworkStreet);
+        street->AddRef();
+        CHECK(!street->NextRoadVariant());
+        street->Release();
+        tool->Release();
+        for (auto& entry : city.pieces) entry.second->Release();
+        delete city.worldCache;
+        delete city.preview;
+        SetNetworkOccupantHost(nullptr);
+    }
+
     // ---- Unregister the host and finish ---------------------------------------------------------------------
     SetNetworkToolHost(nullptr);
     if (failures == 0) {

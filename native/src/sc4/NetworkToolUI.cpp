@@ -243,9 +243,11 @@ bool cSC4NetworkToolUI::UpdatePreview() {
     const bool ok = TestPlacement(true);
     cRZString why;
     tool_->GetFailureReasonString(why);
+    const bool failure = why.Strlen() != 0;
+    if (!failure) why = cRZString(tool_->RoadVariantName());   // port (mod "roadstyles"): empty for the ordinary road
     if (why.Strlen() != failureText_.Strlen() || std::string(why.Data(), why.Strlen()) != std::string(failureText_.Data(), failureText_.Strlen())) {
         failureText_.Copy(why);
-        view_->SetCursorText(kNetworkToolCursorText, 0, nullptr, &failureText_, 1);
+        view_->SetCursorText(kNetworkToolCursorText, 0, nullptr, &failureText_, failure ? 1 : 0);
     }
     cRZString costText;
     bool affordable = false;
@@ -255,6 +257,7 @@ bool cSC4NetworkToolUI::UpdatePreview() {
     } else {
         const std::uint32_t cost = static_cast<std::uint32_t>(tool_->GetCostOfSolution());
         view_->SetCostIndicator(cost);
+        if (Trace()) std::fprintf(stderr, "network ui: shown, cost %u, \"%s\"\n", cost, failureText_.ToChar());
         const std::int64_t funds = g_host ? g_host->Funds() : 0;
         affordable = !(funds < 0x100000000LL && (funds < 0 || static_cast<std::uint32_t>(funds) < cost));
         SC4MakeMoneyString(static_cast<std::int64_t>(cost), costText);
@@ -263,6 +266,15 @@ bool cSC4NetworkToolUI::UpdatePreview() {
         if (cIGZWin* text = chooser.GetChildWindowFromID(kCostText)) text->SetCaption(costText);
     });
     return affordable;
+}
+
+// The pointer says which road comes next, and in a drag again while it is not the ordinary one (UpdatePreview).
+bool cSC4NetworkToolUI::NextRoadVariant() {
+    const char* name = placing_ || !view_ ? nullptr : tool_->NextRoadVariant();
+    if (!name) return false;
+    const cRZString text(name);
+    view_->SetCursorText(kNetworkToolCursorText, 0, nullptr, &text, 0);
+    return true;
 }
 
 void cSC4NetworkToolUI::UpdateIndicators(bool affordable) {
