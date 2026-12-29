@@ -578,7 +578,7 @@ struct BuildingRow {
     std::string name, description;
     bool enabled = false;
     std::uint32_t type = 0;                          // ours: a building's type
-    std::string reason;                              // ... and what a greyed one's description ends in
+    std::string reason{};                             // ... and what a greyed one's description ends in
 };
 
 // The building menus as their buttons ask (DoTransportMenu, DoUtilitiesMenu, kCivicCatalogs): ours, "Search", lists what they all list.
