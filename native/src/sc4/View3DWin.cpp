@@ -2523,7 +2523,8 @@ void cSC4View3DWin::PickAt(int x, int y) {
     if (seen.kind == Picked::kLot) return InvokeCatalogItemCommand(0x6a2b245fu, seen.id, false, seen.facing);
     if (seen.kind == Picked::kZone) return InvokeCatalogItemCommand(0x4a2b2466u, seen.id, false);
     for (const NetworkItem& item : kNetworkItems)
-        if (item.type == static_cast<int>(seen.id)) return InvokeCatalogItemCommand(0x4a2b2467u, item.item, false);
+        if (item.type == static_cast<int>(seen.id)) InvokeCatalogItemCommand(0x4a2b2467u, item.item, false);
+    if (cSC4ViewInputControl* const tool = seen.turningLane ? GetCurrentViewInputControl() : nullptr) tool->OnKeyDown(0x09, 0);   // as the player's Tab
 }
 
 // InvokeCatalogItemCommand (0x10078410a): a catalog item of each family starts its tool. closeMenu closes the tertiary menu first

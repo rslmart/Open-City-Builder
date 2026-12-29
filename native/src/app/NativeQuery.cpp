@@ -1464,11 +1464,13 @@ sc4::Picked PickedAt(int x, int y, bool rewardsUnlocked, const std::function<boo
     if (!renderer || !host->QueryView()) return {};
     int cellX = 0, cellZ = 0;
     std::uint32_t networks = 0;
+    bool turningLane = false;
     IOccupantFilter* filter = renderer->CreateFilter(1);
     IPickResult* result = filter ? renderer->Pick(x, y, filter) : nullptr;
     if (sc4::cISC4Occupant* occupant = result ? AsOccupant(result->GetObject()) : nullptr) {
         if (auto* piece = dynamic_cast<cSC4NetworkOccupant*>(occupant)) {   // a bridge and a tunnel are pieces too
             for (std::uint32_t type = 0; type < 13; ++type) networks |= piece->IsOfType(type) ? 1u << type : 0u;
+            turningLane = piece->IsRoadVariant();
         } else if (occupant->GetType() == kOccupantTypePowerPole) {
             networks = 1u << 5;
         }
@@ -1490,6 +1492,7 @@ sc4::Picked PickedAt(int x, int y, bool rewardsUnlocked, const std::function<boo
     sc4::Picked seen = sc4::PickedOf(networks, zone, rows.empty() ? 0 : rows[0].id, lot ? lot->GetFacing() : 0);
     if (seen.kind == sc4::Picked::kLot) seen.enabled = rows[0].enabled, seen.name = rows[0].name, seen.text = rows[0].description;
     cISC4LotConfigurationRef* const stands = lot ? lot->GetLotConfiguration() : nullptr;
+    seen.turningLane = turningLane;
     seen.cellX = cellX, seen.cellZ = cellZ, seen.zone = zone, seen.lot = stands ? stands->GetID() : 0;
     return seen;
 }

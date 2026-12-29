@@ -603,6 +603,7 @@ struct Picked {
     enum Kind { kNone, kLot, kNetwork, kZone } kind = kNone;
     std::uint32_t id = 0;        // a lot's configuration (the menu item's number), a network's type, a zone's type
     int facing = 0;              // a lot's
+    bool turningLane = false;    // a road's (mod "roadstyles")
     bool enabled = true;         // a lot: its menu item's; false with the item's name and its text, which ends in the reason
     int cellX = -1, cellZ = -1;        // what was read: the cell, its zone and its lot's configuration (0: none)
     std::uint32_t zone = 0, lot = 0;

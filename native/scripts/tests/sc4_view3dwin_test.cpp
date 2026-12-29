@@ -3128,6 +3128,26 @@ void TestPick(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host) {
     host.picked = {.kind = Picked::kNetwork, .id = 3};
     view.ProcessViewCommand(kPick);
     CHECK(!host.buttonTools.empty() && host.buttonTools.back() == 103);
+    {   // a road with a turning lane: the road tool, and one Tab
+        struct Tool final : cSC4ViewInputControl {
+            std::vector<std::uint32_t> keys;
+            bool OnKeyDown(std::uint32_t key, std::uint32_t) override { return keys.push_back(key), true; }
+        };
+        cSC4ViewInputControl* const inHand = view.GetCurrentViewInputControl();
+        inHand->AddRef();
+        for (const bool lane : {false, true}) {
+            auto* const road = new Tool;
+            road->AddRef();
+            host.toolToCreate = road;
+            host.picked = {.kind = Picked::kNetwork, .id = 0, .turningLane = lane};
+            view.ProcessViewCommand(kPick);
+            CHECK(host.buttonTools.back() == 100 && road->keys == (lane ? std::vector<std::uint32_t>{0x09} : std::vector<std::uint32_t>{}));
+            host.toolToCreate = nullptr;
+            road->Release();
+        }
+        CHECK(view.SetCurrentViewInputControl(inHand, 2));
+        inHand->Release();
+    }
     host.picked = {.kind = Picked::kZone, .id = 7};
     view.ProcessViewCommand(kPick);
     CHECK(!host.toolTypes.empty() && host.toolTypes.back() == 7);
