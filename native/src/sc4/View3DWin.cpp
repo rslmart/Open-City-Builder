@@ -157,6 +157,7 @@ constexpr std::uint32_t kPickCommand = 0x0cbc4f06u;          // ours: the "Pick"
 constexpr std::uint32_t kPickKey = 0x4au, kPickTextId = 0x0cbc4f07u, kPickNoSound = 0x495a6d86u;   // ... its text at the cursor; the zone tool's "no"
 constexpr std::uint32_t kSearchCommand = 0x0cbc4f08u;        // ours: the "Search" key, O unless the key table has O
 constexpr std::uint32_t kSearchKey = 0x4f;
+constexpr std::uint32_t kFiguresCommand = 0x0cbc4f09u, kFiguresKey = 0x4eu;   // ours: the "Figures" key, N unless the key table has N
 // Port (built-in mod "simthread"): the mouse and the keys are handled without the city (native::WhyHeld said so), the tools hear of them from
 // the simulation thread.
 static bool BesideCity() { return platform::CityWorkerExists() && !platform::OwnsCityLock(); }
@@ -252,6 +253,7 @@ bool cSC4View3DWin::Init() {
         cIGZWinKeyAccelerator* const keys = keyAccelerator_;
         if (keys && !keys->IsAcceleratorPresent(kPickKey, true, false)) keys->RegisterAccelerator(kPickKey, kPickCommand);   // ours
         if (keys && !keys->IsAcceleratorPresent(kSearchKey, true, false)) keys->RegisterAccelerator(kSearchKey, kSearchCommand);
+        if (keys && !keys->IsAcceleratorPresent(kFiguresKey, true, false)) keys->RegisterAccelerator(kFiguresKey, kFiguresCommand);
         CreateProgressScreen(host_->CityBeingObliterated());                 // @ 0x100780910
     }
     return initialized_;
@@ -2486,6 +2488,11 @@ void cSC4View3DWin::CloseSearch() {
     if (cIGZWin* search = GetChildWindowFromID(native::kSearchWindow)) ChildDelete(search);
 }
 
+// Ours: in every mode, unlike the two above; the panel itself waits for a founded city.
+void cSC4View3DWin::Figures() {
+    if (host_ && !GZAmCapturing()) host_->ToggleFigures(*this);
+}
+
 // Ours, the "Pick" key: in Mayor mode (not the god panels 0 and 4, nor My Sim's 2) and with no press or pan under way. The look-up and the
 // tool are one step of the tools' line, so a tool chosen or a building pulled down before or after it comes in the player's order.
 void cSC4View3DWin::Pick(const platform::ToolEvent* key) {
@@ -3723,17 +3730,20 @@ void cSC4View3DWin::UpdateCityName() {                                      // 0
     if (panelWindow_) nsGZWinUtils::SetWindowCaption(panelWindow_, kPanelCityNameId, name);
 }
 
+// Of UpdateSimulationClock: the year since the simulation started (wrapped to four digits).
+int cSC4View3DWin::ClockYear(int year, int startYear) {
+    int clamp = startYear - 1 - year;
+    if (clamp < -10001) clamp = -10001;
+    return static_cast<int>(static_cast<unsigned>(year + 10000 + clamp - startYear) / 10000u) * -10000 + (year - startYear);
+}
+
 void cSC4View3DWin::UpdateSimulationClock() {                               // 0x100787e12
     if (!dateText_ || !host_) return;
     int day = 0, month = 0, year = 0, startYear = 0;
     const bool ok = host_->SimulationDate(day, month, year, startYear);
     if (!ok) return;
-    // the year since the simulation started (wrapped to four digits)
-    int clamp = startYear - 1 - year;
-    if (clamp < -10001) clamp = -10001;
-    const int shown = static_cast<int>(static_cast<unsigned>(year + 10000 + clamp - startYear) / 10000u) * -10000 + (year - startYear);
     cRZString text;
-    host_->FormatDate(day, month, shown, text);
+    host_->FormatDate(day, month, ClockYear(year, startYear), text);
     dateText_->SetCaption(text);                             // vslot 0x20
 }
 
@@ -4536,9 +4546,10 @@ bool cSC4View3DWin::DoMessage(cGZMessage& message) {                         // 
                 modifiers = keyInfo[4];                      // +0x10
             }
             const bool down = sub == 5;
-            cGZMessage bound;   // ours, "Search": at once and on this thread, so that what is typed next goes to its line
-            if (cIGZWinKeyAccelerator* const keys = GetKeyAccelerator(); down && key == kSearchKey && keys && keys->TestForAccelerator(key, modifiers, true, bound) && bound.type == kSearchCommand) {
-                if (!(modifiers & 0x40000070u)) Search();   // not a held key's repeat, nor while a button drags
+            cGZMessage bound;   // ours, "Search" and "Figures": at once and on this thread, so that what is typed next goes to the search's line
+            if (cIGZWinKeyAccelerator* const keys = GetKeyAccelerator(); down && (key == kSearchKey || key == kFiguresKey) && keys &&
+                keys->TestForAccelerator(key, modifiers, true, bound) && (bound.type == kSearchCommand || bound.type == kFiguresCommand)) {
+                if (!(modifiers & 0x40000070u)) bound.type == kSearchCommand ? Search() : Figures();   // not a held key's repeat, nor while a button drags
                 return true;
             }
             if (BesideCity()) {   // to the tools through their queue
@@ -4904,6 +4915,7 @@ void cSC4View3DWin::DoPostCityInit() {
     UpdateProgressMessage();
     DeleteProgressScreen();
     situations->Release();
+    if (host_) host_->RestoreFigures(*this);   // ours: the panel that was left open
 }
 // 0x100787092 (i386 0x0052272c): record (0xa9c8647c, 0xe9c8647e, 1), versions below 5: the camera control, the 3D render, the
 // model maker and the simulator as references, then the global effect trigger counts (count, then id / count pairs).

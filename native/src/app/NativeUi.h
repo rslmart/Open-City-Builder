@@ -76,6 +76,7 @@ struct DisplaySettings {
     RendererChoice renderer = RendererChoice::Automatic;   // renderer= opengl | vulkan (none: automatic)
     std::string effects;                      // effects= the built-in visual effects on (gd::ParseViewEffects: "ao,sharpen,grade,bloom")
     UiLook look = UiLook::Original;           // interface= faithful: the interface's look of the next start (SessionUiLook: the one in use)
+    std::string figures;                      // figures= the Figures panel as it was left (app/NativeFigures.h)
 };
 DisplaySettings LoadDisplaySettings();
 void SaveDisplaySettings(const DisplaySettings& settings);

@@ -2,6 +2,7 @@
 // open, its list shows kSearchRows of the matches at once. Only what is shown is made into controls' contents, so a key costs the same
 // for any number of buildings but for the matching.
 #include "app/NativeSearch.h"
+#include "app/NativePanel.h"
 #include "app/UiScriptText.h"
 
 #include <algorithm>
@@ -14,21 +15,17 @@
 #include <vector>
 
 #include "gz/WinBMP.h"
-#include "gz/WinGen.h"
 #include "gz/WinInterfaces.h"
 #include "gz/WinLineInput.h"
 #include "gz/WinMgrBase.h"
-#include "gz/WinProc.h"
 #include "gz/WinScrollbar.h"
 #include "gz/WinSlider.h"
-#include "gz/WinText.h"
 #include "gz/WinTextEdit.h"
 #include "platform/MainSide.h"
 #include "platform/ToolEvents.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZString.h"
 #include "rz/TextEncoding.h"
-#include "sc4/DialogWinProcs.h"
 #include "sc4/SC4Utilities.h"
 #include "sc4/SLBuffer.h"
 #include "sc4/View3DWin.h"
@@ -53,23 +50,10 @@ struct Item {
     std::string folded;
 };
 
-class SearchProc final : public gz::cIGZWinProc, public platform::HearsInput {
+class SearchProc final : public PanelProc {
 public:
     SearchProc(sc4::cSC4View3DWin& view, cIGZWin& window)
-        : view_(view), window_(window), rewards_(view.Host() && view.Host()->RewardsUnlocked()) {}
-
-    bool QueryInterface(std::uint32_t iid, void** out) override {
-        if (iid != 1 && iid != gz::kGZIID_cIGZWinProc) return false;
-        *out = static_cast<gz::cIGZWinProc*>(this);
-        AddRef();
-        return true;
-    }
-    std::uint32_t AddRef() override { return ++refs_; }
-    std::uint32_t Release() override {
-        if (--refs_ == 0) { delete this; return 0; }
-        return refs_;
-    }
-    bool HearsFree(const cGZMessage&) const override { return true; }   // it touches its windows; the city by CityCall
+        : PanelProc(window), view_(view), rewards_(view.Host() && view.Host()->RewardsUnlocked()) {}
 
     void Start() {
         Read();
@@ -109,15 +93,6 @@ public:
     }
 
 private:
-    cIGZWin* Child(std::uint32_t id) const { return window_.GetChildWindowFromIDRecursive(id); }
-    template <class T>
-    T* As(std::uint32_t id, std::uint32_t iid) const {
-        cIGZWin* const child = Child(id);
-        void* out = nullptr;
-        if (!child || !child->QueryInterface(iid, &out) || !out) return nullptr;
-        child->Release();   // borrowed: the window keeps it
-        return static_cast<T*>(out);
-    }
     std::string Line() const {
         cIGZWin* const line = Child(kSearchLine);
         return line ? std::string(line->GetCaption().ToChar()) : std::string();
@@ -293,15 +268,6 @@ private:
         window_.PostMsg(view, kGZMsgDeleteChild, reinterpret_cast<std::uintptr_t>(&window_), 0, 0);
     }
 
-    void Show(std::uint32_t id, bool show) const {
-        if (cIGZWin* const child = Child(id)) show ? child->ShowWindow() : child->HideWindow();
-    }
-    void Say(std::uint32_t id, const std::string& text, std::uint32_t color) const {
-        if (auto* line = As<gz::cIGZWinText>(id, gz::kGZIID_cIGZWinText)) {
-            line->SetTextColor(color);
-            line->SetCaption(cRZString(text.c_str()));
-        }
-    }
     cIGZBuffer* Icon(std::uint32_t icon) {
         auto [at, added] = icons_.try_emplace(icon);
         if (added) {
@@ -354,9 +320,7 @@ private:
         if (cIGZWin* const list = Child(kSearchList)) list->InvalidateSelfAndParents();   // it keeps its own picture
     }
 
-    std::uint32_t refs_ = 0;
     sc4::cSC4View3DWin& view_;
-    cIGZWin& window_;
     const bool rewards_;                                  // as a menu's click would ask
     std::vector<Item> items_;                             // every building read
     std::unordered_set<std::uint32_t> ids_;
@@ -411,48 +375,30 @@ std::string SearchFold(std::string_view text) {
     return out;
 }
 
-// The panel apart from what is in it: the chooser's frame and title lines, `w` by `h`, with its children to follow.
-static std::vector<std::string> PanelLines(const std::vector<std::string>& chooser, std::uint32_t id, const std::string& title, int w, int h) {
-    using namespace uiscript;
-    const int root = FindLine(chooser, "id=0x0c525b9e"), caption = FindLine(chooser, "caption=\"Select A Bridge\"");
-    if (root < 0 || caption < 0) return {};
-    return {SetKey(SetKey(chooser[root], "id", Hex(id)), "area", Area(0, 0, w, h)), "<CHILDREN>",
-            DropKey(SetKey(chooser[caption], "caption", Quoted(title)), "captionres")};
-}
-
 bool SearchScript(const std::string& chooser, const std::string& newRegion, std::string& out) {
     using namespace uiscript;
     const std::vector<std::string> from = Lines(chooser), region = Lines(newRegion);
     std::vector<std::string> lines = PanelLines(from, kSearchWindow, "Search", kSearchWidth, kSearchHeight);
-    const auto model = [](const std::vector<std::string>& in, const std::string& needle) {
-        const int at = FindLine(in, needle);
-        return at < 0 ? std::string() : in[at].substr(0, in[at].find_last_not_of('\r') + 1);
-    };
-    const std::string field = model(region, "id=0x00002000"), label = model(region, "caption=\"Initial Terrain\""),
-                      frame = model(from, "id=0x00001000"), plate = model(from, "id=0x00001001"), bar = model(from, "id=0x00003001"),
-                      picture = model(from, "id=0x00005000");
+    const std::string field = Model(region, "id=0x00002000"), label = Model(region, "caption=\"Initial Terrain\""),
+                      frame = Model(from, "id=0x00001000"), plate = Model(from, "id=0x00001001"), bar = Model(from, "id=0x00003001"),
+                      picture = Model(from, "id=0x00005000");
     if (lines.empty() || field.empty() || label.empty() || frame.empty() || plate.empty() || bar.empty() || picture.empty()) return false;
-    // A control: a model line with our id and place. What is in the list leaves the mouse to it.
-    const auto put = [](const std::string& line, std::uint32_t id, int l, int t, int r, int b, bool mouse) {
-        const std::string placed = DropKey(SetKey(SetKey(line, "id", Hex(id)), "area", Area(l, t, r, b)), "captionres");
-        return SetKey(placed, "winflag_ignoremouse", mouse ? "no" : "yes");
-    };
     const std::string word = SetKey(SetKey(label, "caption", "\"\""), "wrapped", "no");
     constexpr int kTop = 62, kHeight = kSearchRows * kSearchRowHeight;
-    lines.push_back(put(SetKey(SetKey(field, "caption", "\"\""), "initvalue", "\"\""), kSearchLine, 22, 33, 399, 55, true));
-    lines.push_back(put(frame, kSearchList, 22, kTop, 383, kTop + kHeight, true));
+    lines.push_back(Control(SetKey(SetKey(field, "caption", "\"\""), "initvalue", "\"\""), kSearchLine, 22, 33, 399, 55, true));
+    lines.push_back(Control(frame, kSearchList, 22, kTop, 383, kTop + kHeight, true));
     lines.push_back("<CHILDREN>");
-    lines.push_back(put(plate, kSearchPlate, 0, 0, 361, kHeight, false));
+    lines.push_back(Control(plate, kSearchPlate, 0, 0, 361, kHeight, false));
     for (int i = 0; i < kSearchRows; ++i) {
         const int y = i * kSearchRowHeight;
-        lines.push_back(put(SetKey(plate, "fillcolor", "(156,178,194)"), kSearchMark + i, 0, y, 361, y + kSearchRowHeight, false));
-        lines.push_back(put(DropKey(SetKey(picture, "imagerect", "(0,0,44,44)"), "image"), kSearchIcon + i, 2, y + 1, 46, y + 45, false));
-        lines.push_back(put(word, kSearchName + i, 52, y + 4, 358, y + 24, false));
-        lines.push_back(put(word, kSearchPrice + i, 52, y + 24, 358, y + 43, false));
+        lines.push_back(Control(SetKey(plate, "fillcolor", "(156,178,194)"), kSearchMark + i, 0, y, 361, y + kSearchRowHeight, false));
+        lines.push_back(Control(DropKey(SetKey(picture, "imagerect", "(0,0,44,44)"), "image"), kSearchIcon + i, 2, y + 1, 46, y + 45, false));
+        lines.push_back(Control(word, kSearchName + i, 52, y + 4, 358, y + 24, false));
+        lines.push_back(Control(word, kSearchPrice + i, 52, y + 24, 358, y + 43, false));
     }
     lines.push_back("</CHILDREN>");
-    lines.push_back(put(bar, kSearchScroll, 383, kTop, 399, kTop + kHeight, true));
-    lines.push_back(put(SetKey(word, "wrapped", "yes"), kSearchNote, 22, kTop + kHeight + 6, 399, kSearchHeight - 8, false));
+    lines.push_back(Control(bar, kSearchScroll, 383, kTop, 399, kTop + kHeight, true));
+    lines.push_back(Control(SetKey(word, "wrapped", "yes"), kSearchNote, 22, kTop + kHeight + 6, 399, kSearchHeight - 8, false));
     lines.push_back("</CHILDREN>");
     out = "# Generated by UI editor\n" + Join(lines);
     return true;
@@ -461,12 +407,7 @@ bool SearchScript(const std::string& chooser, const std::string& newRegion, std:
 void AttachSearch(sc4::cSC4View3DWin& view, cIGZWin& window) {
     auto* proc = new SearchProc(view, window);
     proc->AddRef();
-    for (cIGZWin* gen : {&window, window.GetChildWindowFromIDRecursive(kSearchList)}) {
-        void* out = nullptr;
-        if (!gen || !gen->QueryInterface(gz::kGZIID_cIGZWinGen, &out) || !out) continue;
-        static_cast<gz::cIGZWinGen*>(out)->SetWinProc(proc);
-        gen->Release();
-    }
+    for (cIGZWin* gen : {&window, window.GetChildWindowFromIDRecursive(kSearchList)}) SetPanelProc(gen, proc);
     if (cIGZWin* scroll = window.GetChildWindowFromIDRecursive(kSearchScroll)) scroll->SetNotificationTarget(&window);
     if (cIGZWin* line = window.GetChildWindowFromIDRecursive(kSearchLine)) {
         line->SetNotificationTarget(&window);
@@ -482,12 +423,8 @@ void AttachSearch(sc4::cSC4View3DWin& view, cIGZWin& window) {
 }
 
 void OpenSearch(sc4::cSC4View3DWin& view) {
-    const cGZPersistResourceKey key{0, sc4::kUIScriptGroup, kSearchScript};
-    cIGZWin* const window = sc4::SC4CreateWindowFromScript(key, view.AsIGZWin(), kSearchWindow);
-    if (!window) {
-        std::fprintf(stderr, "search: the window could not be built\n");
-        return;
-    }
+    cIGZWin* const window = NewPanelWindow(view, kSearchScript, kSearchWindow);
+    if (!window) return;
     window->GZWinMoveTo(std::max(0, (view.AsIGZWin()->GetW() - kSearchWidth) / 2), std::max(0, (view.AsIGZWin()->GetH() - kSearchHeight) / 3));
     AttachSearch(view, *window);
     window->Release();

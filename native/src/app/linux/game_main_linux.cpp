@@ -97,6 +97,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #include "app/NativeCitySave.h"
 #include "app/NativeCheetahSpeed.h"
 #include "app/NativeLotFill.h"
+#include "app/NativeFigures.h"
 #include "app/NativeMods.h"
 #include "app/NativeNam.h"
 #include "app/NativeDllMods.h"
@@ -3354,6 +3355,23 @@ int RunScenario(const std::string& path) {
             else if (auto* zone = dynamic_cast<sc4::cSC4ViewInputControlZone*>(tool)) std::printf("toolinhand %s: zone %d\n", tag.c_str(), zone->ZoneType());
             else if (auto* net = dynamic_cast<sc4::cSC4ViewInputControlNetworkTool*>(tool)) std::printf("toolinhand %s: network %u\n", tag.c_str(), net->NetworkType());
             else std::printf("toolinhand %s: %s\n", tag.c_str(), tool ? typeid(*tool).name() : "none");
+        } else if (command == "figures") {   // figures [TAG]: the Figures panel's lines, and the city's own figures beside them (read-only)
+            std::string tag; words >> tag;
+            const platform::CityExclusive onCity("script");
+            sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
+            cIGZWin* panel = view ? view->AsIGZWin()->GetChildWindowFromID(native::kFiguresWindow) : nullptr;
+            if (!panel) std::printf("figures %s: closed\n", tag.c_str());
+            else std::printf("figures %s: panel %d %d %d %d\n", tag.c_str(), panel->GetL(), panel->GetT(), panel->GetW(), panel->GetH());
+            for (int i = 0; panel && i < native::kFigureCount; ++i) {
+                cIGZWin* name = panel->GetChildWindowFromID(native::kFigureName + i);
+                cIGZWin* value = panel->GetChildWindowFromID(native::kFigureValue + i);
+                if (name && value && value->IsVisible()) std::printf("figures %s: line %d %s = %s\n", tag.c_str(), i, name->GetCaption().ToChar(), value->GetCaption().ToChar());
+            }
+            const native::CityFigures own = native::g_shownCity.Take();
+            std::printf("figures %s: own date %d %d %d population %d funds %lld rating %d demands", tag.c_str(), sc4::cSC4View3DWin::ClockYear(own.year, own.startYear), own.month, own.day, own.population,
+                        static_cast<long long>(own.funds), own.mayorRating);
+            for (std::size_t i = 0; i < std::size(native::kShownDemands); ++i) std::printf(" %04x:%lld", native::kShownDemands[i], std::llround(own.demands[i].value));
+            std::printf("\n");
         } else if (command == "brushtool") {   // brushtool HEXTYPE: a terrain brush as the landscape menu opens it (InvokeLandscapeTool(type, false))
             std::string hex; words >> hex;
             const std::uint32_t type = std::uint32_t(std::strtoul(hex.c_str(), nullptr, 16));

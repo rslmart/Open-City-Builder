@@ -360,10 +360,11 @@ void TestSetting() {
     CHECK(text().find("\ninterface=") == std::string::npos);   // Original writes nothing new
     native::DisplaySettings settings = native::LoadDisplaySettings();
     settings.look = UiLook::Faithful;
+    settings.figures = "1 0 20 7e";
     native::SaveDisplaySettings(settings);
     native::SaveDisplayHeight(1080);   // another display change
     settings = native::LoadDisplaySettings();
-    CHECK(settings.look == UiLook::Faithful && settings.gameHeight == 1080 && native::SessionUiLook() == UiLook::Original);   // from the next start
+    CHECK(settings.look == UiLook::Faithful && settings.figures == "1 0 20 7e" && settings.gameHeight == 1080 && native::SessionUiLook() == UiLook::Original);   // from the next start
     std::ofstream(file) << "game-height=720\ninterface=baroque\n";
     CHECK(native::LoadDisplaySettings().look == UiLook::Original && native::LoadDisplaySettings().gameHeight == 720);
     std::filesystem::remove_all(native::g_settings);

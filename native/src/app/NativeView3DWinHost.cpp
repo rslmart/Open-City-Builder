@@ -26,6 +26,7 @@
 #include "app/NativeCredits.h"
 #include "app/NativeAutoSave.h"
 #include "app/NativeCheetahSpeed.h"
+#include "app/NativeFigures.h"
 #include "app/NativeSearch.h"
 #include "app/ShownCity.h"
 #include "sc4/DemandSimulator.h"
@@ -297,11 +298,11 @@ void CopyCityFigures(native::CityFigures& out) {
     }
     if (auto* r = CityComponentAs<cSC4ResidentialSimulator>(CityComponent::ResidentialSimulator, kGZCLSID_cSC4ResidentialSimulator)) out.population = r->GetPopulation();
     if (auto* b = CityComponentAs<cSC4BudgetSimulator>(CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator)) out.funds = b->GetTotalFunds();
-    if (platform::CityWorkerExists()) {   // only what is published is shown: with the city at hand a bar asks the simulator
-        const auto* simulator = CityComponentAs<cSC4DemandSimulator>(CityComponent::DemandSimulator, kGZCLSID_cSC4DemandSimulator);
-        for (std::size_t i = 0; simulator && i < std::size(native::kShownDemands); ++i)
-            if (const cSC4Demand* demand = simulator->CityDemand(native::kShownDemands[i]))
-                out.demands[i] = {demand->QueryActiveDemandMin(), demand->QueryActiveDemandMax(), demand->QueryActiveDemandValue()};
+    const auto* demands = CityComponentAs<cSC4DemandSimulator>(CityComponent::DemandSimulator, kGZCLSID_cSC4DemandSimulator);
+    for (std::size_t i = 0; demands && i < std::size(native::kShownDemands); ++i)   // ours, "Figures", shows them without the thread too
+        if (const cSC4Demand* demand = demands->CityDemand(native::kShownDemands[i]))
+            out.demands[i] = {demand->QueryActiveDemandMin(), demand->QueryActiveDemandMax(), demand->QueryActiveDemandValue()};
+    if (platform::CityWorkerExists()) {   // only what is published is shown: with the city at hand a window asks its owner
         out.signsVisible = native::NativeSignsAndLabelsVisible();
         out.visualTimeMode = native::NativeVisualTimeMode();
     }
@@ -950,6 +951,28 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         native::SearchRows(read, rewardsUnlocked, [this](std::uint32_t ordinance) { return OrdinanceOn(ordinance); });
     }
     void OpenSearch(sc4::cSC4View3DWin& view) override { native::OpenSearch(view); }
+    // What the "Figures" panel asks: the published figures, the game's words and the language's forms of a number, money and a date.
+    struct Figures final : native::FiguresHost {
+        explicit Figures(StubView3DWin& host) : host(host) {}
+        native::CityFigures Shown() override { return native::g_shownCity.Now(); }
+        std::string Text(std::uint32_t group, std::uint32_t id) override {
+            cRZString text;
+            native::LoadLocalizedString(group, id, text);
+            return text.ToChar();
+        }
+        std::string Number(std::int64_t value) override { cRZString out; host.FormatNumber(value, out); return out.ToChar(); }
+        std::string Money(std::int64_t value) override { cRZString out; host.MakeMoneyString(value, out); return out.ToChar(); }
+        std::string Date(int day, int month, int year) override { cRZString out; host.FormatDate(day, month, year, out); return out.ToChar(); }
+        std::string LoadSettings() override { return native::LoadDisplaySettings().figures; }
+        void SaveSettings(const std::string& line) override {
+            native::DisplaySettings settings = native::LoadDisplaySettings();
+            settings.figures = line;
+            native::SaveDisplaySettings(settings);
+        }
+        StubView3DWin& host;
+    } figures{*this};
+    void ToggleFigures(sc4::cSC4View3DWin& view) override { native::ToggleFigures(view, figures); }
+    void RestoreFigures(sc4::cSC4View3DWin& view) override { native::RestoreFigures(view, figures); }
     // DoVehicleMenu (i386 0x0052ad2e): 0xebfac717 SL::spVehicleManager, 0xebfac718 SL::spAircraftManager, 0xebfac719
     // SL::spWatercraftManager (borrowed city components).
     std::optional<std::vector<BuildingRow>> VehicleRows(int which) override {
