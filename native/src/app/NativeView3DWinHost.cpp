@@ -68,6 +68,7 @@
 #include "sc4/WinLocationSaver.h"
 #include "sc4/ViewInputControlCityScroll.h"
 #include "app/NativeUi.h"
+#include "app/UiLook.h"
 #include "render/gd/HostGDriver.h"
 #include "render/gd/ViewEffects.h"
 #include "app/NativeBoot.h"
@@ -605,7 +606,10 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         window->Release();
         return ok;
     }
-    cIGZBuffer* LoadImageBuffer(std::uint32_t, std::uint32_t group, std::uint32_t instance) override { return native::LoadBitmapResource(group, instance); }
+    cIGZBuffer* LoadImageBuffer(std::uint32_t, std::uint32_t group, std::uint32_t instance) override {
+        if (cGZBuffer* arrow = native::UiLookPanelArrow(group, instance)) return arrow;
+        return native::LoadBitmapResource(group, instance);
+    }
     bool ReadExemplarProperties(const cGZPersistResourceKey& key, const std::function<void(const sc4::cISCPropertyHolder*)>& read) override {
         void* raw = nullptr;
         if (!SL::spRM || !SL::spRM->GetResource(key, 0xa52160f5, &raw, 0, nullptr) || !raw) return false;

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <type_traits>
 
@@ -230,6 +231,16 @@ void Canvas::Fade(float from, float to, float y0, float y1) {
         pixels_[i] = {pixels_[i].r * s, pixels_[i].g * s, pixels_[i].b * s, pixels_[i].a * s};
     }
 }
+void Canvas::Snap(const Canvas& plain) {
+    const auto in = [](double start, double step, double first, int i) { return static_cast<int>(std::floor(start + (i + 0.5) * step) - first); };
+    for (int y = 0; y < view_.height; ++y)
+        for (int x = 0; x < view_.width; ++x) {
+            Colour& p = pixels_[std::size_t(y) * std::size_t(view_.width) + std::size_t(x)];
+            const int px = in(view_.left, view_.stepX, plain.view_.left, x), py = in(view_.top, view_.stepY, plain.view_.top, y);
+            if (plain.pixels_[std::size_t(py) * std::size_t(plain.view_.width) + std::size_t(px)].a * 255.0f < 0.5f) p = {0, 0, 0, 0};
+            else if (p.a * 255.0f < 0.5f) p = {0, 0, 0, 1.0f / 255.0f};
+        }
+}
 void Canvas::Write(std::uint32_t* pixels, std::uint32_t strideBytes, std::uint32_t clear) const {
     const auto byte = [](float v) { return static_cast<std::uint32_t>(std::clamp(v * 255.0f + 0.5f, 0.0f, 255.0f)); };
     for (int y = 0; y < view_.height; ++y) {
@@ -257,6 +268,13 @@ public:
                 if (l >= r || t >= b) continue;
                 Canvas cell({r - l, b - t, view.left + l * view.stepX - column * w, view.top + t * view.stepY - row * h, view.stepX, view.stepY});
                 recipe_.draw(cell, column, row);
+                if (recipe_.wholePixels && (view.stepX != 1 || view.stepY != 1)) {
+                    const double x = std::floor(view.left + (l + 0.5) * view.stepX) - column * w, y = std::floor(view.top + (t + 0.5) * view.stepY) - row * h;
+                    Canvas plain({static_cast<int>(std::floor(view.left + (r - 0.5) * view.stepX) - column * w - x) + 1,
+                                  static_cast<int>(std::floor(view.top + (b - 0.5) * view.stepY) - row * h - y) + 1, x, y, 1, 1});
+                    recipe_.draw(plain, column, row);
+                    cell.Snap(plain);
+                }
                 cell.Write(reinterpret_cast<std::uint32_t*>(reinterpret_cast<std::uint8_t*>(pixels) + std::size_t(t) * strideBytes) + l, strideBytes, clear);
             }
     }
@@ -266,22 +284,47 @@ private:
     static int Pixel(double edge, double start, double step, int count) { return std::clamp(int(std::ceil((edge - start) / step - 0.5)), 0, count); }
     const Recipe recipe_;
 };
-}  // namespace
 
-cGZBuffer* MakePicture(const Recipe& recipe) {
-    auto* picture = new RecipePicture(recipe);
+class RowPicture final : public cGZBuffer, public gz::IFinePicture {
+public:
+    RowPicture(cGZBuffer& all, const gz::IFinePicture& fine, int row) : all_(all), fine_(fine), row_(row) { all_.AddRef(); }
+    ~RowPicture() override { all_.Release(); }
+    void Paint(const gz::cFineView& view, std::uint32_t* pixels, std::uint32_t strideBytes) const override {
+        fine_.Paint({view.width, 1, view.left, double(row_), view.stepX, 1}, pixels, strideBytes);   // one line, the row's whole height
+        for (int y = 1; y < view.height; ++y)
+            std::memcpy(reinterpret_cast<std::uint8_t*>(pixels) + std::size_t(y) * strideBytes, pixels, std::size_t(view.width) * 4);
+    }
+
+private:
+    cGZBuffer& all_;
+    const gz::IFinePicture& fine_;
+    const int row_;
+};
+
+// Gives a new drawn picture its buffer: the picture at its plain size, keyed as every picture the game's decoder makes.
+template <class Picture>
+cGZBuffer* Drawn(Picture* picture, int w, int h) {
     picture->AddRef();
-    const int w = recipe.cellWidth * recipe.columns, h = recipe.cellHeight * recipe.rows;
     if (!picture->Init(std::uint32_t(w), std::uint32_t(h), cGZBufferColorType{kBufferColorARGB8888, 32})) {
         picture->Release();
         return nullptr;
     }
-    picture->SetTransparency(0xffff00ffu);   // as every picture the game's decoder makes
+    picture->SetTransparency(0xffff00ffu);
     if (picture->Lock(cIGZBuffer::kLockWrite)) {
         picture->Paint({w, h, 0, 0, 1, 1}, static_cast<std::uint32_t*>(picture->GetColorSurfaceBits()), picture->GetColorSurfaceStride());
         picture->Unlock(cIGZBuffer::kLockWrite);
     }
     return picture;
+}
+}  // namespace
+
+cGZBuffer* MakePicture(const Recipe& recipe) {
+    return Drawn(new RecipePicture(recipe), recipe.cellWidth * recipe.columns, recipe.cellHeight * recipe.rows);
+}
+
+cGZBuffer* MakeRowPicture(cGZBuffer& picture, int row) {
+    const auto* fine = dynamic_cast<const gz::IFinePicture*>(&picture);
+    return fine ? Drawn(new RowPicture(picture, *fine, row), int(picture.Width()), int(picture.Height())) : nullptr;
 }
 
 }  // namespace native::uikit

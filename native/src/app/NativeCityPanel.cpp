@@ -16,6 +16,7 @@
 #include "app/NativeCity.h"
 #include "app/NativeUi.h"
 #include "app/ShownCity.h"
+#include "app/UiKit.h"
 #include "gz/DrawContext.h"
 #include "gz/Win.h"
 #include "gz/Buffer.h"
@@ -166,16 +167,23 @@ void UpdateMayorRatingBar(sc4::cSC4View3DWin& view) {
     const int width = static_cast<int>(source->Width()), height = static_cast<int>(source->Height());
     const int rating = g_shownCity.Now().mayorRating;
     const int row = RatingRow(rating, height);
-    auto* bar = new cGZBuffer();
-    bar->AddRef();
-    if (height > 0 && bar->Init(width, height, source->GetColorType()) && source->Lock(cIGZBuffer::kLockRead) &&
-        bar->Lock(cIGZBuffer::kLockWrite)) {
-        const auto* from = static_cast<const std::uint8_t*>(source->GetColorSurfaceBits()) + static_cast<std::size_t>(row) * source->GetColorSurfaceStride();
-        auto* to = static_cast<std::uint8_t*>(bar->GetColorSurfaceBits());
-        const std::size_t bytes = static_cast<std::size_t>(width) * source->GetBytesPerPixel();
-        for (int y = 0; y < height; ++y) std::memcpy(to + static_cast<std::size_t>(y) * bar->GetColorSurfaceStride(), from, bytes);
-        bar->Unlock(cIGZBuffer::kLockWrite);
-        source->Unlock(cIGZBuffer::kLockRead);
+    cGZBuffer* bar = uikit::MakeRowPicture(*source, row);   // our look's: stays drawn at the screen's pixels
+    bool show = bar != nullptr;
+    if (!show) {
+        bar = new cGZBuffer();
+        bar->AddRef();
+        if (height > 0 && bar->Init(width, height, source->GetColorType()) && source->Lock(cIGZBuffer::kLockRead) &&
+            bar->Lock(cIGZBuffer::kLockWrite)) {
+            const auto* from = static_cast<const std::uint8_t*>(source->GetColorSurfaceBits()) + static_cast<std::size_t>(row) * source->GetColorSurfaceStride();
+            auto* to = static_cast<std::uint8_t*>(bar->GetColorSurfaceBits());
+            const std::size_t bytes = static_cast<std::size_t>(width) * source->GetBytesPerPixel();
+            for (int y = 0; y < height; ++y) std::memcpy(to + static_cast<std::size_t>(y) * bar->GetColorSurfaceStride(), from, bytes);
+            bar->Unlock(cIGZBuffer::kLockWrite);
+            source->Unlock(cIGZBuffer::kLockRead);
+            show = true;
+        }
+    }
+    if (show) {
         if (auto* bmp = Child<gz::cIGZWinBMP>(root, kMayorRatingBar, gz::kGZIID_cIGZWinBMP)) {
             bmp->SetBMP(bar);
             bmp->AsIGZWin()->InvalidateSelfAndParents();

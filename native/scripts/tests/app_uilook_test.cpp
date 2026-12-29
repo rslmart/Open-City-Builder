@@ -17,6 +17,7 @@
 #include "app/NativeGraphics.h"
 #include "app/NativeUi.h"
 #include "app/UiLook.h"
+#include "fake_winmgr.h"
 #include "dbpf/DBPFReader.h"
 #include "gz/RZDraw.h"
 #include "gz/cGZDBSegmentPackedFile.h"
@@ -187,6 +188,100 @@ void TestRecipes() {
     }
 }
 
+// A window that shows a picture, as the game's picture windows do.
+struct Showing final : cGZWin {
+    using cGZWin::cGZWin;
+    cGZBuffer* picture = nullptr;
+    bool GZPaint() override {
+        if (picture) static_cast<gz::cIGZDrawContext*>(drawContext_)->Blt(picture, {0, 0, int(picture->Width()), int(picture->Height())}, drawArea_);
+        return true;
+    }
+};
+// Where a click lands: the picture's window blends it into a window that is hit where its own buffer is not the key.
+std::vector<bool> Hits(native::Graphics& graphics, float scale, cGZBuffer* picture) {
+    graphics.SetDetailScale(scale, scale);
+    FakeMgr manager;
+    const int w = int(picture->Width()), h = int(picture->Height());
+    auto *hit = new Showing(&manager), *shows = new Showing(&manager);
+    shows->picture = picture;
+    for (Showing* window : {hit, shows}) {
+        window->AddRef();
+        window->SetArea(0, 0, w, h);
+        for (const std::uint32_t flag : {std::uint32_t(kWinVisible), std::uint32_t(kWinPrivateBuffer), std::uint32_t(kWinPrivateBufferTransparent), 0x40000u /* erase */})
+            window->SetFlag(flag, true);
+    }
+    hit->SetFlag(kWinHitTestTransparency, true);
+    shows->SetFlag(kWinFlag4, true);   // blends
+    hit->Init();
+    CHECK(hit->ChildAdd(shows) && hit->PlotComposite());
+    std::vector<bool> hits;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) hits.push_back(hit->IsPointInWindowWindowCoordinates(x, y));
+    hit->Shutdown();
+    shows->Release();
+    hit->Release();
+    return hits;
+}
+// The two grounds of the main panel: clicks go where they went, as composed on the screen, at every scale.
+void TestClicks(native::Graphics& graphics) {
+    const char* dir = std::getenv("SC4_TEST_GAME_DIR");
+    dbpf::Package game;
+    if (!dir || !game.Open(std::string(dir) + "/SimCity_1.dat", false)) return;
+    for (const native::uikit::Recipe& recipe : native::UiLookRecipes()) {
+        if (recipe.instance != 0x13d14ca0 && recipe.instance != 0x4bbe9c7d) continue;
+        Old old;
+        CHECK(ReadOld(game, recipe.group, recipe.instance, old));
+        auto* theirs = new cGZBuffer;   // as the game's decoder makes it
+        theirs->AddRef();
+        CHECK(theirs->Init(std::uint32_t(old.w), std::uint32_t(old.h), cGZBufferColorType{kBufferColorARGB8888, 32}) && theirs->Lock(cIGZBuffer::kLockWrite));
+        theirs->SetTransparency(0xffff00ffu);
+        for (int y = 0; y < old.h; ++y)
+            std::memcpy(static_cast<char*>(theirs->GetColorSurfaceBits()) + std::size_t(y) * theirs->GetColorSurfaceStride(), &old.bgra[std::size_t(y * old.w) * 4],
+                        std::size_t(old.w) * 4);
+        theirs->Unlock(cIGZBuffer::kLockWrite);
+        cGZBuffer* ours = native::uikit::MakePicture(recipe);
+        for (const float scale : {1.0f, 4.0f / 3.0f, 2.0f}) {
+            const std::vector<bool> now = Hits(graphics, scale, ours), before = Hits(graphics, scale, theirs);
+            int different = 0, hit = 0;
+            for (std::size_t i = 0; i < before.size(); ++i) different += now.at(i) != before[i], hit += before[i];
+            if (different) std::printf("app_uilook: %08x at %.2f: %d pixels answer a click otherwise\n", recipe.instance, double(scale), different);
+            CHECK(hit > old.w * old.h / 4 && hit < old.w * old.h && different <= 20);
+        }
+        ours->Release();
+        theirs->Release();
+    }
+    graphics.SetDetailScale(1, 1);
+}
+
+// The mayor rating's bar is one row of its picture all the way down: ours stays drawn at the screen's pixels.
+void TestRatingRow(native::Graphics& graphics) {
+    cGZBuffer* rating = nullptr;
+    for (const native::uikit::Recipe& recipe : native::UiLookRecipes())
+        if (recipe.instance == 0x14015549) rating = native::uikit::MakePicture(recipe);
+    constexpr int kRow = 19;
+    cGZBuffer* bar = native::uikit::MakeRowPicture(*rating, kRow);
+    CHECK(bar && bar->Width() == rating->Width() && bar->Height() == rating->Height());
+    for (int x = 0; bar && x < int(bar->Width()); ++x)
+        CHECK(bar->GetPixel(std::uint32_t(x), 0) == rating->GetPixel(std::uint32_t(x), kRow) && bar->GetPixel(std::uint32_t(x), 10) == bar->GetPixel(std::uint32_t(x), 0));
+    for (const float scale : {4.0f / 3.0f, 2.0f}) {
+        const int w = Edge(102, scale), h = Edge(11, scale);
+        const Shot shot = Window(graphics, scale, 102, 11, [&](gz::cIGZDrawContext* c) { c->Blt(bar, {0, 0, 102, 11}, {0, 0, 102, 11}); });
+        std::vector<std::uint32_t> line{std::vector<std::uint32_t>(std::size_t(w))};
+        dynamic_cast<const gz::IFinePicture*>(rating)->Paint({w, 1, 0, kRow, 1 / double(scale), 1}, line.data(), std::uint32_t(w) * 4);
+        int different = 0;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) different += (line[std::size_t(x)] & 0xffffff) != kKey && shot.At(x, y) != line[std::size_t(x)];
+        CHECK(different == 0);
+    }
+    graphics.SetDetailScale(1, 1);
+    auto* plain = new cGZBuffer;   // a plugin's picture keeps the old way
+    plain->AddRef();
+    CHECK(plain->Init(102, 26, cGZBufferColorType{kBufferColorARGB8888, 32}) && !native::uikit::MakeRowPicture(*plain, kRow));
+    plain->Release();
+    if (bar) bar->Release();
+    rating->Release();
+}
+
 // A packed file that has these pictures (four bytes each, never read), registered as the game does it (AppResources.cpp).
 void Register(cGZPersistResourceManager& manager, const std::string& path, std::vector<std::uint32_t> pictures) {
     std::vector<std::uint32_t> words(24);
@@ -208,10 +303,10 @@ void Register(cGZPersistResourceManager& manager, const std::string& path, std::
 // The file that wins decides, for the picture and for its line in a script. SC4_GAME_DIR is ours (main).
 void TestDoors() {
     const std::string game = std::getenv("SC4_GAME_DIR");
-    const std::uint32_t kPanel = 0x13d14ca0, kPlain = 0x144161eb, kOwn = 0x13d14c60, kBeside = 0x13d14c70, kPlugin = 0x13d14c80, kNamedAlike = 0x13d14c90;
+    const std::uint32_t kPanel = 0x13d14ca0, kPlain = 0x144161eb, kOwn = 0x13d14c60, kBeside = 0x13d14c70, kPlugin = 0x13d14c80, kNamedAlike = 0x13d14c90, kArrow = 0x53244588;
     auto* manager = new cGZPersistResourceManager;
     manager->AddRef();
-    Register(*manager, game + "/SimCity_1.DAT", {kPanel, kPlain, kOwn, kBeside, kPlugin, kNamedAlike});
+    Register(*manager, game + "/SimCity_1.DAT", {kPanel, kPlain, kOwn, kBeside, kPlugin, kNamedAlike, kArrow});
     Register(*manager, game + "/simcity_ui.dat", {kBeside});
     Register(*manager, game + "/Plugins/dark.dat", {kPlugin});
     Register(*manager, game + "/Plugins/SimCity_1.dat", {kNamedAlike});
@@ -236,10 +331,17 @@ void TestDoors() {
         std::string text = line;
         return !native::UiLookScript(text) && text == line;
     };
-    CHECK(!shown(kOwn) && !blended(kOwn));   // Original: nothing is ours
+    const auto arrow = [](std::uint32_t instance) {
+        cGZBuffer* picture = native::UiLookPanelArrow(0x46a006b0, instance);
+        if (picture) picture->Release();
+        return picture != nullptr;
+    };
+    CHECK(!shown(kOwn) && !blended(kOwn) && !arrow(kArrow));   // Original: nothing is ours
     native::SetSessionUiLook(UiLook::Faithful);
     CHECK(shown(kOwn) && blended(kOwn) && column(kOwn));
     CHECK(shown(kPanel) && !blended(kPanel));   // its window holds texts
+    // the panel's arrow is also the minimize button of other windows: only the city view's own button shows ours
+    CHECK(arrow(kArrow) && !shown(kArrow) && !blended(kArrow) && !arrow(kOwn));
     for (const std::uint32_t instance : {kPlain, kBeside, kPlugin, kNamedAlike, 0x13d14c10u}) CHECK(!shown(instance) && !blended(instance));   // the last: in no file
     SL::spRM = nullptr;
     CHECK(shown(kPlugin));   // early start: only the shipped packages are read
@@ -332,6 +434,8 @@ int main() {
     native::Graphics graphics(&driver, 640, 480);
     TestFine(graphics);
     TestRecipes();
+    TestClicks(graphics);
+    TestRatingRow(graphics);
     TestDoors();
     TestSetting();
     std::filesystem::remove_all(game);

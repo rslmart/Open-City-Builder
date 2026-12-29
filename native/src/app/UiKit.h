@@ -46,6 +46,9 @@ public:
     void Shadow(const Path& path, float blur, Colour c);
     void Clip(const Path& path);                                                 // keeps what is inside of all drawn so far
     void Fade(float from, float to, float y0, float y1);                         // all drawn so far, its share going from y0 to y1
+    // `plain` is the same picture at its own size: each of our pixels goes by the one of `plain` that its centre is in, left out
+    // where that is, and elsewhere drawn, if with the least share.
+    void Snap(const Canvas& plain);
     // Straight ARGB; `clear` where nothing was drawn.
     void Write(std::uint32_t* pixels, std::uint32_t strideBytes, std::uint32_t clear) const;
 
@@ -61,9 +64,16 @@ struct Recipe {
     int cellWidth, cellHeight, columns, rows;   // the old picture's size, and its states next to and under each other
     bool clickThrough;                          // what is left out lets a click through (magenta, as in the game's pictures)
     void (*draw)(Canvas& canvas, int column, int row);   // one cell, with its corner at (0, 0)
+    // For a picture whose left-out parts decide where a click lands: a click asks one of the screen's pixels in a pixel of the
+    // game's, so all of them answer alike, as at scale 1 (Canvas::Snap). The least share does not show where the picture blends.
+    bool wholePixels = false;
 };
 
 // The recipe as a picture: a plain buffer of the old size that the draw context asks for finer pixels. One counted reference.
 cGZBuffer* MakePicture(const Recipe& recipe);
+
+// The row `row` of a recipe's picture, all the way down a picture of the same size, still drawn at the screen's pixels; null for
+// any other picture. One counted reference.
+cGZBuffer* MakeRowPicture(cGZBuffer& picture, int row);
 
 }  // namespace native::uikit

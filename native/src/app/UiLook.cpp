@@ -245,23 +245,25 @@ void SimsBack(Canvas& c, int, int) {
 
 // ---- the Mayor's figures --------------------------------------------------------------------------------------------------
 // The texts stand in windows of their own, which show pieces of a second picture (dx, dy from the ground's place) without
-// blending: ground and pieces draw the same fields, so that no seam and no square corner shows.
-struct Spot { float l, t, r, b, dx, dy; bool label; };
-constexpr Spot kSpots[] = {{84, 28, 249, 52, 11, 0, true},    {255, 28, 295, 52, 15, 0, true},        // mayor rating, RCI
-                           {100, 85, 242, 104, 9, 0, false},  {110, 112, 238, 130, 12, -1, false}};   // funds, population
+// blending: ground and pieces draw the same glass and fields, so that no seam and no square corner shows. The two labels
+// (mayor rating, RCI) stand on the glass itself.
+struct Spot { float l, t, r, b, dx, dy; };
+constexpr Spot kSpots[] = {{100, 85, 242, 104, 9, 0}, {110, 112, 238, 130, 12, -1}};   // funds, population
 void Spots(Canvas& c, bool pieces) {
     for (const Spot& s : kSpots) {
         const float dx = pieces ? s.dx : 0.0f, dy = pieces ? s.dy : 0.0f;
-        if (s.label) c.Fill(Path().Box(s.l + dx, s.t + dy + 2, s.r + dx, s.b + dy - 2, 5), Faded(kRim, 0.2f));
-        else Field(c, s.l + dx, s.t + dy, s.r + dx, s.b + dy);
+        Field(c, s.l + dx, s.t + dy, s.r + dx, s.b + dy);
     }
 }
-// within the old ground's outline: a curve on top, the slope at the left that hides behind the panel, the step down under the maps
+// where the old ground answers a click: a curve on top, the slope at the left that hides behind the panel, the step down under the maps
 void MayorGround(Canvas& c, int, int) {
-    Glass(c, Path().Move(202, 0).Line(866, 0).Cubic(873, 0, 878, 5, 878, 12).Line(878, 170).Cubic(878, 177, 873, 182, 866, 182).Line(537, 182).Line(537, 140)
-                 .Line(64, 140).Cubic(60, 140, 58, 139, 56, 136).Line(1, 58).Line(21, 58).Line(21, 14.5f).Cubic(70, 6, 140, 0.5f, 202, 0).Close(), 29, 181);
+    Glass(c, Path().Move(240.2f, 0).Line(863.7f, 0).Cubic(871.6f, 0, 878, 6.8f, 878, 15.2f).Line(878, 167).Cubic(878, 175.3f, 871.7f, 182, 863.9f, 182)
+                 .Line(537, 182).Line(537, 141).Line(145.1f, 141).Line(143.1f, 140).Line(64, 140).Cubic(60, 140, 58, 139, 54.5f, 135.2f).Line(5.9f, 63).Line(0.6f, 58)
+                 .Line(21, 58).Line(21, 14.4f).Cubic(69, 6.8f, 154, -0.25f, 240.2f, 0).Close(), 29, 181);
     c.Fill(Path().Box(96, 55, 248, 70, 5), Faded(kRim, 0.2f));   // behind the rating's ticks and arrows
     Spots(c, false);
+    // before the number of people: a head and shoulders, in the text's colour
+    c.Fill(Path().Ellipse(103, 117, 3.2f, 3.2f).Move(97.5f, 128).Cubic(97.5f, 119.5f, 108.5f, 119.5f, 108.5f, 128).Close(), Rgb(0x3f4967));
 }
 void MayorPieces(Canvas& c, int, int) {
     c.Fill(Path().Box(0, 0, 878, 182, 0), kGlassTop, kGlassBottom, 29, 181);
@@ -317,13 +319,14 @@ void Polls(Canvas& c, int, int) {
 void PollFrame(Canvas& c, int, int) { c.Line(Path().Box(0.8f, 0.8f, 100.2f, 10.2f, 4), 1.4f, kRim); }
 
 constexpr std::uint32_t kPictures = 0x46a006b0, kCommon = 0x1abe787d;
+constexpr std::uint32_t kPanelArrow = 0x53244588;   // also the minimize button of many windows: ours only where the city asks
 
 }  // namespace
 
 const std::vector<Recipe>& UiLookRecipes() {
     static const std::vector<Recipe> recipes{
         // the lower left panel (script c973b411)
-        {kPictures, 0x13d14ca0, 235, 222, 1, 1, true, Panel},
+        {kPictures, 0x13d14ca0, 235, 222, 1, 1, true, Panel, true},   // the one a click reads
         {kPictures, 0x13d14c10, 24, 22, 4, 1, false, [](Canvas& c, int s, int) { Flat(c, s, 24, 22, kDown, 17); }},                // hide the tools
         {kPictures, 0x13d14c80, 22, 21, 4, 1, false, [](Canvas& c, int s, int) { Flat(c, s, 22, 21, kPlus, 17); }},                // zoom
         {kPictures, 0x13d14c90, 21, 12, 4, 1, false, [](Canvas& c, int s, int) { Flat(c, s, 21, 12, kMinus, 17); }},
@@ -373,7 +376,7 @@ const std::vector<Recipe>& UiLookRecipes() {
         {kPictures, 0xabb172fb, 74, 58, 4, 1, false, [](Canvas& c, int s, int) { GodTool(c, s, kRoad, kMicrophone); }},
         {kPictures, 0xabb172fa, 74, 58, 4, 1, false, [](Canvas& c, int s, int) { GodTool(c, s, kLand, kCar); }},
         // the Mayor's figures (script 2bc90671) and the opinion polls (4bc906b5)
-        {kPictures, 0x4bbe9c7d, 878, 182, 1, 1, false, MayorGround},
+        {kPictures, 0x4bbe9c7d, 878, 182, 1, 1, false, MayorGround, true},
         {kPictures, 0x14015545, 878, 182, 1, 1, true, MayorPieces},   // under texts: not blended
         {kPictures, 0x14015549, 102, 26, 1, 1, true, Rating},
         {kPictures, 0x1401554b, 42, 9, 1, 1, true, Arrows},
@@ -388,7 +391,7 @@ const std::vector<Recipe>& UiLookRecipes() {
         {kPictures, 0x2bbeb1af, 516, 130, 1, 1, false, Polls},
         {kPictures, 0x14015585, 101, 11, 1, 1, false, PollFrame},
         // the button that brings a hidden panel back (V3D asks for it itself)
-        {kPictures, 0x53244588, 21, 19, 4, 1, false, [](Canvas& c, int s, int) { Square(c, s, 2, 1, 19, 17, 4, kUp, 15); }},
+        {kPictures, kPanelArrow, 21, 19, 4, 1, false, [](Canvas& c, int s, int) { Square(c, s, 2, 1, 19, 17, 4, kUp, 15); }},
     };
     return recipes;
 }
@@ -399,7 +402,8 @@ std::atomic<UiLook> g_look{UiLook::Original};
 
 // The recipe for a picture that the game's own packages give: SimCity_1.dat and its like, right in the game's folder. Any other file
 // that has it (a pack in a Plugins folder or next to the packages, a mod, another language) wins, picture and script alike.
-const Recipe* Ours(std::uint32_t group, std::uint32_t instance) {
+const Recipe* Ours(std::uint32_t group, std::uint32_t instance, bool panelArrow = false) {
+    if (instance == kPanelArrow && !panelArrow) return nullptr;
     const auto& all = UiLookRecipes();
     const auto recipe = std::find_if(all.begin(), all.end(), [&](const Recipe& r) { return r.group == group && r.instance == instance; });
     if (recipe == all.end()) return nullptr;
@@ -423,6 +427,11 @@ void SetSessionUiLook(UiLook look) { g_look = look; }
 cGZBuffer* UiLookPicture(std::uint32_t group, std::uint32_t instance) {
     if (SessionUiLook() == UiLook::Original) return nullptr;
     const Recipe* recipe = Ours(group, instance);
+    return recipe ? uikit::MakePicture(*recipe) : nullptr;
+}
+
+cGZBuffer* UiLookPanelArrow(std::uint32_t group, std::uint32_t instance) {
+    const Recipe* recipe = SessionUiLook() != UiLook::Original && instance == kPanelArrow ? Ours(group, instance, true) : nullptr;
     return recipe ? uikit::MakePicture(*recipe) : nullptr;
 }
 
