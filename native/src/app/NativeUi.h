@@ -6,8 +6,10 @@
 #pragma once
 #include <functional>
 #include <cstdint>
+#include <string>
 #include <vector>
 
+#include "app/UiLook.h"
 #include "gz/Win.h"
 #include "gz/cGZPersistResourceKey.h"
 
@@ -73,6 +75,7 @@ struct DisplaySettings {
     FullscreenSize size;                      // fullscreen-size= WxH@HZ (Fullscreen only; 0x0 = none chosen)
     RendererChoice renderer = RendererChoice::Automatic;   // renderer= opengl | vulkan (none: automatic)
     std::string effects;                      // effects= the built-in visual effects on (gd::ParseViewEffects: "ao,sharpen,grade,bloom")
+    UiLook look = UiLook::Original;           // interface= faithful: the interface's look of the next start (SessionUiLook: the one in use)
 };
 DisplaySettings LoadDisplaySettings();
 void SaveDisplaySettings(const DisplaySettings& settings);

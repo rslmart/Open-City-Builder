@@ -4988,6 +4988,7 @@ int main(int argc, char** argv) {
     native::DisplayMode displayMode = fullscreen ? native::DisplayMode::Borderless : native::DisplayMode::Windowed;
     SDL_DisplayMode exclusive{};
     bool savedFullscreen = false;   // the window size comes from the saved mode
+    if (interactive || std::getenv("SC4_SAVEDDISPLAY")) native::SetSessionUiLook(native::LoadDisplaySettings().look);
     if ((interactive || std::getenv("SC4_SAVEDDISPLAY")) && !fullscreen && windowW <= 0) {
         const native::DisplaySettings saved = native::LoadDisplaySettings();
         displayMode = saved.mode;

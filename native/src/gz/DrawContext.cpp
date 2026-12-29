@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "gz/Buffer.h"
+#include "gz/FinePicture.h"
 #include "platform/HandOver.h"
 #include "platform/MainThread.h"
 #include "rz/SpanList.h"
@@ -1147,9 +1148,9 @@ bool cGZDrawContext::FilteredBlt(IDrawTargetBuffer* sourceTarget, float x, float
                                  const cRZRect* tile) {
     Cache().ForgetNoted();
     const float dsx = sx * scaleX_, dsy = sy * scaleY_;
-    if (NearWhole(dsx) && NearWhole(dsy)) return false;
+    const auto* fine = dynamic_cast<const IFinePicture*>(sourceTarget);   // drawn at every scale, never copied from its plain size
     static const bool off = [] { const char* v = std::getenv("SC4_UIFILTER"); return v && v[0] == '0'; }();   // debugging: nearest only
-    if (off) return false;
+    if (!fine && (off || (NearWhole(dsx) && NearWhole(dsy)))) return false;
     void* queried = nullptr;
     if (!sourceTarget || !sourceTarget->QueryInterface(kGZIID_cIGZBuffer, &queried)) return false;
     auto* source = static_cast<cIGZBuffer*>(queried);
@@ -1254,9 +1255,10 @@ bool cGZDrawContext::FilteredBlt(IDrawTargetBuffer* sourceTarget, float x, float
             source->Release();
             return false;
         }
-        if (keyed) picture->SetTransparency(kKey);
+        if (keyed) picture->SetTransparency(fine ? key : kKey);
         else picture->RemoveTransparency();
-        Resample(source, type, keyed, key, targetKeyed, targetKey, texels, tile != nullptr, device, ox, oy, sx, sy, kKey, picture);
+        if (fine) PaintFine(*fine, tile, device, ox, oy, sx, sy, picture);
+        else Resample(source, type, keyed, key, targetKeyed, targetKey, texels, tile != nullptr, device, ox, oy, sx, sy, kKey, picture);
         source->Unlock(static_cast<cIGZBuffer::eLockFlags>(0x800));
         if (plain) {
             FilterCache& cache = Cache();
@@ -1283,6 +1285,28 @@ bool cGZDrawContext::FilteredBlt(IDrawTargetBuffer* sourceTarget, float x, float
     ClearBlt();
     if (plain) Cache().Trim();   // after the draw: the picture just used is the newest, never the one dropped
     return true;
+}
+
+// The picture's own pixels for `device`; a tiled one once per repeat, each with the device pixels whose centres are in it.
+void cGZDrawContext::PaintFine(const IFinePicture& fine, const cRZRect* tile, const cRZRect& device, float ox, float oy, float sx, float sy,
+                               cIGZBuffer* picture) {
+    auto* bits = static_cast<std::uint8_t*>(picture->GetColorSurfaceBits());
+    const std::uint32_t stride = picture->GetColorSurfaceStride();
+    const auto paint = [&](const cRZRect& part, double x, double y) {   // x, y: the picture's corner, in the game's pixels
+        const cFineView view{part.right - part.left, part.bottom - part.top, (part.left / double(scaleX_) - x) / double(sx),
+                             (part.top / double(scaleY_) - y) / double(sy), 1.0 / (double(scaleX_) * double(sx)), 1.0 / (double(scaleY_) * double(sy))};
+        fine.Paint(view, reinterpret_cast<std::uint32_t*>(bits + static_cast<std::size_t>(part.top - device.top) * stride) + (part.left - device.left), stride);
+    };
+    if (!tile) return paint(device, double(ox), double(oy));
+    const int tw = tile->right - tile->left, th = tile->bottom - tile->top;
+    const auto cells = [](int from, float scale, float at, int size) { return static_cast<int>(std::floor((static_cast<float>(from) / scale - at) / static_cast<float>(size))); };
+    const float x0 = ox + static_cast<float>(tile->left), y0 = oy + static_cast<float>(tile->top);
+    for (int row = cells(device.top, scaleY_, y0, th); DetailEdge(y0 + static_cast<float>(row * th), scaleY_) < device.bottom; ++row)
+        for (int col = cells(device.left, scaleX_, x0, tw); DetailEdge(x0 + static_cast<float>(col * tw), scaleX_) < device.right; ++col) {
+            const cRZRect cell{DetailEdge(x0 + static_cast<float>(col * tw), scaleX_), DetailEdge(y0 + static_cast<float>(row * th), scaleY_),
+                               DetailEdge(x0 + static_cast<float>((col + 1) * tw), scaleX_), DetailEdge(y0 + static_cast<float>((row + 1) * th), scaleY_)};
+            if (Overlaps(cell, device)) paint(Intersect(cell, device), double(ox) + col * tw, double(oy) + row * th);
+        }
 }
 
 // Bilinear resampling of `texels` of the source into `picture` (device.right - device.left by device.bottom - device.top), in

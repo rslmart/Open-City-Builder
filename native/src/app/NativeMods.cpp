@@ -585,14 +585,15 @@ bool PatchGraphicOptionsScript(std::uint32_t group, std::string& text) {
     // and under the Resolution / Renderer rows come a separator, the heading and four check boxes in two columns, each copied from
     // the shipped lines (the separator, the Renderer heading, the Clouds/Fog check box and its caption).
     {
-        constexpr int kGrow = 68;
+        constexpr int kLookRow = 26;           // the Interface row under them; the page grows upwards by it, its foot stays on the screen
+        constexpr int kGrow = 68 + kLookRow;
         const int page = FindLine(lines, "area=(88,85,583,520)"), panel = FindLine(lines, "area=(15,37,479,393)"),
                   bar = FindLine(lines, "area=(9,397,487,427)"), separator = FindLine(lines, "area=(9,252,457,253)"),
                   rendererHeading = FindLine(lines, "captionres={0a554ae8,0ab6c444}"), cloudsBox = FindLine(lines, "id=0x6a57da54"),
                   cloudsLabel = FindLine(lines, "area=(29,149,243,170)"), lastBox = FindLine(lines, "id=0x0a8b7e00");
         if (page >= 0 && panel >= 0 && bar >= 0 && separator >= 0 && rendererHeading >= 0 && cloudsBox >= 0 && cloudsLabel >= 0 && lastBox >= 0 &&
             FindLine(lines, Hex(sc4::kEffectIds[0])) < 0) {
-            lines[std::size_t(page)] = SetKey(lines[std::size_t(page)], "area", Area(88, 85, 583, 520 + kGrow));
+            lines[std::size_t(page)] = SetKey(lines[std::size_t(page)], "area", Area(88, 85 - kLookRow, 583, 520 + kGrow - kLookRow));
             lines[std::size_t(panel)] = SetKey(lines[std::size_t(panel)], "area", Area(15, 37, 479, 393 + kGrow));
             lines[std::size_t(bar)] = SetKey(lines[std::size_t(bar)], "area", Area(9, 397 + kGrow, 487, 427 + kGrow));
             std::vector<std::string> added;
@@ -605,6 +606,14 @@ bool PatchGraphicOptionsScript(std::uint32_t group, std::string& text) {
                                        Area(29 + column, row - 2, 243 + column, row + 19)));
                 added.push_back(SetKey(SetKey(SetKey(lines[std::size_t(cloudsBox)], "id", Hex(sc4::kEffectIds[i])), "area",
                                               Area(8 + column, row, 24 + column, row + 16)), "toggle", "off"));
+            }
+            // Interface: Original or Faithful (app/UiLook.h), from the next start; the page's radio buttons.
+            added.push_back(SetKey(lines[std::size_t(separator)], "area", Area(9, 427, 457, 428)));
+            added.push_back(SetKey(caption(lines[std::size_t(rendererHeading)], sc4::kLookHeadingId, "Interface"), "area", Area(4, 430, 148, 451)));
+            for (int i = 0; i < 2; ++i) {
+                const int left = i == 0 ? 150 : 270;   // under the Low and Medium columns
+                added.push_back(SetKey(caption(lines[std::size_t(cloudsLabel)], sc4::kLookLabelIds[i], i == 0 ? "Original" : "Faithful"), "area", Area(left + 21, 430, left + 118, 451)));
+                added.push_back(SetKey(SetKey(SetKey(buttonLine, "id", Hex(sc4::kLookIds[i])), "area", Area(left, 432, left + 16, 448)), "toggle", "off"));
             }
             lines.insert(lines.begin() + lastBox + 1, added.begin(), added.end());
         }
@@ -629,8 +638,7 @@ bool PatchTaxesScript(std::string& text) {
     return true;
 }
 
-bool ScriptSource(std::uint32_t type, std::uint32_t group, std::uint32_t instance, bool found, std::string& text) {
-    if (type != 0) return false;
+bool PatchedScript(std::uint32_t group, std::uint32_t instance, bool found, std::string& text) {
     if (instance == kGraphicOptionsScript && found) {
         const bool patched = PatchGraphicOptionsScript(group, text);
         if (const char* dump = std::getenv("SC4_GFXDUMP")) {   // dev: the patched Graphic Options script, to read its layout
@@ -665,6 +673,12 @@ bool ScriptSource(std::uint32_t type, std::uint32_t group, std::uint32_t instanc
         return built;
     }
     return false;
+}
+
+bool ScriptSource(std::uint32_t type, std::uint32_t group, std::uint32_t instance, bool found, std::string& text) {
+    if (type != 0) return false;
+    const bool patched = PatchedScript(group, instance, found, text);
+    return UiLookScript(text) || patched;   // last: also the windows a mod added
 }
 
 // ---- the Mods window ------------------------------------------------------------------------------------------------

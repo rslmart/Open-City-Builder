@@ -147,6 +147,14 @@ bool cSC4VideoPreferencesWinProc::ShowDialog() {
         }
         if (std::getenv("SC4_DEBUG")) std::printf("graphic options: effects %d\n", effects_);
     }
+    look_ = -1;
+    if (g_services.look && g_services.applyLook && window->GetChildWindowFromIDRecursive(kLookIds[1])) {
+        look_ = g_services.look();
+        for (int i = 0; i < 2; ++i) {
+            SetOn(window, kLookIds[i], i == look_);
+            if (cIGZWin* w = window->GetChildWindowFromIDRecursive(kLookIds[i])) w->SetNotificationTarget(window);
+        }
+    }
     if (cIGZWin* notice = window->GetChildWindowFromIDRecursive(kNoticePage)) notice->SetFlag(kWinFlagVisible, false);
     if (cIGZWin* options = window->GetChildWindowFromIDRecursive(kOptionsPage)) options->SetFlag(kWinFlagVisible, true);
     return true;
@@ -236,6 +244,7 @@ void cSC4VideoPreferencesWinProc::SetPreferenceOptions() {
     for (std::size_t at : kRestartFields)
         if (Read(p, at, Wide(at)) != Read(opened_, at - kBlock, Wide(at))) restartNeeded_ = true;
     if (renderer_ && (IsOn(window, kRendererOpenGLId) ? 1 : IsOn(window, 0x6a57da57) ? 2 : renderer_) != renderer_) restartNeeded_ = true;
+    if (look_ >= 0 && !IsOn(window, kLookIds[look_])) restartNeeded_ = true;
     if (restartNeeded_) p[kBlock] = 1;   // the original's "changed" byte (+0xf0c) when the renderer switches
 }
 
@@ -255,6 +264,7 @@ void cSC4VideoPreferencesWinProc::Finish() {
         const int chosen = IsOn(window, kRendererOpenGLId) ? 1 : IsOn(window, 0x6a57da57) ? 2 : 0;
         if (chosen && chosen != renderer_) g_services.applyRenderer(chosen);
     }
+    if (cIGZWin* window = dialog_ ? dialog_->AsIGZWin() : nullptr; window && look_ >= 0 && !IsOn(window, kLookIds[look_])) g_services.applyLook(1 - look_);
     // the effects, at once (they change no preference of the original)
     if (cIGZWin* window = dialog_ ? dialog_->AsIGZWin() : nullptr; window && effects_ >= 0) {
         int bits = 0;
@@ -311,6 +321,10 @@ bool cSC4VideoPreferencesWinProc::HandleControlMessage(std::uint32_t id) {   // 
             return true;
         }
     for (int i = 0; i < 3; ++i) if (kDisplayModeIds[i] == id) { SelectDisplayMode(i); return true; }
+    if (id == kLookIds[0] || id == kLookIds[1]) {
+        for (std::uint32_t look : kLookIds) SetOn(window, look, look == id);
+        return true;
+    }
     for (std::uint32_t resolutionId : kResolutionIds)
         if (resolutionId == id) {
             for (std::uint32_t other : kResolutionIds) SetOn(window, other, other == id);
