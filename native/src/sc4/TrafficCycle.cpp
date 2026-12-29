@@ -697,7 +697,7 @@ void cSC4TrafficSimulator::DoConnectionsChanged(int x1, int z1, int x2, int z2) 
                     const int type = RoadTypeOf(*occupant, n);
                     info->pieceType = std::uint8_t(type < 0 ? 0 : type);
                     info->highway = HighwayCell::None;   // of a cell with one road piece only
-                    info->circle = n == 1 && only && occupant->IsTrafficCircle();
+                    info->circle = n == 1 && only && occupant->IsTrafficCircleOffRing();
                     info->turningLane = n == 1 && only && type == 0 && occupant->IsRoadVariant();
                     info->inverseCapacity = type < 0 ? 1.0f : RoadInverseCapacity(*info);
                     if (n == 1 && highwayRules_ && only) SetHighwayCell(*occupant, cx, cz, *info);
@@ -1161,11 +1161,20 @@ void cSC4TrafficSimulator::SumBridge(int x, int z, std::array<BridgeLevel, 2>& l
     for (BridgeLevel& level : levels) level.volume += rest;
 }
 
+void cSC4TrafficSimulator::SetTrafficCircle(int x, int z, bool circle) {
+    NetworkInfo* info = FindNetworkInfo(1, x, z);
+    if (!info) return;
+    info->circle = circle;
+    InvalidateIntersectionData(x, z, x, z);
+}
+
 // §4.6: car capacity falls near intersections (the tuned factors 0.7 / 0.8 / 0.9 at 0 / 1 / 2 cells).
 // Port (mod "realistic"): a roundabout's cells are no intersections. A road changed beside a ring reaches the ring's far side (5)
 // and its approaches (n - 1 = 2); the dirty rectangle, DoConnectionsChanged's 2 cells and n + 2 more, covers both. A bridge's
 // levels do not meet either: no intersection, and as on every elevated piece none near it counts. A traffic circle counts as an
 // intersection one cell further away than it is (0.8 on its cell, 0.9 beside it); where intersections meet, the nearest counts.
+// The quarter more of a turning lane (mod "roadstyles") counts on a circle's cell as on a crossing's: 1,000 where that has 875.
+// Its piece learns here whether it is part of a ring, so that its look, lights and name change with the capacity.
 void cSC4TrafficSimulator::UpdateIntersectionData() {
     if (!IntersectionDirty() || cellsX_ <= 0) return;
     const int n = tunables_.count_ec0;
@@ -1184,6 +1193,14 @@ void cSC4TrafficSimulator::UpdateIntersectionData() {
         for (int z = z0; z <= z1; ++z) {
             NetworkInfo* info = FindNetworkInfo(1, x, z);
             if (!info || info->pieceType == 2 || info->highway == HighwayCell::Bridge) continue;
+            if (info->circle) {
+                std::vector<cSC4NetworkOccupant*> pieces;
+                host_->NetworkOccupantsInRect(x, z, x, z, pieces);
+                for (cSC4NetworkOccupant* piece : pieces) {
+                    if (piece->IsTrafficCircleOffRing()) piece->SetOnRing(Roundabout(x, z));
+                    piece->Release();
+                }
+            }
             int best = n + 1;
             if (const int own = junction(*info, x, z); own >= 0) best = own;   // a circle's own cell: none can be nearer than 1
             else {

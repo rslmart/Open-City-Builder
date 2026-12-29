@@ -3454,7 +3454,10 @@ int main() {
     {
         struct Mod final : sc4::INetworkOccupantHost {
             bool on = true;
-            void PostMessage(std::uint32_t, cISC4Occupant*, std::uint32_t) override {}
+            sc4::cSC4ModelMaker* maker = nullptr;
+            void PostMessage(std::uint32_t message, cISC4Occupant* piece, std::uint32_t) override {
+                if (message == sc4::kMessageOccupantChanged) maker->DoOccupantChanged(piece, true, sc4::kModelOccupantTypeNetwork);
+            }
             void RegisterWithNetworkManager(cISC4Occupant*) override {}
             bool IntersectionPieceId(std::uint32_t) override { return false; }
             void ReadPersistRef(cIGZIStream&, std::uint32_t, cIGZUnknown*&) override {}
@@ -3468,7 +3471,7 @@ int main() {
         host.occupantManager = &occupants;
         host.viewFilter = viewFilter;
         sc4::SetModelMakerHost(&host);
-        auto* maker = new sc4::cSC4ModelMaker();
+        auto* maker = mod.maker = new sc4::cSC4ModelMaker();
         maker->Init();
         maker->DoPostCityInit();
         auto* piece = new sc4::cSC4NetworkOccupant();   // the road crossing of the cell every position here lies on
@@ -3499,9 +3502,26 @@ int main() {
         mod.on = true;
         piece->SetTrafficCircleMark(false);                       // an ordinary crossing
         CHECK(shown(4, 0x5003, 0x1234) && shown(4, 0, 0x1dd60000));
+        // a click on the crossing in place: the lights that stand there are hidden and come back, the lamp stays
+        sc4::cSC4PropOccupant* standing[2];
+        for (int i = 0; i < 2; ++i) {
+            auto* prop = standing[i] = new sc4::cSC4PropOccupant();
+            prop->AddRef();
+            prop->Init();
+            prop->SetPropUsage(4);
+            prop->AddOccupantGroup(i ? 0x5001 : 0x5002);
+            prop->SetFlag(1 | 2);
+            occupants.occupants.push_back(prop);
+        }
+        piece->SetFlag(1);
+        for (const bool circle : {true, false}) {
+            piece->SetTrafficCircleMark(circle);
+            CHECK(standing[0]->IsFlagSet(2) == !circle && standing[1]->IsFlagSet(2));
+        }
         viewFilter->included = false;                             // and the view's filter decides as before
         CHECK(!shown(2, 0, 0x1234));
         occupants.occupants.clear();
+        for (auto* prop : standing) prop->Release();
         piece->Release();
         maker->Shutdown();
         maker->Release();

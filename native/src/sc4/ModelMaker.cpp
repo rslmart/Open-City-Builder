@@ -732,6 +732,7 @@ void cSC4ModelMaker::DoOccupantChanged(cISC4Occupant* occupant, bool flag, std::
         return;
     }
     if (!occupant->IsFlagSet(1)) return;   // the original asks for flag 1 (+0x100 slot with value 1)
+    if (type == kModelOccupantTypeNetwork && cSC4NetworkOccupant::TrafficCirclesOn()) SignalsChanged(occupant);
     if (flag) {
         const std::uint32_t occupantType = occupant->GetType();
         RemoveModels(occupant, occupantType);
@@ -1273,6 +1274,20 @@ bool cSC4ModelMaker::Shown(cISC4Occupant* occupant) {
         if (cSC4NetworkOccupant* network = piece->AsNetworkOccupant()) circle = circle || network->IsTrafficCircle();
     occupantManager_->ReleaseOccupantList(pieces);
     return !circle;
+}
+
+// The piece became a traffic circle or is none any longer (or looks different in another way, which changes nothing here).
+void cSC4ModelMaker::SignalsChanged(cISC4Occupant* piece) {
+    if (!occupantManager_ || !g_host) return;
+    float position[3] = {};
+    piece->GetPosition(position);
+    int cell[2] = {};
+    g_host->PositionToCityCell(position[0], position[2], cell[0], cell[1]);
+    OccupantList props;
+    if (!occupantManager_->GetOccupantsByStandardCityCells(props, cell, cell, kModelOccupantTypeProp, 0xffffffffu)) return;
+    for (cISC4Occupant* prop : props)
+        if (Shown(prop) != prop->IsFlagSet(2)) OccupantFilterIterationFunction(prop);
+    occupantManager_->ReleaseOccupantList(props);
 }
 
 bool cSC4ModelMaker::OccupantFilterIterationFunction(cISC4Occupant* occupant) {

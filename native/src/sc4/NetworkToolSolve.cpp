@@ -3188,20 +3188,17 @@ const char* cSC4NetworkTool::NextRoadVariant() {
     return roadMark_ ? RoadVariantName() : "Road";
 }
 
-// The mark, then the piece out of the city and back in and usable again, as a lot's connection node is placed: by those messages
-// the simulator works out the cell's capacity again, the car map drops the junction and builds it anew, and the cell's poles and
-// signs are placed again. A mark is always taken away; it is set only where a circle is allowed.
+// In place: out of the city and back in would mend the cell's pothole, drop its cars and clear the plants beside it. The piece tells
+// the car map and the model maker, the host the simulator. A mark is always taken away; it is set only where a circle is allowed.
+// A piece that is still being built is left alone: its crew has yet to bring it into use.
 bool cSC4NetworkTool::ToggleTrafficCircle(const SC4PointU& at) {
     INetworkToolHost* host = GetNetworkToolHost();
     cSC4NetworkOccupant* piece = host ? host->PlacedNetworkOccupantAt(at.x, at.z, kTrafficCircleTypes) : nullptr;
-    const bool change = piece && (piece->HasTrafficCircleMark() || (TrafficCircleFits(*piece, at.x, at.z) && !host->OnRoundabout(at.x, at.z)));
+    const bool change = piece && piece->IsUsable() &&
+                        (piece->HasTrafficCircleMark() || (TrafficCircleFits(*piece, at.x, at.z) && !host->OnRoundabout(at.x, at.z)));
     if (change) {
         piece->SetTrafficCircleMark(!piece->HasTrafficCircleMark());
-        host->RemoveNetworkOccupant(piece);
-        piece->SetUsable(false);
-        host->InsertNetworkOccupant(piece, 0);
-        piece->SetUsable(true);
-        forceReload_ = true;   // the cell's record is of the piece as it was
+        host->TrafficCircleToggled(at.x, at.z, piece->IsTrafficCircleOffRing());
     }
     if (piece) piece->Release();
     return change;

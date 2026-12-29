@@ -1246,6 +1246,10 @@ void cSC4TrafficNetworkMap::UpdateIntersection(ITrafficNetworkMapOccupant* occup
     InitIntersectionProps(occupant, *intersections);
 }
 
+void cSC4TrafficNetworkMap::RefreshIntersection(ITrafficNetworkMapOccupant* occupant) {
+    if (TrafficIntersectionArray* intersections = FindIntersection(occupant)) InitializeIntersection(occupant, *intersections);
+}
+
 // 0x10029b9e0
 void cSC4TrafficNetworkMap::UpdateIntersectionMap() {
     for (auto& entry : intersections_) {
