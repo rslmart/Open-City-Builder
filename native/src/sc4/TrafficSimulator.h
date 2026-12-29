@@ -85,6 +85,7 @@ struct NetworkInfo {
     std::uint8_t pieceType = 0;
     HighwayCell highway = HighwayCell::None;   // port (mod "realistic"), on road records
     bool circle = false;                       // port (mod "realistic"): the cell's one road piece is a traffic circle
+    bool turningLane = false;                  // port (mod "roadstyles"): and has a turning lane
     std::array<std::uint16_t, 4> subnetwork{};   // +0xc: flood-fill subnetwork id per lane group (0 = unassigned)
 };
 

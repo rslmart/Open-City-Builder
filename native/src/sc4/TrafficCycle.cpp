@@ -696,9 +696,10 @@ void cSC4TrafficSimulator::DoConnectionsChanged(int x1, int z1, int x2, int z2) 
                     if (occupant->HasAnyNetworkFlag(kNetworkFlagBridge)) info->flag7 |= 1;
                     const int type = RoadTypeOf(*occupant, n);
                     info->pieceType = std::uint8_t(type < 0 ? 0 : type);
-                    info->inverseCapacity = type < 0 ? 1.0f : tunables_.inverse_e58[std::size_t(type)];
                     info->highway = HighwayCell::None;   // of a cell with one road piece only
                     info->circle = n == 1 && only && occupant->IsTrafficCircle();
+                    info->turningLane = n == 1 && only && type == 0 && occupant->IsRoadVariant();
+                    info->inverseCapacity = type < 0 ? 1.0f : RoadInverseCapacity(*info);
                     if (n == 1 && highwayRules_ && only) SetHighwayCell(*occupant, cx, cz, *info);
                     else if (n == 1 && !only) bridges_.erase(CellKey(cx, cz));
                     for (int t = 0; t < 9; ++t) {
@@ -1073,7 +1074,7 @@ const std::array<BridgeLevel, 2>* cSC4TrafficSimulator::BridgeLevels(int x, int 
 float cSC4TrafficSimulator::RoadInverseCapacity(const NetworkInfo& info) const {
     if (info.highway == HighwayCell::Ramp) return kRampInverseCapacity;
     if (info.highway == HighwayCell::TwoRamps) return kRampInverseCapacity / 2;
-    return tunables_.inverse_e58[info.pieceType];
+    return tunables_.inverse_e58[info.pieceType] / (info.turningLane ? 1.25f : 1.0f);   // port (mod "roadstyles"): a quarter more
 }
 
 std::string cSC4TrafficSimulator::HighwayKind(int x, int z) const {

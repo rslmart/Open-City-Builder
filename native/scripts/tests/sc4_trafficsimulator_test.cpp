@@ -907,18 +907,21 @@ struct HighwayCity final : sc4::ISimGridCity {
     }
 };
 
+// The mods "realistic" and "roadstyles".
+struct RoadMods final : INetworkOccupantHost {
+    void PostMessage(std::uint32_t, cISC4Occupant*, std::uint32_t) override {}
+    void RegisterWithNetworkManager(cISC4Occupant*) override {}
+    bool IntersectionPieceId(std::uint32_t) override { return false; }
+    void ReadPersistRef(cIGZIStream&, std::uint32_t, cIGZUnknown*&) override {}
+    void WritePersistRef(cIGZOStream&, cIGZUnknown*) override {}
+    bool TrafficCircles() override { return true; }
+    bool RoadVariants() override { return true; }
+};
 // A traffic circle (mod "realistic") counts as an intersection one cell further away than it is: 0.8 of the road on its cell, 0.9 beside
 // it, where an intersection has 0.7, 0.8 and 0.9. From the piece's mark, by the messages of the click, to the capacities.
 void TestTrafficCircles() {
     using City = HighwayCity;
-    struct Mod final : INetworkOccupantHost {
-        void PostMessage(std::uint32_t, cISC4Occupant*, std::uint32_t) override {}
-        void RegisterWithNetworkManager(cISC4Occupant*) override {}
-        bool IntersectionPieceId(std::uint32_t) override { return false; }
-        void ReadPersistRef(cIGZIStream&, std::uint32_t, cIGZUnknown*&) override {}
-        void WritePersistRef(cIGZOStream&, cIGZUnknown*) override {}
-        bool TrafficCircles() override { return true; }
-    } mod;
+    RoadMods mod;
     SetNetworkOccupantHost(&mod);
     const std::map<int, std::uint32_t> crossing{{0, City::kWestEast | City::kNorthSouth}};
     const std::vector<City::Link> everyWay{{0, 2, 1, 0}, {2, 0, 1, 0}, {1, 3, 1, 0}, {3, 1, 1, 0}};
@@ -956,6 +959,38 @@ void TestTrafficCircles() {
     again.Start(0);
     click(again), click(again);
     CHECK(whole(again) == crossed && !again.host.network.at({8, 8})->HasTrafficCircleMark());
+    SetNetworkOccupantHost(nullptr);
+}
+
+// A road with a turning lane (mod "roadstyles") carries a quarter more, before the losses near a junction; the same after a change as after a load.
+void TestTurningLanes() {
+    using City = HighwayCity;
+    RoadMods mod;
+    SetNetworkOccupantHost(&mod);
+    const std::map<int, std::uint32_t> crossing{{0, City::kWestEast | City::kNorthSouth}};
+    const auto row = [](City& c) {
+        c.sim.UpdateIntersectionData();
+        std::vector<int> capacities;
+        for (int x = 4; x <= 12; ++x) capacities.push_back(c.Capacity(x, 8));
+        return capacities;
+    };
+    const auto change = [](City& c, int x, std::uint8_t mark) {   // as the tool's new piece in the old one's place
+        cSC4NetworkOccupant* piece = c.host.network.at({x, 8});
+        c.sim.DoNetworkOccupantChanged(piece, false);
+        piece->SetRoadVariantMark(mark);
+        c.sim.DoNetworkOccupantChanged(piece, true);
+    };
+    City city(false, crossing);
+    city.host.network.at({12, 8})->SetNetworkFlag(0x40000);   // a bridge
+    city.Start(0);
+    const std::vector<int> ordinary = row(city), lane{1250, 1250, 1125, 1000, 875, 1000, 1125, 1250, 1000};
+    CHECK((ordinary == std::vector<int>{1000, 1000, 900, 800, 700, 800, 900, 1000, 1000}));
+    for (int x = 4; x <= 12; ++x) change(city, x, kRoadVariantTurningLane);
+    CHECK(row(city) == lane);
+    city.sim.DoConnectionsChanged(0, 0, 15, 15);   // what a load does
+    CHECK(row(city) == lane);
+    for (int x = 4; x <= 12; ++x) change(city, x, 0);
+    CHECK(row(city) == ordinary);
     SetNetworkOccupantHost(nullptr);
 }
 
@@ -2985,6 +3020,7 @@ int main() {
     TestRouteBatches();
     TestHighways();
     TestTrafficCircles();
+    TestTurningLanes();
 
     if (failures) return 1;
     std::printf("sc4_trafficsimulator: all passed\n");
