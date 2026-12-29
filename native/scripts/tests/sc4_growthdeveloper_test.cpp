@@ -1265,7 +1265,7 @@ void TestEmptyBuildingsCap() {
     FillEmptyBuildingMap(order, 90, map);
     order.reverse();
     FillEmptyBuildingMap(order, 90, backwards);
-    CHECK(map.GetTractValue(4, 5) == -15 && map.GetTractValue(5, 5) == -15 && map.GetTractValue(12, 5) == 0);
+    CHECK(map.GetTractValue(4, 5) == -5 && map.GetTractValue(5, 5) == -5 && map.GetTractValue(12, 5) == 0);
     CHECK(map.GetGridData() == backwards.GetGridData());
 }
 

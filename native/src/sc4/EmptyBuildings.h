@@ -11,8 +11,9 @@
 namespace sc4 {
 
 // The points one building takes from the tracts (4 x 4 cells, as the growth developers') around it: `first`, growing to `later` over `days`;
-// the full points in the first ring, half in the second, so about 10 cells far; at most `most` for all buildings together.
-struct EmptyBuildingRule { int first = 2, later = 5, days = 730, rings = 2, most = 15; };
+// the full points in the first ring, half in the second, so about 10 cells far; at most `most` for all buildings together: several take no
+// more than an old one alone. With 15 the empty ones made ever more empty ones (20 years of a grown 512 city: 9.0 % of the lots, 6.1 without; with 5: 6.6).
+struct EmptyBuildingRule { int first = 2, later = 5, days = 730, rings = 2, most = 5; };
 inline constexpr int kEmptyBuildingTractSize = 4;
 
 // How long a building stands empty, from what the game saves: an abandoned lot's day is that of its last step down in condition (1 to 4, one
