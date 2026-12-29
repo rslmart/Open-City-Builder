@@ -4097,6 +4097,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         view.SetKeyAccelerator(&host.accelerator);
         host.accelerator.found = true;
         for (const std::uint32_t meanwhile : {0u, 1u, 0x0b980581u, 0x6a935cd8u}) {   // the remembered item's tool comes back late, but not over a choice
+            View3DWinTestAccess::CatalogSelected(view, 3) = 5;
             const int made = host.placeLots;                                     // made meanwhile (the sign tool's key); a scroll's key and the wheel (1) are none
             {
                 const WithoutCity free;
@@ -4110,6 +4111,8 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
             }
             hooks.HandleToolEvents();   // what still waits, with the city
             CHECK(host.placeLots == made + (meanwhile == 0x0b980581u ? 0 : 1));
+            const auto* const list = static_cast<cSC4WinCatalogView*>(view.TertiaryMenu()->GetChildWindowFromID(0x8a2cad8bu));
+            CHECK((list->SelectedIndex() >= 0) == (meanwhile != 0x0b980581u));   // and is marked only then
             closed();
         }
         host.accelerator.found = false;

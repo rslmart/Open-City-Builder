@@ -213,6 +213,9 @@ static void TestShelf(FakeMgr2& m, Host& host, TestFont& font) {
                 }
                 CHECK(line == font.lines.size());
             }
+            v->SetScrollPosition(last);   // a notch of the wheel is a row, either way
+            v->GZOnMouseWheel(5, 5, 0, 120); CHECK(v->GetScrollPosition() == std::max(0, last - 1));
+            v->GZOnMouseWheel(5, 5, 0, -120); CHECK(v->GetScrollPosition() == last);
             v->GZOnMouseMove(v->EntryRect(count - 1).right + 1, v->EntryRect(count - 1).top, 0);   // beside the last one
             CHECK(v->HighlightedIndex() == -1 || (count - 1) % columns == columns - 1);
             v->MakeItemVisible(1000); CHECK(v->GetScrollPosition() == 0);
@@ -224,7 +227,7 @@ static void TestShelf(FakeMgr2& m, Host& host, TestFont& font) {
                     return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / 200;
                 };
                 const double paint = time([&](int) { v->GZPaint(); });
-                const double step = time([&](int i) { v->GZOnMouseWheel(5, 5, 0, i % 2 ? 300 : -300); });
+                const double step = time([&](int i) { v->GZOnMouseWheel(5, 5, 0, i % 2 ? 120 : -120); });
                 std::printf("shelf %dx%d, %d entries: a drawing %.1f us, a scroll step %.1f us\n", screenW, screenH, count, paint, step);
                 CHECK(paint < 5000 && step < 5000);
             }

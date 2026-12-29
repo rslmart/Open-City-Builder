@@ -2,6 +2,7 @@
 // native application.
 #include "app/NativeCatalogUi.h"
 
+#include <algorithm>
 #include <string>
 
 #include "app/NativeAudio.h"
@@ -35,7 +36,11 @@ public:
     void PlaySound(std::uint32_t id) override { PlayGameSound(id); }
     bool BlitIcon(IWinBuffer* target, cIGZUnknown* icon, const cRZRect& source, const cRZRect& destination) override {
         if (!target || !icon) return false;
-        static_cast<Buffer*>(target)->AsBuffer()->Blt(static_cast<cIGZBuffer*>(icon), source, destination, nullptr);
+        auto* const picture = static_cast<cIGZBuffer*>(icon);
+        cRZRect from = source;   // a player's icon may be smaller than the game's four states: nothing is read past its end
+        from.right = std::min(from.right, picture->GetBufferArea()->right);
+        from.bottom = std::min(from.bottom, picture->GetBufferArea()->bottom);
+        if (from.left < from.right && from.top < from.bottom) static_cast<Buffer*>(target)->AsBuffer()->Blt(picture, from, destination, nullptr);
         return true;
     }
 };

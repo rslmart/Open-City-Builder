@@ -377,7 +377,8 @@ bool cSC4WinCatalogView::GZOnMouseUpL(int, int, std::uint32_t) {
 bool cSC4WinCatalogView::GZOnMouseWheel(int x, int y, std::uint32_t modifiers, int delta) {
     // delta * -0x1b4e81b5 >> 32, then >> 5 rounding towards zero: about -delta / 300 rows
     const int high = static_cast<int>((static_cast<std::int64_t>(delta) * -0x1b4e81b5LL) >> 32);
-    ChangeScrollPos((high >> 5) - (high >> 31));
+    // The game's wheel sends 120 a notch, nothing by that rule; the shelf takes a row for each.
+    ChangeScrollPos(IsShelf() ? -delta / 120 : (high >> 5) - (high >> 31));
     return GZOnMouseMove(x, y, modifiers);
 }
 

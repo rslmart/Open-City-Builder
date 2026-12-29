@@ -2421,6 +2421,7 @@ void cSC4View3DWin::InvokeTertiaryMenu(std::uint32_t menuId, cIGZWin* sender, st
                 if (!item->GetEnabled() || IsCatalogItemInAnotherViewLevel(type, id)) catalog->SetSelectedItemByID(0);
                 // port: a late palette puts no old tool over a choice made since its click
                 else if (!late || *late == toolChoices_) InvokeCatalogItemCommand(type, id, false);
+                else catalog->SetSelectedItemByID(0);   // nor does it mark the old one
             }
         }
     }
