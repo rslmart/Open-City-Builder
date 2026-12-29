@@ -154,7 +154,7 @@ std::vector<Rule> RealisticCity() {
     // is kept beside it for stations, rail lines and the congestion map's colours.
     rules.push_back(Fixed(Set(kSimulatorGroup, kTrafficTuning, kRoadCurve, kFloat, true, {0, 1, 0.8, 1, 1, 0.87, 1.5, 0.57, 2, 0.29, 3, 0.12})));
     rules.push_back(Fixed(Set(kSimulatorGroup, kTrafficTuning, kKeptCurve, kFloat, true, {0, 1, 1, 1, 2, 0.65, 3, 0.3})));
-    rules.push_back(Fixed(Set(kSimulatorGroup, kTrafficTuning, kCommuteLimit, kFloat, false, {6})));   // minutes; as shipped until the runs decide
+    rules.push_back(Fixed(Set(kSimulatorGroup, kTrafficTuning, kCommuteLimit, kFloat, false, {7})));   // minutes, 6 as shipped: the shortest with which the slower roads leave as many commuters a way to work, within 3 of 100
     for (const Group& g : groups)
         for (std::uint32_t type : {kExemplarType, kCohortType}) {
             Rule r = Scale(type, g.group, kCapacities, kCapacities, g.factor, 1, 2);
@@ -443,7 +443,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "rate takes that long to count. A small one-way roundabout (2x2 to 5x5 cells; a 4x4 or 5x5 with nothing built in its middle) "
          "loses no road capacity as other junctions do. "
          "A highway ramp of one lane carries 1,200 cars instead of 4,000, and where a highway crosses a road on a bridge each has its "
-         "own traffic, for routes and jams; the figures shown there are for both. Roads filled beyond their capacity get much slower. "
+         "own traffic, for routes and jams; the figures shown there are for both. Roads filled beyond their capacity get much slower, and people travel up to 7 minutes to work instead of 6. "
          "Pointing at a road names its junction. Schools, "
          "hospitals, landmarks, power plants and other placed buildings offer jobs in realistic numbers, and every building's jobs of each wealth reach the commute. The slider does the same for zoned "
          "buildings by their size: fewer people in low- and medium-wealth homes, more jobs in offices and industry; above 0% it "

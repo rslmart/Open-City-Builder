@@ -1201,8 +1201,8 @@ void TestRoadCurve() {
     const CountedClock counted;
     const struct { const char* choices; double slower[5]; float limit; } arms[] = {   // times slower at 0.5, 1, 1.5, 2 and 3 times capacity
         {"realistic=0\nrealistic.commute=8\n", {1, 1, (1 + 1 / 0.65) / 2, 1 / 0.65, 1 / 0.3}, 6},
-        {"realistic=1\n", {1, 1 / 0.87, 1 / 0.57, 1 / 0.29, 1 / 0.12}, 6},
-        {"realistic=1\nrealistic.commute=7\nrealistic.oldcurve=1\n", {1, 1, (1 + 1 / 0.65) / 2, 1 / 0.65, 1 / 0.3}, 7}};
+        {"realistic=1\n", {1, 1 / 0.87, 1 / 0.57, 1 / 0.29, 1 / 0.12}, 7},
+        {"realistic=1\nrealistic.commute=8\nrealistic.oldcurve=1\n", {1, 1, (1 + 1 / 0.65) / 2, 1 / 0.65, 1 / 0.3}, 8}};
     std::vector<std::vector<std::uint8_t>> maps[3];
     for (int arm = 0; arm < 3; ++arm) {
         cSCPropertyHolder holder;
