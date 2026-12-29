@@ -16,6 +16,7 @@
 #include "app/BuiltinModList.h"
 #include "app/ModRules.h"
 #include "dbpf/DBPFReader.h"
+#include "sc4/SC4UI.h"
 
 using namespace native::mods;
 
@@ -114,15 +115,15 @@ double Apart(const std::vector<std::uint32_t>& colours, int sight) {
         }
     return least;
 }
-// A map's colours: the legend's (zeros left out, no alpha) and the scale's stops that are not zero, with their places
-struct MapColours { std::vector<std::uint32_t> legend, scale; std::vector<double> places; };
+// A map's colours: the legend's (zeros left out, no alpha) and the scale's stops that are not zero
+struct MapColours { std::vector<std::uint32_t> legend, scale; };
 MapColours ColoursOf(Record& record) {
     MapColours out;
     if (const Property* p = record.Find(0x4a0b47f2))
         for (double v : p->values) if (v != 0) out.legend.push_back(static_cast<std::uint32_t>(v) & 0xffffff);
     if (const Property* p = record.Find(0x4a0b47e4))
         for (std::size_t i = 0; i + 1 < p->values.size(); i += 2)
-            if (p->values[i + 1] != 0) out.scale.push_back(static_cast<std::uint32_t>(p->values[i + 1])), out.places.push_back(p->values[i]);
+            if (p->values[i + 1] != 0) out.scale.push_back(static_cast<std::uint32_t>(p->values[i + 1]));
     return out;
 }
 }  // namespace
@@ -574,19 +575,38 @@ int main() {
             if (!maps.count(key)) continue;
             for (const Property& p : shipped.properties)
                 if (p.id != 0x4a0b47e4 && p.id != 0x4a0b47f2) CHECK(now.Find(p.id) && now.Find(p.id)->values == p.values);
-            CHECK(now.properties.size() == shipped.properties.size() && underAfter == 0);
-            // a pair: the scale's drawn colours, each once, are the legend's in its order; a scale with one stop for each legend
-            // colour has them at equal steps, so the legend shows the scale at every step
+            CHECK(now.properties.size() == shipped.properties.size());
+            // a pair: the scale's drawn colours, each once, are the legend's in its order
             const MapColours c = ColoursOf(now);
             std::vector<std::uint32_t> drawn;
-            std::vector<double> places;
-            for (std::size_t i = 0; i < c.scale.size(); ++i)
-                if (c.scale[i] >> 24 && (drawn.empty() || drawn.back() != (c.scale[i] & 0xffffff)))
-                    drawn.push_back(c.scale[i] & 0xffffff), places.push_back(c.places[i]);
+            for (std::uint32_t v : c.scale)
+                if (v >> 24 && (drawn.empty() || drawn.back() != (v & 0xffffff))) drawn.push_back(v & 0xffffff);
             CHECK(drawn == c.legend && c.legend.size() >= 5);
-            const std::size_t stops = std::count_if(c.scale.begin(), c.scale.end(), [](std::uint32_t v) { return v >> 24 != 0; });
-            for (std::size_t i = 0; stops == drawn.size() && i < places.size(); ++i)
-                CHECK(std::abs(places[i] - (places[0] + i * (places.back() - places[0]) / (places.size() - 1))) <= 0.5);
+            // the legend stands for equal steps of the scale, from its first drawn place (from 0 when that is 0 or 1) to its last:
+            // the game's own palette has the legend's colour at each. The ten volume maps are the one exception: they are in
+            // bands, as the game's own are, and a band falls between two of those places
+            const std::uint32_t view = instance - 0x4a0b6800;
+            const bool volume = view >= 0x4c && view <= 0x55;
+            const Property* scale = now.Find(0x4a0b47e4);
+            if (!volume && scale) {
+                const std::vector<std::uint32_t> stops(scale->values.begin(), scale->values.end());
+                std::uint32_t palette[256];
+                nSC4UI::InterpolateRampToPalette(palette, 256, stops.data(), static_cast<int>(stops.size()));
+                std::size_t i = 0;
+                while (i + 2 < stops.size() && !(stops[i + 1] >> 24)) i += 2;
+                const double low = stops[i], high = stops[stops.size() - 2], first = low <= 1 ? 0 : low;
+                for (std::size_t k = 0; k < c.legend.size(); ++k) {
+                    const auto at = static_cast<int>(std::max(low, std::floor(first + k * (high - first) / (c.legend.size() - 1) + 0.5)));
+                    CHECK(palette[at] >> 24 && (palette[at] & 0xffffff) == c.legend[k]);
+                }
+            }
+            // much of it is bad in fire, air, traffic, water and garbage (a warm high end), good or neither in all others (blue)
+            const bool bad = view == 0x05 || view == 0x08 || view == 0x09 || view == 0x18 || view == 0x19;
+            CHECK(((c.legend.back() >> 16) > (c.legend.back() & 255)) == bad);
+            if (volume || view == 0x09)   // drawn on roads: both ends stand off grey asphalt and a dark roof in every sight
+                for (std::uint32_t end : {c.legend.front(), c.legend.back()})
+                    for (std::uint32_t ground : {0x6e6e6eu, 0x3a332eu})
+                        for (int sight = 0; sight < 4; ++sight) CHECK(Apart({end, ground}, sight) >= 45);
             for (int sight = 0; sight < 4; ++sight) CHECK(Apart(c.legend, sight) >= 15);   // the plan's mark for the new colours
         }
         CHECK(views == 48 && withTwo == 42 && underBefore == 32 && underAfter == 0);

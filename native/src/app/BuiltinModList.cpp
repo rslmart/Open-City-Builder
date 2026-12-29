@@ -234,8 +234,9 @@ std::vector<Rule> BusierStreets() {
 }
 
 // Clearer Map Colours: the data maps' scales (place, colour stops) and legends, a pair for each map and the same colours in both
-// (the game reads them apart). Orange to brown: bad, or much of something bad; blue: good, or much of something that is neither;
-// light: the middle, or little. Written and checked by plans/open-city-builder/ocb-bench/mapcolours.py, which reads these lines back.
+// (the game reads them apart). Orange to brown: bad, or much of something bad; blue: good, or much of something that is neither
+// (violet at the top of the volume maps); light: the middle, or little. Maps drawn on roads end bright, not dark. Written and
+// checked by plans/open-city-builder/ocb-bench/mapcolours.py, which reads these lines back.
 constexpr std::uint32_t kMapScale = 0x4a0b47e4, kMapLegend = 0x4a0b47f2;
 
 Rule Colours(std::vector<std::uint32_t> views, std::uint32_t property, std::vector<double> values) {
@@ -247,7 +248,7 @@ Rule Colours(std::vector<std::uint32_t> views, std::uint32_t property, std::vect
 
 std::vector<Rule> MapColours() {
     return {// mapcolours.py --emit: begin
-            Colours({0x01}, kMapScale, {0, 0, 1, 0x996b340c, 52, 0x99d17a17, 103, 0x99f8d39b, 153, 0x99bcd6ef, 204,
+            Colours({0x01}, kMapScale, {0, 0, 1, 0x996b340c, 51, 0x99d17a17, 102, 0x99f8d39b, 153, 0x99bcd6ef, 204,
                     0x993f7fcb, 255, 0x990a2a66}),
             Colours({0x02}, kMapScale, {0, 0x996b340c, 51, 0x99d17a17, 102, 0x99f8d39b, 153, 0x99bcd6ef, 204, 0x993f7fcb,
                     255, 0x990a2a66}),
@@ -255,28 +256,27 @@ std::vector<Rule> MapColours() {
                     0x66bcd6ef, 162, 0x663f7fcb, 200, 0x660a2a66}),
             Colours({0x28, 0x29, 0x2a, 0x32, 0x33, 0x34, 0x35, 0x36, 0x3c, 0x3d, 0x3e, 0x3f}, kMapScale, {128, 0x996b340c,
                     148, 0x99d17a17, 168, 0x99f8d39b, 188, 0x99bcd6ef, 208, 0x993f7fcb, 228, 0x990a2a66}),
-            Colours({0x09}, kMapScale, {0, 0x000a2a66, 1, 0x990a2a66, 65, 0x994f8fd6, 128, 0x99f6f1e4, 191, 0x99df8a20, 255,
-                    0x996b340c}),
+            Colours({0x09}, kMapScale, {0, 0x000db6ff, 1, 0x990db6ff, 64, 0x99a6e4ff, 128, 0x99fff6d5, 191, 0x99ffc21f, 255,
+                    0x99ff6a00}),
             Colours({0x08, 0x18}, kMapScale, {128, 0, 142, 0x99fbecc8, 165, 0x99f5c36b, 187, 0x99e3912a, 210, 0x99b9650f,
                     232, 0x9986440c, 255, 0x994f2708}),
             Colours({0x19}, kMapScale, {128, 0, 167, 0x99fbecc8, 185, 0x99f5c36b, 202, 0x99e3912a, 220, 0x99b9650f, 237,
                     0x9986440c, 255, 0x994f2708}),
-            Colours({0x05}, kMapScale, {0, 0, 5, 0x99eaf2fb, 44, 0x99b0cbea, 83, 0x9974a3d8, 122, 0x993273bc, 161,
-                    0x99124284, 200, 0x99041a42}),
+            Colours({0x05}, kMapScale, {0, 0, 5, 0x99fbecc8, 44, 0x99f5c36b, 83, 0x99e3912a, 122, 0x99b9650f, 161,
+                    0x9986440c, 200, 0x994f2708}),
             Colours({0x20}, kMapScale, {0, 0, 20, 0x99eaf2fb, 36, 0x99b0cbea, 52, 0x9974a3d8, 68, 0x993273bc, 84,
                     0x99124284, 100, 0x99041a42}),
-            Colours({0x4c, 0x4d, 0x4e, 0x4f, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55}, kMapScale, {0, 0x00e6eff9, 1, 0x30e6eff9,
-                    2, 0x99e6eff9, 10, 0x99e6eff9, 11, 0xbb9dc0e8, 31, 0xbb9dc0e8, 32, 0xbb5590d2, 73, 0xbb5590d2, 74,
-                    0xbb1d5aa8, 148, 0xbb1d5aa8, 149, 0xbb08265c, 255, 0xbb08265c}),
+            Colours({0x4c, 0x4d, 0x4e, 0x4f, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55}, kMapScale, {0, 0x00eefaff, 1, 0x30eefaff,
+                    2, 0x99eefaff, 10, 0x99eefaff, 11, 0xbb6ae4ff, 31, 0xbb6ae4ff, 32, 0xbb1aadf5, 73, 0xbb1aadf5, 74,
+                    0xbb5276fb, 148, 0xbb5276fb, 149, 0xbbb400d4, 255, 0xbbb400d4}),
             Colours({0x01, 0x02, 0x1b, 0x1c, 0x28, 0x29, 0x2a, 0x32, 0x33, 0x34, 0x35, 0x36, 0x3c, 0x3d, 0x3e, 0x3f},
                     kMapLegend, {0x996b340c, 0x99d17a17, 0x99f8d39b, 0x99bcd6ef, 0x993f7fcb, 0x990a2a66, 0, 0, 0}),
-            Colours({0x09}, kMapLegend, {0x990a2a66, 0x994f8fd6, 0x99f6f1e4, 0x99df8a20, 0x996b340c, 0, 0, 0, 0}),
-            Colours({0x08, 0x18, 0x19}, kMapLegend, {0x99fbecc8, 0x99f5c36b, 0x99e3912a, 0x99b9650f, 0x9986440c, 0x994f2708,
-                    0, 0, 0}),
-            Colours({0x05, 0x20}, kMapLegend, {0x99eaf2fb, 0x99b0cbea, 0x9974a3d8, 0x993273bc, 0x99124284, 0x99041a42, 0, 0,
-                    0}),
-            Colours({0x4c, 0x4d, 0x4e, 0x4f, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55}, kMapLegend, {0x99e6eff9, 0x999dc0e8,
-                    0x995590d2, 0x991d5aa8, 0x9908265c, 0, 0, 0, 0})};   // mapcolours.py --emit: end
+            Colours({0x09}, kMapLegend, {0x990db6ff, 0x99a6e4ff, 0x99fff6d5, 0x99ffc21f, 0x99ff6a00, 0, 0, 0, 0}),
+            Colours({0x05, 0x08, 0x18, 0x19}, kMapLegend, {0x99fbecc8, 0x99f5c36b, 0x99e3912a, 0x99b9650f, 0x9986440c,
+                    0x994f2708, 0, 0, 0}),
+            Colours({0x20}, kMapLegend, {0x99eaf2fb, 0x99b0cbea, 0x9974a3d8, 0x993273bc, 0x99124284, 0x99041a42, 0, 0, 0}),
+            Colours({0x4c, 0x4d, 0x4e, 0x4f, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55}, kMapLegend, {0x99eefaff, 0x996ae4ff,
+                    0x991aadf5, 0x995276fb, 0x99b400d4, 0, 0, 0, 0})};   // mapcolours.py --emit: end
 }
 
 Amount MakeAmount(const char* label, const char* format, double min, double max, double step, double def, double shipped,
