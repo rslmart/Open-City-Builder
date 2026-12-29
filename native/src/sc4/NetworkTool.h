@@ -633,6 +633,8 @@ public:
     virtual cSC4NetworkOccupant* PlacedNetworkOccupantAt(std::uint32_t /*x*/, std::uint32_t /*z*/, std::uint32_t /*typeMask*/) { return nullptr; }
     // port (mod "realistic"): the cell is on a one-way ring that counts as a roundabout (cSC4TrafficSimulator::Roundabout).
     virtual bool OnRoundabout(std::uint32_t /*x*/, std::uint32_t /*z*/) { return false; }
+    // port: a traffic circle came or went on the cell: its road capacity is worked out again (DoConnectionsChanged).
+    virtual void TrafficCircleToggled(std::uint32_t /*x*/, std::uint32_t /*z*/) {}
     // SL::spSurfaceWater vslot 0x28: the water surface height at a terrain vertex (or below every height when dry).
     virtual float WaterSurfaceAtVertex(std::int32_t /*x*/, std::int32_t /*z*/) { return -3.4e38f; }
     // sNetworkTypeInfo[type] +0: 1 = simple edge subtypes, 2 = complex ones, 0 = none.
@@ -739,9 +741,6 @@ public:
     virtual bool OccupantExists(int x, int z, std::uint32_t typeMask, std::uint32_t& occupantId) = 0;  // [9] 0x048
     virtual void UpdateOnZoneChange(SC4RectU rect, std::uint32_t network) = 0;              // [10] 0x050
     virtual void ForceReload() = 0;                                                        // [11] 0x058
-    // port (mod "realistic"): Ctrl+click with a road tool. The crossing on the cell becomes a traffic circle, a traffic circle an
-    // ordinary crossing again; false: refused, nothing changed.
-    virtual bool ToggleTrafficCircle(const SC4PointU& /*cell*/) { return false; }
     virtual void SetTraceFinal(bool final) = 0;                                            // [12] 0x060
     virtual void ClearFailureReason() = 0;                                                 // [13] 0x068
     virtual bool GetFailureState() = 0;                                                    // [14] 0x070
@@ -799,6 +798,9 @@ public:
     // [78..80] 0x270..0x280 the constraint inserters, [82..83] the remaining placement helpers — not recovered.
     virtual void PropagateSolvedCellsForSmoothing() = 0;                                   // [77] 0x268
     virtual void ReloadNetworkSpecificInfo(std::uint32_t exemplarId) = 0;                  // [81] 0x288
+    // port (mod "realistic"): Ctrl+click with a road tool. The crossing on the cell becomes a traffic circle, a traffic circle an
+    // ordinary crossing again; false: refused, nothing changed.
+    virtual bool ToggleTrafficCircle(const SC4PointU& /*cell*/) { return false; }
 };
 
 class cISCPropertyHolder;

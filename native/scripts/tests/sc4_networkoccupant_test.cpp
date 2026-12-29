@@ -178,6 +178,10 @@ int main() {
         CHECK(t->CanBeTrafficCircle() && !t->HasTrafficCircleMark() && !t->IsTrafficCircle());   // no mark, no circle
         t->SetTrafficCircleMark(true);
         CHECK(t->IsTrafficCircle() && Saved(*t).size() > plain.size());
+        const auto marked = Saved(*t);
+        t->SetOnRing(true);   // a ring of one-way roads runs through it: no circle, and nothing of that is saved
+        CHECK(!t->IsTrafficCircle() && t->IsTrafficCircleOffRing() && Saved(*t) == marked);
+        t->SetOnRing(false);
         host.circles = false;   // the mod off: an ordinary crossing that keeps its mark
         CHECK(!t->IsTrafficCircle() && t->HasTrafficCircleMark());
         host.circles = true;

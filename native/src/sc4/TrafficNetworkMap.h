@@ -424,6 +424,7 @@ public:
     int CheckIntersection(ITrafficNetworkMapOccupant* occupant, ITrafficNetworkMapAutomaton* automaton,
                           std::uint32_t edge, float& time);   // 0x10029c2cc
     void UpdateIntersection(ITrafficNetworkMapOccupant* occupant);   // 0x10029c256
+    void RefreshIntersection(ITrafficNetworkMapOccupant* occupant);  // port: its approaches anew, in place: cars, trains and lane counts stay
     void InitIntersectionProps(ITrafficNetworkMapOccupant* occupant, TrafficIntersectionArray& intersections);   // 0x10029b628
     void UpdateIntersectionMap();   // 0x10029b9e0
     void TickIntersections(float milliseconds);   // 0x10029b7dc

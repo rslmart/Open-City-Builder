@@ -84,7 +84,7 @@ struct NetworkInfo {
     float potholePenalty = 0.0f;    // +8: the extra step cost, set while the cell has a pothole
     std::uint8_t pieceType = 0;
     HighwayCell highway = HighwayCell::None;   // port (mod "realistic"), on road records
-    bool circle = false;                       // port (mod "realistic"): the cell's one road piece is a traffic circle
+    bool circle = false;                       // port (mod "realistic"): the cell's one road piece is a traffic circle, but for a ring
     std::array<std::uint16_t, 4> subnetwork{};   // +0xc: flood-fill subnetwork id per lane group (0 = unassigned)
 };
 

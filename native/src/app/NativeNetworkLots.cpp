@@ -467,6 +467,13 @@ public:
     }
     void WritePersistRef(cIGZOStream& stream, cIGZUnknown* object) override { SC4WriteGZPersistRef(stream, object); }
     bool TrafficCircles() override { return native::BuiltinModOn("realistic"); }
+    void TrafficCircleChanged(cSC4NetworkOccupant& piece) override {
+        cSC4TrafficNetworkMap* map = NetworkMap();
+        ITrafficAutomatonOccupant* view = map ? NativeTrafficPiece(&piece) : nullptr;
+        if (!view) return;
+        map->RefreshIntersection(view);
+        view->Release();
+    }
 };
 NetworkOccupantHost g_occupantHost;
 

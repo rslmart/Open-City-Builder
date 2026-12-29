@@ -405,7 +405,20 @@ void cSC4NetworkOccupant::SetTrafficCircleMark(bool on) {
     if (on == HasTrafficCircleMark()) return;
     if (on) cSCPropertyHelp::SetPropertyValue(AsPropertyHolder(), kNetworkPropTrafficCircle, true);
     else AsPropertyHolder()->RemoveProperty(kNetworkPropTrafficCircle, false);
+    onRing_ = false;
+    TrafficCircleChanged();
+}
+
+void cSC4NetworkOccupant::SetOnRing(bool on) {
+    if (std::exchange(onRing_, on) != on) TrafficCircleChanged();
+}
+
+// The piece stays where it is, with its pothole, its cars and the plants beside it: only what shows a circle is told.
+void cSC4NetworkOccupant::TrafficCircleChanged() {
     LookChanged();
+    if (!(GetFlags() & 1) || !g_host) return;   // not in the city yet
+    g_host->TrafficCircleChanged(*this);
+    PostChanged();   // the model maker: the dome, and the street props of the cell
 }
 
 // Not one: an avenue or highway, rail on the cell, a bridge, tunnel or pre-built piece, a piece of a highway intersection
@@ -418,7 +431,7 @@ bool cSC4NetworkOccupant::CanBeTrafficCircle() const {
 
 bool cSC4NetworkOccupant::TrafficCirclesOn() { return g_host && g_host->TrafficCircles(); }
 
-bool cSC4NetworkOccupant::IsTrafficCircle() const { return HasTrafficCircleMark() && CanBeTrafficCircle() && TrafficCirclesOn(); }
+bool cSC4NetworkOccupant::IsTrafficCircleOffRing() const { return HasTrafficCircleMark() && CanBeTrafficCircle() && TrafficCirclesOn(); }
 
 bool cSC4NetworkOccupant::GetComplexPieceOrigin(int& x, int& z) {
     std::uint32_t packed = 0;

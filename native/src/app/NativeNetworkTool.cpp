@@ -517,10 +517,17 @@ public:
         return water ? water->AltitudeAtWhichFloodingWillOccur(x, z) : -3.4e38f;
     }
     int NetworkTypeKind(std::uint32_t type) override { return type < 13 ? kTypeKinds[type] : 0; }
-    bool OnRoundabout(std::uint32_t x, std::uint32_t z) override {
+    static sc4::cSC4TrafficSimulator* Traffic() {
         cIGZUnknown* object = CurrentCity() ? CurrentCity()->GetComponent(sc4::CityComponent::TrafficSimulator) : nullptr;
-        auto* traffic = object ? dynamic_cast<sc4::cSC4TrafficSimulator*>(object) : nullptr;
+        return object ? dynamic_cast<sc4::cSC4TrafficSimulator*>(object) : nullptr;
+    }
+    bool OnRoundabout(std::uint32_t x, std::uint32_t z) override {
+        auto* traffic = Traffic();
         return traffic && traffic->Roundabout(static_cast<int>(x), static_cast<int>(z));
+    }
+    void TrafficCircleToggled(std::uint32_t x, std::uint32_t z) override {
+        const int cx = static_cast<int>(x), cz = static_cast<int>(z);
+        if (auto* traffic = Traffic()) traffic->DoConnectionsChanged(cx, cz, cx, cz);
     }
     int InsertNetworkOccupant(sc4::cSC4NetworkOccupant* occupant, std::uint32_t data) override {
         sc4::cISC4OccupantManager* occupants = Occupants();

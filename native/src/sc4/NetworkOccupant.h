@@ -84,6 +84,7 @@ struct SC4AddOnPart {
     SC4TileCorner corner[3];
 };
 
+class cSC4NetworkOccupant;
 class INetworkOccupantHost {
 public:
     virtual ~INetworkOccupantHost() = default;
@@ -93,6 +94,7 @@ public:
     virtual void ReadPersistRef(cIGZIStream& stream, std::uint32_t clsid, cIGZUnknown*& out) = 0;
     virtual void WritePersistRef(cIGZOStream& stream, cIGZUnknown* object) = 0;
     virtual bool TrafficCircles() { return false; }   // port: the mod "realistic", asked for marked pieces only
+    virtual void TrafficCircleChanged(cSC4NetworkOccupant& /*piece*/) {}   // port: a placed piece became one or is none now: its lights and signs
 };
 INetworkOccupantHost* NetworkOccupantHost();
 void SetNetworkOccupantHost(INetworkOccupantHost* host);
@@ -241,11 +243,14 @@ public:
     void SetOneWayDirections(std::uint8_t directions);
     // port (mod "realistic"): a traffic circle on one cell. The mark is a property of its own, so that another road mark can stand
     // beside it; saves keep it, the original game too. Drawing, lights, capacity and query all ask IsTrafficCircle, each time
-    // afresh: a mark on a piece that cannot be one, or with the mod off, has no effect.
+    // afresh: a mark on a piece that cannot be one, or with the mod off, has no effect. Nor has it while the cell is part of a ring of
+    // one-way roads, which is the junction then: the simulator says so, with the capacities, after a load too. The mark stays.
     bool HasTrafficCircleMark() const { return cSC4Occupant::HasProperty(kNetworkPropTrafficCircle); }
     void SetTrafficCircleMark(bool on);
     bool CanBeTrafficCircle() const;   // a plain piece of road, street, one-way or dirt road with three or four arms
-    bool IsTrafficCircle() const;
+    bool IsTrafficCircle() const { return !onRing_ && IsTrafficCircleOffRing(); }
+    bool IsTrafficCircleOffRing() const;   // one, but for a ring
+    void SetOnRing(bool on);
     static bool TrafficCirclesOn();    // the mod
     bool GetComplexPieceOrigin(int& x, int& z);
     void SetComplexPieceOrigin(int x, int z);
@@ -286,6 +291,7 @@ public:
 
 protected:
     void PostChanged();
+    void TrafficCircleChanged();
     void TakeAlpha(bool on, std::uint8_t alpha);
     // +0x190 also holds the path info the pre-built-model occupant resolves; its Write persists it.
     cIGZUnknown* PathInfoRef() const { return persistRef_; }
@@ -312,6 +318,7 @@ protected:
     std::int64_t costOfDemolition_ = 0;          // +0x1c8
     std::uint32_t modelStateFlags_ = 0;          // +0x84 (inside the +0x68 cS3DModelInstanceBasic)
     std::uint8_t modelFlags_ = 0;                // +0x88 model instance word
+    bool onRing_ = false;                        // port: a traffic circle's cell is part of a ring (not saved)
     std::uint32_t litTurn_ = 0;                  // port: the light's Turns() when the corners were lit (not saved)
     s3d::SC4DrawAttributes drawAttributes_;      // the model instance's draw attributes (flag 2 = translucent)
 };

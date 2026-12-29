@@ -717,11 +717,12 @@ std::string NativeJunctionKind(int x, int z) {
     cSC4City* city = HostCity();
     if (!simulator || !map || !city || x < 0 || z < 0 || x >= city->CellCountX() || z >= city->CellCountZ()) return {};
     if (std::string highway = simulator->HighwayKind(x, z); !highway.empty()) return highway;
-    if (simulator->Roundabout(x, z)) return "Roundabout";
     unsigned entries = 0;
     for (int side = 0; side < 4; ++side)
         if ((simulator->CellConnections(x, z).masks[1] >> (4 * side)) & 0xf) entries |= 1u << side;
-    return map->JunctionKind(x, z, entries, simulator->GetConnectionCount(1, x, z) > 2);
+    const std::string kind = map->JunctionKind(x, z, entries, simulator->GetConnectionCount(1, x, z) > 2);
+    // a ring just laid through a traffic circle: a circle until the next traffic step, as its capacity, lights and look are
+    return kind != "Traffic circle" && simulator->Roundabout(x, z) ? "Roundabout" : kind;
 }
 
 // Kit command `netconn X0 Z0 X1 Z1` (read-only): what the traffic simulator holds for each cell, after `netcells` printed the
