@@ -91,7 +91,8 @@ QuadTextures TexturesOf(const cSC4NetworkOccupant& piece, int zoom) {
     QuadTextures out;
     if (const std::uint32_t under = piece.UnderTexture()) out.under = cSC4NetworkOccupantModel::GetTexture(under, 0, zoom);
     if (g_host && piece.IsRoadVariant() && (piece.GetNetworkFlag() & 0x1fff) == 1 && (piece.PieceId() & 0xf) == 0)
-        out.piece = g_host->TurningLaneTexture(piece.GetVariation() * 0x10u + piece.PieceId() + static_cast<std::uint32_t>(zoom), PictureSides(piece));
+        for (const std::uint32_t id : {piece.GetVariation() * 0x10u + piece.PieceId(), piece.PieceId()})   // as GetTexture: variations 4..7 have no picture of their own
+            if (!out.piece) out.piece = g_host->TurningLaneTexture(id + static_cast<std::uint32_t>(zoom), PictureSides(piece));
     if (!out.piece) out.piece = cSC4NetworkOccupantModel::GetTexture(piece.GetVariation() * 0x10u + piece.PieceId(), piece.PieceId(), zoom);
     return out;
 }

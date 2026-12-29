@@ -19,9 +19,9 @@ struct Host final : INetworkModelHost {
     bool shown = false;
     float level = 0.0f;
     std::uint32_t NetworkTexture(std::uint32_t instance) override { const auto it = textures.find(instance); return it == textures.end() ? 0 : it->second; }
-    std::uint32_t lane = 0, laneOf = 0;   // the picture with a turning lane, and what it was asked for
+    std::uint32_t lane = 0, laneOf = 0, laneOnly = 0;   // the picture with a turning lane, what it was asked for, the only one there is (0: all)
     unsigned closes = 0;
-    std::uint32_t TurningLaneTexture(std::uint32_t instance, unsigned sides) override { laneOf = instance, closes = sides; return lane; }
+    std::uint32_t TurningLaneTexture(std::uint32_t instance, unsigned sides) override { laneOf = instance, closes = sides; return laneOnly && laneOnly != instance ? 0 : lane; }
     bool WaterShown() override { return shown; }
     float WaterLevel(float, float) override { return level; }
     INetworkOccupantLighting* lighting = nullptr;
@@ -165,6 +165,11 @@ int main() {
     const std::string ordinary = sc4test::Calls(*model, zoom, false);
     CHECK(tells([&] { piece->SetRoadVariantMark(0x10 | kRoadVariantTurningLane); }) && sc4test::Calls(*model, zoom, false) != ordinary);
     CHECK(host.laneOf == id + 0x10u * piece->GetVariation() + static_cast<std::uint32_t>(zoom));
+    CHECK(piece->GetVariation() != 0);
+    const std::string painted = sc4test::Calls(*model, zoom, false);
+    host.laneOnly = id + static_cast<std::uint32_t>(zoom);   // beside most zones: a variation without a picture of its own
+    CHECK(sc4test::Calls(*model, zoom, false) == painted && host.laneOf == host.laneOnly);
+    host.laneOnly = 0;
     const auto closes = [&](std::uint8_t rotation, int side) {   // in the picture: 1 left, 2 top, 4 right, 8 bottom
         piece->SetRoadVariantMark(static_cast<std::uint8_t>(0x10 << side | kRoadVariantTurningLane));
         piece->SetQuadDraw(id, rotation);
