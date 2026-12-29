@@ -306,7 +306,7 @@ public:
     bool PairsWithoutMods(const cGZPersistResourceKey& key, std::uint32_t property, std::vector<std::uint32_t>& pairs) override {
         return !(property == kDemandPropBuildingCapacities && NativeKeepsGameCapacities()) && NativePairsWithoutMods(key, property, pairs);
     }
-    bool CountAtShippedNumbers() override { return NativeSliderOn(); }
+    bool CountAtShippedNumbers() override { return SliderCity(); }   // else its buildings have them
     bool SliderCity() override { return NativeSliderOn() && !NativeKeepsGameCapacities(); }
     std::int32_t DayOfLastSuccessfulBuild(std::uint32_t developerType) override { return NativeDayOfLastSuccessfulBuild(developerType); }
     IDemandLot* LotAt(int x, int z, int) override {

@@ -469,6 +469,7 @@ std::uint16_t cSC4Lot::GetAvailableCapacity(std::uint32_t developerType, bool in
                 fraction -= static_cast<float>(*pop) / static_cast<float>(kv.second);
         }
         if (fraction == 1.0f) return static_cast<std::uint16_t>(static_cast<std::uint32_t>(capacity) & 0xffff);
+        if (fraction < 0.0f) return 0;   // native: the others outnumber today's capacity, which a mod's slider made smaller
         if (profile->allowPartialCapacity)
             return static_cast<std::uint16_t>(static_cast<std::uint32_t>(std::lrint(fraction * capacity)) & 0xffff);
         return 0;
