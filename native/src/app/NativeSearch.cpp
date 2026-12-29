@@ -3,6 +3,7 @@
 // for any number of buildings but for the matching.
 #include "app/NativeSearch.h"
 #include "app/NativePanel.h"
+#include "app/UiPlaces.h"
 #include "app/UiScriptText.h"
 
 #include <algorithm>
@@ -14,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "gz/LowBar.h"
 #include "gz/WinBMP.h"
 #include "gz/WinInterfaces.h"
 #include "gz/WinLineInput.h"
@@ -425,7 +427,10 @@ void AttachSearch(sc4::cSC4View3DWin& view, cIGZWin& window) {
 void OpenSearch(sc4::cSC4View3DWin& view) {
     cIGZWin* const window = NewPanelWindow(view, kSearchScript, kSearchWindow);
     if (!window) return;
-    window->GZWinMoveTo(std::max(0, (view.AsIGZWin()->GetW() - kSearchWidth) / 2), std::max(0, (view.AsIGZWin()->GetH() - kSearchHeight) / 3));
+    const int width = view.AsIGZWin()->GetW(), height = view.AsIGZWin()->GetH();
+    int top = (height - kSearchHeight) / 3;
+    if (gz::g_lowBar) top = std::min(top, lowbar::ShelfFor(width, height).top - lowbar::kGroupsHeight - kSearchHeight);   // a tool may open its shelf meanwhile
+    window->GZWinMoveTo(std::max(0, (width - kSearchWidth) / 2), std::max(0, top));
     AttachSearch(view, *window);
     window->Release();
 }

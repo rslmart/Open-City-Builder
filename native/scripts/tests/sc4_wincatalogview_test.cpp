@@ -1,7 +1,10 @@
+#include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
+#include "app/UiPlaces.h"
 #include "fake_winmgr2.h"
 #include "sc4/DllMods.h"
 #include "sc4/Submenus.h"
@@ -20,12 +23,25 @@ struct TestFont final : gz::IWinFont {
     std::uint32_t Release() override { return --refs; }
     std::uint32_t DefaultTextColor() override { return 0; }
     std::uint32_t DefaultShadowColor() override { return 0; }
-    std::int16_t LineHeight(int, int) override { return 0; }
+    struct Line { int x, y; std::string text; std::uint32_t color; };
+    std::vector<Line> lines;   // what is drawn; for the shelf each letter is 7 wide and a line 16 high
+    std::int16_t LineHeight(int, int) override { return 16; }
+    std::uint32_t WordsToFitInWidth(const char* t, std::uint32_t n, int width, std::uint32_t*, int) override {
+        const std::uint32_t fits = std::uint32_t(width) / 7;
+        if (n <= fits) return n;
+        for (std::uint32_t i = fits; i > 0; --i) if (t[i - 1] == ' ') return i;
+        return fits;
+    }
+    bool FormatForEllipsis(cIGZString& text, const cIGZString& ellipsis, const cRZRect& area, bool) override {
+        const std::uint32_t fits = std::uint32_t(area.right - area.left) / 7;
+        if (text.Strlen() > fits) text.Resize(fits - ellipsis.Strlen()), text.AppendChars(ellipsis.Data(), ellipsis.Strlen());
+        return true;
+    }
     int CountLines(const char*, std::uint32_t, int) override { return 0; }
     int WrappedWidth(const char*, std::uint32_t, int) override { return 0; }
     void MeasureText(const char*, std::uint32_t, cRZRect&) override {}
     int TextWidth(const char*, std::uint32_t) override { return 0; }
-    void DrawText(IWinBuffer*, int, int, const char*, std::uint32_t, std::uint32_t, std::uint32_t, const cRZRect*, int) override {}
+    void DrawText(IWinBuffer*, int x, int y, const char* t, std::uint32_t n, std::uint32_t c, std::uint32_t, const cRZRect*, int) override { lines.push_back({x, y, std::string(t, n), c}); }
     void DrawTextBox(IWinBuffer*, const cRZRect&, const char*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, const cRZRect*, int) override {}
 };
 struct FontSrc final : gz::IWinFontSource {
@@ -50,7 +66,7 @@ struct Target final : IWinBuffer {   // the window's draw buffer: records Blt(so
     std::uint32_t AddRef() override { return 1; }
     std::uint32_t Release() override { return 1; }
     const cRZRect* GetBounds() const override { return nullptr; }
-    std::uint32_t MakeNativeColor(std::uint8_t, std::uint8_t, std::uint8_t) override { return 0; }
+    std::uint32_t MakeNativeColor(std::uint8_t r, std::uint8_t g, std::uint8_t b) override { return std::uint32_t(r) << 16 | std::uint32_t(g) << 8 | b; }
     void NativeToRGB(std::uint32_t, std::uint8_t&, std::uint8_t&, std::uint8_t&) override {}
     void* GetDrawContext() override { return nullptr; }
     bool SetFadeAlpha(std::uint8_t) override { return false; }
@@ -113,6 +129,111 @@ cSC4CatalogItem* MakeItem(const char* name, std::uint32_t id, std::uint32_t cost
     if (icon) i->SetIcon(icon);
     return i;
 }
+}
+
+// The shelf (look "Modern") at each size of the screen: the entries, their order and what a click does are the list's; the mouse finds an entry
+// exactly where it is drawn; every text stays inside its entry, a name too long for two lines ends in an ellipsis and is whole in the callout.
+static void TestShelf(FakeMgr2& m, Host& host, TestFont& font) {
+    namespace lowbar = native::lowbar;
+    Icon icon;
+    const std::string longest = "Instalaciones de tratamiento de aguas residuales y Donaudampfschifffahrtsgesellschaft";
+    const auto name = [&](int i) { return i % 5 == 2 ? longest : i % 5 == 1 ? std::string("Large Elementary School") : "Park " + std::to_string(i); };
+    for (const auto& [screenW, screenH, columns] : {std::tuple{1280, 720, 3}, {1440, 900, 4}, {1920, 1080, 7}})
+        for (const int count : {20, 5000}) {
+            const lowbar::Shelf shelf = lowbar::ShelfFor(screenW, screenH);
+            CHECK(shelf.columns == columns);
+            auto* parent = new Parent(&m); parent->AddRef();
+            parent->LayShelf({shelf.left, shelf.top, shelf.right, shelf.bottom}, lowbar::kEdge, lowbar::kScrollWidth, nullptr, nullptr, nullptr);
+            auto* v = new View(&m); v->AddRef();
+            auto* old = new View(&m); old->AddRef();   // the original's list of the same catalogue
+            cRZRect list; parent->GetContentRect(list);
+            for (View* one : {v, old}) {
+                one->SetItemSize(44, 44, 5);
+                one->SetArea(list);
+                for (int i = 0; i < count; ++i) {
+                    cSC4CatalogItem* item = MakeItem(name(i).c_str(), 1000 + i, 100 * i, &icon);
+                    if (i % 7 == 3) item->SetEnabled(false), item->SetDescription(cRZString("Not yet earned."));
+                    one->AddItem(item);
+                    item->Release();
+                }
+            }
+            v->SetShelf({columns, lowbar::kEntryHeight, lowbar::kEdge + lowbar::kGroupsHeight, {}, {}});
+            parent->ChildAdd(v);
+            v->Init(); old->Init();
+            auto* cw = new cGZWin(&m); cw->AddRef();
+            auto* oldCw = new cGZWin(&m); oldCw->AddRef();
+            Callout callout(cw), oldCallout(oldCw);
+            v->SetCalloutBox(&callout); old->SetCalloutBox(&oldCallout);
+            Target target;
+            v->SetDraw(&target, cRZRect{100, 50, 100 + list.right - list.left, 50 + list.bottom - list.top});
+            const int last = (count - 1) / columns + 1 - lowbar::kShelfRows;   // the last position
+            for (const int scroll : {0, last / 2, last}) {
+                v->SetScrollPosition(scroll);
+                CHECK(v->GetScrollPosition() == scroll && parent->up == (scroll > 0) && parent->down == (scroll < last));
+                target.blts.clear(); font.lines.clear();
+                v->GZPaint();
+                const int first = scroll * columns, shown = std::min(count - first, columns * lowbar::kShelfRows);
+                CHECK(static_cast<int>(target.blts.size()) == shown);
+                std::size_t line = 0;
+                for (int i = 0; i < shown; ++i) {
+                    const int index = first + i;
+                    const cRZRect at = v->EntryRect(index), icon = target.blts[i].second.second;
+                    CHECK(at.left >= 0 && at.top >= 0 && at.right <= list.right - list.left && at.bottom <= list.bottom - list.top);
+                    CHECK(icon.left - 100 >= at.left && icon.right - 100 <= at.right && icon.top - 50 >= at.top && icon.bottom - 50 <= at.bottom);
+                    CHECK(icon.right - icon.left == 44 && icon.bottom - icon.top == 44 && target.blts[i].second.first.right - target.blts[i].second.first.left == 44);
+                    CHECK((target.blts[i].second.first.left == 0) == (index % 7 == 3));   // grey
+                    std::string drawn;
+                    for (; line < font.lines.size() && font.lines[line].x - 100 < at.right && font.lines[line].x - 100 > at.left && font.lines[line].y - 50 < at.bottom; ++line) {
+                        const TestFont::Line& l = font.lines[line];
+                        CHECK(l.x >= icon.right && l.x - 100 + int(l.text.size()) * 7 <= at.right && l.y - 50 >= at.top && l.y - 50 + 16 <= at.bottom);
+                        CHECK((l.color == 0x17283b) == (index % 7 != 3));
+                        drawn += l.text + "|";
+                    }
+                    const std::string price = index ? "$" + std::to_string(100 * index) + "|" : "";
+                    if (index % 5 == 2) CHECK(drawn.find("...|" + price) != std::string::npos && drawn.compare(0, 14, "Instalaciones ") == 0);
+                    else if (index % 5 == 0) CHECK(drawn == name(index) + "|" + price);
+                    if (i != 0 && i != shown / 2 && i != shown - 1) continue;
+                    // the mouse: the corners of the drawn entry are its own, a step further is not
+                    for (const auto& [x, y, inside] : {std::tuple{at.left, at.top, true}, {at.right - 1, at.bottom - 1, true}, {at.right, at.top, false}, {at.left, at.bottom, false}}) {
+                        v->GZOnMouseMove(x, y, 0);
+                        CHECK((v->HighlightedIndex() == index) == inside);
+                    }
+                    v->GZOnMouseMove(at.left, at.top, 0);
+                    old->SetHighlightedItem(index);
+                    CHECK(callout.title == oldCallout.title && callout.text == oldCallout.text && callout.title.compare(0, name(index).size(), name(index)) == 0);
+                    CHECK(at.top + callout.avoid.top == -(lowbar::kEdge + lowbar::kGroupsHeight));   // above the groups, on none of them
+                    const int now = old->SelectedIndex();
+                    m.posted.clear(); host.sounds.clear();
+                    v->GZOnMouseUpL(at.left, at.top, 0); old->GZOnMouseUpL(0, 0, 0);
+                    const bool enabled = index % 7 != 3;
+                    CHECK(m.posted.size() == (enabled ? 2u : 0u) && host.sounds.size() == 2 && host.sounds[0] == host.sounds[1]);
+                    if (enabled) CHECK(m.posted[0].param1 == m.posted[1].param1 && m.posted[0].param2 == m.posted[1].param2 && m.posted[0].param3 == 1000u + index && m.posted[1].param3 == 1000u + index);
+                    CHECK(v->SelectedIndex() == (enabled ? index : now));
+                    v->GZOnMouseExit(nullptr);
+                }
+                CHECK(line == font.lines.size());
+            }
+            v->GZOnMouseMove(v->EntryRect(count - 1).right + 1, v->EntryRect(count - 1).top, 0);   // beside the last one
+            CHECK(v->HighlightedIndex() == -1 || (count - 1) % columns == columns - 1);
+            v->MakeItemVisible(1000); CHECK(v->GetScrollPosition() == 0);
+            v->MakeItemVisible(1000 + count - 1); CHECK(v->GetScrollPosition() == last);
+            if (count == 5000) {   // neither a drawing nor a step looks at more than the shown entries
+                const auto time = [](const auto& run) {
+                    const auto start = std::chrono::steady_clock::now();
+                    for (int i = 0; i < 200; ++i) run(i);
+                    return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / 200;
+                };
+                const double paint = time([&](int) { v->GZPaint(); });
+                const double step = time([&](int i) { v->GZOnMouseWheel(5, 5, 0, i % 2 ? 300 : -300); });
+                std::printf("shelf %dx%d, %d entries: a drawing %.1f us, a scroll step %.1f us\n", screenW, screenH, count, paint, step);
+                CHECK(paint < 5000 && step < 5000);
+            }
+            v->SetCalloutBox(nullptr); old->SetCalloutBox(nullptr);
+            cw->Release(); oldCw->Release();
+            old->Shutdown(); old->Release();
+            v->Release();
+            parent->Release();
+        }
 }
 
 int main() {
@@ -271,6 +392,8 @@ int main() {
     v->Shutdown();
     CHECK(fonts.font.refs == 1);
     parent->Release();
+    TestShelf(m, host, fonts.font);
+    CHECK(fonts.font.refs == 1);
     SetCatalogViewHost(nullptr);
     gz::SetWinFontSource(nullptr);
     if (!failures) std::printf("wincatalogview OK\n");

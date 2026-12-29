@@ -5,11 +5,14 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <map>
 #include <string>
 #include <vector>
 
 #include "app/NativeCheetahSpeed.h"
+#include "app/NativeFigures.h"
+#include "app/NativeSearch.h"
 #include "app/UiLook.h"
 #include "app/UiPlaces.h"
 #include "app/UiScriptText.h"
@@ -37,6 +40,7 @@ constexpr std::uint32_t kBar[] = {kPanelScript, 0x2bc90671, 0x69e3d347, 0xaa53e3
 struct Menu { std::uint32_t script, button; };
 constexpr Menu kMenus[] = {{0x09923283, 0x8991ee08}, {0xe9949936, 0x0991ee13}, {0xe99237ff, 0xa994824d}, {0x4992f764, 0xe991ee2f}, {0xc9930681, 0x0991ee39}, {0x899302fc, 0x6991ee42},
                            {0xe9923283, 0x49e95d2b}, {0xaaa44448, 0x8a32dddb}, {0xaa356502, 0xa9ed5617}, {0x6bb27447, 0xabb27a7a}, {0xcb95403e, 0xab9537b7}};
+constexpr std::uint32_t kGroups[] = {0xe99237ff, 0x4992f764, 0xc9930681};   // their buttons open lists of buildings
 constexpr std::uint32_t kBig[] = {0x2bc9060f, 0x4bc906b5, 0x6bc9065a, 0x6bc61f19, 0xcbc905cd, 0xcbc3c2b9, 0xaa1f1f57, kNews};
 
 struct Box {
@@ -180,6 +184,30 @@ void CheckParts(const Screen& screen, const Window& w, const std::vector<Window>
     if (room != had) { std::printf("%08x: a text has less room\n", w.id); CHECK(false); }
 }
 
+// The shelf with the groups on it, at its highest.
+Box Shelf(const Screen& screen) {
+    const native::lowbar::Shelf s = native::lowbar::ShelfFor(screen.width, screen.height);
+    return {s.left, s.top - native::lowbar::kGroupsHeight, s.right, s.bottom};
+}
+
+// The groups of a tool: in one row in the order of the old column, at their size, none on another, and the row is as wide as the shelf at most.
+void CheckGroups(const Screen& screen, const Window& row) {
+    const auto buttons = [](const Window& w, int Box::*along) {
+        std::vector<Part> all;
+        for (const Part& p : w.parts) if (p.Is("GZWinBtn") && p.id != 0xaaaa) all.push_back(p);
+        std::sort(all.begin(), all.end(), [&](const Part& a, const Part& b) { return a.at.*along < b.at.*along; });
+        return all;
+    };
+    const std::vector<Part> now = buttons(row, &Box::l), old = buttons(screen.shipped.at(row.script).front(), &Box::t);
+    CHECK(now.size() == old.size() && now.size() >= 3);
+    for (std::size_t i = 0; i < std::min(now.size(), old.size()); ++i) {
+        CHECK(now[i].id == old[i].id && now[i].at.W() == old[i].at.W() && now[i].at.H() == old[i].at.H());
+        CHECK(i == 0 || now[i].at.l >= now[i - 1].at.r + 2);
+    }
+    CHECK(row.at.W() <= Shelf(screen).W() && row.at.H() <= native::lowbar::kGroupsHeight);
+    CHECK(row.parts.front().id == native::lowbar::kMark && !row.parts.front().shown);   // behind them all
+}
+
 void CheckScreen(const Screen& screen) {
     const Box bar = screen.bar(), above{0, 0, screen.width, bar.t};
     // the panel, a mode's tools and what is right of them: together the whole bar, once
@@ -202,10 +230,15 @@ void CheckScreen(const Screen& screen) {
         const Box at = screen.Place(w);
         if (!at.In(above)) { std::printf("%dx%d menu %08x stands at %d,%d,%d,%d\n", screen.width, screen.height, script, at.l, at.t, at.r, at.b); CHECK(false); }
         for (const Part& p : w.parts)
-            if (p.id != 0xaaaa) CHECK(p.at.In({0, 0, w.at.W(), w.at.H()}) && !p.Is("GZWinBMP"));
+            if (p.id != 0xaaaa) CHECK(p.at.In({0, 0, w.at.W(), w.at.H()}) && (!p.Is("GZWinBMP") || p.id == native::lowbar::kMark));
+        const bool groups = std::find(std::begin(kGroups), std::end(kGroups), script) != std::end(kGroups);
+        CHECK(groups == std::any_of(w.parts.begin(), w.parts.end(), [](const Part& p) { return p.id == native::lowbar::kMark; }));
+        if (groups) CheckGroups(screen, w);
     }
     for (const std::uint32_t script : kBig)
         for (const Window& w : screen.scripts.at(script)) {
+            // My Sims have no shelf; the budget's taxes and its other page left of it have no room beside one at 720
+            const bool free = script == 0xaa1f1f57 || (screen.height == 720 && (w.id == 0xaa3ac002 || w.id == 0xca4c332d));
             const bool barred = std::any_of(modes.begin(), modes.end(), [&](const auto& m) { return std::find(m.begin(), m.end(), w.id) != m.end(); });
             if (barred) continue;
             const Box at = screen.Place(w);
@@ -216,8 +249,14 @@ void CheckScreen(const Screen& screen) {
                     std::printf("%dx%d %08x %08x: %08x stands at %d,%d,%d,%d\n", screen.width, screen.height, script, w.id, p.id, on.l, on.t, on.r, on.b);
                     CHECK(false);
                 }
+                if (!free && on.Meets(Shelf(screen))) { std::printf("%dx%d %08x %08x: %08x at %d,%d,%d,%d lies on the shelf\n", screen.width, screen.height, script, w.id, p.id, on.l, on.t, on.r, on.b); CHECK(false); }
             }
         }
+    // the panel's map and what is round it end left of the shelf; Search and Figures are clear of it
+    const Window& panel = screen.Get(kPanel);
+    for (const Part& p : panel.parts)
+        if (p.depth == 1 && p.at.t < native::lowbar::kRise && p.at.W() < native::lowbar::kPanelWidth) CHECK(!p.at.On(0, bar.b - panel.at.H()).Meets(Shelf(screen)));
+    CHECK(Shelf(screen).t >= native::kSearchHeight && Shelf(screen).r <= screen.width - native::kFiguresWidth - 8);
 }
 
 // A pack's own menu, for this size of the screen alone: it stands on the bar, and nothing but its anchor has changed.

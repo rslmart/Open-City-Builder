@@ -1149,6 +1149,8 @@ public:
     void AddRowsToItemList(const std::vector<BuildingRow>& rows, std::uint32_t itemType, std::multimap<int, cISC4CatalogItem*>& items);
     class cSC4WinCatalogView* CreateBuildingMenu(const BuildingList& list, const submenus::Request& request, const CatalogRows& rows);   // @ 0x10078d074
     void CancelPendingMenu();
+    void PlaceGroups();
+    bool LayOnShelf(class cSC4WinTertiaryMenuFrame& frame, class cISC4WinCatalogView& catalog, cIGZWin& sender);
     void InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32_t id, bool closeMenu, int facing = -1);   // @ 0x10078410a; ours: a lot's facing
     void Pick(const platform::ToolEvent* key = nullptr);   // ours: the key's command, on the windows' thread; key: the event, with its place
     void PickAt(int x, int y);   // ... and its step with the city, in the line of the tools' events
@@ -1402,6 +1404,7 @@ protected:
     std::uint32_t tertiaryMenuState_ = 0;               // +0x36c
     cRZCallbackTimer pickTextTimer_;                    // the "Pick" key's text at the cursor ends by itself
     platform::CityToken menuToken_;                     // port: the palette whose items the city has yet to list
+    std::uint32_t groupButton_ = 0;                     // port: the button of the secondary menu whose list is open or coming
     bool vehicleAsked_ = false;                         // ... or that waits for a chosen vehicle's answer
     bool menuPending_ = false;                          // ... tertiaryMenuState_ has its id meanwhile
     std::uint32_t toolChoices_ = 0;                     // port: the player's choices of a tool, each counted where it is made or sent

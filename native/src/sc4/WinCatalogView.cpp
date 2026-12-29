@@ -1,3 +1,6 @@
+#include <algorithm>
+
+#include "gz/RZDraw.h"
 #include "sc4/Submenus.h"
 #include "sc4/WinCatalogView.h"
 #include "sc4/WinTertiaryMenuFrame.h"
@@ -195,13 +198,26 @@ cRZPoint cSC4WinCatalogView::CalcPreferredSize(std::uint32_t itemCount) {
     return size;
 }
 
+void cSC4WinCatalogView::SetShelf(const CatalogShelf& shelf) {
+    shelf_ = shelf;
+    SetTextFontStyle(kCatalogShelfFontStyle);
+}
+
+cRZRect cSC4WinCatalogView::EntryRect(int index) const {
+    const int width = (area_.right - area_.left) / shelf_.columns, row = RowOf(index) - scroll_, left = index % shelf_.columns * width;
+    if (index < 0 || index >= count_ || row < 0 || row >= VisibleRows()) return {};
+    return {left, row * shelf_.entryHeight, left + width, (row + 1) * shelf_.entryHeight};
+}
+
 int cSC4WinCatalogView::VisibleRows() const {
+    if (IsShelf()) return (area_.bottom - area_.top) / shelf_.entryHeight;
     return ((area_.bottom - area_.top) + static_cast<int>(itemSpacing_)) / static_cast<int>(itemSpacing_ + itemHeight_);
 }
 
 void cSC4WinCatalogView::SetScrollPosition(int position) {
     const int visible = VisibleRows();
-    const int limit = count_ - visible;
+    const int rows = count_ == 0 ? 0 : RowOf(count_ - 1) + 1;
+    const int limit = rows - visible;
     const int clampedHigh = position < limit ? position : limit;
     const int clamped = clampedHigh >= 0 ? clampedHigh : 0;
     if (scroll_ != clamped) {
@@ -213,7 +229,7 @@ void cSC4WinCatalogView::SetScrollPosition(int position) {
         if (parent->QueryInterface(kCatalogViewScrollTargetIID, &target) && target) {
             // Windows 0x0079a6c8..0x0079a6f8: the parent menu frame's EnableScrollArrow (interface vslot 0x1c)
             auto* frame = static_cast<cISC4WinTertiaryMenuFrame*>(target);
-            frame->EnableScrollArrow(clampedHigh > 0, clamped < count_ - visible);
+            frame->EnableScrollArrow(clampedHigh > 0, clamped < rows - visible);
             frame->Release();
         }
     }
@@ -271,14 +287,22 @@ void cSC4WinCatalogView::SetHighlightedItem(int index) {
         title.AppendChars(money.data(), static_cast<std::uint32_t>(money.size()));
     }
     cRZPoint at;
-    at.x = static_cast<int>(itemWidth_) + 0x10;
-    at.y = static_cast<int>(itemHeight_) / 2 + static_cast<int>(itemSpacing_ + itemHeight_) * (highlighted_ - scroll_);
+    cRZRect avoid{0, 0, 0, 0};
+    if (IsShelf()) {   // over the shelf, above its middle: beside an entry it would lie on the next one
+        const cRZRect entry = EntryRect(highlighted_);
+        at.x = (entry.left + entry.right) / 2;
+        at.y = entry.top;
+        avoid.top = -entry.top - shelf_.clear;
+    } else {
+        at.x = static_cast<int>(itemWidth_) + 0x10;
+        at.y = static_cast<int>(itemHeight_) / 2 + static_cast<int>(itemSpacing_ + itemHeight_) * (highlighted_ - scroll_);
+    }
     WindowToScreenCoordinates(at.x, at.y);
-    constraint.left = at.x;
+    if (!IsShelf()) constraint.left = at.x;
     callout_->SetTitle(title);
     callout_->SetText(item->GetDescription());
     callout_->SetPointOfInterest(at);
-    callout_->SetAvoidanceRect(cRZRect{0, 0, 0, 0});
+    callout_->SetAvoidanceRect(avoid);
     callout_->SetConstraintRect(constraint);
     calloutWindow->ShowWindow();
 }
@@ -288,6 +312,7 @@ bool cSC4WinCatalogView::MakeItemVisible(std::uint32_t id) {
     int index = 0;
     for (cISC4CatalogItem* item : items_) {
         if (item->GetItemID() == id) {
+            index = RowOf(index);
             const auto position = static_cast<std::uint32_t>(index);
             if (position < static_cast<std::uint32_t>(scroll_)) {
                 SetScrollPosition(index);
@@ -301,7 +326,15 @@ bool cSC4WinCatalogView::MakeItemVisible(std::uint32_t id) {
     return false;
 }
 
-bool cSC4WinCatalogView::GZOnMouseMove(int, int y, std::uint32_t) {
+bool cSC4WinCatalogView::GZOnMouseMove(int x, int y, std::uint32_t) {
+    if (IsShelf()) {
+        const int end = std::min(count_, (scroll_ + VisibleRows()) * shelf_.columns);
+        int hit = scroll_ * shelf_.columns;
+        for (; hit < end; ++hit)
+            if (const cRZRect at = EntryRect(hit); x >= at.left && x < at.right && y >= at.top && y < at.bottom) break;
+        SetHighlightedItem(hit < end ? hit : -1);
+        return true;
+    }
     int row = (y - static_cast<int>(itemSpacing_) / 2) / static_cast<int>(itemHeight_ + itemSpacing_);
     if (row < 0 || (row += scroll_, count_ <= row)) row = -1;
     SetHighlightedItem(row);
@@ -348,31 +381,67 @@ bool cSC4WinCatalogView::GZOnMouseWheel(int x, int y, std::uint32_t modifiers, i
     return GZOnMouseMove(x, y, modifiers);
 }
 
+void cSC4WinCatalogView::DrawIcon(int index, int left, int top) {
+    cISC4CatalogItem* item = items_[index];
+    int sourceLeft;
+    const int width = static_cast<int>(itemWidth_);
+    if (!item->GetEnabled()) {
+        sourceLeft = 0;
+    } else if (index == highlighted_ || (index == flashIndex_ && (flashCount_ & 1))) {
+        sourceLeft = width * 3;
+    } else {
+        sourceLeft = width << (index == selected_ ? 1 : 0);
+    }
+    const cRZRect source{sourceLeft, 0, sourceLeft + width, static_cast<int>(itemHeight_)};
+    const cRZRect dest{left, top, left + width, top + static_cast<int>(itemHeight_)};
+    if (drawBuffer_ && drawBuffer_->Lock(0x8010)) {
+        ICatalogViewHost* host = CatalogViewHost();
+        if (!host || !host->BlitIcon(drawBuffer_, item->GetIcon(), source, dest))
+            drawBuffer_->Blt(static_cast<IWinBuffer*>(item->GetIcon()), source, dest);   // vslot 0xf8; the icon is a buffer
+        drawBuffer_->Unlock(0x8010);
+    }
+}
+
+void cSC4WinCatalogView::DrawEntry(int index) {
+    cISC4CatalogItem* item = items_[index];
+    cRZRect at = EntryRect(index);
+    at = {at.left + drawArea_.left, at.top + drawArea_.top, at.right + drawArea_.left, at.bottom + drawArea_.top};
+    cIGZBuffer* ground = index == selected_ ? shelf_.marked : index == highlighted_ && item->GetEnabled() ? shelf_.pointed : nullptr;
+    if (auto* context = static_cast<gz::cIGZDrawContext*>(drawContext_); context && ground)
+        RZDrawBltEdge(context, ground, {0, 0, static_cast<int>(ground->Width()) / 3, static_cast<int>(ground->Height()) / 3},
+                      {at.left + 1, at.top, at.right - 1, at.bottom}, true);
+    if (item->GetIcon()) DrawIcon(index, at.left + 4, at.top + (shelf_.entryHeight - static_cast<int>(itemHeight_)) / 2);
+    if (!font_) return;
+    // the name's words on one line, or on two with what is too much cut off (the callout has it whole), and the price
+    const int left = at.left + static_cast<int>(itemWidth_) + 8, width = at.right - 4 - left, height = font_->GlyphHeight();
+    const cIGZString& name = item->GetName();
+    const std::uint32_t first = font_->WordsToFitInWidth(name.Data(), name.Strlen(), width, nullptr, 2);
+    cRZString lines[3];
+    int count = 0;
+    lines[count++].AssignFromChars(name.Data(), first);
+    if (first < name.Strlen()) {
+        cRZString& rest = lines[count++];
+        rest.AssignFromChars(name.Data() + first, name.Strlen() - first);
+        font_->FormatForEllipsis(rest, cRZString("..."), {0, 0, width, height}, false);
+    }
+    if (item->GetCost() != 0 && g_host) lines[count++] = cRZString(g_host->MakeMoneyString(item->GetCost()).c_str());
+    const std::uint32_t ink = ConvertPackedRGBToNative(item->GetEnabled() ? 0x17283b : 0x808a94);
+    int y = at.top + (shelf_.entryHeight - count * height) / 2;
+    for (int i = 0; i < count; ++i, y += height) font_->DrawText(drawBuffer_, left, y, lines[i].Data(), lines[i].Strlen(), ink, gz::kWinUnsetTextColor, nullptr, 0);
+}
+
 bool cSC4WinCatalogView::GZPaint() {
-    int y = drawArea_.top;
     const int rows = VisibleRows();
+    if (IsShelf()) {
+        for (int i = scroll_ * shelf_.columns; i < std::min(count_, (scroll_ + rows) * shelf_.columns); ++i) DrawEntry(i);
+        return true;
+    }
+    int y = drawArea_.top;
     for (int i = 0; i < rows; ++i) {
         const int index = scroll_ + i;
         if (count_ <= index) return true;
-        cISC4CatalogItem* item = items_[index];
-        if (cIGZUnknown* icon = item->GetIcon()) {
-            int sourceLeft;
-            const int width = static_cast<int>(itemWidth_);
-            if (!item->GetEnabled()) {
-                sourceLeft = 0;
-            } else if (index == highlighted_ || (index == flashIndex_ && (flashCount_ & 1))) {
-                sourceLeft = width * 3;
-            } else {
-                sourceLeft = width << (index == selected_ ? 1 : 0);
-            }
-            const cRZRect source{sourceLeft, 0, sourceLeft + width, static_cast<int>(itemHeight_)};
-            const cRZRect dest{drawArea_.left, y, drawArea_.left + width, y + static_cast<int>(itemHeight_)};
-            if (drawBuffer_ && drawBuffer_->Lock(0x8010)) {
-                ICatalogViewHost* host = CatalogViewHost();
-                if (!host || !host->BlitIcon(drawBuffer_, icon, source, dest))
-                    drawBuffer_->Blt(static_cast<IWinBuffer*>(icon), source, dest);   // vslot 0xf8; the icon is a buffer
-                drawBuffer_->Unlock(0x8010);
-            }
+        if (items_[index]->GetIcon()) {
+            DrawIcon(index, drawArea_.left, y);
             y += static_cast<int>(itemHeight_ + itemSpacing_);
         }
     }

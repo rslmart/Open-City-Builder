@@ -3143,6 +3143,13 @@ int RunScenario(const std::string& path) {
                 for (int i = 0; catalog && i < catalog->GetItemCount(); ++i) {
                     sc4::cISC4CatalogItem* item = catalog->ItemAt(i);
                     std::printf("menuitem type %08x id %08x %s\n", item->GetItemType(), item->GetItemID(), item->GetName().ToChar());
+                    if (!catalog->IsShelf()) continue;
+                    cRZRect at = catalog->EntryRect(i);   // on the screen; the others are scrolled out
+                    if (at.right == at.left) continue;
+                    catalog->WindowToScreenCoordinates(at.left, at.top);
+                    catalog->WindowToScreenCoordinates(at.right, at.bottom);
+                    std::printf("menuentry %d id %08x at %d,%d,%d,%d enabled %d selected %d\n", i, item->GetItemID(), at.left, at.top, at.right, at.bottom,
+                                item->GetEnabled(), i == catalog->SelectedIndex());
                 }
             }
         } else if (command == "daynight") {   // daynight HEXID: the city view's day / night menu button (ca35cb74 cycle, ca35cb76 day, ca35cb78 night), in process

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "gz/WinFont.h"
+#include "rz/cRZAutoRefCount.h"
 #include "rz/cRZCallbackTimer.h"
 #include "sc4/CatalogItem.h"
 #include "sc4/ISC4WinCalloutBox.h"
@@ -22,6 +23,7 @@ constexpr std::uint32_t kCatalogMsgScroll = 0xca35e4ba;             // param1 = 
 constexpr std::uint32_t kCatalogMsgItemChosen = 0x49d993d4;         // command: type, id
 constexpr std::uint32_t kCatalogSoundScroll = 0x2a5c322b, kCatalogSoundDisabled = 0xaa62c9d5;
 constexpr std::uint32_t kCatalogDefaultFontStyle = 0x68963c4c;
+constexpr std::uint32_t kCatalogShelfFontStyle = 0x4a809917;   // port: GenBodyMedium, upright
 
 
 class ICatalogViewHost {
@@ -35,6 +37,13 @@ public:
 };
 ICatalogViewHost* CatalogViewHost();
 void SetCatalogViewHost(ICatalogViewHost* host);
+
+// Port, the look "Modern": the list as a shelf (app/UiPlaces.h lowbar::Shelf): entries side by side, each with its icon, name and price.
+struct CatalogShelf {
+    int columns = 0, entryHeight = 0;             // no columns: the original's list
+    int clear = 0;                                // the callout stands this far above the entries
+    cRZAutoRefCount<cIGZBuffer> marked, pointed;  // the grounds of the active entry and of the one under the mouse, 3 x 3 tiles
+};
 
 class cISC4WinCatalogView : public cIGZUnknown {
 public:
@@ -58,6 +67,7 @@ public:
     virtual bool MakeItemVisible(std::uint32_t id) = 0;                 // [20]
     virtual bool FlashItemByID(std::uint32_t id, std::uint32_t count, std::uint32_t period) = 0;   // [21]
     virtual void SetCalloutBox(cISC4WinCalloutBox* box) = 0;            // [22]
+    virtual void SetShelf(const CatalogShelf& shelf) = 0;               // port: scroll positions count rows of entries from then on
 };
 
 class cSC4WinCatalogView : public cISC4WinCatalogView, public cGZWin {
@@ -102,6 +112,11 @@ public:
     bool FlashItemByID(std::uint32_t id, std::uint32_t count, std::uint32_t period) override;   // @ 0x1002fd6f8
     void SetCalloutBox(cISC4WinCalloutBox* box) override;   // @ 0x1002fd41a
 
+    void SetShelf(const CatalogShelf& shelf) override;
+    // An entry's place on the shelf, in the window; empty while it is scrolled out. The drawing, the mouse and the callout have it from here.
+    cRZRect EntryRect(int index) const;
+    bool IsShelf() const { return shelf_.columns > 0; }
+
     void SetHighlightedItem(int index);                // @ 0x1002fda84
     cISC4CatalogItem* ItemAt(int index) const { return index >= 0 && index < static_cast<int>(items_.size()) ? items_[index] : nullptr; }   // kits
     void ChangeScrollPos(int delta);                   // @ 0x1002fd968
@@ -116,6 +131,11 @@ public:
 
 private:
     int VisibleRows() const;
+    int RowOf(int index) const { return IsShelf() ? index / shelf_.columns : index; }
+    void DrawIcon(int index, int left, int top);
+    void DrawEntry(int index);
+
+    CatalogShelf shelf_;
 
     std::vector<cISC4CatalogItem*> items_;   // +0x158 (each holds a reference)
     int count_ = 0;                          // +0x170

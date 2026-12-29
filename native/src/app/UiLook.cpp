@@ -363,6 +363,15 @@ void BarBox(Canvas& c, int, int) {
     c.Fill(Path().Box(1.3f, 1.3f, 46.7f, 46.7f, 8), kEdge);
     c.Fill(Path().Box(2.8f, 2.8f, 45.2f, 45.2f, 6.5f), kGlassTop);
 }
+// The grounds of a shelf's entries, and of its open group, in 3 x 3 tiles: the active one, the one under the mouse.
+void Marked(Canvas& c, int, int) {
+    c.Fill(Path().Box(0, 0, 24, 24, 5), kSelected);
+    c.Fill(Path().Box(2, 2, 22, 22, 3.5f), kEdge);
+}
+void Pointed(Canvas& c, int, int) {
+    c.Fill(Path().Box(0, 0, 24, 24, 5), Faded(kRim, 0.5f));
+    c.Fill(Path().Box(1, 1, 23, 23, 4), kField);
+}
 void Mode(Canvas& c, int state, const Symbol& symbol) { Oval(c, state, 22, 19.5f, 21, 17.5f, symbol, 19.5f, 23); }
 void Lesser(Canvas& c, int state, const Symbol& symbol) { Oval(c, state, 21, 16.5f, 18, 14, symbol, 16.5f, 18); }
 
@@ -453,6 +462,10 @@ const std::vector<Recipe>& UiLookRecipes() {
         {lowbar::kPictures, lowbar::kMore, 44, 36, 4, 1, false, [](Canvas& c, int s, int) { Lesser(c, s, native::kMore); }},
         {lowbar::kPictures, lowbar::kDemand, 42, lowbar::kHeight, 4, 1, false, Demand<lowbar::kBarsTop, lowbar::kBarsHeight, lowbar::kHeight>},
         {lowbar::kPictures, lowbar::kBox, 48, 48, 1, 1, false, BarBox},
+        {lowbar::kPictures, lowbar::kMarked, 24, 24, 1, 1, false, Marked},
+        {lowbar::kPictures, lowbar::kPointed, 24, 24, 1, 1, false, Pointed},
+        {lowbar::kPictures, lowbar::kScrollUp, 24, 24, 4, 1, false, [](Canvas& c, int s, int) { Square(c, s, 1, 1, 22, 21, 5, kUp, 17); }},
+        {lowbar::kPictures, lowbar::kScrollDown, 24, 24, 4, 1, false, [](Canvas& c, int s, int) { Square(c, s, 1, 1, 22, 21, 5, kDown, 17); }},
     };
     return recipes;
 }

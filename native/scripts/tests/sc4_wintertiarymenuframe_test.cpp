@@ -311,16 +311,30 @@ int main() {
         iface->GetContentRect(content);
         CHECK_RECT(content, 0, 7, 2, 47);
 
-        {   // port: over a button of the low bar the frame's foot is where it is told, and its top on the screen
-            auto* onBar = new TestFrame(&mgr);
-            mgr.AddWindowToValidList(onBar);
-            onBar->AddRef();
-            onBar->SetArea(0, 0, 90, 300);
-            onBar->StandOn(400, 632);
-            CHECK_RECT(onBar->GetArea(), 310, 332, 400, 632);
-            onBar->StandOn(400, 200);
-            CHECK_EQ(onBar->GetT(), 10);
-            onBar->Release();
+        {   // port: as a shelf all of it takes the mouse, the list has what the edges and the arrows leave, and each arrow half of the height
+            auto* shelf = new TestFrame(&mgr);
+            mgr.AddWindowToValidList(shelf);
+            shelf->AddRef();
+            const int refs = background->refs;
+            shelf->LayShelf({196, 466, 748, 632}, 8, 24, background, background, background);
+            CHECK_EQ(background->refs, refs + 3);
+            CHECK_RECT(shelf->GetArea(), 196, 466, 748, 632);
+            shelf->CalcAbsoluteArea();
+            cRZRect list{};
+            shelf->GetContentRect(list);
+            CHECK_RECT(list, 8, 8, 520, 158);
+            for (const auto& [x, y, inside] : {std::tuple{0, 0, true}, {551, 165, true}, {300, 3, true}, {552, 80, false}, {300, 166, false}, {-1, 80, false}})
+                CHECK_EQ(shelf->IsPointInWindowWindowCoordinates(x, y), inside);
+            for (const auto& [y, way] : {std::pair{30, ~std::uint64_t{0}}, {130, std::uint64_t{1}}}) {
+                mgr.routed.clear();
+                shelf->GZOnMouseMove(530, y, 0);
+                shelf->GZOnMouseDownL(530, y, 0);
+                shelf->GZOnMouseUpL(530, y, 0);
+                CHECK(mgr.routed.size() == 1 && mgr.routed[0].message.type == kWinTertiaryMenuScrollMsg && mgr.routed[0].message.param1 == way);
+            }
+            mgr.routed.clear();
+            shelf->Release();
+            CHECK_EQ(background->refs, refs);
         }
 
         // Back to the first configuration for the point and paint tests.
