@@ -633,8 +633,8 @@ public:
     virtual cSC4NetworkOccupant* PlacedNetworkOccupantAt(std::uint32_t /*x*/, std::uint32_t /*z*/, std::uint32_t /*typeMask*/) { return nullptr; }
     // port (mod "realistic"): the cell is on a one-way ring that counts as a roundabout (cSC4TrafficSimulator::Roundabout).
     virtual bool OnRoundabout(std::uint32_t /*x*/, std::uint32_t /*z*/) { return false; }
-    // port: a traffic circle came or went on the cell: its road capacity is worked out again (DoConnectionsChanged).
-    virtual void TrafficCircleToggled(std::uint32_t /*x*/, std::uint32_t /*z*/) {}
+    // port: a traffic circle came or went on the cell (cSC4TrafficSimulator::SetTrafficCircle).
+    virtual void TrafficCircleToggled(std::uint32_t /*x*/, std::uint32_t /*z*/, bool /*circle*/) {}
     // SL::spSurfaceWater vslot 0x28: the water surface height at a terrain vertex (or below every height when dry).
     virtual float WaterSurfaceAtVertex(std::int32_t /*x*/, std::int32_t /*z*/) { return -3.4e38f; }
     // sNetworkTypeInfo[type] +0: 1 = simple edge subtypes, 2 = complex ones, 0 = none.

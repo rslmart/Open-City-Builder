@@ -1027,7 +1027,7 @@ struct CircleCity final : HighwayCity, INetworkToolHost, INetworkOccupantHost {
         return it->second;
     }
     bool OnRoundabout(std::uint32_t x, std::uint32_t z) override { return sim.Roundabout(int(x), int(z)); }
-    void TrafficCircleToggled(std::uint32_t x, std::uint32_t z) override { sim.DoConnectionsChanged(int(x), int(z), int(x), int(z)); }
+    void TrafficCircleToggled(std::uint32_t x, std::uint32_t z, bool circle) override { sim.SetTrafficCircle(int(x), int(z), circle); }
     bool RemoveNetworkOccupant(cSC4NetworkOccupant* piece) override {
         sim.DoNetworkOccupantChanged(piece, false);
         return map.HandleRemoveNetworkOccupant(&view);
@@ -1080,6 +1080,7 @@ void TestTrafficCircles() {
         CHECK(kept() && on.Light(0) == 2 && on.looks == 0);
         CHECK(on.Click() && on.Cross()->IsTrafficCircle() && kept() && on.looks == 1);
         for (int side = 0; side < 4; ++side) CHECK(on.Light(side) == 0);
+        CHECK(on.Capacity(8, 8) == 700 && on.Capacity(7, 8) == 800 && on.Capacity(6, 8) == 900);   // as they were, until the traffic step
         const std::vector<int> circled = on.Whole();
         CHECK(on.Capacity(8, 8) == 800 && on.Capacity(7, 8) == 900 && on.Capacity(6, 8) == 1000 && on.Capacity(8, 7) == 900 && on.Capacity(8, 6) == 1000);
         on.sim.DoConnectionsChanged(0, 0, 15, 15);   // the click's own update is the whole city's

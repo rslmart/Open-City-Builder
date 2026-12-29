@@ -597,6 +597,7 @@ public:
     // trip states (16 - 19) count work units per call, the others stop when the timer runs out.
     bool WorkOnSimCycle(const cSC4LimitTimer& timer);
     void DoConnectionsChanged(int x1, int z1, int x2, int z2);     // 0x0071A860
+    void SetTrafficCircle(int x, int z, bool circle);   // port: a click made or ended one; the capacities follow at the next traffic step
     void DoNetworkOccupantChanged(cSC4NetworkOccupant* occupant, bool inserted);   // DoMessage 0x99ef1142 / 0x99ef1143
     // 0x007140E0 (i386 0x0005dcd6): a tunnel portal's record, keyed by its cell: the other portal's cell, the travel types it
     // carries and the cost of the passage per travel type (inserted), or the record goes (removed).

@@ -3152,7 +3152,7 @@ bool cSC4NetworkTool::ToggleTrafficCircle(const SC4PointU& at) {
                         (piece->HasTrafficCircleMark() || (TrafficCircleFits(*piece, at.x, at.z) && !host->OnRoundabout(at.x, at.z)));
     if (change) {
         piece->SetTrafficCircleMark(!piece->HasTrafficCircleMark());
-        host->TrafficCircleToggled(at.x, at.z);
+        host->TrafficCircleToggled(at.x, at.z, piece->IsTrafficCircleOffRing());
     }
     if (piece) piece->Release();
     return change;

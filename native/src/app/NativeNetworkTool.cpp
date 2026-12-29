@@ -525,9 +525,8 @@ public:
         auto* traffic = Traffic();
         return traffic && traffic->Roundabout(static_cast<int>(x), static_cast<int>(z));
     }
-    void TrafficCircleToggled(std::uint32_t x, std::uint32_t z) override {
-        const int cx = static_cast<int>(x), cz = static_cast<int>(z);
-        if (auto* traffic = Traffic()) traffic->DoConnectionsChanged(cx, cz, cx, cz);
+    void TrafficCircleToggled(std::uint32_t x, std::uint32_t z, bool circle) override {
+        if (auto* traffic = Traffic()) traffic->SetTrafficCircle(static_cast<int>(x), static_cast<int>(z), circle);
     }
     int InsertNetworkOccupant(sc4::cSC4NetworkOccupant* occupant, std::uint32_t data) override {
         sc4::cISC4OccupantManager* occupants = Occupants();

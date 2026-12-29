@@ -1708,7 +1708,7 @@ int main() {
                 if (auto it = pieces.find(x | (z << 16)); it != pieces.end()) RemoveNetworkOccupant(it->second);
             }
             cSC4NetworkOccupant* PlacedNetworkOccupantAt(std::uint32_t x, std::uint32_t z, std::uint32_t types) override { return NetworkOccupantAt(x, z, types); }
-            void TrafficCircleToggled(std::uint32_t, std::uint32_t) override { ++toggled; }
+            void TrafficCircleToggled(std::uint32_t, std::uint32_t, bool) override { ++toggled; }
             ~City() override { for (auto& entry : pieces) entry.second->Release(); }
         } city;
         city.typeInfo.penX = 1;

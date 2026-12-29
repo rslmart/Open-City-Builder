@@ -1160,6 +1160,13 @@ void cSC4TrafficSimulator::SumBridge(int x, int z, std::array<BridgeLevel, 2>& l
     for (BridgeLevel& level : levels) level.volume += rest;
 }
 
+void cSC4TrafficSimulator::SetTrafficCircle(int x, int z, bool circle) {
+    NetworkInfo* info = FindNetworkInfo(1, x, z);
+    if (!info) return;
+    info->circle = circle;
+    InvalidateIntersectionData(x, z, x, z);
+}
+
 // §4.6: car capacity falls near intersections (the tuned factors 0.7 / 0.8 / 0.9 at 0 / 1 / 2 cells).
 // Port (mod "realistic"): a roundabout's cells are no intersections. A road changed beside a ring reaches the ring's far side (5)
 // and its approaches (n - 1 = 2); the dirty rectangle, DoConnectionsChanged's 2 cells and n + 2 more, covers both. A bridge's
