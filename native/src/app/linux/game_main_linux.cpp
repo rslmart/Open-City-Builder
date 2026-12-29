@@ -3346,7 +3346,7 @@ int RunScenario(const std::string& path) {
             const platform::CityExclusive onCity("script");
             sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
             sc4::cSC4ViewInputControl* tool = view ? view->GetCurrentViewInputControl() : nullptr;
-            if (auto* lot = dynamic_cast<sc4::cSC4ViewInputControlPlaceLot*>(tool)) std::printf("toolinhand %s: lot %08x facing %d\n", tag.c_str(), lot->LotConfigurationId(), lot->InitialFacing());
+            if (auto* lot = dynamic_cast<sc4::cSC4ViewInputControlPlaceLot*>(tool)) std::printf("toolinhand %s: lot %08x facing %d\n", tag.c_str(), lot->LotConfigurationId(), lot->Facing());
             else if (auto* zone = dynamic_cast<sc4::cSC4ViewInputControlZone*>(tool)) std::printf("toolinhand %s: zone %d\n", tag.c_str(), zone->ZoneType());
             else if (auto* net = dynamic_cast<sc4::cSC4ViewInputControlNetworkTool*>(tool)) std::printf("toolinhand %s: network %u\n", tag.c_str(), net->NetworkType());
             else std::printf("toolinhand %s: %s\n", tag.c_str(), tool ? typeid(*tool).name() : "none");

@@ -585,10 +585,15 @@ struct Picked {
     std::uint32_t id = 0;        // a lot's configuration (the menu item's number), a network's type, a zone's type
     int facing = 0;              // a lot's
     bool enabled = true;         // a lot: its menu item's; false with the item's name and its text, which ends in the reason
+    int cellX = -1, cellZ = -1;        // what was read: the cell, its zone and its lot's configuration (0: none)
+    std::uint32_t zone = 0, lot = 0;
     std::string name, text;
 };
-// A network piece gives its first type; a zoned cell (what grew on it too) its zone; else the lot that was placed.
-// networks: one bit for each type the piece has; zone: the cell's; lot: its configuration, 0 without one.
+// A network piece gives its first type; a building of the menus its lot, whatever zone its cells have; else a zoned cell (what grew on it too)
+// its zone. networks: one bit for each type the piece has; zone: the cell's; lot: the menu item of the building that stands there, 0 without one.
+// The occupant groups that the building menus list (DoTransportMenu, DoUtilitiesMenu, kCivicCatalogs): a building with none of them is in no menu.
+inline constexpr std::uint32_t kMenuBuildingGroups[] = {0x1006, 0x150b, 0x1500, 0x1501, 0x1502, 0x1503, 0x1504, 0x1505, 0x1506, 0x1507, 0x150a,
+                                                        0x1300, 0x130a, 0x1519, 0x1508, 0x1400, 0x1401, 0x1402};
 Picked PickedOf(std::uint32_t networks, std::uint32_t zone, std::uint32_t lot, int facing);
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1118,8 +1123,8 @@ public:
     void AddRowsToItemList(const std::vector<BuildingRow>& rows, std::uint32_t itemType, std::multimap<int, cISC4CatalogItem*>& items);
     class cSC4WinCatalogView* CreateBuildingMenu(const BuildingList& list, const submenus::Request& request, const CatalogRows& rows);   // @ 0x10078d074
     void CancelPendingMenu();
-    void InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32_t id, bool closeMenu, int facing = 0);   // @ 0x10078410a; ours: a lot's facing
-    void Pick();                 // ours: the key's command, on the windows' thread
+    void InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32_t id, bool closeMenu, int facing = -1);   // @ 0x10078410a; ours: a lot's facing
+    void Pick(const platform::ToolEvent* key = nullptr);   // ours: the key's command, on the windows' thread; key: the event, with its place
     void PickAt(int x, int y);   // ... and its step with the city, in the line of the tools' events
     void SetCursorTextPosition3D(const cS3DVector3& position) override;   // @ 0x100791cc4
 
@@ -1363,7 +1368,7 @@ protected:
     CatalogState* tertiaryState_ = nullptr;             // +0x370
     cIGZWin* tertiaryMenu_ = nullptr;                   // +0x360 (referenced)
     std::uint32_t tertiaryMenuState_ = 0;               // +0x36c
-    std::chrono::steady_clock::time_point pickTextUntil_{};   // the tools' thread: the "Pick" key's text stays to here
+    cRZCallbackTimer pickTextTimer_;                    // the "Pick" key's text at the cursor ends by itself
     platform::CityToken menuToken_;                     // port: the palette whose items the city has yet to list
     bool vehicleAsked_ = false;                         // ... or that waits for a chosen vehicle's answer
     bool menuPending_ = false;                          // ... tertiaryMenuState_ has its id meanwhile

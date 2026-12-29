@@ -806,6 +806,20 @@ int main() {
     CHECK(tool->Release() == 0);
     tool = nullptr;
 
+    // --- ours (the "Pick" key): a facing that was set ------------------------------------------------
+    host.lots.canCreateResult = 8;   // the street is east of the lot (above)
+    host.demolition.result = true;
+    host.view.pick[0] = 48.0f;
+    host.view.pick[2] = 48.0f;
+    for (int facing = -1; facing < 4; ++facing) {   // -1: none was set; a set one, 0 too, stays where a street turns the lot
+        auto* kept = new cSC4ViewInputControlPlaceLot(0, 0x11111111, 0, false);
+        kept->AddRef();
+        kept->SetFacing(facing);   // -1: none was set, the street's choice
+        CHECK(kept->Init() && kept->OnMouseMove(14, 14, 0) && kept->Facing() == (facing < 0 ? 1 : facing));
+        kept->Shutdown();
+        kept->Release();
+    }
+
     // --- building-type mode and the commit path ----------------------------------------------------
     host.server.added.clear();
     host.view.costSet.clear();

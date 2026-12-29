@@ -473,7 +473,9 @@ public:
     std::uint32_t BuildingType() const { return buildingType_; }
     std::uint32_t PreviewBuildingType() const { return previewBuildingType_; }
     int Facing() const { return facing_; }
-    void SetFacing(int facing) { facing_ = initialFacing_ = facing & 3; }   // ours (the "Pick" key): as the rotate keys leave it
+    // Ours (the "Pick" key): as the rotate keys leave it, and no street turns it (GetAutomaticFacingAndCellCoverage) until such a key does.
+    // Below 0 (a menu's): none is set, a street may turn it
+    void SetFacing(int facing) { if (facing >= 0) facing_ = initialFacing_ = facing & 3, keepsFacing_ = true; }
     int InitialFacing() const { return initialFacing_; }
     int FeedbackFacing() const { return feedbackFacing_; }
     bool TollBoothMode() const { return tollBoothMode_; }
@@ -534,6 +536,7 @@ private:
     int toolKind_ = 0;                                               // +0x48
     std::uint32_t lotConfigurationId_ = 0;                           // +0x4c
     std::uint32_t buildingType_ = 0;                                 // +0x50
+    bool keepsFacing_ = false;                                       // ours: SetFacing
     int initialFacing_ = 0;                                          // +0x54 (i386 +0x38; the rotate keys set it)
     int facing_ = 0;                                                 // +0x58
     int feedbackFacing_ = -1;                                        // +0x5c

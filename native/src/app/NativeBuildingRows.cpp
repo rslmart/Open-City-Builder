@@ -94,7 +94,7 @@ std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, co
         // Shown when one occupant group is included and none is excluded. memo.submenus.dll (Windows 007f0073) decides first
         // where its submenus and rules place the building, the occupant groups only when they leave it open.
         std::vector<std::uint32_t> groups;
-        const int inMenu = only ? 1 : sc4::submenus::On() ? sc4::submenus::BuildingInMenu(holder, request) : 2;
+        const int inMenu = !sc4::submenus::On() ? 2 : !only ? sc4::submenus::BuildingInMenu(holder, request) : sc4::submenus::InAnyMenu(holder) ? 1 : 2;
         const bool listed = inMenu == 1 || (inMenu == 2 && cSCPropertyHelp::GetPropertyValue(holder, kPropOccupantGroups, groups) &&
                                             AnyIn(groups, include) && !AnyIn(groups, exclude));
         std::uint32_t lot = 0;

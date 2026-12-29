@@ -1464,9 +1464,7 @@ sc4::Picked PickedAt(int x, int y, bool rewardsUnlocked) {
     std::uint32_t networks = 0;
     IOccupantFilter* filter = renderer->CreateFilter(1);
     IPickResult* result = filter ? renderer->Pick(x, y, filter) : nullptr;
-    void* raw = nullptr;
-    if (cIGZUnknown* object = result ? result->GetObject() : nullptr; object && object->QueryInterface(kGZIID_cISC4Occupant, &raw)) {
-        auto* occupant = static_cast<sc4::cISC4Occupant*>(raw);
+    if (sc4::cISC4Occupant* occupant = result ? AsOccupant(result->GetObject()) : nullptr) {
         if (auto* piece = dynamic_cast<cSC4NetworkOccupant*>(occupant)) {   // a bridge and a tunnel are pieces too
             for (std::uint32_t type = 0; type < 13; ++type) networks |= piece->IsOfType(type) ? 1u << type : 0u;
         } else if (occupant->GetType() == kOccupantTypePowerPole) {
@@ -1482,14 +1480,16 @@ sc4::Picked PickedAt(int x, int y, bool rewardsUnlocked) {
     if (result) result->Release();
     if (filter) filter->Release();
     if (cellX < 0) return {};
+    // A building of the menus (its row: one of their groups, a lot, and shown) wins over the zone that its cells may still have.
     cSC4Lot* lot = NativeLotAtCell(cellX, cellZ, false);
-    cISC4LotConfigurationRef* placed = lot ? lot->GetLotConfiguration() : nullptr;
-    sc4::Picked seen = sc4::PickedOf(networks, host->ZoneTypeAt(cellX, cellZ), placed ? placed->GetID() : 0, lot ? lot->GetFacing() : 0);
-    if (seen.kind != sc4::Picked::kLot) return seen;
-    const std::uint32_t building = lot->GetBuildingType(false);
-    const std::vector<sc4::BuildingRow> rows = building ? BuildingRows({}, {}, rewardsUnlocked, {}, building) : std::vector<sc4::BuildingRow>();
-    if (rows.empty()) return {};   // not a building of the menus
-    seen.id = rows[0].id, seen.enabled = rows[0].enabled, seen.name = rows[0].name, seen.text = rows[0].description;
+    const std::uint32_t building = lot ? lot->GetBuildingType(false) : 0;
+    const std::set<std::uint32_t> groups(std::begin(sc4::kMenuBuildingGroups), std::end(sc4::kMenuBuildingGroups));
+    const std::vector<sc4::BuildingRow> rows = building ? BuildingRows(groups, {}, rewardsUnlocked, {}, building) : std::vector<sc4::BuildingRow>();
+    const std::uint32_t zone = host->ZoneTypeAt(cellX, cellZ);
+    sc4::Picked seen = sc4::PickedOf(networks, zone, rows.empty() ? 0 : rows[0].id, lot ? lot->GetFacing() : 0);
+    if (seen.kind == sc4::Picked::kLot) seen.enabled = rows[0].enabled, seen.name = rows[0].name, seen.text = rows[0].description;
+    cISC4LotConfigurationRef* const stands = lot ? lot->GetLotConfiguration() : nullptr;
+    seen.cellX = cellX, seen.cellZ = cellZ, seen.zone = zone, seen.lot = stands ? stands->GetID() : 0;
     return seen;
 }
 

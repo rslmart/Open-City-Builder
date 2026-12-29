@@ -280,10 +280,12 @@ struct FakeAccelerator final : cIGZWinKeyAccelerator {
     std::uint32_t Release() override { return --refs; }
     bool Init() override { return true; }
     bool Shutdown() override { return true; }
-    bool RegisterAccelerator(std::uint32_t, std::uint32_t) override { return true; }
+    bool RegisterAccelerator(std::uint32_t key, std::uint32_t command) override { registered.emplace_back(key, command); return true; }
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> registered;
+    std::uint32_t withModifier = 0;   // a key that a key pack binds with Shift, Control or Alt alone
     bool RegisterAccelerator(std::uint32_t, const cGZMessage&) override { return true; }
     bool UnregisterAccelerator(std::uint32_t) override { return true; }
-    bool IsAcceleratorPresent(std::uint32_t, bool, bool) override { return false; }
+    bool IsAcceleratorPresent(std::uint32_t key, bool withModifiers, bool) override { return !withModifiers && key == withModifier; }
     bool TestForAccelerator(const cGZMessage&, std::uint32_t&) override { return false; }
     bool TestForAccelerator(const cGZMessage&, cGZMessage&) override { return false; }
     // The overload the view's key path (0x100784ed5) uses: key, modifiers, key-down flag, out command.
@@ -1311,7 +1313,8 @@ struct FakeHost final : IView3DWinHost {
     cSC4ViewInputControl* CreateQueryTool(int, std::uint32_t) override { return toolToCreate; }
     cSC4ViewInputControl* CreateLabelTool() override { return toolToCreate; }
     cSC4ViewInputControl* CreateSignLabelDemolishTool() override { return toolToCreate; }
-    bool CursorOverView(cIGZWin*, int& x, int& y) override { x = 33; y = 44; return true; }
+    int cursorX = 33;
+    bool CursorOverView(cIGZWin*, int& x, int& y) override { x = cursorX; y = 44; return true; }
     int signTools = 0, saves = 0, regionRequests = 0;
     bool lastSaveAnnounce = false, lastSaveAlternate = false;
     cSC4ViewInputControl* CreateSignTool() override { ++signTools; return toolToCreate; }
@@ -3069,12 +3072,23 @@ void TestMissionTexts(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host) {
 // Ours, the "Pick" key's command (J), with the city in hand: what the host finds under the pointer becomes the tool, a lot turned as it stands.
 constexpr std::uint32_t kPick = 0x0cbc4f06u, kPickText = 0x0cbc4f07u, kNoSound = 0x495a6d86u;
 void TestPick(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host) {
-    // which tool: a piece of road and rail is a road, a pole a power line; a house and an empty cell give their zone, a farm 7, a landfill 0xe;
-    // a placed lot (zone 0xf) its lot; a tree, water, bare ground and a zone without a tool nothing
+    // which tool: a piece of road and rail is a road, a pole a power line; a building of the menus its lot, on cells that kept a zone too; a house
+    // (no menu has it: lot 0) and an empty cell give their zone, a farm 7, a landfill 0xe; a tree, water, bare ground and a zone without a tool nothing
     const auto of = [](std::uint32_t networks, std::uint32_t zone, std::uint32_t lot) { const Picked p = PickedOf(networks, zone, lot, 6); return std::tuple(p.kind, p.id, p.facing); };
     CHECK(of(1u << 0 | 1u << 1, 0, 0) == std::tuple(Picked::kNetwork, 0u, 0) && of(1u << 5, 2, 9) == std::tuple(Picked::kNetwork, 5u, 0));
-    CHECK(of(0, 1, 9) == std::tuple(Picked::kZone, 1u, 0) && of(0, 5, 0) == std::tuple(Picked::kZone, 5u, 0) && of(0, 7, 9) == std::tuple(Picked::kZone, 7u, 0));
-    CHECK(of(0, 0xe, 9) == std::tuple(Picked::kZone, 0xeu, 0) && of(0, 0xf, 9) == std::tuple(Picked::kLot, 9u, 2));
+    CHECK(of(0, 1, 0) == std::tuple(Picked::kZone, 1u, 0) && of(0, 5, 0) == std::tuple(Picked::kZone, 5u, 0) && of(0, 7, 0) == std::tuple(Picked::kZone, 7u, 0));
+    CHECK(of(0, 0xe, 0) == std::tuple(Picked::kZone, 0xeu, 0) && of(0, 0xf, 9) == std::tuple(Picked::kLot, 9u, 2));
+    CHECK(of(0, 6, 9) == std::tuple(Picked::kLot, 9u, 2));   // a clinic placed on cells that were zoned
+    for (const std::uint32_t withModifier : {0x4au, 0u}) {   // a key pack that has J with a modifier keeps J: no "Pick" key then
+        host.accelerator.withModifier = withModifier;
+        host.accelerator.registered.clear();
+        auto* const other = new cSC4View3DWin(&mgr);
+        other->AddRef();
+        View3DWinTestAccess::Coverage(*other) = &host.coverage;
+        CHECK(other->Init() && host.accelerator.registered == (withModifier ? std::vector<std::pair<std::uint32_t, std::uint32_t>>() : std::vector{std::pair(0x4au, kPick)}));
+        CHECK(other->Shutdown());
+        other->Release();
+    }
     CHECK(of(0, 0, 0) == std::tuple(Picked::kNone, 0u, 0) && of(0, 0xa, 0) == std::tuple(Picked::kNone, 0u, 0));
     struct { int placeLots, zoningAsks, pickAsks; std::uint32_t lastPlaceLot; std::vector<int> buttonTools; std::vector<std::uint32_t> toolTypes; } const before{
         host.placeLots, host.zoningAsks, host.pickAsks, host.lastPlaceLot, host.buttonTools, host.toolTypes};
@@ -3388,14 +3402,27 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         const int asks = host.pickAsks;
         zoneLog.inits = 0;
         platform::ToolEventQueue().Publish(view.ToolsNow());
-        {
+        host.cityPlace = platform::ToolEvent{.view = 7, .viewX = 100.0f, .viewY = 50.0f};
+        {   // the place is the key's: the mouse has moved on before the main thread hears of it, and the city's view by 5 points before the step
             const WithoutCity free;
-            CHECK(view.GZOnMouseMove(61, 20, 0));
+            host.cursorX = 61;
+            CHECK(key(0x4a, true) && wait(done));
+            host.cursorX = 70;
+            host.cityPlace->viewX = 105.0f;
+            platform::ToolReplyQueue().Run();
+            CHECK(wait(done));
+        }
+        CHECK(host.pickAsks == asks + 1 && host.pickX == 56 && host.lastPlaceLot == 0x8bd88057u && host.lastFacing == 3);
+        CHECK(zoneLog.inits == 1);
+        {   // ... and on a view that the city has left (zoomed, turned) there is nothing to point at
+            const WithoutCity free;
+            host.cityPlace->view = 8;
             press();
             CHECK(wait(done));
         }
-        CHECK(host.pickAsks == asks + 1 && host.pickX == 33 && host.lastPlaceLot == 0x8bd88057u && host.lastFacing == 3);
-        CHECK(zoneLog.inits == 1);
+        CHECK(host.pickAsks == asks + 1);
+        host.cityPlace.reset();
+        host.cursorX = 33;
         CHECK(view.GetCurrentViewInputControl() == host.toolToCreate);
         // pulled down between the key and its turn: nothing is found, the "no" sound, and the tool in hand stays
         const std::size_t sounds = host.uiSounds.size();
@@ -5161,7 +5188,7 @@ int main() {
         message.param2 = 0x6a2b245f;                             // a lot: the place-lot tool for it (InvokeCatalogItemCommand 0x10078410a)
         message.param3 = 0x5678;
         CHECK(view->DoMessage(message));
-        CHECK(host.placeLots == 1 && host.lastPlaceLot == 0x5678 && host.catalogInvokes == 0);
+        CHECK(host.placeLots == 1 && host.lastPlaceLot == 0x5678 && host.lastFacing == -1 && host.catalogInvokes == 0);   // no facing set
         CHECK(mgr.focus == static_cast<cIGZWin*>(static_cast<cGZWin*>(view)));
         message.param2 = 0x1234;                                 // an unknown family: nothing
         CHECK(view->DoMessage(message));

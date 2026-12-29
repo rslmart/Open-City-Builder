@@ -76,6 +76,8 @@ bool IsTransportButton(std::uint32_t button);
 
 // AddBuildingsToItemList: 0 = not in this menu, 1 = in it, 2 = the menu's own occupant-group rules decide.
 int BuildingInMenu(cISCPropertyHolder* building, const Request& request);
+// Ours (the "Pick" key): a menu or submenu lists it by the mod's own rules, whatever its vanilla occupant groups are.
+bool InAnyMenu(cISCPropertyHolder* building);
 // A locked reward building marked Item Button Class 8 is shown in a submenu.
 bool UnhideInSubmenu(cISCPropertyHolder* building, const Request& request);
 // The building's icon, or the missing-thumb icon when the icon image does not exist.

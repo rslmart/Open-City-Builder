@@ -405,6 +405,12 @@ Request TakeRequest() {
 
 int BuildingInMenu(cISCPropertyHolder* building, const Request& request) { return InMenu(building, request.menu); }
 
+bool InAnyMenu(cISCPropertyHolder* building) {
+    for (std::uint32_t menu : g_reachable)
+        if (InMenu(building, menu) == 1) return true;
+    return false;
+}
+
 bool UnhideInSubmenu(cISCPropertyHolder* building, const Request& request) {
     if (!request.nested) return false;
     std::uint32_t value = 0;
