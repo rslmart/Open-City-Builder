@@ -33,8 +33,10 @@ elif [ "$MODE" = windows ]; then OBJ=build/win_obj; OUT=build/sc4_game.exe; OPT=
 elif [ "$MODE" = cover ]; then OBJ=build/linux_obj_cover; OUT=build/sc4_game_linux_cover; OPT="-O1 -g -finstrument-functions"; LD=""
 elif [ "$MODE" = macos ]; then   # the macOS release: one architecture, the static libraries of packaging/build-macos-deps.sh
   A=${OCB_ARCH:-$(uname -m)}; MIN=${OCB_MACOS_MIN:-13.0}
-  OBJ=build/macos_obj_$A; OUT=build/sc4_game_macos_$A; OPT="-O3 -g -flto=thin -arch $A -mmacosx-version-min=$MIN"; LD="-flto=thin -arch $A -mmacosx-version-min=$MIN"
-  LD="$LD -Wl,-object_path_lto,$OBJ/lto"   # dsymutil reads the debug information from these objects after the link
+  OBJ=build/macos_obj_$A; OUT=build/sc4_game_macos_$A; OPT="-O3 -flto=thin -g -arch $A -mmacosx-version-min=$MIN"
+  # the linker compiles the objects: it leaves its own in $OBJ/lto, where dsymutil finds their debug information
+  rm -rf $OBJ/lto; mkdir -p $OBJ/lto
+  LD="-O3 -flto=thin -Wl,-object_path_lto,$OBJ/lto -arch $A -mmacosx-version-min=$MIN"
 elif [ "$MODE" = tsan ]; then OPT="-O1 -g -fno-omit-frame-pointer -fsanitize=thread -DOCB_THREADCHECK"; LD="-fsanitize=thread"
   if [ "$(uname -s)" = Darwin ]; then   # this Mac builds against the macos mode's libraries
     A=${OCB_ARCH:-$(uname -m)}; MIN=${OCB_MACOS_MIN:-13.0}

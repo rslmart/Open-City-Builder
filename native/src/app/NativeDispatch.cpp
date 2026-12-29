@@ -749,7 +749,7 @@ std::uint32_t NativeDispatchAt(std::uint32_t type, float x, float z) {
         if (type == kDispatchTypeFire) { if (auto* f = FireSim()) p = &f->Protection(); }
         else if (auto* police = PoliceSim()) p = &police->Protection();
         std::fprintf(stderr, "dispatch: source registered %d, simulator %d, stations %zu, in the file %zu\n", registered ? 1 : 0,
-                     p ? 1 : 0, p ? p->Stations().size() : 0, p ? p->FileStationCount() : 0);
+                     p ? 1 : 0, p ? p->Stations().size() : 0, p ? p->StationReferenceCount() : 0);
     } else if (Debug()) {
         cSC4AircraftDispatchSource* aircraft = AircraftSource(type);
         std::fprintf(stderr, "dispatch: source registered %d (the simulator's own %d), stations %zu\n", registered ? 1 : 0,

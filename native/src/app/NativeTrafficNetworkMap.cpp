@@ -18,6 +18,7 @@
 #include "sc4/Render3D.h"
 #include "sc4/ViewUtilities.h"
 #include "app/NativeZoneDeveloperHost.h"
+#include "app/NativeOccupantViews.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/BuildingOccupant.h"
 #include "sc4/Lot.h"
@@ -217,7 +218,6 @@ public:
 private:
     cISC4BuildingOccupant* building_;
 };
-std::map<cISC4BuildingOccupant*, std::unique_ptr<BuildingView>> g_buildings;
 
 // ---- the host --------------------------------------------------------------------------------------------------------
 class MapHost final : public ITrafficNetworkMapHost {
@@ -275,9 +275,7 @@ public:
         if (!object || !object->QueryInterface(kGZIID_cISC4BuildingOccupant, &raw) || !raw) return nullptr;
         auto* building = static_cast<cISC4BuildingOccupant*>(raw);
         building->Release();   // the lot keeps it
-        auto& slot = g_buildings[building];
-        if (!slot) slot = std::make_unique<BuildingView>(building);
-        return slot.get();
+        return OccupantViewOf<BuildingView>(building->AsOccupant(), OccupantViewKind::TrafficBuilding, building);
     }
     // CheckCellOccupancy (i386): SL::spBuildingDevelopmentSim vslot 0x78 GetDeveloperType(purpose, wealth), the index the lot's
     // travel population is read with.

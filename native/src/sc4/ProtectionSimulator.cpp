@@ -167,6 +167,7 @@ void cSC4ProtectionSimulator::DoOccupantInserted(IProtectionStation* station) {
     ProtectionEffect effect;
     if (!host_->GetStationEffect(station, effect)) return;
     stations_.push_back(station);
+    HoldReference(stationReferences_, station->Object());
     std::uint32_t bits = 0;
     host_->GetStationInfo(station, nullptr, nullptr, &bits);
     host_->SetStationDispatchMask(station, (1u << (bits & 31)) - 1);
@@ -211,11 +212,11 @@ void cSC4ProtectionSimulator::DoOccupantRemoved(IProtectionStation* station) {
     auto it = std::find(stations_.begin(), stations_.end(), station);
     if (it == stations_.end()) return;
     stations_.erase(it);
-    DropFileReference(fileStations_, station->Object());
     host_->RegisterStationProperty(station, false);
     ProtectionEffect effect;
     host_->GetStationEffect(station, effect);
     UpdateBothGridsByPosition(effect.x, effect.z, effect.radius);
+    DropReference(stationReferences_, station->Object());   // last, as in the original: the station can go away with it
 }
 
 void cSC4ProtectionSimulator::DoOccupantChanged(IProtectionStation* station) {
@@ -226,7 +227,11 @@ void cSC4ProtectionSimulator::DoOccupantChanged(IProtectionStation* station) {
     UpdateBothGridsByPosition(effect.x, effect.z, effect.radius);
 }
 
-void cSC4ProtectionSimulator::DropFileReference(cRetainedReferences& references, cIGZUnknown* object) {
+void cSC4ProtectionSimulator::HoldReference(cRetainedReferences& references, cIGZUnknown* object) {
+    if (object) references.emplace_back(object);
+}
+
+void cSC4ProtectionSimulator::DropReference(cRetainedReferences& references, cIGZUnknown* object) {
     if (!object) return;
     references.erase(std::remove_if(references.begin(), references.end(), [object](const cRetainedReference& r) { return r.get() == object; }),
                      references.end());
@@ -236,8 +241,9 @@ bool cSC4ProtectionSimulator::ReconcileStations(const std::vector<IProtectionSta
     int gone = 0, joined = 0;
     for (auto it = stations_.begin(); it != stations_.end();) {
         if (std::find(buildings.begin(), buildings.end(), *it) != buildings.end()) { ++it; continue; }
-        DropFileReference(fileStations_, (*it)->Object());
+        cIGZUnknown* const object = (*it)->Object();
         it = stations_.erase(it);
+        DropReference(stationReferences_, object);
         ++gone;
     }
     for (IProtectionStation* building : buildings) {
@@ -246,6 +252,7 @@ bool cSC4ProtectionSimulator::ReconcileStations(const std::vector<IProtectionSta
         ProtectionEffect effect;
         if (!host_->GetStationEffect(building, effect)) continue;
         stations_.push_back(building);
+        HoldReference(stationReferences_, building->Object());
         ++joined;
     }
     // the saved coverage was made from the list as it was
@@ -414,10 +421,10 @@ bool cSC4ProtectionSimulator::ReadCityRecord(cIGZIStream& stream) {
     fileUnadjusted_.Read(stream);                                         // +0x74 (IID 0xc9bd939a)
     std::uint32_t stationCount = 0;
     stream.GetUint32(stationCount);                                       // +0xb8: the occupants of the stations
-    fileStations_.clear();
+    stationReferences_.clear();
     stations_.clear();                                                    // they pointed at the references just dropped
     if (stationCount < 10000000u)
-        for (std::uint32_t i = 0; i < stationCount && !stream.GetError(); ++i) { fileStations_.emplace_back(); fileStations_.back().Read(stream); }
+        for (std::uint32_t i = 0; i < stationCount && !stream.GetError(); ++i) { stationReferences_.emplace_back(); stationReferences_.back().Read(stream); }
     stream.GetSint32(zonedCount_);                                        // +0xd0
     stream.GetSint32(protectionSum_);                                     // +0xd4
     stream.GetSint32(protectedCount_);                                    // +0xd8

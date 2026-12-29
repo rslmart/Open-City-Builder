@@ -812,6 +812,7 @@ src/app/NativeBudgetUi.cpp
 src/app/NativeCitySystems.cpp
 src/app/NativeAutomata.cpp
 src/app/NativeAutomataViews.cpp
+src/app/NativeOccupantViews.cpp
 src/app/NativeTrafficNetworkMap.cpp
 src/app/NativeTrafficAutomata.cpp
 src/app/NativeAutomataManagerHost.cpp

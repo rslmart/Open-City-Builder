@@ -2,6 +2,7 @@
 // forwarding each IAutomataAutomaton / ITrafficAutomataAutomaton slot to the automaton's method at the same original vtable
 // offset (the offsets are the interface's comments in sc4/AutomataManager.h and TrafficAutomataManager.h).
 #include "app/NativeAutomataViews.h"
+#include "app/NativeOccupantViews.h"
 #include "sc4/Vehicle.h"
 #include "platform/Unwired.h"
 #include "sc4/AutomataStates.h"
@@ -99,7 +100,7 @@ IAutomataGroupTemplate* ManagerGroupView::Parent() const { GroupPair* p = PairFo
 IAutomatonGroupTemplate* AutomatonGroupView::Parent() const { GroupPair* p = PairFor(group_->parent); return p ? &p->automaton : nullptr; }
 
 // ---- occupant views (any city occupant; an automaton's own is a member of its view) ---------------------------------------
-class OccupantView final : public IAutomataOccupant, public cOccupantCompanion {
+class OccupantView final : public IAutomataOccupant {
 public:
     explicit OccupantView(cISC4Occupant& occupant) : a_(occupant) {}
     cISC4Occupant* CityOccupant() const { return &a_; }
@@ -129,7 +130,7 @@ private:
     cISC4Occupant& a_;
 };
 
-class BuildingView final : public IAutomataBuildingOccupant, public cOccupantCompanion {
+class BuildingView final : public IAutomataBuildingOccupant {
 public:
     explicit BuildingView(cISC4BuildingOccupant* building) : b_(building) {}
     bool QueryInterface(std::uint32_t iid, void** out) override { return b_->QueryInterface(iid, out); }
@@ -319,7 +320,7 @@ IAutomataOccupant* CityOccupantView(cISC4Occupant* occupant) {
         auto* view = static_cast<AutomatonViewImpl*>(AutomatonView(automaton));
         return view ? view->Occupant() : nullptr;
     }
-    return occupant->Companion<OccupantView>(*occupant);   // a stateless pass-through, the occupant's own
+    return OccupantViewOf<OccupantView>(occupant, OccupantViewKind::Automata, *occupant);
 }
 
 // The city occupant behind a view CityOccupantView made (a dispatch's source station); null for any other view.
@@ -333,7 +334,7 @@ IAutomataBuildingOccupant* CityBuildingView(cIGZUnknown* object) {
     if (!object || !object->QueryInterface(kGZIID_cISC4BuildingOccupant, &raw) || !raw) return nullptr;
     auto* building = static_cast<cISC4BuildingOccupant*>(raw);
     building->Release();   // the caller's object keeps it
-    return building->AsOccupant()->Companion<BuildingView>(building);   // the occupant's own, as CityOccupantView's
+    return OccupantViewOf<BuildingView>(building->AsOccupant(), OccupantViewKind::AutomataBuilding, building);
 }
 
 IAutomataGroupTemplate* GroupTemplateView(cSC4OccupantGroupTemplate* group) {

@@ -361,6 +361,7 @@ int main() {
         // The repair of lists an earlier version saved wrong: a jail that is no longer a building of the city leaves, a
         // jail the lists lack joins (funded with its department), right entries stay, and a second pass finds nothing.
         IPoliceOccupant* kept = last.Jails().front();
+        kept->Object()->AddRef();                            // the city's own, which outlives the lists' references
         Jail missing(30);
         Building shop(5, 5);                                 // a protection building that is not a jail
         int counts[4] = {-1, -1, -1, -1};
@@ -371,6 +372,7 @@ int main() {
         CHECK(!last.ReconcileWithCity({&missing.view, &shop}, counts) && counts[2] == 0 && counts[3] == 0);
         CHECK(last.ReconcileWithCity({kept, &missing.view}, counts) && counts[2] == 0 && counts[3] == 1 && last.Jails().size() == 2);
         CHECK(last.Jails().front() == &missing.view);        // the entry that was right kept its place
+        kept->Object()->Release();
         unlink(path.c_str());
         SetSerializableFactory(nullptr);
     }

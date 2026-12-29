@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <set>
 
+#include "app/NativeOccupantViews.h"
 #include "rz/PortMemoryStreams.h"
 #include "sc4/CellKey.h"
 #include "sc4/DummyAutoOccupant.h"
@@ -11,7 +12,52 @@ static int failures = 0;
 
 using namespace sc4;
 
+namespace {
+struct View {
+    explicit View(cISC4Occupant* o) : occupant(o) {}
+    virtual ~View() = default;
+    virtual int Number() { return 1; }
+    cISC4Occupant* occupant;
+};
+struct OtherView final : View {
+    using View::View;
+    int Number() override { return 2; }
+};
+
+// The application's views of an occupant: one object for each kind for the occupant's life, gone with the occupant.
+void TestViews() {
+    using native::OccupantViewKind;
+    std::size_t live = 0, slots = 0;
+    auto* a = new cSC4Occupant();
+    a->AddRef();
+    CHECK(!native::FindOccupantView<View>(a, OccupantViewKind::Fire));
+    native::OccupantViewCounts(live, slots);
+    CHECK(live == 0 && slots == 0);                       // asking for a view that isn't there sets nothing aside
+    View* fire = native::OccupantViewOf<View>(a, OccupantViewKind::Fire, a);
+    OtherView* police = native::OccupantViewOf<OtherView>(a, OccupantViewKind::Police, a);
+    CHECK(fire && police && fire->occupant == a && fire->Number() == 1 && police->Number() == 2);
+    CHECK(native::OccupantViewOf<View>(a, OccupantViewKind::Fire, a) == fire);
+    CHECK(native::FindOccupantView<OtherView>(a, OccupantViewKind::Police) == police);
+    CHECK(!native::FindOccupantView<View>(a, OccupantViewKind::Residential));
+    CHECK(!native::OccupantViewOf<View>(nullptr, OccupantViewKind::Fire, nullptr));
+    for (int i = 0; i < 1000; ++i) {                      // buildings come and go: their slots are used again
+        auto* b = new cSC4Occupant();
+        b->AddRef();
+        CHECK(!native::FindOccupantView<View>(b, OccupantViewKind::Fire));
+        CHECK(native::OccupantViewOf<View>(b, OccupantViewKind::Fire, b)->occupant == b);
+        b->Release();
+    }
+    native::OccupantViewCounts(live, slots);
+    CHECK(live == 1 && slots == 2);
+    CHECK(fire->occupant == a && fire->Number() == 1);     // a's views stayed where they were
+    a->Release();
+    native::OccupantViewCounts(live, slots);
+    CHECK(live == 0 && slots == 2);
+}
+}  // namespace
+
 int main() {
+    TestViews();
     auto* o = new cSC4Occupant();
     o->AddRef();
     CHECK(o->GetType() == kOccupantDefaultType);

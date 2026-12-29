@@ -247,7 +247,7 @@ int main() {
         CHECK(U32At(first, grids + 16) == 1 && U32At(first, grids + 20 + 4) == kTestStationClass);   // station b only
         CHECK(first.size() == grids + 16 + 4 + 8 + 3 * 4 + 2 * 4 + 1 + 4 + 4);
         CHECK(back.AverageProtection() == sim.AverageProtection() && back.CoverageShare() == sim.CoverageShare() &&
-              back.dispatchBitsInUse == sim.dispatchBitsInUse && back.FileStationCount() == 1);
+              back.dispatchBitsInUse == sim.dispatchBitsInUse && back.StationReferenceCount() == 1);
         // the file's station becomes the live list (the fire and police simulators' Read), which is what a save writes
         Station loaded(64.0f, 64.0f);
         back.AdoptFileStations([&](cIGZUnknown* object) -> IProtectionStation* { loaded.object = object; return &loaded; });
@@ -289,10 +289,12 @@ int main() {
         builtObject->AddRef();
         Station built(160.0f, 160.0f);
         built.object = builtObject;
+        const std::uint32_t unlisted = builtObject->refs;
         back.DoOccupantInserted(&built);
+        CHECK(builtObject->refs == unlisted + 1);                           // the list holds its station (Windows 0x006f6610)
         CHECK(back.Stations().size() == 2 && savedStations(back) == 2);
         back.DoOccupantRemoved(&loaded);
-        CHECK(back.Stations().size() == 1 && back.FileStationCount() == 0 && savedStations(back) == 1);
+        CHECK(back.Stations().size() == 1 && back.StationReferenceCount() == 1 && savedStations(back) == 1);
         // The repair of a list an earlier version saved wrong: a station that is no longer a building of the city leaves, a
         // building the list lacks joins, and a second pass finds nothing to do.
         Station missing(32.0f, 200.0f), other(200.0f, 32.0f);

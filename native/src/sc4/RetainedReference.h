@@ -32,6 +32,8 @@ public:
     }
     bool Write(cIGZOStream& stream) const { return SC4WriteGZSerializable(stream, object_.get()); }
     cIGZUnknown* get() const { return object_.get(); }
+    cRetainedReference() = default;
+    explicit cRetainedReference(cIGZUnknown* object) : object_(object) {}
     void reset(cIGZUnknown* object) { object_ = cRZAutoRefCount<cIGZUnknown>(object); }   // holds its own reference
 
 private:

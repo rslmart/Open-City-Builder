@@ -88,9 +88,8 @@ public:
     std::vector<std::uint8_t> data;                                        // +0x08 interleaved vertices
     float boundsMin[3] = {1.0f, 1.0f, 1.0f};                               // +0x20
     float boundsMax[3] = {0.0f, 0.0f, 0.0f};                               // +0x2c
-    // +0x38. Port: 32 bits, over the 2 bytes of padding after the original's 16. Every model instance counts the arrays its
-    // meshes use, and a big city has more than 65,535 instances of one model: the 16-bit count wrapped and freed them early.
-    std::uint32_t refCount = 0;
+    // The original counts to 65,535 only: one more user of the same array starts the count again, and it is freed while in use.
+    std::uint32_t refCount = 0;                                            // +0x38 (16 bits in the original, the rest is padding)
     // Port (in the original's padding): the file's vertex format, packed, when the loader converted the vertices to
     // V3F_C4UB_T2F (format 10, stride 0x18; app/NativeModelMaker.cpp); 0 for an array that keeps its file layout.
     std::uint32_t sourceFormat = 0;                                        // +0x3c

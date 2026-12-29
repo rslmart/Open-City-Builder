@@ -1529,8 +1529,7 @@ void cSC4TrafficSimulator::DoPostCityInit() {
     }
     ResumeLoadedCycle();
     for (auto& [cell, levels] : bridges_) SumBridge(CellKeyX(cell), CellKeyZ(cell), levels);   // the saved place in the cycle is known now
-    // the record's densities are in edgeDensities_ now: the read buffer (84 MB in a 512 city) is not kept for the city's life
-    decltype(loaded_.edgeDensities)().swap(loaded_.edgeDensities);
+    std::vector<std::pair<std::uint64_t, TrafficEdgeDensity>>().swap(loaded_.edgeDensities);   // in the table now; a large city's are tens of MB
     // strategy buckets from the lots, in list order
     strategyBuckets_.clear();
     std::vector<std::unique_ptr<ITrafficLot>> lots;

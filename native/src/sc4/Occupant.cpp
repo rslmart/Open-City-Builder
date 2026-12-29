@@ -28,6 +28,7 @@ cSC4Occupant::~cSC4Occupant() {
     OCB_LIVE_DEC("cSC4Occupant");
     OCB_LIVE_UNTRACK("cSC4Occupant", this);
     if (placeable_) placeable_->Release();
+    if (viewSlot_ && freeViews) freeViews(viewSlot_);
 }
 
 bool cSC4Occupant::QueryInterface(std::uint32_t iid, void** out) {

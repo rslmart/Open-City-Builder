@@ -394,7 +394,10 @@ private:
     RandomIterator walk_;
     cRetainedReference fileWaterGrid_;
     cRetainedReferences fileLists_[4];                // a city record's plant references until Init adopts them
-    cRetainedReferences adopted_;                     // the references of the adopted plants, held until the plant is removed
+    cRetainedReferences plantReferences_;             // one reference for each plant in the lists
+    bool IsListed(IPollutionOccupant* plant) const;
+    void HoldPlant(IPollutionOccupant* plant);
+    void LetPlantGo(IPollutionOccupant* plant);
     SimGridPtr<std::int16_t> sourceGrids_[4];         // +0x98
     cSC4ResponseCurve propRequestCurve_, garbageTransportCapacity_, ageCurve_, efficiencyCurve_, fundingEfficiencyCurve_;
     std::list<IPollutionOccupant*> waterTreatment_, incinerators_, wasteToEnergy_, recyclingCenters_;

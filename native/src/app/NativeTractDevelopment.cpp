@@ -637,7 +637,7 @@ void NativeDeclineReport() {
                 coverage(NativeTrafficTripLengthMap()).c_str());
     if (auto* fire = Simulator<cSC4FireProtectionSimulator>(sc4::CityComponent::FireProtectionSimulator))
         std::printf("decline: fire protection stations %zu (file %zu), unadjusted %s\n", fire->Protection().Stations().size(),
-                    fire->Protection().FileStationCount(), coverage(fire->Protection().UnadjustedGrid()).c_str());
+                    fire->Protection().StationReferenceCount(), coverage(fire->Protection().UnadjustedGrid()).c_str());
     TractTunables tunables;
     const bool read = ReadTractTunables(tunables);
     std::printf("decline: tunables %s: capacity %.2f, take-over %.2f/%.2f, weights %.2f/%.2f, penalties %.1f/%.1f, take over %d, "

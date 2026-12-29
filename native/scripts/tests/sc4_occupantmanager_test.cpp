@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/NativeOccupantViews.h"
 #include "rz/PortMemoryStreams.h"
 #include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
@@ -43,13 +44,14 @@ private:
     bool afterBox_;
 };
 bool CountCb(cISC4Occupant*, void* ctx) { ++*static_cast<int*>(ctx); return true; }
-int gViews = 0;   // the views alive
-struct View final : cOccupantCompanion {   // as the port's views of an occupant
-    explicit View(cISC4Occupant* occupant) : of(occupant) { ++gViews; }
-    ~View() override { --gViews; }
+struct View {   // as the application's views of an occupant
+    explicit View(cISC4Occupant* occupant) : of(occupant) {}
+    virtual ~View() = default;
     cISC4Occupant* of;
 };
-struct OtherView final : cOccupantCompanion {};
+View* Make(cISC4Occupant* o) { return native::OccupantViewOf<View>(o, native::OccupantViewKind::Fire, o); }
+View* Find(cISC4Occupant* o) { return native::FindOccupantView<View>(o, native::OccupantViewKind::Fire); }
+std::size_t Viewed() { std::size_t live = 0, slots = 0; native::OccupantViewCounts(live, slots); return live; }
 }  // namespace
 
 int main() {
@@ -759,28 +761,26 @@ int main() {
         SetCellsForSaveVersion(0x41);
         CHECK(LoadedCellCoord(300) == 44 && !CityLoadRefused());   // a byte, as the original truncates
     }
-    {   // what the port makes for an occupant goes with it: at its removal and at city close, never found again by address
+    {   // the views of an occupant go with it: at its removal and at city close, never found again by address
         auto* city = new cSC4OccupantManager();
         city->AddRef();
         CHECK(city->SetCitySize(1024, 1024) && city->Init());
         Box* box = new Box(17, 17, 20, 20, 1);
         box->AddRef();
-        CHECK(city->InsertOccupant(box, 0) && !box->FindCompanion<View>());
-        View* view = box->Companion<View>(box);
-        box->Companion<OtherView>();
-        CHECK(box->Companion<View>(box) == view && box->FindCompanion<View>() == view && gViews == 1);
+        CHECK(city->InsertOccupant(box, 0) && !Find(box));
+        View* view = Make(box);
         CHECK(city->RemoveOccupant(box, false, 0));
-        CHECK(box->FindCompanion<View>() == view);   // as long as someone holds the occupant, its view is there
+        CHECK(Find(box) == view && Viewed() == 1);   // as long as someone holds the occupant, its view is there
         box->Release();
-        CHECK(gViews == 0);
+        CHECK(Viewed() == 0);
         Box* next = new Box(17, 17, 20, 20, 1);   // may sit where the first one did
         next->AddRef();
-        CHECK(city->InsertOccupant(next, 0) && !next->FindCompanion<View>());
-        CHECK(next->Companion<View>(next)->of == next && gViews == 1);
+        CHECK(city->InsertOccupant(next, 0) && !Find(next));
+        CHECK(Make(next)->of == next);
         next->Release();
-        CHECK(gViews == 1);      // the grid holds it
+        CHECK(Viewed() == 1);      // the grid holds it
         CHECK(city->Shutdown());
-        CHECK(gViews == 0);
+        CHECK(Viewed() == 0);
         city->Release();
     }
     std::puts(failures ? "sc4_occupantmanager: FAILED" : "sc4_occupantmanager: ok");

@@ -132,10 +132,10 @@ public:
     // The stations a city file listed become the live list (the original's Read fills +0xb8 with the occupants themselves; the
     // port reads them as references, which from then on only keep those occupants alive until they leave the list): `convert`
     // gives the subclass's station view of an occupant object, null to skip it.
-    std::size_t FileStationCount() const { return fileStations_.size(); }
+    std::size_t StationReferenceCount() const { return stationReferences_.size(); }
     template <class F>
     void AdoptFileStations(F convert) {
-        for (const cRetainedReference& reference : fileStations_) {
+        for (const cRetainedReference& reference : stationReferences_) {
             IProtectionStation* station = convert(reference.get());
             if (!station) continue;
             bool known = false;
@@ -143,8 +143,10 @@ public:
             if (!known) stations_.push_back(station);
         }
     }
-    // A reference the city file gave on `object` is let go (the building left the list it was in).
-    static void DropFileReference(cRetainedReferences& references, cIGZUnknown* object);
+    // The original's lists hold a reference on each building (Windows 0x006f6610 / 0x006f64f0): taken when it joins the list,
+    // let go when it leaves.
+    static void HoldReference(cRetainedReferences& references, cIGZUnknown* object);
+    static void DropReference(cRetainedReferences& references, cIGZUnknown* object);
     // Port only: versions up to 0.1.7 wrote a loaded city's station list back as its file had it, so a city saved after a load
     // could list a demolished station or miss one built since. `buildings` = the city's protection buildings now: a station
     // that is not among them leaves the list, and a building the list lacks that has this simulator's effect joins it. Entries
@@ -183,9 +185,9 @@ private:
     SimGridPtr<std::uint8_t> adjusted_;
     SimGridPtr<std::int16_t> unadjusted_;
     std::list<IProtectionStation*> stations_;
-    // a city file's department and grid references, kept as read, and the references it gave on its stations (see AdoptFileStations)
+    // a city file's department and grid references, kept as read, and the references on the stations (a file's ones: AdoptFileStations)
     cRetainedReference fileDepartment_, fileAdjusted_, fileUnadjusted_;
-    cRetainedReferences fileStations_;
+    cRetainedReferences stationReferences_;
     bool fromCityFile_ = false;
     bool WriteCityRecord(cIGZOStream& stream) const;
     void AdoptFileGrids();

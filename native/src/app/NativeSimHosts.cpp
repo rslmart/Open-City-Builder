@@ -12,6 +12,7 @@
 #include <set>
 #include <vector>
 
+#include "app/NativeOccupantViews.h"
 #include "app/NativeCity.h"
 #include "sc4/AutomataControllerManager.h"
 #include "app/NativeEffects.h"
@@ -228,7 +229,7 @@ LandValueHost g_landValue;
 
 
 // A city occupant as the pollution simulator's plant lists keep it.
-class PollutionOccupant final : public IPollutionOccupant, public cOccupantCompanion {
+class PollutionOccupant final : public IPollutionOccupant {
 public:
     explicit PollutionOccupant(cISC4Occupant* occupant) : occupant_(occupant) {}
     cISC4Occupant* Occupant() const { return occupant_; }
@@ -378,7 +379,7 @@ public:
         city->PositionToCell(lo[0], lo[2], out.cellX0, out.cellZ0);
         city->PositionToCell(hi[0], hi[2], out.cellX1, out.cellZ1);
         occupant->GetPosition(out.position);
-        out.occupant = occupant->Companion<PollutionOccupant>(occupant);
+        out.occupant = OccupantViewOf<PollutionOccupant>(occupant, OccupantViewKind::Pollution, occupant);
         return true;
     }
 
@@ -388,12 +389,12 @@ public:
         if (!object || !object->QueryInterface(kGZIID_cISC4Occupant, &raw) || !raw) return nullptr;
         auto* occupant = static_cast<cISC4Occupant*>(raw);
         occupant->Release();
-        return occupant->Companion<PollutionOccupant>(occupant);
+        return OccupantViewOf<PollutionOccupant>(occupant, OccupantViewKind::Pollution, occupant);
     }
 
     // the adapter the simulator lists for `occupant` (the query tool's rows), null when the simulator never saw it
     IPollutionOccupant* Adapter(cISC4Occupant* occupant) {
-        return occupant ? occupant->FindCompanion<PollutionOccupant>() : nullptr;
+        return FindOccupantView<PollutionOccupant>(occupant, OccupantViewKind::Pollution);
     }
 };
 
@@ -517,7 +518,7 @@ bool StationLotHasRoadAccess(cISC4Occupant* occupant) {
     return !lot || lot->HasRoadAccess();
 }
 
-class FireOccupant final : public IFireOccupant, public cOccupantCompanion {
+class FireOccupant final : public IFireOccupant {
 public:
     explicit FireOccupant(cISC4Occupant* occupant) : occupant_(occupant) {}
     cISC4Occupant* Occupant() const { return occupant_; }
@@ -588,14 +589,14 @@ public:
     const cISCPropertyHolder* SimulatorExemplar() override { return native::SimulatorExemplar(0x68f5524a); }
     IFireOccupant* FireOccupant(void* raw) override {
         auto* occupant = static_cast<cISC4Occupant*>(raw);
-        return occupant ? occupant->Companion<native::FireOccupant>(occupant) : nullptr;
+        return OccupantViewOf<native::FireOccupant>(occupant, OccupantViewKind::Fire, occupant);
     }
 };
 
 FireHost g_fire;
 
 // A city occupant as the police simulator's station list keeps it.
-class PoliceOccupant final : public IPoliceOccupant, public cOccupantCompanion {
+class PoliceOccupant final : public IPoliceOccupant {
 public:
     explicit PoliceOccupant(cISC4Occupant* occupant) : occupant_(occupant) {}
     cISC4Occupant* Occupant() const { return occupant_; }
@@ -676,7 +677,7 @@ public:
     const cISCPropertyHolder* SimulatorExemplar() override { return native::SimulatorExemplar(0x28dfcf89); }
     IPoliceOccupant* PoliceOccupant(void* raw) override {
         auto* occupant = static_cast<cISC4Occupant*>(raw);
-        return occupant ? occupant->Companion<native::PoliceOccupant>(occupant) : nullptr;
+        return OccupantViewOf<native::PoliceOccupant>(occupant, OccupantViewKind::Police, occupant);
     }
 };
 
@@ -767,7 +768,7 @@ private:
 
 // A school, hospital or health-affecting building as the residential simulator's lists keep it (REH 4.1): one adapter per
 // occupant, the occupant's own, holding no reference (the lists AddRef the occupant through it).
-class ResidentialOccupant final : public IResidentialOccupant, public cOccupantCompanion {
+class ResidentialOccupant final : public IResidentialOccupant {
 public:
     explicit ResidentialOccupant(cISC4Occupant* occupant) : occupant_(occupant) {}
     cISC4Occupant* Occupant() const { return occupant_; }
@@ -817,7 +818,7 @@ public:
         if (!object->QueryInterface(kGZIID_cISC4Occupant, &raw) || !raw) return nullptr;
         auto* occupant = static_cast<cISC4Occupant*>(raw);
         occupant->Release();
-        return occupant->Companion<ResidentialOccupant>(occupant);
+        return OccupantViewOf<ResidentialOccupant>(occupant, OccupantViewKind::Residential, occupant);
     }
     cSC4BudgetSimulator* BudgetSimulator() override { return Component<cSC4BudgetSimulator>(CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator); }
     void EnactedOrdinances(std::vector<const cISCPropertyHolder*>& out) override {

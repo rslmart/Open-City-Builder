@@ -448,7 +448,7 @@ void cSC4PollutionSimulator::AdoptFileLists() {
                 continue;
             }
             if (std::find(lists[i]->begin(), lists[i]->end(), occupant) == lists[i]->end()) lists[i]->push_back(occupant);
-            adopted_.push_back(ref);   // the read's reference, as the original's list holds it
+            HoldPlant(occupant);   // as the original's list holds it
         }
         fileLists_[i].swap(left);
     }
@@ -1354,15 +1354,11 @@ void cSC4PollutionSimulator::DoOccupantChanged(void* occupant, bool added) {
     PollutionOccupantFootprint footprint;
     if (!occupant || !host_->OccupantFootprint(occupant, footprint)) return;
     IPollutionOccupant* const plant = footprint.occupant;
-    cRetainedReferences released;   // a removed plant's adopted reference: dropped when this function is done with the plant
-    if (!added && plant) {
-        cIGZUnknown* const object = plant->Object();
-        const auto first = std::stable_partition(adopted_.begin(), adopted_.end(), [object](const cRetainedReference& r) { return r.get() != object; });
-        released.assign(first, adopted_.end());
-        adopted_.erase(first, adopted_.end());
-        // from whatever list its record had it in, whatever its exemplar says today: the lists do not hold it
+    const cRetainedReference keep(plant ? plant->Object() : nullptr);   // the lists may hold the last reference
+    if (!added && plant) {   // port: from whatever list its record had it in, whatever its exemplar says today
         for (auto* plants : {&waterTreatment_, &incinerators_, &wasteToEnergy_}) plants->remove(plant);
         if (recyclingCenters_.remove(plant) != 0) recyclingCenterCountSnapshot = static_cast<std::uint32_t>(recyclingCenters_.size());
+        LetPlantGo(plant);
     }
     cISCPropertyHolder* holder = footprint.holder;
     if (!holder) return;
@@ -1430,7 +1426,30 @@ void cSC4PollutionSimulator::DoOccupantChanged(void* occupant, bool added) {
         AddOrRemoveOccupant(recyclingCenters_, plant, added);
         recyclingCenterCountSnapshot = static_cast<std::uint32_t>(recyclingCenters_.size());
     }
+    if (added) HoldPlant(plant);
     host_->BookSanitationBuilding(holder, added);
+}
+
+// The original's four lists each hold a reference on their plants (Windows 0x006e45f0): one is held here as long as any list has
+// the plant. Port: a removal takes it from every list; the original leaves it in a list its exemplar no longer names, and saves it.
+bool cSC4PollutionSimulator::IsListed(IPollutionOccupant* plant) const {
+    for (const std::list<IPollutionOccupant*>* list : {&waterTreatment_, &incinerators_, &wasteToEnergy_, &recyclingCenters_})
+        if (std::find(list->begin(), list->end(), plant) != list->end()) return true;
+    return false;
+}
+
+void cSC4PollutionSimulator::HoldPlant(IPollutionOccupant* plant) {
+    cIGZUnknown* const object = plant->Object();
+    if (!object || !IsListed(plant)) return;
+    for (const cRetainedReference& r : plantReferences_)
+        if (r.get() == object) return;
+    plantReferences_.emplace_back(object);
+}
+
+void cSC4PollutionSimulator::LetPlantGo(IPollutionOccupant* plant) {
+    if (IsListed(plant)) return;
+    cIGZUnknown* const object = plant->Object();
+    std::erase_if(plantReferences_, [object](const cRetainedReference& r) { return r.get() == object; });
 }
 
 }  // namespace sc4

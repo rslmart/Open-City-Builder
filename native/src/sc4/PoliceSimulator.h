@@ -286,7 +286,7 @@ private:
     cRZAutoRefCount<cSC4PoliceHelicopterDispatchSource> helicopterSource_;   // +0x118 (i386 +0xc0): made by Init, or the one a file named
     // the references a city file gave on its jails: the jails themselves are in the lists above, these keep them alive until
     // they leave (in the original each list entry holds the reference)
-    cRetainedReferences fileFundedJails_, fileJails_;
+    cRetainedReferences fundedJailReferences_, jailReferences_;
     int jailCapacity_ = 0, jailPopulation_ = 0, criminals_ = 0;
     int arrestsPrev_ = 0, crimesPrev_ = 0, arrestsThisMonth_ = 0, crimesThisMonth_ = 0, unjailedAdded_ = 0;
     bool onStrike_ = false;
