@@ -1982,6 +1982,11 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 }
                 {   // The first picture of a tilted view reaches as far as the next tilt shows of it, over hills too, and that goes no further.
                     host.low = 100.0f, host.high = 600.0f;
+                    FakeModel far;   // out of it: something is left to send
+                    far.id = 9, far.properties = 2;
+                    far.SetLook(FakeModel::kCalls);
+                    put(far, 3600.0f);
+                    step([&] { CHECK(render->InsertModel(&far)); });
                     render->AskCamera({.level = 4});
                     settles();
                     for (const float by : {0.15f, -0.15f}) {
@@ -1994,6 +1999,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                         returns(4);
                     }
                     host.low = host.high = 0.0f;
+                    step([&] { CHECK(render->RemoveModel(&far)); });
                     render->AskCamera({.level = 1});
                     returns();
                 }
