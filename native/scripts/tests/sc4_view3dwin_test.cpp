@@ -21,6 +21,7 @@
 
 #include <thread>
 
+#include "gz/LowBar.h"
 #include "gz/cGZMessageServer2.h"
 #include "gz/GZFramework.h"
 #include "input_pump_fake.h"
@@ -4573,6 +4574,26 @@ void TestFigures(FakeHost& host) {
     // the six lines of the start, at the upper right
     CHECK(lines() == "Date=3/2/54|Name2854  (B2854)=1200|Name3580  (B3580)=$50000|B2457=11|B2458=-20|B2459=30|");
     CHECK(at() == std::pair(800 - native::kFiguresWidth - 8, 60));
+    // the look "Modern": beside a drive's mission panel; and over the bar the city scrolls at the last row, but not under a tool that scrolls itself
+    gz::g_lowBar = gz::g_lowBarShown = 84;
+    auto* const other = new cGZWin(&mgr);
+    CHECK(other->Init() && view->ChildAdd(other));
+    other->SetID(kMissionPanelId), other->SetArea(580, 8, 792, 328);
+    tick();
+    CHECK(at() == std::pair(580 - native::kFiguresWidth - 8, 60));
+    other->SetArea(0, 516, 800, 600);
+    const std::uint8_t edges = std::exchange(host.preferences[kPrefsEdgeScrollEnabled], std::uint8_t{1});
+    for (const bool self : {true, false}) {
+        log.selfScrolling = self;   // the tool's
+        mouse(kGZMsgMouseMove, 400, 599);
+        CHECK(View3DWinTestAccess::Scrolling(*view) != self);
+    }
+    mouse(kGZMsgMouseMove, 20, 300);   // away from the edge, it stops
+    host.preferences[kPrefsEdgeScrollEnabled] = edges;
+    view->ChildDelete(other);
+    gz::g_lowBar = gz::g_lowBarShown = 0;
+    tick();
+    CHECK(at() == std::pair(800 - native::kFiguresWidth - 8, 60));
 
     // a figure that changes writes its line only
     for (int i = 0; i < native::kFigureCount; ++i) child(native::kFigureValue + i)->SetCaption(cRZString("#"));
@@ -7001,12 +7022,14 @@ int main() {
         View3DWinTestAccess::CurrentPanel(*view) = 0;
         // ---- MinimizeUI: hides the toolbar / panel / ticker / menu and records the compass visibility.
         host.newsProc->hides = host.newsProc->shows = 0;
+        gz::g_lowBar = gz::g_lowBarShown = 84;                   // port: what stands on the low bar has its room while it is hidden
         view->MinimizeUI(true);
-        CHECK(!panel->IsVisible());
+        CHECK(!panel->IsVisible() && gz::g_lowBarShown == 0);
         CHECK(host.newsProc->hides >= 1);
         view->MinimizeUI(true);                                  // already minimised: no-op
         view->MinimizeUI(false);
-        CHECK(panel->IsVisible());
+        CHECK(panel->IsVisible() && gz::g_lowBarShown == 84);
+        gz::g_lowBar = gz::g_lowBarShown = 0;
         // ---- UpdateSpeedButtons: the pressed speed button follows the simulator's speed and pause flag.
         host.speedSimulator.speed = 1;
         host.speedSimulator.paused = false;

@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "gz/LowBar.h"
 #include "gz/WinBtn.h"
 #include "gz/WinMgrBase.h"
 #include "rz/cRZCallbackTimer.h"
@@ -110,11 +111,12 @@ public:
 private:
     int Room(bool across) const {   // the furthest it may stand
         cIGZWin* const view = view_.AsIGZWin();
-        return std::max(0, across ? view->GetW() - width_ : view->GetH() - height_);
+        return std::max(0, across ? view->GetW() - width_ : view->GetH() - gz::g_lowBarShown - height_);
     }
     // Where the player put it, or as near to there as the view has room for.
     void Place() {
-        const int x = std::clamp(choice_.x < 0 ? Room(true) - 8 : choice_.x, 0, Room(true));
+        cIGZWin* const mission = gz::g_lowBar ? view_.AsIGZWin()->GetChildWindowFromID(sc4::kMissionPanelId) : nullptr;   // a drive's, in the same corner
+        const int x = std::clamp(choice_.x < 0 ? (mission ? mission->GetL() - width_ : Room(true)) - 8 : choice_.x, 0, Room(true));
         const int y = std::clamp(choice_.y < 0 ? 60 : choice_.y, 0, Room(false));
         if (x == window_.GetL() && y == window_.GetT() && width_ == window_.GetW() && height_ == window_.GetH()) return;
         view_.AsIGZWin()->InvalidateSelfAndParents();   // where it was

@@ -22,6 +22,7 @@
 #include "app/NativeUi.h"
 #include "gz/Buffer.h"
 #include "gz/Font.h"
+#include "gz/LowBar.h"
 #include "gz/WinFont.h"
 #include "render/gd/IGZGDriver.h"
 #include "sc4/TexUtil.h"
@@ -243,6 +244,7 @@ public:
         cSC4View3DWin* view = CityView3DWin();
         if (!view) return false;
         out = static_cast<cIGZWin*>(view)->GetAreaAbsolute();
+        out.bottom -= gz::g_lowBarShown;   // the arrow to a vehicle off the screen points above the bar
         return true;
     }
     void View3DChildWindows(std::vector<DispatchViewChildWindow>& out) override {

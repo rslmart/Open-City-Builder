@@ -9,6 +9,7 @@
 #include <set>
 #include <utility>
 
+#include "app/UiPlaces.h"
 #include "gz/cIGZPersistDBSegment.h"
 #include "gz/cIGZPersistResourceManager.h"
 #include "platform/GameDataPath.h"
@@ -255,6 +256,10 @@ void Spots(Canvas& c, bool pieces) {
         Field(c, s.l + dx, s.t + dy, s.r + dx, s.b + dy);
     }
 }
+// before the number of people: a head and shoulders, in the text's colour
+void Head(Canvas& c, float x, float y) {
+    c.Fill(Path().Ellipse(x, y, 3.2f, 3.2f).Move(x - 5.5f, y + 11).Cubic(x - 5.5f, y + 2.5f, x + 5.5f, y + 2.5f, x + 5.5f, y + 11).Close(), Rgb(0x3f4967));
+}
 // where the old ground answers a click: a curve on top, the slope at the left that hides behind the panel, the step down under the maps
 void MayorGround(Canvas& c, int, int) {
     Glass(c, Path().Move(240.2f, 0).Line(863.7f, 0).Cubic(871.6f, 0, 878, 6.8f, 878, 15.2f).Line(878, 167).Cubic(878, 175.3f, 871.7f, 182, 863.9f, 182)
@@ -262,8 +267,7 @@ void MayorGround(Canvas& c, int, int) {
                  .Line(21, 58).Line(21, 14.4f).Cubic(69, 6.8f, 154, -0.25f, 240.2f, 0).Close(), 29, 181);
     c.Fill(Path().Box(96, 55, 248, 70, 5), Faded(kRim, 0.2f));   // behind the rating's ticks and arrows
     Spots(c, false);
-    // before the number of people: a head and shoulders, in the text's colour
-    c.Fill(Path().Ellipse(103, 117, 3.2f, 3.2f).Move(97.5f, 128).Cubic(97.5f, 119.5f, 108.5f, 119.5f, 108.5f, 128).Close(), Rgb(0x3f4967));
+    Head(c, 103, 117);
 }
 void MayorPieces(Canvas& c, int, int) {
     c.Fill(Path().Box(0, 0, 878, 182, 0), kGlassTop, kGlassBottom, 29, 181);
@@ -297,15 +301,17 @@ void Arrows(Canvas& c, int, int) {
     c.Fill(down, kBad);
     c.Fill(up, kGood);
 }
-// behind the demand bars (the game draws them): a track for each and their zero line; under the pointer or pressed, a frame
+// behind the demand bars (the game draws them, kBar high from kTop): a track for each and their zero line; under the pointer or pressed, a frame
+template <int kTop, int kBar, int kHeight>
 void Demand(Canvas& c, int state, int) {
+    constexpr float zero = kTop + kBar / 2;
     const float share = state == kOff ? 0.4f : 1.0f;
     for (int i = 0; i < 3; ++i) {
-        c.Fill(Path().Box(6.5f + 10 * i, 39, 15.5f + 10 * i, 112, 3), Faded(kFieldLine, 0.45f * share));
-        c.Fill(Path().Box(7.5f + 10 * i, 40, 14.5f + 10 * i, 111, 2), Faded(kField, 0.75f * share));
+        c.Fill(Path().Box(6.5f + 10 * i, kTop - 1, 15.5f + 10 * i, kTop + kBar + 1, 3), Faded(kFieldLine, 0.45f * share));
+        c.Fill(Path().Box(7.5f + 10 * i, kTop, 14.5f + 10 * i, kTop + kBar, 2), Faded(kField, 0.75f * share));
     }
-    c.Fill(Path().Box(4, 74.5f, 38, 75.5f, 0), Faded(kRim, share));
-    if (state == kOn || state == kUnder) c.Line(Path().Box(1.5f, 1.5f, 40.5f, 116.5f, 7), 1.6f, state == kOn ? kGold : kRim);
+    c.Fill(Path().Box(4, zero - 0.5f, 38, zero + 0.5f, 0), Faded(kRim, share));
+    if (state == kOn || state == kUnder) c.Line(Path().Box(1.5f, 1.5f, 40.5f, kHeight - 1.5f, 7), 1.6f, state == kOn ? kGold : kRim);
 }
 void Tray(Canvas& c, int, int) { c.Fill(Path().Box(0.5f, 6, 54.5f, 116, 8), Faded(kRim, 0.22f)); }
 // the opinion polls: a field for each of the six, and the frame round each bar
@@ -317,6 +323,48 @@ void Polls(Canvas& c, int, int) {
     }
 }
 void PollFrame(Canvas& c, int, int) { c.Line(Path().Box(0.8f, 0.8f, 100.2f, 10.2f, 4), 1.4f, kRim); }
+
+// ---- the bar of the look "Modern" (app/UiPlaces.h) --------------------------------------------------------------------------
+// The glass of the bar with its edge on top: every piece draws the same, so none shows where the next begins.
+void Strip(Canvas& c, float width, float top) {
+    const float foot = top + lowbar::kHeight;
+    c.Fill(Path().Box(0, top, width, foot, 0), kGlassTop, kGlassBottom, top, foot);
+    c.Fill(Path().Box(0, top, width, top + 1, 0), kRim);
+    c.Fill(Path().Box(0, top + 1, width, top + 2.5f, 0), kEdge);
+}
+void Divider(Canvas& c, float x, float top) { c.Fill(Path().Box(x, top + 8, x + 1, top + lowbar::kHeight - 8, 0), Faded(kRim, 0.4f)); }
+// The panel: the strip, and before it the round frame of the map, which stands out above it.
+void BarPanel(Canvas& c, int, int) {
+    constexpr float top = lowbar::kRise;
+    Strip(c, lowbar::kPanelWidth, top);
+    Divider(c, lowbar::kPanelWidth - 1, top);
+    const Path round = Path().Ellipse(100, 94, 92.5f, 92.5f);
+    c.Fill(round, kGlassTop, kGlassBottom, 1, 187);
+    c.Line(Path().Ellipse(100, 94, 91, 91), 2, kEdge);
+    c.Line(round, 2, kRim);
+    c.Fill(Path().Box(34, 28, 166, 160, 5), kRim);
+    c.Fill(Path().Box(35, 29, 165, 159, 4), kEdge);
+    c.Fill(Path().Box(36, 30, 164, 158, 1), kField);
+    Field(c, 202, top + 5, 353, top + 27);          // the city's name
+    Field(c, 201, top + 29.5f, 279, top + 51.5f);   // the date
+}
+void BarFigures(Canvas& c, const lowbar::Figures& f) {
+    const auto x = [](int v) { return static_cast<float>(v); };
+    Strip(c, x(f.width), 0);
+    Divider(c, 0, 0);
+    c.Fill(Path().Box(x(f.ratingX + 8), x(f.meterY - 2), x(f.ratingX + 160), x(f.meterY + 13), 5), Faded(kRim, 0.2f));
+    Field(c, x(f.fundsX), x(f.fundsY), x(f.fundsX + 142), x(f.fundsY + 19));
+    Field(c, x(f.peopleX), x(f.peopleY), x(f.peopleX + 128), x(f.peopleY + 18));
+    Head(c, x(f.peopleX - 7), x(f.peopleY + 5));
+}
+// The ground of a menu and of our own windows, in 3 x 3 tiles: glass with round corners.
+void BarBox(Canvas& c, int, int) {
+    c.Fill(Path().Box(0.3f, 0.3f, 47.7f, 47.7f, 9), kRim);
+    c.Fill(Path().Box(1.3f, 1.3f, 46.7f, 46.7f, 8), kEdge);
+    c.Fill(Path().Box(2.8f, 2.8f, 45.2f, 45.2f, 6.5f), kGlassTop);
+}
+void Mode(Canvas& c, int state, const Symbol& symbol) { Oval(c, state, 22, 19.5f, 21, 17.5f, symbol, 19.5f, 23); }
+void Lesser(Canvas& c, int state, const Symbol& symbol) { Oval(c, state, 21, 16.5f, 18, 14, symbol, 16.5f, 18); }
 
 constexpr std::uint32_t kPictures = 0x46a006b0, kCommon = 0x1abe787d;
 constexpr std::uint32_t kPanelArrow = 0x53244588;   // also the minimize button of many windows: ours only where the city asks
@@ -380,7 +428,7 @@ const std::vector<Recipe>& UiLookRecipes() {
         {kPictures, 0x14015545, 878, 182, 1, 1, true, MayorPieces},   // under texts: not blended
         {kPictures, 0x14015549, 102, 26, 1, 1, true, Rating},
         {kPictures, 0x1401554b, 42, 9, 1, 1, true, Arrows},
-        {kPictures, 0x1401554c, 42, 118, 4, 1, false, Demand},
+        {kPictures, 0x1401554c, 42, 118, 4, 1, false, Demand<40, 71, 118>},
         {kPictures, 0x0bc6638a, 55, 117, 1, 1, false, Tray},
         {kPictures, 0x14015550, 34, 35, 4, 1, false, [](Canvas& c, int s, int) { Panelled(c, s, kHouse); }},     // building style
         {kPictures, 0x14015541, 34, 35, 4, 1, false, [](Canvas& c, int s, int) { Panelled(c, s, kAdviser); }},
@@ -392,6 +440,19 @@ const std::vector<Recipe>& UiLookRecipes() {
         {kPictures, 0x14015585, 101, 11, 1, 1, false, PollFrame},
         // the button that brings a hidden panel back (V3D asks for it itself)
         {kPictures, kPanelArrow, 21, 19, 4, 1, false, [](Canvas& c, int s, int) { Square(c, s, 2, 1, 19, 17, 4, kUp, 15); }},
+        // the low bar's own
+        {lowbar::kPictures, lowbar::kGround, 84, lowbar::kHeight, 1, 1, false, [](Canvas& c, int, int) { Strip(c, 84, 0); }},
+        {lowbar::kPictures, lowbar::kPanel, lowbar::kPanelWidth, lowbar::kRise + lowbar::kHeight, 1, 1, true, BarPanel, true},
+        {lowbar::kPictures, lowbar::kNarrow, lowbar::kNarrowFigures.width, lowbar::kHeight, 1, 1, false, [](Canvas& c, int, int) { BarFigures(c, lowbar::kNarrowFigures); }},
+        {lowbar::kPictures, lowbar::kWide, lowbar::kWideFigures.width, lowbar::kHeight, 1, 1, false, [](Canvas& c, int, int) { BarFigures(c, lowbar::kWideFigures); }},
+        {lowbar::kPictures, lowbar::kGod, 46, 42, 4, 1, false, [](Canvas& c, int s, int) { Mode(c, s, native::kGod); }},
+        {lowbar::kPictures, lowbar::kMayor, 46, 42, 4, 1, false, [](Canvas& c, int s, int) { Mode(c, s, native::kMayor); }},
+        {lowbar::kPictures, lowbar::kSims, 46, 42, 4, 1, false, [](Canvas& c, int s, int) { Mode(c, s, native::kSims); }},
+        {lowbar::kPictures, lowbar::kAsk, 44, 36, 4, 1, false, [](Canvas& c, int s, int) { Lesser(c, s, native::kAsk); }},
+        {lowbar::kPictures, lowbar::kTrips, 44, 36, 4, 1, false, [](Canvas& c, int s, int) { Lesser(c, s, native::kTrips); }},
+        {lowbar::kPictures, lowbar::kMore, 44, 36, 4, 1, false, [](Canvas& c, int s, int) { Lesser(c, s, native::kMore); }},
+        {lowbar::kPictures, lowbar::kDemand, 42, lowbar::kHeight, 4, 1, false, Demand<lowbar::kBarsTop, lowbar::kBarsHeight, lowbar::kHeight>},
+        {lowbar::kPictures, lowbar::kBox, 48, 48, 1, 1, false, BarBox},
     };
     return recipes;
 }
@@ -400,16 +461,20 @@ const std::vector<Recipe>& UiLookRecipes() {
 namespace {
 std::atomic<UiLook> g_look{UiLook::Original};
 
-// The recipe for a picture that the game's own packages give: SimCity_1.dat and its like, right in the game's folder. Any other file
-// that has it (a pack in a Plugins folder or next to the packages, a mod, another language) wins, picture and script alike.
+// The recipe for a picture that the game's own packages give, or for one of the low bar's own.
 const Recipe* Ours(std::uint32_t group, std::uint32_t instance, bool panelArrow = false) {
     if (instance == kPanelArrow && !panelArrow) return nullptr;
     const auto& all = UiLookRecipes();
     const auto recipe = std::find_if(all.begin(), all.end(), [&](const Recipe& r) { return r.group == group && r.instance == instance; });
     if (recipe == all.end()) return nullptr;
-    if (!SL::spRM) return &*recipe;   // early start: only the shipped packages are read (LoadResourceBytes)
+    // early start: only the shipped packages are read (LoadResourceBytes)
+    return group == lowbar::kPictures || !SL::spRM || UiLookShipped(0x856ddbac, group, instance) ? &*recipe : nullptr;
+}
+}  // namespace
+
+bool UiLookShipped(std::uint32_t type, std::uint32_t group, std::uint32_t instance) {
     cIGZPersistDBSegment* segment = nullptr;
-    if (!SL::spRM->FindDBSegment({0x856ddbac, group, instance}, &segment) || !segment) return nullptr;
+    if (!SL::spRM || !SL::spRM->FindDBSegment({type, group, instance}, &segment) || !segment) return false;
     cRZString path;
     segment->GetPath(path);
     segment->Release();
@@ -417,9 +482,8 @@ const Recipe* Ours(std::uint32_t group, std::uint32_t instance, bool panelArrow 
     std::string name = file.filename().string();
     for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     static const std::set<std::string> kShipped{"simcity_1.dat", "simcity_2.dat", "simcity_3.dat", "simcity_4.dat", "simcity_5.dat", "ep1.dat"};
-    return kShipped.contains(name) && file.parent_path() == std::filesystem::path(platform::GameDataDir()).parent_path() ? &*recipe : nullptr;
+    return kShipped.contains(name) && file.parent_path() == std::filesystem::path(platform::GameDataDir()).parent_path();
 }
-}  // namespace
 
 UiLook SessionUiLook() { return g_look; }
 void SetSessionUiLook(UiLook look) { g_look = look; }

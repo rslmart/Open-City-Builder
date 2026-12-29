@@ -1,5 +1,6 @@
 #include "sc4/VideoPreferencesWinProc.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -150,7 +151,7 @@ bool cSC4VideoPreferencesWinProc::ShowDialog() {
     look_ = -1;
     if (g_services.look && g_services.applyLook && window->GetChildWindowFromIDRecursive(kLookIds[1])) {
         look_ = g_services.look();
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < kLookCount; ++i) {
             SetOn(window, kLookIds[i], i == look_);
             if (cIGZWin* w = window->GetChildWindowFromIDRecursive(kLookIds[i])) w->SetNotificationTarget(window);
         }
@@ -264,7 +265,8 @@ void cSC4VideoPreferencesWinProc::Finish() {
         const int chosen = IsOn(window, kRendererOpenGLId) ? 1 : IsOn(window, 0x6a57da57) ? 2 : 0;
         if (chosen && chosen != renderer_) g_services.applyRenderer(chosen);
     }
-    if (cIGZWin* window = dialog_ ? dialog_->AsIGZWin() : nullptr; window && look_ >= 0 && !IsOn(window, kLookIds[look_])) g_services.applyLook(1 - look_);
+    if (cIGZWin* window = dialog_ ? dialog_->AsIGZWin() : nullptr; window && look_ >= 0)
+        for (int i = 0; i < kLookCount; ++i) if (i != look_ && IsOn(window, kLookIds[i])) g_services.applyLook(i);
     // the effects, at once (they change no preference of the original)
     if (cIGZWin* window = dialog_ ? dialog_->AsIGZWin() : nullptr; window && effects_ >= 0) {
         int bits = 0;
@@ -321,7 +323,7 @@ bool cSC4VideoPreferencesWinProc::HandleControlMessage(std::uint32_t id) {   // 
             return true;
         }
     for (int i = 0; i < 3; ++i) if (kDisplayModeIds[i] == id) { SelectDisplayMode(i); return true; }
-    if (id == kLookIds[0] || id == kLookIds[1]) {
+    if (std::find(std::begin(kLookIds), std::end(kLookIds), id) != std::end(kLookIds)) {
         for (std::uint32_t look : kLookIds) SetOn(window, look, look == id);
         return true;
     }

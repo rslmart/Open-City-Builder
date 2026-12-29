@@ -17,6 +17,7 @@
 #include "app/NativeGraphics.h"
 #include "app/NativeUi.h"
 #include "app/UiLook.h"
+#include "app/UiPlaces.h"
 #include "fake_winmgr.h"
 #include "dbpf/DBPFReader.h"
 #include "gz/RZDraw.h"
@@ -169,7 +170,7 @@ void TestRecipes() {
         };
         for (int column = 1; column < recipe.columns; ++column) CHECK(cell(column) != cell(column - 1));   // every state looks different
         Old old;
-        if (there) {
+        if (there && recipe.group != native::lowbar::kPictures) {   // the low bar's own have no old ones
             CHECK(ReadOld(game, recipe.group, recipe.instance, old) && old.w == w && old.h == h);
             int moved = 0, wrong = 0;
             for (int y = 0; y < std::min(h, old.h); ++y)
@@ -365,6 +366,9 @@ void TestSetting() {
     native::SaveDisplayHeight(1080);   // another display change
     settings = native::LoadDisplaySettings();
     CHECK(settings.look == UiLook::Faithful && settings.figures == "1 0 20 7e" && settings.gameHeight == 1080 && native::SessionUiLook() == UiLook::Original);   // from the next start
+    settings.look = UiLook::Modern;
+    native::SaveDisplaySettings(settings);
+    CHECK(native::LoadDisplaySettings().look == UiLook::Modern);
     std::ofstream(file) << "game-height=720\ninterface=baroque\n";
     CHECK(native::LoadDisplaySettings().look == UiLook::Original && native::LoadDisplaySettings().gameHeight == 720);
     std::filesystem::remove_all(native::g_settings);

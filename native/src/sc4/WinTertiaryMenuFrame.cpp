@@ -6,6 +6,7 @@
 // recovered framework under src/gz and src/rz.
 #include "sc4/WinTertiaryMenuFrame.h"
 
+#include <algorithm>
 #include <cstdint>
 
 #include "gz/RZDraw.h"
@@ -176,7 +177,7 @@ bool cSC4WinTertiaryMenuFrame::GZPaint() {   // @ 0x1002fe668
             // 4. The body tile at the content inset (0x1002fe9fa).
             const cRZRect bodySource{0, 0, bodyTileWidth_, bodyTileHeight_};
             const cRZRect bodyDestination{0, contentInset_, bodyTileWidth_, contentInset_ + bodyTileHeight_};
-            scratchBuffer_->Blt(backgroundImage_, bodySource, bodyDestination, nullptr);
+            if (!standsOnBar_) scratchBuffer_->Blt(backgroundImage_, bodySource, bodyDestination, nullptr);
 
             scratchBuffer_->Unlock(kDrawLock);
         }
@@ -233,6 +234,11 @@ void cSC4WinTertiaryMenuFrame::PositionFrame(int contentWidth, int contentHeight
     contentBottom_ = contentTop_ + contentHeight;
     contentInset_ = belowAnchor - placeTop;
     repaintFlags_ |= kWinTertiaryMenuRepaint;
+}
+
+void cSC4WinTertiaryMenuFrame::StandOn(int centre, int bottom) {
+    standsOnBar_ = true;
+    GZWinMoveTo(centre - GetW() + marginX_ / 2, std::max(10, bottom - GetH()));
 }
 
 bool cSC4WinTertiaryMenuFrame::IsPointInWindowWindowCoordinates(int px, int py) const {   // @ 0x1002fec82

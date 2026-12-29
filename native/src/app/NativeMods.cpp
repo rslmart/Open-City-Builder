@@ -24,6 +24,7 @@
 #include "app/NativeTutorial.h"
 #include "app/NativeUi.h"
 #include "app/NativeWinMgr.h"
+#include "app/UiPlaces.h"
 #include "gz/ScriptTerp.h"
 #include "gz/WinBtn.h"
 #include "gz/WinGen.h"
@@ -540,14 +541,17 @@ bool PatchGraphicOptionsScript(std::uint32_t group, std::string& text) {
                 added.push_back(SetKey(SetKey(SetKey(lines[std::size_t(cloudsBox)], "id", Hex(sc4::kEffectIds[i])), "area",
                                               Area(8 + column, row, 24 + column, row + 16)), "toggle", "off"));
             }
-            // Interface: Original or Faithful (app/UiLook.h), from the next start; the page's radio buttons.
+            // Interface: Original, Faithful or Modern (app/UiLook.h), from the next start; the page's radio buttons.
             added.push_back(SetKey(lines[std::size_t(separator)], "area", Area(9, 427, 457, 428)));
             added.push_back(SetKey(caption(lines[std::size_t(rendererHeading)], sc4::kLookHeadingId, "Interface"), "area", Area(4, 430, 148, 451)));
-            for (int i = 0; i < 2; ++i) {
-                const int left = i == 0 ? 150 : 270;   // under the Low and Medium columns
-                added.push_back(SetKey(caption(lines[std::size_t(cloudsLabel)], sc4::kLookLabelIds[i], i == 0 ? "Original" : "Faithful"), "area", Area(left + 21, 430, left + 118, 451)));
+            static const char* const kLooks[sc4::kLookCount] = {"Original", "Faithful", "Modern"};
+            for (int i = 0; i < sc4::kLookCount; ++i) {
+                const int left = 150 + 103 * i;
+                added.push_back(SetKey(caption(lines[std::size_t(cloudsLabel)], sc4::kLookLabelIds[i], kLooks[i]), "area", Area(left + 21, 430, left + 101, 451)));
                 added.push_back(SetKey(SetKey(SetKey(buttonLine, "id", Hex(sc4::kLookIds[i])), "area", Area(left, 432, left + 16, 448)), "toggle", "off"));
             }
+            added.back() = SetKey(SetKey(added.back(), "tips", "yes"), "tiptext",
+                                  Quoted("One low bar along the bottom of the city. On a screen smaller than 1280 x 720 the city looks Faithful."));
             lines.insert(lines.begin() + lastBox + 1, added.begin(), added.end());
         }
     }
@@ -624,7 +628,8 @@ bool PatchedScript(std::uint32_t group, std::uint32_t instance, bool found, std:
 bool ScriptSource(std::uint32_t type, std::uint32_t group, std::uint32_t instance, bool found, std::string& text) {
     if (type != 0) return false;
     const bool patched = PatchedScript(group, instance, found, text);
-    return UiLookScript(text) || patched;   // last: also the windows a mod added
+    const bool placed = UiPlaces(group, instance, text);   // last: also the windows a mod added
+    return UiLookScript(text) || placed || patched;
 }
 
 // ---- the Mods window ------------------------------------------------------------------------------------------------

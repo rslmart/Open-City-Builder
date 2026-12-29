@@ -252,6 +252,7 @@ src/app/NativeGamePause.cpp
 src/app/NativeUi.cpp
 src/app/DisplaySettings.cpp
 src/app/UiLook.cpp
+src/app/UiPlaces.cpp
 src/app/UiKit.cpp
 src/app/NativeUiMakers.cpp
 src/app/NativeHeightField.cpp

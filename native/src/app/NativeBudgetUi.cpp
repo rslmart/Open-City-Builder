@@ -13,6 +13,7 @@
 #include "app/NativeDemolition.h"
 #include "app/NativeWinMgr.h"
 #include "app/NativeZoneTool.h"
+#include "gz/LowBar.h"
 #include "gz/WinInterfaces.h"
 #include "sc4/BuildingOccupant.h"
 #include "sc4/App.h"
@@ -140,12 +141,14 @@ public:
     // SL::spWinLocationSaver vslots 0x28 / 0x48: the tax, loan and department windows open where the player left them
     bool SaveWindowLocation(cIGZWin* window) override {
         auto* saver = static_cast<cSLWinLocationSaver*>(SL::spWinLocationSaver);
-        return saver && saver->SaveWindowLocation(window);
+        return !Placed(window) && saver && saver->SaveWindowLocation(window);
     }
     bool RestoreWindowLocation(cIGZWin* window, bool keepOnScreen) override {
         auto* saver = static_cast<cSLWinLocationSaver*>(SL::spWinLocationSaver);
-        return saver && saver->RestoreWindowLocation(window, keepOnScreen);
+        return !Placed(window) && saver && saver->RestoreWindowLocation(window, keepOnScreen);
     }
+    // The tax window has a place of its own on the low bar (UiPlaces.cpp), and leaves the other looks theirs.
+    static bool Placed(cIGZWin* window) { return gz::g_lowBar && window && window->GetID() == 0xca4c332d; }
     void DecimalSeparator(cIGZString& out) override { out.AssignFromCString("."); }
     std::uint32_t MakeNativeColor(std::uint8_t r, std::uint8_t g, std::uint8_t b) override { return 0xff000000u | (std::uint32_t(r) << 16) | (std::uint32_t(g) << 8) | b; }
     bool FilterUICommandMessage(cGZMessage& message) override { return NativeTutorialFilterUiCommand(message); }   // a running tutorial may veto it

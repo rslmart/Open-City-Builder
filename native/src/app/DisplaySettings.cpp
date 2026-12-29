@@ -27,7 +27,7 @@ DisplaySettings LoadDisplaySettings() {
             const std::string renderer = line.substr(9);
             settings.renderer = renderer == "opengl" ? RendererChoice::OpenGL : renderer == "vulkan" ? RendererChoice::Vulkan : RendererChoice::Automatic;
         } else if (line.rfind("interface=", 0) == 0) {
-            settings.look = line.substr(10) == "faithful" ? UiLook::Faithful : UiLook::Original;
+            settings.look = line.substr(10) == "faithful" ? UiLook::Faithful : line.substr(10) == "modern" ? UiLook::Modern : UiLook::Original;
         } else if (line.rfind("fullscreen-size=", 0) == 0) {
             FullscreenSize size;
             if (std::sscanf(line.c_str() + 16, "%dx%d@%f", &size.width, &size.height, &size.refresh) >= 2 && size.width > 0 && size.height > 0)
@@ -44,7 +44,7 @@ void SaveDisplaySettings(const DisplaySettings& settings) {
     out << "# Graphic Options: the game's logical height (Resolution; --scale overrides it), the display mode\n"
            "# (windowed, borderless or fullscreen; --fullscreen overrides it), the fullscreen mode's size and the renderer\n"
            "# (opengl or vulkan; none: Vulkan where it runs the game, else OpenGL), the visual effects on (ao, sharpen, grade, bloom) and\n"
-           "# the interface's look (faithful; none: the original's)\n"
+           "# the interface's look (faithful, modern; none: the original's)\n"
            "# figures: the Figures panel (open, left, top, ticked figures)\n";
     if (settings.gameHeight > 0) out << "game-height=" << settings.gameHeight << "\n";
     out << "display-mode=" << kModes[static_cast<int>(settings.mode)] << "\n";
@@ -56,7 +56,7 @@ void SaveDisplaySettings(const DisplaySettings& settings) {
     if (!settings.effects.empty()) out << "effects=" << settings.effects << "\n";
     if (settings.renderer != RendererChoice::Automatic) out << "renderer=" << (settings.renderer == RendererChoice::OpenGL ? "opengl" : "vulkan") << "\n";
     if (!settings.figures.empty()) out << "figures=" << settings.figures << "\n";
-    if (settings.look == UiLook::Faithful) out << "interface=faithful\n";
+    if (settings.look != UiLook::Original) out << "interface=" << (settings.look == UiLook::Modern ? "modern" : "faithful") << "\n";
 }
 int LoadDisplayHeight() { return LoadDisplaySettings().gameHeight; }
 void SaveDisplayHeight(int height) {
