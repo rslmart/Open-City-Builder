@@ -21,6 +21,7 @@
 #include "app/NativeCitySystems.h"
 #include "app/NativeViewFilterSet.h"
 #include "sc4/View3DWin.h"
+#include "sc4/PathInfo.h"
 #include "sc4/UndergroundPieceModel.h"
 #include "app/NativeModelMaker.h"
 #include "app/TextureCounts.h"
@@ -52,6 +53,7 @@
 #include "app/NativeShadowOverlay.h"
 #include "app/TextureHold.h"
 #include "app/TextureRelease.h"
+#include "app/TurningLane.h"
 #include "app/NativeTerrainView.h"
 #include "app/NativeUi.h"
 #include "gz/cGZPersistResourceManager.h"
@@ -139,6 +141,43 @@ struct TextureBinding {
 using TextureRecords = std::map<std::pair<std::uint32_t, std::uint32_t>, std::unique_ptr<TextureBinding>>;
 TextureRecords& g_textureRecords = *new TextureRecords;   // never destroyed: a model resource may end after the statics
 TextureRecords& g_ownRecords = *new TextureRecords;       // the main thread's: an advisor's head, in no picture of the city; never released
+constexpr std::uint32_t kTurningLaneGroup = 0x0cbc4f30;   // port (mod "roadstyles"): ours, + the closed sides; the instance is the game's picture
+
+// The picture of road piece `instance` (piece + 16 * surroundings + zoom) with a turning lane. The centre line is of the piece, from its
+// two car paths and its nearest picture; false: a crossing, an end or a corner filler, or a picture without a yellow line.
+bool PaintTurningLane(std::vector<s3d::FshLevel>& levels, std::uint32_t instance, unsigned closes) {
+    platform::AssertCityOwner("PaintTurningLane");
+    static std::map<std::uint32_t, turninglane::Line> lines;
+    const std::uint32_t piece = instance & ~0xffu;
+    const auto [found, made] = lines.try_emplace(piece);
+    std::vector<std::uint8_t> bytes;
+    s3d::FshFile file;
+    std::vector<s3d::FshLevel> nearest;
+    sc4::INetworkOccupantPathHost* host = sc4::NetworkOccupantPathHost();
+    if (sc4::cISC4PathInfo* paths = made && host ? host->LoadPathInfo({0x296678f7, 0x69668828, piece}) : nullptr) {
+        std::vector<std::uint32_t> cars;
+        std::vector<turninglane::Line> ways;
+        for (std::uint8_t side = 0; side < 4; ++side) {
+            std::vector<std::uint32_t> keys;
+            paths->GetPathsFromEntryEdge(1, side, keys);
+            for (const std::uint32_t key : keys) {
+                cars.push_back(key);
+                turninglane::Line& way = ways.emplace_back();
+                for (const cS3DVector3& p : paths->GetPath(key, nullptr)->points) way.push_back({p.x, -p.z});
+            }
+        }
+        if (cars.size() == 2 && (cars[0] & 0xff) == ((cars[1] >> 8) & 0xff) && (cars[1] & 0xff) == ((cars[0] >> 8) & 0xff) && ways[0].size() > 1 &&
+            ways[1].size() > 1 && LoadResourceBytes(kFshType, kModelTextureGroup, piece + 4, bytes) && file.Open(bytes.data(), bytes.size()) &&
+            file.DecodeLevels(0, nearest) && nearest[0].width == nearest[0].height)
+            found->second = turninglane::Centre(ways[0], ways[1], {nearest[0].rgba, nearest[0].width});
+        paths->Release();
+    }
+    if (found->second.empty()) return false;
+    for (s3d::FshLevel& level : levels)
+        if (level.width != level.height || !turninglane::Paint({level.rgba, level.width}, found->second, closes, (instance & 0xf) > 1)) return false;
+    return true;
+}
+
 void LoadTextureRecord(TextureBinding& slot, TextureKind kind) {
     const std::uint32_t group = slot.group, instance = slot.instance;
     std::vector<std::uint8_t> bytes;
@@ -157,7 +196,9 @@ void LoadTextureRecord(TextureBinding& slot, TextureKind kind) {
     std::vector<s3d::FshLevel> levels;
     {
         platform::SimProfileScope lap("model texture: decode");
-        if (!file.Open(bytes.data(), bytes.size()) || file.FrameCount() == 0 || !ReadFshLevels(file, 0, levels)) return;
+        const bool lane = (group & ~0xfu) == kTurningLaneGroup;
+        if (!file.Open(bytes.data(), bytes.size()) || file.FrameCount() == 0 || !(lane ? file.DecodeLevels(0, levels) : ReadFshLevels(file, 0, levels))) return;
+        if (lane && !PaintTurningLane(levels, instance, group & 0xf)) return;
     }
     platform::SimProfileScope lap("model texture: upload");
     const std::uint32_t id = CreateFshTexture(*g_driver, levels);
@@ -818,6 +859,12 @@ public:
         TextureBinding* binding = TextureRecord(kModelTextureGroup, instance, TextureKind::Network);
         binding->hold.zoom = TextureZoom();
         if ((instance & 0xf) == 0) binding->hold.pinned = true;   // the smallest zoom's: its number is the pieces' sort value
+        return binding->id;
+    }
+    std::uint32_t TurningLaneTexture(std::uint32_t instance, unsigned closes) override {
+        if ((instance & 0xf) == 0) return 0;   // the farthest zoom: all lines would fall on the two pixels of the ordinary one
+        TextureBinding* binding = TextureRecord(kTurningLaneGroup + closes, instance, TextureKind::Network);
+        binding->hold.zoom = TextureZoom();
         return binding->id;
     }
     sc4::INetworkOccupantLighting* Lighting() override { return &NativeNetworkLighting(); }

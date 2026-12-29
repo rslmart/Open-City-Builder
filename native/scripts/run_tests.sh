@@ -348,6 +348,7 @@ declare -a TESTS=(
  "render_scenelink:$T/render_scenelink_test.cpp -lpthread"
  "render_texturerequests:$T/render_texturerequests_test.cpp -lpthread"
  "app_texturehold:$T/app_texturehold_test.cpp"
+ "app_turninglane:$T/app_turninglane_test.cpp"
  "app_texturerelease:$T/app_texturerelease_test.cpp $S/render/gd/TextureTable.cpp $S/render/GDIndexOps.cpp $S/render/TexelOps.cpp -I$T -lpthread"
  "render_grounddrawing:$T/render_grounddrawing_test.cpp -lpthread"
  "render_movingplaces:$T/render_movingplaces_test.cpp"

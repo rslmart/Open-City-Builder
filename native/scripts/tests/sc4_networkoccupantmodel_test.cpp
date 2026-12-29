@@ -19,6 +19,9 @@ struct Host final : INetworkModelHost {
     bool shown = false;
     float level = 0.0f;
     std::uint32_t NetworkTexture(std::uint32_t instance) override { const auto it = textures.find(instance); return it == textures.end() ? 0 : it->second; }
+    std::uint32_t lane = 0, laneOf = 0;   // the picture with a turning lane, and what it was asked for
+    unsigned closes = 0;
+    std::uint32_t TurningLaneTexture(std::uint32_t instance, unsigned sides) override { laneOf = instance, closes = sides; return lane; }
     bool WaterShown() override { return shown; }
     float WaterLevel(float, float) override { return level; }
     INetworkOccupantLighting* lighting = nullptr;
@@ -33,6 +36,8 @@ struct PieceHost final : INetworkOccupantHost {
     void WritePersistRef(cIGZOStream&, cIGZUnknown*) override {}
     bool circles = false;
     bool TrafficCircles() override { return circles; }
+    bool variants = false;
+    bool RoadVariants() override { return variants; }
 };
 
 struct Lighting final : INetworkOccupantLighting {
@@ -150,6 +155,35 @@ int main() {
     CHECK(moves([&] { pieceHost.circles = false; }) && sc4test::Calls(*model, zoom, false) == flat);   // the mod off
     pieceHost.circles = true;
     CHECK(tells([&] { piece->SetTrafficCircleMark(false); }) && sc4test::Calls(*model, zoom, false) == flat);
+    // a road with a turning lane (mod "roadstyles"): its picture in place of the piece's, the closed sides turned as the picture is
+    const std::uint32_t id = piece->PieceId();
+    const std::uint8_t turned = piece->GetRotationAndFlip();
+    piece->ClearNetworkFlag(0x80000);   // no tunnel
+    pieceHost.variants = true;
+    host.lane = 41;
+    piece->SetQuadDraw(id, turned);
+    const std::string ordinary = sc4test::Calls(*model, zoom, false);
+    CHECK(tells([&] { piece->SetRoadVariantMark(0x10 | kRoadVariantTurningLane); }) && sc4test::Calls(*model, zoom, false) != ordinary);
+    CHECK(host.laneOf == id + 0x10u * piece->GetVariation() + static_cast<std::uint32_t>(zoom));
+    const auto closes = [&](std::uint8_t rotation, int side) {   // in the picture: 1 left, 2 top, 4 right, 8 bottom
+        piece->SetRoadVariantMark(static_cast<std::uint8_t>(0x10 << side | kRoadVariantTurningLane));
+        piece->SetQuadDraw(id, rotation);
+        sc4test::Calls(*model, zoom, false);
+        return host.closes;
+    };
+    CHECK(closes(0, 0) == 1 && closes(0, 1) == 2 && closes(0, 2) == 4 && closes(0, 3) == 8);
+    CHECK(closes(2, 0) == 4 && closes(2, 1) == 8 && closes(0x80, 0) == 4 && closes(0x80, 1) == 2);
+    CHECK(closes(1, 0) == closes(3, 2) && closes(1, 0) != closes(1, 2) && (closes(1, 0) & 10));   // a quarter turn: top or bottom
+    piece->SetQuadDraw(id, turned);
+    CHECK(moves([&] { host.lane = 0; }) && sc4test::Calls(*model, zoom, false) == ordinary);   // no such picture: a crossing
+    host.lane = 41;
+    CHECK(moves([&] { pieceHost.variants = false; }) && sc4test::Calls(*model, zoom, false) == ordinary);   // the mod off
+    pieceHost.variants = true;
+    piece->SetNetworkFlag(2);   // rails cross it
+    CHECK(sc4test::Calls(*model, zoom, false) == ordinary);
+    piece->ClearNetworkFlag(2);
+    piece->SetRoadVariantMark(0);
+    piece->SetNetworkFlag(0x80000);
     piece->ClearNetworkFlag(1);
     piece->SetEdgeTypesFlag(0, 0);
 

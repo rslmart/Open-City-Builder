@@ -68,6 +68,20 @@ bool DrawsBlended(const cSC4NetworkOccupant& piece) {
     return !byEdges || EdgeConfigBlends(piece.GetEdgeStore().CombinedConfig());
 }
 
+// port (mod "roadstyles"): the sides of the city in a road variant's mark (0 west, 1 north, 2 east, 3 south) as sides of its picture.
+unsigned PictureSides(const cSC4NetworkOccupant& piece) {
+    static constexpr int kCorners[4][2] = {{0, 1}, {0, 3}, {3, 2}, {1, 2}};
+    SC4TileCorner corner[4];
+    cSC4NetworkOccupant::TextureCoordinates(corner, piece.GetRotationAndFlip());
+    unsigned sides = 0;
+    for (int side = 0; side < 4; ++side) {
+        if (!((piece.RoadVariantMark() >> (4 + side)) & 1)) continue;
+        const SC4TileCorner &a = corner[kCorners[side][0]], &b = corner[kCorners[side][1]];
+        sides |= a.u == b.u ? (a.u < 0.5f ? 1u : 4u) : (a.v < 0.5f ? 2u : 8u);
+    }
+    return sides;
+}
+
 struct QuadTextures {
     std::uint32_t under = 0, piece = 0;
 };
@@ -76,7 +90,9 @@ struct QuadTextures {
 QuadTextures TexturesOf(const cSC4NetworkOccupant& piece, int zoom) {
     QuadTextures out;
     if (const std::uint32_t under = piece.UnderTexture()) out.under = cSC4NetworkOccupantModel::GetTexture(under, 0, zoom);
-    out.piece = cSC4NetworkOccupantModel::GetTexture(piece.GetVariation() * 0x10u + piece.PieceId(), piece.PieceId(), zoom);
+    if (g_host && piece.IsRoadVariant() && (piece.GetNetworkFlag() & 0x1fff) == 1 && (piece.PieceId() & 0xf) == 0)
+        out.piece = g_host->TurningLaneTexture(piece.GetVariation() * 0x10u + piece.PieceId() + static_cast<std::uint32_t>(zoom), PictureSides(piece));
+    if (!out.piece) out.piece = cSC4NetworkOccupantModel::GetTexture(piece.GetVariation() * 0x10u + piece.PieceId(), piece.PieceId(), zoom);
     return out;
 }
 
