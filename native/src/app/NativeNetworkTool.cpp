@@ -836,12 +836,12 @@ void NativeNetworkPreview(const std::string& args) {
     }
 }
 
-// Kit verb `netline TYPE X1 Z1 X2 Z2`: a tool of TYPE made as the drag's view input control makes its own (InputHost
+// Kit verb `netline TYPE X1 Z1 X2 Z2 [lane]` (lane: the tool's next road variant, as Tab gives it): a tool of TYPE made as the drag's view input control makes its own (InputHost
 // CreateNetworkTool + Init; the network manager's shared tool re-solves the demolished pieces of a placement, so it may not
 // be the one placing) lays a line as the drag's release does (cSC4NetworkToolUI::DoPlacement): a dry run with neighbour
 // connections on, the possible connection, then the placement with the connection. The player's confirmation dialog is
 // skipped (kits have no input); the neighbour connections of the city are counted before and after.
-void NativeLayNetworkLine(std::uint32_t type, int x1, int z1, int x2, int z2) {
+void NativeLayNetworkLine(std::uint32_t type, int x1, int z1, int x2, int z2, bool lane) {
     if (type >= 13) {
         std::printf("netline: no network type %u\n", type);
         return;
@@ -857,6 +857,7 @@ void NativeLayNetworkLine(std::uint32_t type, int x1, int z1, int x2, int z2) {
         tool->AddRef();
         tool->Init();
     }
+    if (lane && !(own && tool->NextRoadVariant())) std::printf("netline: refused, no road variant for this tool\n");
     sc4::cSC4NeighborsSimulator* neighbors = CityNeighborsSimulator();
     auto count = [&] {
         sc4::ConnectionList list;
@@ -1322,6 +1323,7 @@ void NativeNetworkCellReport(int x0, int z0, int x1, int z1) {
                 if (network->IsOfType(type)) std::printf(" t%u=%08x", type, network->GetEdgeTypesFlag(static_cast<std::uint8_t>(type)));
             std::uint32_t ea = 0, eb = 0;
             if (network->GetConnectionNodeEdgeTypes(ea, eb)) std::printf(" node %08x/%08x", ea, eb);
+            if (const int mark = network->RoadVariantMark()) std::printf(" variant %02x", mark);
             float lo[3] = {}, hi[3] = {};
             occupant->GetBoundingBox(lo, hi);
             std::printf(" box %.0f,%.0f,%.0f..%.0f,%.0f,%.0f", lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
