@@ -2369,6 +2369,30 @@ SDL_Event BurstSdlEvent(const native::BurstEvent& step) {
     return e;
 }
 
+// The verb indrag STEP ACTION: the next mdrag@ ends at its first picture from STEP on that shows a tilt ahead of the simulation thread's, and does this
+// there, as every other verb waits until the view is the city's: shot FILE; click X Y; after X Y (the same, the drag let go before it); release X Y (after press@);
+// zoom (a key's step in); save.
+std::string gInDrag;
+void EndDragWith(sc4::cSC4View3DWin* view, int step, int dragX, int dragY) {
+    std::istringstream words(std::exchange(gInDrag, {}));
+    std::string action, file;
+    int x = 0, y = 0;
+    words >> x >> action;
+    std::printf("indrag: %s at step %d, pitch %.6f\n", action.c_str(), step, static_cast<double>(native::CityRenderer()->ShownPitch()));
+    if (action == "shot") words >> file, WritePng(file);
+    else if (action == "zoom") view->ProcessViewCommand(0x6a935cb7);
+    else if (action == "save") {
+        native::SavePlayersCity(false, false);
+        for (const double end = ScriptNowMs() + 120000; native::PlayersSaveWaits() && ScriptNowMs() < end;) PlayedFrame();
+        std::printf("indrag: %s\n", !native::PlayersSaveWaits() && native::PlayersSaveWorked() ? "saved" : "not saved");
+    } else if (words >> x >> y) {
+        if (action == "after") gMgr->GZWinMsgPost_Mouse(kGZMsgMouseMove, dragX, dragY, 0);
+        if (action != "click") gMgr->GZWinMsgPost_Mouse(kGZMsgMouseMove, x, y, action == "release" ? 0x10 : 0);   // (a move of the drag would tilt on)
+        if (action != "release") gMgr->GZWinMsgPost_Mouse(kGZMsgMouseDownL, x, y, 0);
+        gMgr->GZWinMsgPost_Mouse(kGZMsgMouseUpL, x, y, 0);
+    }
+}
+
 // "token:frames,..." city view input (the SC4_INPUT variable and the scenario `input` command).
 void RunInputScript(const std::string& all) {
     std::size_t at = 0;
@@ -2437,7 +2461,13 @@ void RunInputScript(const std::string& all) {
                 gMgr->GZWinMsgPost_Mouse(kGZMsgMouseMove, a + (c - a) * step / steps, b + (d - b) * step / steps, 0x40);
                 Frame();
                 if (asked > 0) Nap();
+                if (const sc4::cSC43DRender* render = native::CityRenderer(); v && render && !gInDrag.empty() && step >= std::atoi(gInDrag.c_str()) && !render->ShowsCityView()) {
+                    c = a + (c - a) * step / steps, d = b + (d - b) * step / steps;
+                    EndDragWith(v, step, c, d);
+                    break;
+                }
             }
+            if (!std::exchange(gInDrag, {}).empty()) std::printf("indrag: no tilt was shown ahead\n");
             gMgr->GZWinMsgPost_Mouse(kGZMsgMouseMove, c, d, 0);
         } else if (name.rfind("press@", 0) == 0 || name.rfind("hold@", 0) == 0 || name.rfind("release@", 0) == 0) {
             // press@XxY (move there, left button down), hold@XxY (move with the button held), release@XxY (button up):
@@ -3963,6 +3993,8 @@ int RunScenario(const std::string& path) {
             std::printf("displaymode: %s %s, window %dx%d at %d,%d, game %dx%d, frame at %.0f,%.0f size %.0fx%.0f\n", which.c_str(),
                         switched ? "switched" : "FAILED", ww, wh, wx, wy, gW, gH, p.x, p.y, p.w, p.h);
             std::fflush(stdout);
+        } else if (command == "indrag") {
+            std::getline(words, gInDrag);
         } else if (command == "shot") {
             std::string target; words >> target;
             if (sc4::cSC43DRender* render = native::CityRenderer(); render && render->RedrawSwept()) Frame();   // the view drawn at once, as ever
