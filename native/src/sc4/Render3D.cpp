@@ -2833,10 +2833,12 @@ bool cSC43DRender::RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, in
             if (!moderncamera::On() && gridPitch_ == kSC4PitchViewAngle[viewUtilities_->Zoom()]) moderncamera::ResetPitchGeneration();
         }
     }
-    // Port (built-in mod "simthread"): a fresh grid has the same elements with other cells and lists, so it is made in place, in a
-    // fraction of the time the step would hold the city. Off, lockstep and tutorial cities (another mode) and a tilted Modern Camera
-    // (`classic`; a grid in a tilted one's order, gridTilted_, is one whose pitch wait has not ended) rebuild as before.
-    const bool inPlace = platform::CitySimThreadMode() == platform::SimThreadMode::Normal && classic;
+    // Port (built-in mods "simthread" and "moderncamera"): a fresh grid has the same elements with other cells and lists, so it is made in
+    // place, in a fraction of the time: with the simulation thread, and once the camera was tilted (not `classic`) without it too. Lockstep and
+    // a hidden thread's tutorial cities rebuild as before, and so does the mod "moderncamera" gone off: ReplaceQuadGrid restores the order.
+    const platform::SimThreadMode mode = platform::CitySimThreadMode();
+    const bool inPlace = classic ? mode == platform::SimThreadMode::Normal
+                                 : moderncamera::On() && mode != platform::SimThreadMode::Lockstep && !platform::CityWorkerHidden();
     if (inPlace)
         ReorderQuadGrid(newRotation, staticFlags);
     else
@@ -2943,8 +2945,12 @@ void cSC43DRender::ReplaceQuadGrid(int newRotation) {
 }
 
 void cSC43DRender::ReorderQuadGrid(int rotation, bool staticFlags) {
-    int count = quadGrid_ ? quadGrid_->ElementCount() : 0;
-    if (count <= 0) return;
+    if (!quadGrid_) return;
+    int count = quadGrid_->ElementCount();
+    if (count <= 0) {
+        gridTilted_ = moderncamera::Tilted();   // as ReplaceQuadGrid
+        return;
+    }
     // The order a fresh grid is filled in, which is GetAllElements': by first quadrant, then as that one lists them. Without its marks.
     GridParts::Skip();
     const int dimension = quadGrid_->Dimension();
@@ -2968,7 +2974,7 @@ void cSC43DRender::ReorderQuadGrid(int rotation, bool staticFlags) {
     sc4::CopyInParts(boxes.size(), [&](std::size_t begin, std::size_t end) {
         for (std::size_t i = begin; i < end; ++i) {
             auto* element = static_cast<SC43DGridElement*>(elements[i]);
-            element->order = static_cast<std::uint32_t>(i);
+            if (!gridTilted_) element->order = static_cast<std::uint32_t>(i);   // else the last table-pitch grid's (ReplaceQuadGrid)
             if (!element->model->OnlyReads() || (element->model->GetProperties() & moderncamera::kStatusIconModel) != 0) continue;
             element->model->GetWorldBounds(boxes[i]);
             const bool was = (element->flags & 0x8) != 0, goesIn = staticFlags ? ModelShouldGoIntoBackingStore(element) : was;
@@ -3011,7 +3017,8 @@ void cSC43DRender::ReorderQuadGrid(int rotation, bool staticFlags) {
         }
     });
     GridParts::Lap(GridPart::Cells);
-    nextGridOrder_ = static_cast<std::uint32_t>(count);
+    if (!gridTilted_) nextGridOrder_ = static_cast<std::uint32_t>(count);
+    gridTilted_ = gridTilted_ || moderncamera::Tilted();
     quadGrid_->Refill(elements.data(), count, GridFlags);
     GridParts::Lap(GridPart::Refill);
 }

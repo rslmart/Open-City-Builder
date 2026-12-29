@@ -676,7 +676,7 @@ public:
     // that one is left its quadrants' marks only (flagsSet).
     bool RebuildQuadGrid(int oldZoom, int oldRotation, int newZoom, int newRotation, bool staticFlags = false);   // @ 0x100765592
     void ReplaceQuadGrid(int rotation);   // RebuildQuadGrid's body: every element placed again in a fresh grid
-    void ReorderQuadGrid(int rotation, bool staticFlags);   // port (built-in mod "simthread"): the same, made in place: the elements stay
+    void ReorderQuadGrid(int rotation, bool staticFlags);   // port (built-in mods "simthread", "moderncamera"): the same, made in place: the elements stay
     // Port (built-in mod "moderncamera"): fits a status icon's rotation to the pitch; true when it was written.
     bool OrientIcon(s3d::cIS3DModelInstance* model, int rotation);
     // port (512x512 tiles): a city larger than 4096 m gets a container (grid and fixed-view offsets) that many times
