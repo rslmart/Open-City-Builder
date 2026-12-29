@@ -165,8 +165,13 @@ void cSC4LandValueSimulator::ReadSimulatorTunableValues(const cISCPropertyHolder
     std::vector<float> weights;
     cSCPropertyHelp::GetPropertyValue(exemplar, 0x47e2c330, developers);
     cSCPropertyHelp::GetPropertyValue(exemplar, 0x47e2c331, weights);
-    for (std::size_t i = 0; i < developers.size() && i < weights.size(); ++i)
-        developerWeights_[host_->GrowthDeveloperForType(developers[i])] = weights[i];
+    for (std::size_t i = 0; i < developers.size() && i < weights.size(); ++i) {
+        const void* developer = host_->GrowthDeveloperForType(developers[i]);
+        const auto it = std::find_if(developerWeights_.begin(), developerWeights_.end(),
+                                     [developer](const auto& entry) { return entry.first == developer; });
+        if (it == developerWeights_.end()) developerWeights_.emplace_back(developer, weights[i]);
+        else it->second = weights[i];
+    }
     loadCurve(developerCurve_, 0x47e2c332);
 }
 
@@ -414,19 +419,20 @@ void cSC4LandValueSimulator::DoIdle(std::uint32_t budgetMilliseconds) {
     }
     case 6:
         scratch_->GetGridData() = intrinsic_->GetGridData();
-        developerCursor_ = developerWeights_.begin();
+        developerCursor_ = 0;
         stage_ = 7;
         break;
     case 7:
-        if (developerCursor_ == developerWeights_.end()) {
+        if (developerCursor_ >= developerWeights_.size()) {
             total_->GetGridData() = scratch_->GetGridData();
             cursorA_.Reset();
             sum_ = 0;
             count_ = 0;
             stage_ = 8;
         } else {
-            DesirabilityContext context{developerCursor_->second, developerCurve_.get()};
-            if (cSC4SimGrid<std::int16_t>* map = host_->DesirabilityMap(developerCursor_->first))   // the port's host: null until the developer exists
+            const auto& [developer, weight] = developerWeights_[developerCursor_];
+            DesirabilityContext context{weight, developerCurve_.get()};
+            if (cSC4SimGrid<std::int16_t>* map = host_->DesirabilityMap(developer))   // the port's host: null until the developer exists
                 ProcessTwoGridsWithCallback<std::uint8_t, std::int16_t>(*scratch_, *map, AddDesirability, &context);
             ++developerCursor_;
         }
