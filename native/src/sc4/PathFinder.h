@@ -182,7 +182,7 @@ public:
     virtual const float* DefaultStartingCosts() { return nullptr; }
     virtual std::uint32_t MaxDistanceOriginToNetwork() { return 1; }
     virtual float NearestDestinationAttractiveness() { return 0.75f; }
-    virtual float CongestionSpeedFactor(float ratio) { (void)ratio; return 1.0f; }   // the congestion -> inverse speed curve
+    virtual float CongestionSpeedFactor(int network, float ratio) { (void)network; (void)ratio; return 1.0f; }   // the congestion -> inverse speed curve
     virtual bool StrikeOn() { return false; }
     // ---- ferries (traffic-network.md §2.6, pathfinder.md §4.6 / §4.8.3); defaults: no terminals ----
     // The ferry edges of a departure cell for travel type t, in the simulator's list order: each terminal link (to the target's

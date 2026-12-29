@@ -783,14 +783,15 @@ bool cSC4TrafficSimulator::ReadSimulatorTunableValues(const cISCPropertyHolder* 
     readFlags(0xa92356b5, t.travelTypeFlag_e95);
 
     // congestion -> inverse speed curve: y values are stored as speeds and used as their reciprocal
-    {
+    keptCongestion_ = {};
+    for (const auto& [id, curve] : {std::pair(0xa92356b9u, &congestionToInverseSpeed_), std::pair(kKeptCongestionCurve, &keptCongestion_)}) {
         std::vector<float> curveValues;
-        if (H::GetPropertyValue(exemplar, 0xa92356b9, curveValues)) congestionToInverseSpeed_.SetResponseCurveData(curveValues.data(), curveValues.size());
+        if (H::GetPropertyValue(exemplar, id, curveValues)) curve->SetResponseCurveData(curveValues.data(), curveValues.size());
         std::vector<SC4Point> points;
-        congestionToInverseSpeed_.GetResponseCurveData(points);
+        curve->GetResponseCurveData(points);
         for (SC4Point& p : points) p.y = 1.0f / p.y;
-        congestionToInverseSpeed_.SetResponseCurveData(points);
-        if (!points.empty()) t.value_eb0 = 255.0f / (points.back().y - 1.0f);
+        curve->SetResponseCurveData(points);
+        if (!points.empty()) t.value_eb0 = 255.0f / (points.back().y - 1.0f);   // the congestion map's scale: the kept curve's, when there is one
     }
     H::GetPropertyValue(exemplar, 0xa92356ba, t.tripScale);
     if (H::GetPropertyValue(exemplar, 0xa92356bb, values)) {
@@ -966,8 +967,9 @@ float cSC4TrafficSimulator::GetTravelTimeRatio(int x, int z, int travelType) con
             density += GetTrafficEdgeDensity(cx, cz, k, false).density;
             density += GetTrafficEdgeDensity(cx, cz, k, true).density;
         }
-        const NetworkInfo* info = GetNetworkInfo(kTravelModeToTransitNetwork[std::size_t(travelType)], x, z);
-        if (info) return congestionToInverseSpeed_.GetOutputValue(float(density) * info->inverseCapacity);
+        const int network = kTravelModeToTransitNetwork[std::size_t(travelType)];
+        const NetworkInfo* info = GetNetworkInfo(network, x, z);
+        if (info) return CongestionCurve(network == 1).GetOutputValue(float(density) * info->inverseCapacity);
     }
     return 1.0f;
 }
@@ -1061,7 +1063,7 @@ float cSC4TrafficSimulator::TransitSwitchEntryCost(std::uint32_t id) {
 float cSC4TrafficSimulator::SwitchCostAt(const TransitSwitch& entry, float traffic) const {
     const float ratio = traffic / entry.capacity;
     if (5.0f <= ratio) return 1.7014117e+38f;
-    return congestionToInverseSpeed_.GetOutputValue(ratio) * entry.cost * transitSwitchCostScale;
+    return CongestionCurve(false).GetOutputValue(ratio) * entry.cost * transitSwitchCostScale;
 }
 
 // ---- roads / rail damage ----------------------------------------------------------------------------------

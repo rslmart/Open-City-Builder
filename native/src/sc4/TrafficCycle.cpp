@@ -254,7 +254,7 @@ public:
     const float* DefaultStartingCosts() override { return s_.tunables_.values_ee0.data(); }
     std::uint32_t MaxDistanceOriginToNetwork() override { return s_.tunables_.value_ea8; }
     float NearestDestinationAttractiveness() override { return s_.tunables_.value_f60; }
-    float CongestionSpeedFactor(float ratio) override { return s_.congestionToInverseSpeed_.GetOutputValue(ratio); }
+    float CongestionSpeedFactor(int network, float ratio) override { return s_.CongestionCurve(network == 1).GetOutputValue(ratio); }
     bool StrikeOn() override { return s_.strikeState_ == kStrikeOn; }
     virtual bool RightHandTraffic() { return s_.host_->IsRightHandTraffic(); }
 protected:
@@ -1684,6 +1684,7 @@ void cSC4TrafficSimulator::EnterState(std::uint32_t state) {
             for (auto& row : statsWork_) row = TrafficStatsRow{};
             statsCompare_.fill(-1.0f);
             statsCount_.fill(0);
+            roadLoadsWork_.fill(0);
             for (auto& row : switchStatsWork_) row = TransitSwitchStatsRow{};
             commercialWork_->SetTractValues(0);
             break;
@@ -2530,6 +2531,8 @@ bool cSC4TrafficSimulator::CreateMaps(const cSC4LimitTimer& timer) {
                     if (&level == &bridge->second[0] || level.volume * level.inverseCapacity > road.volume * road.inverseCapacity) road = level;
             const float r = road.volume * road.inverseCapacity;
             d = std::max(d, r);
+            if (n == 1 && keptCongestion_.PointCount())   // port: for RoadLoads, with the mod "realistic" only; every cell is above -1
+                for (std::size_t k = 0; const float times : {-1.0f, 1.0f, 1.5f, 2.0f, 3.0f}) roadLoadsWork_[k++] += r > times;
             // a road or street cell joining more than three pieces is accident prone with the chance
             // accidentByCongestion(volume / capacity) x accidentByCapacity(capacity)
             if (std::uint32_t(n - 1) < 2u && info.connectionCount > 3) {
@@ -2585,6 +2588,7 @@ bool cSC4TrafficSimulator::CreateMaps(const cSC4LimitTimer& timer) {
     }
     // the walk is done: the sums become averages, the working rows are published and the cell counts replaced
     DropMapDensities();
+    roadLoads_ = roadLoadsWork_;
     for (std::size_t s = 0; s < statsWork_.size(); ++s) {
         TrafficStatsRow& row = statsWork_[s];
         if (statsCount_[s] != 0) row.average /= float(statsCount_[s]);
@@ -2660,7 +2664,7 @@ bool cSC4TrafficSimulator::CreateFinalMap(const cSC4LimitTimer& timer) {
             continue;
         }
         airMap_->SetTractValue(x, z, std::uint8_t(std::min<std::uint32_t>(255, RoundHalfEven(b * 0.1f))));
-        const float c = congestionToInverseSpeed_.GetOutputValue(peakRatio_->GetTractValue(x, z));
+        const float c = CongestionCurve(false).GetOutputValue(peakRatio_->GetTractValue(x, z));
         std::uint8_t value = 1;
         if (c > 1.0f) {
             const std::uint32_t g = RoundHalfEven((c - 1.0f) * scale);
@@ -2673,7 +2677,7 @@ bool cSC4TrafficSimulator::CreateFinalMap(const cSC4LimitTimer& timer) {
         std::uint32_t congestedCells = 0;
         for (int cx = 0; cx < cellsX_; ++cx)
             for (int cz = 0; cz < cellsZ_; ++cz)
-                if (peakVolume_->GetTractValue(cx, cz) != 0.0f && congestionToInverseSpeed_.GetOutputValue(peakRatio_->GetTractValue(cx, cz)) > 1.0f) ++congestedCells;
+                if (peakVolume_->GetTractValue(cx, cz) != 0.0f && CongestionCurve(false).GetOutputValue(peakRatio_->GetTractValue(cx, cz)) > 1.0f) ++congestedCells;
         std::fprintf(stderr, "traffic: maps published: road avg %.3f max %.3f at (%d,%d), %u congested cells; routed $%u/$$%u/$$$%u of %u/%u/%u, "
                      "car commute %.2f\n", statsPublished_[0].average, statsPublished_[0].max, statsPublished_[0].maxX, statsPublished_[0].maxZ,
                      congestedCells, routed_[0], routed_[1], routed_[2], attempted_[0], attempted_[1], attempted_[2],
@@ -2787,6 +2791,7 @@ cSC4TrafficSimulator::ModeSplit cSC4TrafficSimulator::CommuteModeSplit() const {
                 continue;
             }
             out.routed += t.count;
+            out.minutes += double(t.count) * double(t.distance);
             for (int k = 0; k < 9; ++k)
                 if ((t.extra >> k) & 1) out.byType[std::size_t(k)] += t.count;
             const bool transit = (t.extra & 0x1cc) != 0;   // bus, passenger train, subway, el-train, monorail

@@ -542,7 +542,7 @@ int main() {
         on.amounts["realistic"] = 0;
         std::vector<std::string> log;
         std::map<Key, Record> out = BuildRecords(on, game, &log);
-        CHECK(log.empty() && out.size() == 107);
+        CHECK(log.empty() && out.size() == 108);
         {   // the High-Tech Jobs Fix's census is read once, as the game reads its own; with CAM Demand on too it is read as CAM's
             const Key highTech{kExemplarType, 0xc7bb4816, 0x4401};
             Choices fix;
@@ -552,7 +552,17 @@ int main() {
             const std::map<Key, Record> cam = BuildRecords(fix, game);
             CHECK(cam.count(highTech) && ReadOnce(fix, game, cam).empty());
         }
+        const Key traffic{kExemplarType, 0xe7e2c2db, 0xc9133286};
+        std::vector<std::uint8_t> trafficBytes;
+        Record tuning, tuned;   // the traffic tuning: the curve kept for stations, lines and the map is the shipped one, nothing else differs
+        CHECK(game.load(traffic, trafficBytes) && Parse(trafficBytes, tuning));
+        CHECK(Parse(Encode(out[traffic]), tuned) && tuned.Find(0x4f43b9b9) && tuning.Find(0xa92356b9));
+        if (failures) return 1;
+        CHECK(tuned.Find(0x4f43b9b9)->values == tuning.Find(0xa92356b9)->values);
+        for (const Property& p : tuning.properties)
+            CHECK(p.id == 0xa92356b9 || tuned.Find(p.id)->values == p.values);
         for (auto& [key, record] : out) {
+            if (key == traffic) continue;
             std::vector<std::uint8_t> bytes;
             Record shipped;
             CHECK(game.load(key, bytes) && Parse(bytes, shipped));

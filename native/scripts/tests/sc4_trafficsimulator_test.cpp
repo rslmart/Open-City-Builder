@@ -11,6 +11,7 @@
 #include <string>
 #include <tuple>
 #include <unistd.h>
+#include "app/BuiltinModList.h"
 #include "gz/cIGZPersistDBSerialRecord.h"
 #include "jobs/ParallelRunner.h"
 #include "rz/cRZString.h"
@@ -1172,6 +1173,72 @@ void TestTurningLanes() {
     for (int x = 4; x <= 12; ++x) change(city, x, 0);
     CHECK(row(city) == ordinary);
     SetNetworkOccupantHost(nullptr);
+}
+
+// The mod "realistic": the traffic tuning as its rules leave it (`choices`, a mods.conf), read by the simulator. Speeds and
+// capacities as shipped.
+void TestRoadCurve() {
+    using namespace native::mods;
+    const auto tuned = [](const char* choices, cSCPropertyHolder& holder) {
+        Record shipped;
+        shipped.head.assign({'E', 'Q', 'Z', 'B', '1', '#', '#', '#', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+        const std::vector<double> kilometres = {31, 0, 82, 21, 0, 0, 40, 0, 0, 0, 31, 0, 82};
+        shipped.properties = {{0x491332e8, kFloat, true, kilometres}, {0xa92356b9, kFloat, true, {0, 1, 1, 1, 2, 0.65, 3, 0.3}}, {0xa92356ba, kFloat, false, {6}},
+                              {0xa92356b3, kFloat, true, {1000, 3000, 4000, 100, 0, 0, 2500, 3000, 3000, 3000, 2000, 0, 4000}}};
+        const Key key{kExemplarType, 0xe7e2c2db, 0xc9133286};
+        RecordSource source;
+        source.load = [&](const Key& asked, std::vector<std::uint8_t>& bytes) { return asked == key && (bytes = Encode(shipped), true); };
+        source.list = [](std::uint32_t, std::uint32_t) { return std::vector<std::uint32_t>{}; };
+        std::map<Key, Record> records = BuildRecords(ParseChoices(choices), source);
+        CHECK(records.count(key) == (std::strstr(choices, "realistic=1") ? 1u : 0u));   // the mod off: the file's own record
+        for (const Property& p : (records.count(key) ? records[key] : shipped).properties) {
+            const std::vector<float> values(p.values.begin(), p.values.end());
+            if (p.list) cSCPropertyHelp::SetPropertyValue(&holder, p.id, values);
+            else cSCPropertyHelp::SetPropertyValue(&holder, p.id, values[0]);
+        }
+    };
+    const auto near = [](float a, double b) { return std::fabs(a / b - 1) < 1e-5; };
+    const CountedClock counted;
+    const struct { const char* choices; double slower[5]; float limit; } arms[] = {   // times slower at 0.5, 1, 1.5, 2 and 3 times capacity
+        {"realistic=0\nrealistic.commute=8\n", {1, 1, (1 + 1 / 0.65) / 2, 1 / 0.65, 1 / 0.3}, 6},
+        {"realistic=1\n", {1, 1 / 0.87, 1 / 0.57, 1 / 0.29, 1 / 0.12}, 6},
+        {"realistic=1\nrealistic.commute=7\nrealistic.oldcurve=1\n", {1, 1, (1 + 1 / 0.65) / 2, 1 / 0.65, 1 / 0.3}, 7}};
+    std::vector<std::vector<std::uint8_t>> maps[3];
+    for (int arm = 0; arm < 3; ++arm) {
+        cSCPropertyHolder holder;
+        tuned(arms[arm].choices, holder);
+        const auto open = [&](HighwayCity& city) {
+            CHECK(city.sim.ReadSimulatorTunableValues(&holder) && city.sim.GetTripScale() == arms[arm].limit);
+            city.sim.MutableTunables().travelTypeEnabled[1] = city.sim.MutableTunables().travelTypeFlag_e95[1] = true;
+        };
+        for (int load = 0; load < 5; ++load) {
+            HighwayCity city(true, {{0, HighwayCity::kWestEast}, {2, HighwayCity::kNorthSouth}});
+            open(city);
+            city.Start(18);
+            const float ratio = std::array{0.5f, 1.0f, 1.5f, 2.0f, 3.0f}[std::size_t(load)];
+            city.Road(std::uint32_t(ratio * 1000));
+            CHECK(near(city.TripAlongRoad(), 6 * arms[arm].slower[load] / (31 / 0.96)));   // six cells of 16 m at 31 km/h, the bridge's level among them
+            auto& station = city.sim.TransitSwitchEntry(77);   // a station and a railway keep the game's curve
+            station.traffic = ratio * 10, station.capacity = 10, station.cost = 1;
+            city.sim.transitSwitchCostScale = 1;
+            CHECK(near(city.sim.TransitSwitchEntryCost(77), arms[0].slower[load]));
+            city.sim.AddNetworkInfo(2, 1, 1)->inverseCapacity = 1.0f / 1000;
+            city.sim.EdgeDensityEntry(1, 1, 1, false).density = std::uint16_t(ratio * 1000);
+            CHECK(near(city.sim.GetTravelTimeRatio(1, 1, 3), arms[0].slower[load]));
+        }
+        HighwayCity city(true, {{0, HighwayCity::kWestEast}, {2, HighwayCity::kNorthSouth}});   // the published pass: 2,500 on the road, 1,000 on the road across
+        open(city);
+        city.Start(15);
+        city.Road(2500), city.Highway(1000);
+        for (int slice = 0; slice < 500 && (slice == 0 || city.sim.CycleState() != 0); ++slice) city.sim.WorkOnSimCycle(cSC4LimitTimer::Unlimited());
+        maps[arm] = {};
+        for (int x = 0; x < 16; ++x) {
+            auto& column = maps[arm].emplace_back();
+            for (int z = 0; z < 16; ++z) column.push_back(city.sim.GetCongestionMap()->GetTractValue(x, z));
+        }
+        CHECK(maps[arm][6][8] == 157 && maps[arm][8][6] == 1 && maps[arm] == maps[0]);   // heavy and light, in today's colours
+        CHECK((city.sim.RoadLoads() == (arm == 0 ? std::array<std::uint32_t, 5>{} : std::array<std::uint32_t, 5>{17, 9, 9, 9, 0})));   // counted with the mod only
+    }
 }
 
 // The mod "realistic" on highways: one-lane ramps carry 1,200, and the levels of a bridge have their own cars (T1_HIGHWAY_PLAN B1 - B7).
@@ -2449,6 +2516,7 @@ int main() {
                              std::uint8_t flags = 9) {
             cSC4TripData t;
             t.type = type; t.index = strategy; t.kind = kind; t.count = count; t.extra = types; t.flags = flags;
+            t.distance = float(count);
             if (routed) t.route = {0, 1, 1};
             return t;
         };
@@ -2465,6 +2533,7 @@ int main() {
         const cSC4TrafficSimulator::ModeSplit s = split.CommuteModeSplit();
         CHECK(s.commuters == 10 + 5 + 7 + 4 + 3 + 2 + 6);
         CHECK(s.routed == 10 + 5 + 7 + 4 + 6 && s.unrouted == 5 && s.freight == 9);
+        CHECK(s.minutes == 100 + 25 + 49 + 16 + 36);
         CHECK(s.byType[0] == 10 + 5 + 4 + 6 && s.byType[1] == 7 && s.byType[2] == 4 && s.byType[3] == 6 && s.byType[6] == 5);
         CHECK(s.walkOnly == 10 && s.transit == 5 + 4 + 6);
         CHECK(s.byStrategy[0][0] == 15 && s.byStrategy[0][1] == 5 && s.byStrategy[1][2] == 7 && s.byStrategy[2][0] == 10 && s.byStrategy[2][1] == 10);
@@ -3201,6 +3270,7 @@ int main() {
     TestHighways();
     TestTrafficCircles();
     TestTurningLanes();
+    TestRoadCurve();
 
     if (failures) return 1;
     std::printf("sc4_trafficsimulator: all passed\n");
