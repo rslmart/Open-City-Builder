@@ -1895,7 +1895,7 @@ bool cSC4View3DWin::ProcessCursorMessage(cGZMessage& message) {
     const int x = static_cast<int>(message.param1), y = static_cast<int>(message.param2);
     const bool bar = message.type == kGZMsgMouseMove && gz::g_lowBarShown && y >= GetH() - gz::g_lowBarShown;
     const bool handled = cGZWin::ProcessCursorMessage(message);
-    if (bar) EdgeScrollMove(x, y, true, pan_ || platform::ToolEventQueue().State().selfScrolling);   // as over the city
+    if (bar) EdgeScrollMove(x, y, true, pan_ || (BesideCity() ? platform::ToolEventQueue().State() : ToolsNow()).selfScrolling);   // as over the city
     return handled;
 }
 

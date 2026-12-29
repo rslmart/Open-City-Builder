@@ -4584,7 +4584,7 @@ void TestFigures(FakeHost& host) {
     other->SetArea(0, 516, 800, 600);
     const std::uint8_t edges = std::exchange(host.preferences[kPrefsEdgeScrollEnabled], std::uint8_t{1});
     for (const bool self : {true, false}) {
-        platform::ToolEventQueue().Publish({.selfScrolling = self});
+        log.selfScrolling = self;   // the tool's
         mouse(kGZMsgMouseMove, 400, 599);
         CHECK(View3DWinTestAccess::Scrolling(*view) != self);
     }
