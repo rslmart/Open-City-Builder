@@ -1314,6 +1314,12 @@ sc4::cSC43DRender* PlotWindows() {
 void PlotFrame() {
     sc4::cSC43DRender* const render = PlotWindows();
     native::NoteSceneMemory();   // without the mod: the allocator's numbers, if SC4_PERFMEM asks
+    const sc4::cSC43DRender* const city = render || platform::CityWorkerExists() ? render : native::CityRenderer();   // without the thread: PlotWindows gives none
+    if (city && platform::PerfLogOn()) {
+        static float shownPitch = 0.0f;   // of the last picture that had another one
+        static unsigned pitches = 0;      // how many had
+        if (const float pitch = city->ShownPitch(); pitch != 0.0f && std::exchange(shownPitch, pitch) != pitch) platform::PerfNote("pitch shown: %.6f, %u so far", static_cast<double>(pitch), ++pitches);
+    }
     if (!render || !gLaps.on) return;
     static unsigned locked = 0;   // pictures drawn with the city
     const sc4::cSC43DRender::MovingStats& stats = render->movingStats;
@@ -2419,15 +2425,18 @@ void RunInputScript(const std::string& all) {
                 Frame();
             }
             gMgr->GZWinMsgPost_Mouse(kGZMsgMouseUpL, c, d, 0);
-        } else if (name.rfind("mdrag@", 0) == 0) {   // mdrag@X1xY1xX2xY2: a middle drag (the built-in mod "moderncamera" tilts)
+        } else if (name.rfind("mdrag@", 0) == 0) {   // mdrag@X1xY1xX2xY2[xSTEPS]: a middle drag (the built-in mod "moderncamera" tilts)
             // The middle button has no down / up message: its state is 0x40 of each move's flags (Flags), so the first move
             // presses and the last one, without it, releases.
-            int a = 0, b = 0, c = 0, d = 0;
-            std::sscanf(name.c_str() + 6, "%dx%dx%dx%d", &a, &b, &c, &d);
+            // STEPS: an even drag of so many pictures, each presented and paced as the loop's.
+            int a = 0, b = 0, c = 0, d = 0, asked = 0;
+            std::sscanf(name.c_str() + 6, "%dx%dx%dx%dx%d", &a, &b, &c, &d, &asked);
+            const int steps = asked > 0 ? asked : 8;
             gMgr->GZWinMsgPost_Mouse(kGZMsgMouseMove, a, b, 0x40);
-            for (int step = 1; step <= 8; ++step) {
-                gMgr->GZWinMsgPost_Mouse(kGZMsgMouseMove, a + (c - a) * step / 8, b + (d - b) * step / 8, 0x40);
+            for (int step = 1; step <= steps; ++step) {
+                gMgr->GZWinMsgPost_Mouse(kGZMsgMouseMove, a + (c - a) * step / steps, b + (d - b) * step / steps, 0x40);
                 Frame();
+                if (asked > 0) Nap();
             }
             gMgr->GZWinMsgPost_Mouse(kGZMsgMouseMove, c, d, 0);
         } else if (name.rfind("press@", 0) == 0 || name.rfind("hold@", 0) == 0 || name.rfind("release@", 0) == 0) {

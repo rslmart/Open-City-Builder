@@ -568,7 +568,11 @@ struct FakeLighting final : IS4LightingManager {
         ++asked;
         auto* model = dynamic_cast<FakeModel*>(instance);
         out = model ? model->light : cS3DVector3{1, 1, 1};
-        if (model && scene) out = scene->ModelLight(model->worldBox, scene::ModelShadow::Model);
+        if (model && scene) {
+            cS3DBoundingBox box;
+            model->GetWorldBounds(box);   // as the scene has it, an icon's too
+            out = scene->ModelLight(box, scene::ModelShadow::Model);
+        }
         return true;
     }
     std::uint64_t ModelLightRevision() const override { return revision; }
@@ -4752,8 +4756,9 @@ int main() {
         CHECK(render->Release() == 0);
     }
 
-    // ---- built-in mod "simthread": at a zoom or a turn the grid is refilled in place (ReorderQuadGrid), and is as a
-    // rebuilt grid: the same lists, cells, flags, boxes, numbers, picks and pictures as with the mod off, where every new view rebuilds ------
+    // ---- built-in mods "simthread" and "moderncamera": at a zoom, a turn or a tilt the grid is refilled in place (ReorderQuadGrid), and is as
+    // a rebuilt grid: the same lists, cells, flags, boxes, numbers, picks and pictures as in lockstep, where every new view rebuilds. Without
+    // the thread it is so while the camera is tilted ------
     {
         platform::MarkMainThread();
         scene::GroundDrawing ground(1u << 20);
@@ -4765,12 +4770,13 @@ int main() {
         ground.link.Publish();
         ground.Prepare();
         // step: the views are heard as in a step, from another thread than the main one, by the two messages a zoom with a turn sends.
-        const auto run = [&](bool on, bool step) {
+        const auto run = [&](platform::SimThreadMode mode, bool step) {
+            const bool on = mode == platform::SimThreadMode::Normal;
             LogDriver log;
             log.store = &store;
             store.exists = false;
             cSC43DRender::StaticSetGDriver(&log);
-            platform::CityLockData().mode = on ? platform::SimThreadMode::Normal : platform::SimThreadMode::Off;   // no simulation thread
+            platform::CityLockData().mode = mode;   // no simulation thread
             FakeHost host;
             host.citySize = 4096.0f;
             host.settings.maxZoomAll = host.settings.maxZoomTerrain = host.settings.maxZoomBuildings = host.settings.maxZoomFlora = 6;
@@ -4930,7 +4936,14 @@ int main() {
                 if (row % 4 == 3) change(false);
             };
             int zoom = 0, rotation = 0;
-            // inPlace: the elements stay the same objects (with the mod off a rebuild makes others)
+            bool tilted = false;
+            // inPlace, with the thread: the elements stay the same objects (a rebuild makes others)
+            const auto staysAs = [&](const std::vector<const void*>& before, bool inPlace) {
+                const std::vector<const void*> after = elements();
+                bool kept = true;   // what was there and still is
+                for (std::size_t i = 0; i < after.size(); ++i) kept = kept && (!before[i] || !after[i] || before[i] == after[i]);
+                return kept == (on ? inPlace : mode == platform::SimThreadMode::Off && tilted);
+            };
             // Between the turn and the zoom that are heard for one change of the view, the model maker may turn models in place.
             const auto between = [&](int toZoom, int toRotation) {
                 if (zoom == toZoom || rotation == toRotation) return;
@@ -4970,11 +4983,7 @@ int main() {
                         lock.worker = false, lock.owner = std::thread::id{};
                     }).join();
                 }
-                const std::vector<const void*> after = elements();
-                bool kept = true;   // what was there and still is
-                for (std::size_t i = 0; i < after.size(); ++i) kept = kept && (!before[i] || !after[i] || before[i] == after[i]);
-                if (on) CHECK(kept == inPlace);
-                else if (rotation != toRotation || zoom != toZoom) CHECK(!kept);
+                CHECK(staysAs(before, inPlace));
                 zoom = toZoom;
                 rotation = toRotation;
                 back();
@@ -4991,13 +5000,50 @@ int main() {
             for (const auto& [z, r] : kViews) view(z, r, true, true);
             view(3, 3, true);
             view(4, 3, true);
+            // The mod "moderncamera": tilts, turns and zooms while tilted, models that go, come and move in between.
+            const float tablePitch = control->PitchAngle();
+            const auto pitch = [&](bool inPlace) {   // the camera has another one, or the mod went off
+                control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+                render->SetCameraControl(nullptr);
+                render->SetCameraControl(control);
+                prepare(seen.size());
+                const std::vector<const void*> before = elements();
+                CHECK(render->PitchTurned());
+                render->DoViewPitchChange();
+                CHECK(!render->PitchTurned() && staysAs(before, inPlace));
+                back();
+                seen.push_back(grid(true));
+                look();
+            };
+            const auto tiltTo = [&](float to) {
+                sc4::moderncamera::AddPitch(control->PitchAngle(), to - control->PitchAngle());
+                pitch(true);
+                change();
+            };
+            sc4::moderncamera::SetOn(true);
+            tilted = true;
+            for (const float to : {1.2f, 0.5f, 1.4f}) tiltTo(to);
+            view(4, 1, true, true);
+            view(2, 1, true, true);
+            if (mode == platform::SimThreadMode::Lockstep)   // the other one that rebuilds: a tutorial city, whose thread is hidden
+                platform::CityLockData().mode = platform::SimThreadMode::Off, platform::CityLockData().hidden = platform::SimThreadMode::Normal;
+            view(3, 0, true, true);
+            tiltTo(0.9f);
+            tiltTo(tablePitch);
+            CHECK(control->PitchAngle() == tablePitch);
+            sc4::moderncamera::SetOn(false);   // at the table's pitch, over a grid in a tilted one's order: rebuilt in that of the last untilted grid
+            tilted = false;
+            pitch(false);
+            CHECK(sc4::moderncamera::PitchGeneration() == 0);
+            view(3, 3, true);
+            view(4, 3, true);
             if (on) {
                 CHECK(render->Statics()->sent.quadrants > 0 && movers.out > 0);
-                // The mod "moderncamera": on, and switched off while its pitch wait has not ended, the grid is rebuilt; then in place again.
+                // The mod switched off while its pitch wait has not ended: the next view rebuilds, those after it are in place again.
                 setenv("SC4_CAMPITCH", "0.7853982", 1);   // the table's pitch of these zooms
                 sc4::moderncamera::SetOn(true);
-                view(3, 3, false);   // a tilted camera rebuilds
-                view(4, 3, false);
+                view(3, 3, true);
+                view(4, 3, true);
                 sc4::moderncamera::SetOn(false);
                 unsetenv("SC4_CAMPITCH");
                 CHECK(sc4::moderncamera::PitchGeneration() != 0);
@@ -5077,19 +5123,21 @@ int main() {
             control->Shutdown();
             control->Release();
             cSC43DRender::StaticSetGDriver(&driver);
-            platform::CityLockData().mode = platform::SimThreadMode::Off;
+            platform::CityLockData().mode = platform::CityLockData().hidden = platform::SimThreadMode::Off;
             return seen;
         };
         jobs::JobSystem pool(4);   // the refill's arithmetic on several threads
         const std::size_t part = std::exchange(sc4::stepCopyPart, std::size_t{7});
         jobs::SetParallelPool(&pool);
-        for (const bool step : {false, true}) {
-            const std::vector<std::string> off = run(false, false), on = run(true, step);
-            CHECK(on.size() > off.size() && off.size() > 150);   // the mod's run goes on with views of its own
-            for (std::size_t i = 0; i < off.size(); ++i) {
-                if (on[i] == off[i]) continue;
+        using platform::SimThreadMode;
+        const std::vector<std::string> rebuilt = run(SimThreadMode::Lockstep, false);
+        for (const auto& [mode, step] : {std::pair{SimThreadMode::Off, false}, {SimThreadMode::Normal, false}, {SimThreadMode::Normal, true}}) {
+            const std::vector<std::string> seen = run(mode, step);
+            CHECK(rebuilt.size() > 180 && (mode == SimThreadMode::Off ? seen.size() == rebuilt.size() : seen.size() > rebuilt.size()));   // the thread's runs go on with views of their own
+            for (std::size_t i = 0; i < rebuilt.size(); ++i) {
+                if (seen[i] == rebuilt[i]) continue;
                 ++failures;
-                std::printf("FAIL grid in place (step %d): entry %zu differs\n", step, i);
+                std::printf("FAIL grid in place (mode %d, step %d): entry %zu differs\n", static_cast<int>(mode), step, i);
                 break;
             }
         }
