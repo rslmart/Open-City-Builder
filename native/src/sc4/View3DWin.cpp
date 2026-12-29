@@ -37,6 +37,7 @@
 #include "gz/WinBtn.h"
 #include "gz/WinGen.h"
 #include "gz/WinMgrBase.h"
+#include "app/NativeSearch.h"
 #include "gz/WinUtils.h"
 #include "gz/Font.h"
 #include "sc4/WinAuraAlert.h"
@@ -154,6 +155,8 @@ void SetView3DWinHost(IView3DWinHost* host) { g_host = host; }
 
 constexpr std::uint32_t kPickCommand = 0x0cbc4f06u;          // ours: the "Pick" key, J unless the key table (a key pack's too) has J
 constexpr std::uint32_t kPickKey = 0x4au, kPickTextId = 0x0cbc4f07u, kPickNoSound = 0x495a6d86u;   // ... its text at the cursor; the zone tool's "no"
+constexpr std::uint32_t kSearchCommand = 0x0cbc4f08u;        // ours: the "Search" key, O unless the key table has O
+constexpr std::uint32_t kSearchKey = 0x4f;
 // Port (built-in mod "simthread"): the mouse and the keys are handled without the city (native::WhyHeld said so), the tools hear of them from
 // the simulation thread.
 static bool BesideCity() { return platform::CityWorkerExists() && !platform::OwnsCityLock(); }
@@ -248,6 +251,7 @@ bool cSC4View3DWin::Init() {
         keyAccelerator_ = host_->CreateKeyAccelerator();                     // exemplar 0x42e3ea4b + GZCOM
         cIGZWinKeyAccelerator* const keys = keyAccelerator_;
         if (keys && !keys->IsAcceleratorPresent(kPickKey, false, false)) keys->RegisterAccelerator(kPickKey, kPickCommand);   // ours
+        if (keys && !keys->IsAcceleratorPresent(kSearchKey, false, false)) keys->RegisterAccelerator(kSearchKey, kSearchCommand);
         CreateProgressScreen(host_->CityBeingObliterated());                 // @ 0x100780910
     }
     return initialized_;
@@ -2470,6 +2474,18 @@ Picked PickedOf(std::uint32_t networks, std::uint32_t zone, std::uint32_t lot, i
     return {};
 }
 
+// Ours: in Mayor mode, as the "Pick" key. The palettes that the toolbar opened give way to it.
+void cSC4View3DWin::Search() {
+    if (!host_ || currentPanel_ == 0 || currentPanel_ == 2 || currentPanel_ == 4 || GZAmCapturing()) return;
+    CloseSecondaryMenu();
+    CloseTertiaryMenu();
+    host_->OpenSearch(*this);
+}
+
+void cSC4View3DWin::CloseSearch() {
+    if (cIGZWin* search = GetChildWindowFromID(native::kSearchWindow)) ChildDelete(search);
+}
+
 // Ours, the "Pick" key: in Mayor mode (not the god panels 0 and 4, nor My Sim's 2) and with no press or pan under way. The look-up and the
 // tool are one step of the tools' line, so a tool chosen or a building pulled down before or after it comes in the player's order.
 void cSC4View3DWin::Pick(const platform::ToolEvent* key) {
@@ -3997,6 +4013,7 @@ void cSC4View3DWin::DoPanelCommandGUI(std::uint32_t command) {
             return;
     }
     CloseSecondaryMenu();                                               // vslot 0x1d8
+    CloseSearch();
     if (std::getenv("SC4_DEBUG")) std::fprintf(stderr, "panel command %08x: panel %u, %s\n", command, panel, toggle ? "show" : "hide");
     if (!toggle) {
         if (currentPanel_ == static_cast<int>(panel)) {
@@ -4461,6 +4478,9 @@ bool cSC4View3DWin::DoMessage(cGZMessage& message) {                         // 
         pressCapture_ = false;
         EndPan();
     }
+    // Ours: with the Search window open, what is typed after a click on the city or a button still goes to its line.
+    if (message.type == gz::kWinMgrMsgKeyPreview)
+        if (cIGZWin* search = GetChildWindowFromID(native::kSearchWindow)) return search->DoMessage(message);
     const std::int32_t type = static_cast<std::int32_t>(message.type);
     if (type <= 0x1a) {
         if (type > 0x0c) {
@@ -4516,6 +4536,11 @@ bool cSC4View3DWin::DoMessage(cGZMessage& message) {                         // 
                 modifiers = keyInfo[4];                      // +0x10
             }
             const bool down = sub == 5;
+            cGZMessage bound;   // ours, "Search": at once and on this thread, so that what is typed next goes to its line
+            if (cIGZWinKeyAccelerator* const keys = GetKeyAccelerator(); down && key == kSearchKey && keys && keys->TestForAccelerator(key, modifiers, true, bound) && bound.type == kSearchCommand) {
+                if (!(modifiers & 0x40000070u)) Search();   // not a held key's repeat, nor while a button drags
+                return true;
+            }
             if (BesideCity()) {   // to the tools through their queue
                 lastMessageModifiers_ = modifiers;
                 platform::ToolEvent event{.kind = down ? platform::ToolEventKind::KeyDown : platform::ToolEventKind::KeyUp, .mods = modifiers, .id = key};

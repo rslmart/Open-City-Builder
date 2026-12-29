@@ -405,9 +405,9 @@ Request TakeRequest() {
 
 int BuildingInMenu(cISCPropertyHolder* building, const Request& request) { return InMenu(building, request.menu); }
 
-bool InAnyMenu(cISCPropertyHolder* building) {
+bool InAnyMenu(cISCPropertyHolder* building, bool submenusOnly) {
     for (std::uint32_t menu : g_reachable)
-        if (InMenu(building, menu) == 1) return true;
+        if (!(submenusOnly && TopLevel(menu)) && InMenu(building, menu) == 1) return true;
     return false;
 }
 

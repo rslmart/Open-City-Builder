@@ -2,13 +2,14 @@
 #pragma once
 #include <string>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <set>
 #include <unordered_set>
 #include <vector>
 
 class cIGZUnknown;
-namespace sc4 { class cISCResExemplar; class cSC4View3DWin; class IPlaceLotChooser; class IPlaceLotFilter; struct BuildingRow; struct Picked; }
+namespace sc4 { class cISCResExemplar; class cSC4View3DWin; class IPlaceLotChooser; class IPlaceLotFilter; struct BuildingRow; struct Picked; struct SearchRead; }
 namespace sc4::submenus { struct Request; }
 
 namespace native {
@@ -18,6 +19,10 @@ namespace native {
 // cheat). With the city. Ours: `only`, the one building type to look at, whatever its groups and menus (the "Pick" key).
 std::vector<sc4::BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude, bool rewardsUnlocked,
                                            const sc4::submenus::Request& request, std::uint32_t only = 0);
+
+// Ours, "Search": the next part, about 10 ms' worth, of what the building menus together list (sc4::kBuildingMenus, and every submenu of
+// memo.submenus), each building once. `ordinanceOn`: whether an ordinance that leaves buildings out of a menu is on. With the city.
+void SearchRows(sc4::SearchRead& read, bool rewardsUnlocked, const std::function<bool(std::uint32_t)>& ordinanceOn);
 
 // cSC4View3DWin::AddAutomataToItemList (Mac i386 0x0052108e): one catalog item (id = exemplar instance), here as its values, per
 // exemplar record of `manager` (a city's vehicle / aircraft / watercraft manager component) that carries property 0x8bbd735e

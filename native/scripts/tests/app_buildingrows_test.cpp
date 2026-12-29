@@ -1,6 +1,10 @@
 // The rows of the building and vehicle palettes (app/NativeBuildingRows.cpp), from the real exemplar, civic simulator and text: a unique building that
 // already stands is greyed out, and the reason's finished text comes with its row; a vehicle is greyed out until its building stands.
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <map>
+#include <tuple>
 
 #include "app/NativeBuildingDevelopment.h"
 #include "app/NativeCity.h"
@@ -46,7 +50,11 @@ struct Host final : ICityHost {
 };
 struct Ui final : nSC4UI::INSC4UIHost {
     bool PopupModalDialogsEnabled() override { return false; }
-    bool LoadExemplarString(cIGZString&, cISCPropertyHolder*, std::uint32_t, cSCStringDetokenizer*) override { return false; }
+    std::chrono::microseconds reads{0};   // what a text's read from a package costs
+    bool LoadExemplarString(cIGZString&, cISCPropertyHolder*, std::uint32_t, cSCStringDetokenizer*) override {
+        for (const auto until = std::chrono::steady_clock::now() + reads; std::chrono::steady_clock::now() < until;) {}
+        return false;
+    }
     void MakeNumberString(std::int64_t, cIGZString&) override {}
     cIGZWinMgr* WindowManager() override { return nullptr; }
     cIGZWin* CreateWindowFromScript(const cGZPersistResourceKey&, cIGZWin*, std::uint32_t) override { return nullptr; }
@@ -75,7 +83,8 @@ bool nSC4UI::PropertyTokenReplacementFunction(const cIGZString&, cIGZString&, vo
 cSC4LotConfiguration* cSC4LotConfigurationManager::GetLotConfiguration(std::uint32_t) const { return reinterpret_cast<cSC4LotConfiguration*>(g_lots); }
 int submenus::BuildingInMenu(cISCPropertyHolder*, const Request&) { return 2; }
 static bool g_inSubmenu = false;
-bool submenus::InAnyMenu(cISCPropertyHolder*) { return g_inSubmenu; }
+static cISCPropertyHolder* g_ruleListed = nullptr;   // one that a submenu's own rules list
+bool submenus::InAnyMenu(cISCPropertyHolder* building, bool) { return g_inSubmenu || building == g_ruleListed; }
 std::uint32_t submenus::IconOrMissing(std::uint32_t icon) { return icon; }
 bool submenus::UnhideInSubmenu(cISCPropertyHolder*, const Request&) { return false; }
 namespace native {
@@ -89,8 +98,9 @@ bool NativeAutomataRecordsOf(cIGZUnknown*, std::vector<NativeAutomataRecord>& ou
     return true;
 }
 const BuildingProfile* NativeBuildingProfile(std::uint32_t) { return &g_profile; }
-void NativeAllBuildingTypes(std::vector<std::uint32_t>& out) { out = {kSchool.instance}; }
-bool NativeBuildingKeyFromType(std::uint32_t, cGZPersistResourceKey& key) { key = kSchool; return true; }
+std::vector<std::uint32_t> g_types = {kSchool.instance};
+void NativeAllBuildingTypes(std::vector<std::uint32_t>& out) { out = g_types; }
+bool NativeBuildingKeyFromType(std::uint32_t type, cGZPersistResourceKey& key) { key = kSchool, key.instance = type; return true; }
 }  // namespace native
 bool cSC4CitySituationManager::IsSituationAvailable(std::uint32_t group) const { return group == 7 && native::g_available; }
 
@@ -156,12 +166,95 @@ int main() {
         const std::vector<BuildingRow> found = native::VehicleRows(nullptr);
         CHECK(found.size() == 1 && found[0].enabled && found[0].description.empty() && found[0].icon == 0x22 && found[0].id == kSchool.instance);
     }
+    // ours, "Search": what all the menus list together, each building once, as its menus have it (price, text, state)
+    std::vector<cSCResExemplar*> more;
+    const auto add = [&](std::uint32_t type, std::vector<std::uint32_t> groups, std::uint32_t cost) {
+        auto* const building = new cSCResExemplar();
+        building->AddRef();
+        more.push_back(building);
+        cISCPropertyHolder* const h = building->AsISCPropertyHolder();
+        cSCPropertyHelp::SetPropertyValue(h, 0xaa1dd396, groups);
+        cSCPropertyHelp::SetPropertyValue(h, 0xea260589, type + 0x1000);
+        cSCPropertyHelp::SetPropertyValue(h, 0x899afbad, cRZString("Works"));
+        cSCPropertyHelp::SetPropertyValue(h, 0x8a2602a9, cRZString("Works."));
+        cSCPropertyHelp::SetPropertyValue(h, 0x49cac341, cost);
+        cGZPersistResourceKey key = kSchool;
+        key.instance = type;
+        manager->RegisterResource(key, *building);
+        native::g_types.push_back(type);
+    };
+    add(0x201, {0x1400}, 5000);                       // power
+    add(0x202, {0x1400, 0x6a650ffe}, 3000);           // ... that an ordinance leaves out
+    add(0x203, {0x1402, 0x1401}, 900);                // in two menus (garbage excludes it, water has it)
+    add(0x204, {0x1300, 0x1500, 0x1006}, 40);         // in three
+    add(0x205, {0x9999}, 1);                          // in none
+    {
+        using Value = std::tuple<std::uint32_t, std::string, std::string, std::string, bool>;
+        const auto values = [](std::map<std::uint32_t, Value>& into, const std::vector<BuildingRow>& from) {
+            for (const BuildingRow& r : from) into[r.id] = {r.cost, r.name, r.description, r.reason, r.enabled};
+        };
+        for (const bool ordinance : {false, true}) {
+            std::map<std::uint32_t, Value> menus, found;
+            for (const BuildingMenu& menu : kBuildingMenus) {
+                std::set<std::uint32_t> include, exclude;
+                for (const std::uint32_t group : menu.include) if (group) include.insert(group);
+                if (menu.exclude) exclude.insert(menu.exclude);
+                if (ordinance && menu.ordinance) exclude.insert(menu.ordinanceExclude);
+                values(menus, native::BuildingRows(include, exclude, false, {}));
+            }
+            SearchRead read;
+            std::size_t rows = 0;
+            do {
+                native::SearchRows(read, false, [ordinance](std::uint32_t id) { return ordinance && id == 0xe0d0722e; });
+                values(found, read.rows);
+                rows += read.rows.size();
+            } while (!read.Done());
+            CHECK(found == menus && rows == found.size() && rows == (ordinance ? 4u : 5u) && !found.count(0x1205));
+            CHECK(std::get<3>(found[0x77]) == "One in Oakville only." && !std::get<4>(found[0x77]) && std::get<0>(found[0x1201]) == 5000);
+        }
+        {   // ... and with the mod's submenus on, one that only a submenu's rules list
+            static native::DllMods mods;
+            mods.submenus = true;
+            native::g_dllModsHook = +[] { return static_cast<const native::DllMods*>(&mods); };
+            g_ruleListed = more.back()->AsISCPropertyHolder();
+            SearchRead read;
+            native::SearchRows(read, false, [](std::uint32_t) { return false; });
+            std::map<std::uint32_t, Value> found;
+            values(found, read.rows);
+            CHECK(read.Done() && found.size() == 6 && found.count(0x1205));
+            g_ruleListed = nullptr;
+            native::g_dllModsHook = nullptr;
+        }
+        SearchRead one;   // one building asked again
+        one.types = {kSchool.instance};
+        native::SearchRows(one, false, [](std::uint32_t) { return false; });
+        CHECK(one.Done() && one.rows.size() == 1 && one.rows[0].type == kSchool.instance && !one.rows[0].enabled);
+    }
+    {   // 5,000 rows of plug-ins' buildings whose texts take their time to read: no part holds the city for long
+        for (std::uint32_t type = 0x10000; type < 0x10000 + 5000; ++type) add(type, {0x1500}, type);
+        g_ui.reads = std::chrono::microseconds(15);
+        SearchRead read;
+        std::size_t rows = 0, parts = 0;
+        double longest = 0, all = 0;
+        do {
+            const auto began = std::chrono::steady_clock::now();
+            native::SearchRows(read, false, [](std::uint32_t) { return false; });
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+            longest = std::max(longest, ms), all += ms;
+            rows += read.rows.size(), ++parts;
+        } while (!read.Done());
+        std::printf("search read of %zu buildings: %zu parts, longest %.1f ms, all %.0f ms\n", native::g_types.size(), parts, longest, all);
+        CHECK(rows == 5005 && parts > 3 && longest < 50);
+        g_ui.reads = {};
+    }
+
     g_city->SetComponent(CityComponent::CivicBuildingSimulator, nullptr);
     g_city->SetComponent(CityComponent::LotConfigurationManager, nullptr);
     g_city->Release();
     manager->Shutdown();
     manager->Release();
     school->Release();
+    for (cSCResExemplar* building : more) building->Release();
     SetSLStringHost(nullptr);
     std::printf("%s\n", failures ? "FAILED" : "building rows: all checks passed");
     return failures ? 1 : 0;
