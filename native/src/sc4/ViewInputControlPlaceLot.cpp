@@ -750,6 +750,7 @@ bool cSC4ViewInputControlPlaceLot::OnKeyDown(std::uint32_t key, std::uint32_t mo
     // 0x6a935cd1 back); the new facing is both the current and the starting one, and the preview is
     // redone at the last pointer position without the automatic facing (0x100).
     facing_ = initialFacing_ = (facing_ + turn) & 3;
+    keepsFacing_ = false;
     OnMouseMove(mouseX_, mouseY_, 0x100);                               // vslot 0x50
     SetVisualUserFeedback(feedbackValid_, feedbackSecondary_, cS3DVector3{previewX_, previewY_, previewZ_});
     return true;
@@ -909,7 +910,7 @@ bool cSC4ViewInputControlPlaceLot::GetAutomaticFacingAndCellCoverage(cSC4LotConf
             currentScore = score;
         }
     }
-    const bool useBest = currentScore < bestScore - 4 || (bestScore > 0 && currentScore == 0);
+    const bool useBest = !keepsFacing_ && (currentScore < bestScore - 4 || (bestScore > 0 && currentScore == 0));
     std::uint32_t resultFacing = static_cast<std::uint32_t>(initialFacing_);
     float resultX = currentX, resultZ = currentZ;
     SC4Rect<int> resultRect = currentRect;

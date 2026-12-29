@@ -18,6 +18,7 @@
 #include "platform/PerfLog.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -151,6 +152,8 @@ void SetView3DWinHost(IView3DWinHost* host) { g_host = host; }
 
 // ==================================================================================================== lifecycle
 
+constexpr std::uint32_t kPickCommand = 0x0cbc4f06u;          // ours: the "Pick" key, J unless the key table (a key pack's too) has J
+constexpr std::uint32_t kPickKey = 0x4au, kPickTextId = 0x0cbc4f07u, kPickNoSound = 0x495a6d86u;   // ... its text at the cursor; the zone tool's "no"
 // Port (built-in mod "simthread"): the mouse and the keys are handled without the city (native::WhyHeld said so), the tools hear of them from
 // the simulation thread.
 static bool BesideCity() { return platform::CityWorkerExists() && !platform::OwnsCityLock(); }
@@ -243,6 +246,8 @@ bool cSC4View3DWin::Init() {
     frameTimer_.Start();
     if (host_) {
         keyAccelerator_ = host_->CreateKeyAccelerator();                     // exemplar 0x42e3ea4b + GZCOM
+        cIGZWinKeyAccelerator* const keys = keyAccelerator_;
+        if (keys && !keys->IsAcceleratorPresent(kPickKey, false, false)) keys->RegisterAccelerator(kPickKey, kPickCommand);   // ours
         CreateProgressScreen(host_->CityBeingObliterated());                 // @ 0x100780910
     }
     return initialized_;
@@ -263,6 +268,7 @@ bool cSC4View3DWin::Shutdown() {
     }
     RemoveAllViewInputControls(true);   // a pan ends with its mark
     RemoveAllPersistentViewInputControls();
+    pickTextTimer_.Stop();
     if (cIGZWinKeyAccelerator* old = keyAccelerator_.exchange(nullptr)) old->Release();
     if (cIGZWin* recorder = GetChildWindowFromID(kView3DAnimationRecorderId)) ChildRemove(recorder);
     if (host_) host_->ShutdownLotConfigurationEditors();                    // +0x270 / +0x278
@@ -570,7 +576,7 @@ platform::CityName cSC4View3DWin::TakesCityAs(std::uint32_t command) {
     if (in({0x6a935e1eu, 0x6a935e21u, 0x6a935e27u, 0x6a935e3fu, 0x6a9753eau, 0x6a9753edu, 0xcab22c64u, 0xac1f0449u, 0xcc1f0457u, 0xac1f045du,
             0x6a935cd8u, 0x6a935cddu, 0x6a935ce0u, 0x6a935ce2u, 0x2a94826bu, 0x2a94826eu, 0x2a948272u, 0x2a948275u, 0x2a9484dau, 0x2a9484f2u, 0x2a9484ffu,
             0x2a94850bu, 0x6a935cadu, 0x6a935cb0u, 0x6a935cb2u, 0x6a935cb5u, 0x6a935c34u, 0x6a935ca4u, 0x6a935ca8u, 0x6a935cabu, 0x0cbc4f01u, 0x0cbc4f02u,
-            0x6aa9fe51u, 0x6a935cd5u, 0x6a935cd1u, kPlaceLotOfShortcut, 0x6a935e4bu, 0x6a9757c2u})) return {};
+            0x6aa9fe51u, 0x6a935cd5u, 0x6a935cd1u, kPlaceLotOfShortcut, 0x6a935e4bu, 0x6a9757c2u, kPickCommand})) return {};
     if (in({kSave, kSaveAlternate})) return "save";   // (but HandOn)
     if (command == 0x6a935e39u) return "leave";
     if (command == 0x6a935e3cu) return "quit";
@@ -778,6 +784,7 @@ bool cSC4View3DWin::ProcessViewCommand(std::uint32_t command, bool param0, bool 
         case 0x2a94a04b: ToggleContourDisplay(); return false;
         case 0xcab22c64: AddWinAnimationRecorder(true); return false;
         case kPlaceLotOfShortcut: if (item != 0) InvokeCatalogItemCommand(0x6a2b245fu, item, false); return false;
+        case kPickCommand: Pick(); return false;
         case 0x6a935e1e: DoDayNightMenu(0xca35cb76u); return false;
         case 0x6a935e21: DoDayNightMenu(0xca35cb78u); return false;
         case 0x6a935e27: DoDayNightMenu(0xca35cb74u); return false;
@@ -1754,6 +1761,7 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
     if (event.kind == Exit) return ToolsExit();
     if (event.kind == UpL) return ToolsUpL(x, y, event.mods, event.late || gone);
     if (event.kind == Command && event.id == kCentreOnCursor && !event.item) return gone ? void() : CentreOnGround(x, y);
+    if (event.kind == Command && event.id == kPickCommand && !event.item) return gone ? void() : PickAt(x, y);
     if (event.kind == Command) return event.call ? event.call() : event.item ? InvokeCatalogItemCommand(event.item, event.id, false) : (void)ProcessViewCommand(event.id, false);
     if (event.Key()) {
         const bool down = event.kind == KeyDown, simThread = platform::OnSimThread();
@@ -1766,6 +1774,7 @@ void cSC4View3DWin::ToolsHandle(const platform::ToolEvent& event) {
         const bool shortcut = keys && keys->TestForAccelerator(event.id, event.mods, down, bound);
         const std::uint32_t command = shortcut ? bound.type : event.above;   // the view's, or that of a window above: made here if it is the city's
         if (command == kCentreOnCursor) return gone ? void() : CentreOnGround(x, y);
+        if (command == kPickCommand) return gone ? void() : HandOn(command, [this, event] { Pick(&event); });   // ours: with the key's own place
         if (OnSimThread(command)) return (void)ProcessViewCommand(command, false);
         if (!command) return;   // the windows above have nothing for it either
         return HandOn(command, [this, id = event.id, mods = event.mods, down] { PassKeyOn(id, mods, down); });   // as its button's click
@@ -1833,7 +1842,8 @@ bool cSC4View3DWin::Shortcut(std::uint32_t key, std::uint32_t modifiers, bool do
     cGZMessage accelerator;   // the command id and its three parameters (Windows: the message overload, vslot 0x24)
     cIGZWinKeyAccelerator* const keys = keyAccelerator_;
     if (!keys || !keys->TestForAccelerator(key, modifiers, down, accelerator)) return false;
-    if (BesideCity() && accelerator.type == kPlaceLotOfShortcut) ProcessViewCommand(accelerator.type, false, false, static_cast<std::uint32_t>(accelerator.param1));
+    if (accelerator.type == kPickCommand) Pick();   // ours: not in the command server's table
+    else if (BesideCity() && accelerator.type == kPlaceLotOfShortcut) ProcessViewCommand(accelerator.type, false, false, static_cast<std::uint32_t>(accelerator.param1));
     else if (host_ && BesideCity()) host_->ExecuteCommand(accelerator.type);   // TakesCityAs: as a button's
     else if (host_) host_->ExecuteAcceleratorCommand(accelerator.type, static_cast<std::uint32_t>(accelerator.param1),
                                                 static_cast<std::uint32_t>(accelerator.param2), static_cast<std::uint32_t>(accelerator.param3));
@@ -2446,9 +2456,56 @@ void cSC4View3DWin::DoZoneCatalogView(cIGZWin* sender, std::uint32_t alignId, st
     if (catalog) catalog->Release();
 }
 
+struct NetworkItem { std::uint32_t item; int type; };   // the network items of the catalogs, and their tools
+constexpr NetworkItem kNetworkItems[] = {
+    {0x8c329937u, 0}, {0x00000029u, 1}, {0x00000031u, 2}, {0xea6e379du, 3}, {0x2992f72cu, 4}, {0x00000032u, 5},
+    {0x2b730c5bu, 6}, {0x299237bfu, 7}, {0x2b79e398u, 8}, {0x4be099deu, 9}, {0x0be099c1u, 10}, {0x2be099a9u, 11},
+    {0x0be0998fu, 12},
+};
+
+Picked PickedOf(std::uint32_t networks, std::uint32_t zone, std::uint32_t lot, int facing) {
+    if (networks) return {.kind = Picked::kNetwork, .id = static_cast<std::uint32_t>(std::countr_zero(networks))};
+    if (lot) return {.kind = Picked::kLot, .id = lot, .facing = facing & 3};
+    if ((1 <= zone && zone <= 9) || zone == 0xe) return {.kind = Picked::kZone, .id = zone};   // R, C, I (7: farms) and the landfill
+    return {};
+}
+
+// Ours, the "Pick" key: in Mayor mode (not the god panels 0 and 4, nor My Sim's 2) and with no press or pan under way. The look-up and the
+// tool are one step of the tools' line, so a tool chosen or a building pulled down before or after it comes in the player's order.
+void cSC4View3DWin::Pick(const platform::ToolEvent* key) {
+    if (!host_ || currentPanel_ == 0 || currentPanel_ == 2 || currentPanel_ == 4 || GZAmCapturing()) return;
+    if (int x = 0, y = 0; platform::CityCallsAtOnce()) return host_->CursorOverView(this, x, y) ? PickAt(x, y) : void();
+    if (!key) return PushCommand(kPickCommand, 0);   // a script's: where the mouse is now
+    platform::ToolEvent step = *key;                 // the key's: where the mouse was then, on the view of then (ToolsHandle)
+    step.kind = platform::ToolEventKind::Command, step.id = kPickCommand, step.above = 0;
+    ++toolChoices_;
+    platform::ToolEventQueue().Push(std::move(step));
+}
+
+void cSC4View3DWin::PickAt(int x, int y) {
+    const Picked seen = host_->CanInvokeZoningTool() ? host_->PickedAt(x, y) : Picked();
+    ClearCursorText(kPickTextId);
+    if (std::getenv("SC4_PICKDEBUG")) std::printf("pick at %d,%d: kind %d id %08x facing %d; cell %d,%d zone %u lot %08x\n", x, y, seen.kind, seen.id, seen.facing, seen.cellX, seen.cellZ, seen.zone, seen.lot);
+    if (seen.kind == Picked::kNone) return host_->PlayUISound(kPickNoSound);   // the tool in hand stays
+    if (!seen.enabled) {   // as the menu's greyed item: its name and its text
+        const cRZString name(seen.name.c_str()), text(seen.text.c_str());
+        SetCursorText(kPickTextId, 0, &name, &text, 1);
+        const auto arm = [this] {   // the main thread's timer: the text ends after 4 s, the mouse still or not
+            pickTextTimer_.Stop();
+            pickTextTimer_.SetCallbackFunction([](void* view) { static_cast<cSC4View3DWin*>(view)->ClearCursorText(kPickTextId); }, this);
+            pickTextTimer_.StartOneShot(4000, nullptr);
+        };
+        return platform::OnSimThread() ? platform::ToolReplyQueue().Make(arm) : arm();
+    }
+    if (seen.kind == Picked::kLot) return InvokeCatalogItemCommand(0x6a2b245fu, seen.id, false, seen.facing);
+    if (seen.kind == Picked::kZone) return InvokeCatalogItemCommand(0x4a2b2466u, seen.id, false);
+    for (const NetworkItem& item : kNetworkItems)
+        if (item.type == static_cast<int>(seen.id)) return InvokeCatalogItemCommand(0x4a2b2467u, item.item, false);
+}
+
 // InvokeCatalogItemCommand (0x10078410a): a catalog item of each family starts its tool. closeMenu closes the tertiary menu first
 // (the global terrain tools close the secondary one).
-void cSC4View3DWin::InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32_t id, bool closeMenu) {
+void cSC4View3DWin::InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32_t id, bool closeMenu, int facing) {
     auto stack = [&](cSC4ViewInputControl* tool) {
         if (!tool) return;
         tool->AddRef();
@@ -2457,7 +2514,7 @@ void cSC4View3DWin::InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32
     };
     if (BesideCity() && CatalogToolOnSimThread(itemType, id)) {   // port: the menu closes here, the tool is made with the city
         if (closeMenu) itemType == 0x6a5ac478u ? CloseSecondaryMenu() : CloseTertiaryMenu();
-        PushCommand(id, itemType);
+        PushCommand(id, itemType);   // (a facing comes with the city only: PickAt)
         return;
     }
     if (itemType == kButtonToolItem) return InvokeButtonTool(id);   // before the zoning check, which a button's tool does not ask
@@ -2495,12 +2552,6 @@ void cSC4View3DWin::InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32
         case 0x4a2b2467u: {                                             // a network, or an intersection (0x6a47xxxx)
             if (closeMenu) CloseTertiaryMenu();
             if (!cityAllowsTools()) break;
-            struct NetworkItem { std::uint32_t item; int type; };
-            static constexpr NetworkItem kNetworkItems[] = {
-                {0x8c329937u, 0}, {0x00000029u, 1}, {0x00000031u, 2}, {0xea6e379du, 3}, {0x2992f72cu, 4}, {0x00000032u, 5},
-                {0x2b730c5bu, 6}, {0x299237bfu, 7}, {0x2b79e398u, 8}, {0x4be099deu, 9}, {0x0be099c1u, 10}, {0x2be099a9u, 11},
-                {0x0be0998fu, 12},
-            };
             for (const NetworkItem& item : kNetworkItems)
                 if (item.item == id) { stack(host_->CreateNetworkTool(item.type)); return; }
             if ((id & 0xffff0000u) == 0x6a470000u) stack(host_->CreateNetworkIntxTool(id & 0xffffu));
@@ -2516,7 +2567,7 @@ void cSC4View3DWin::InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32
         case 0x6a2b245fu: {                                             // a lot: the place-lot tool, under the cursor at once
             if (closeMenu) CloseTertiaryMenu();
             if (!cityAllowsTools()) break;
-            cSC4ViewInputControl* tool = host_->CreatePlaceLotTool(id);   // cSC4ViewInputControlPlaceLot(0, id, 0, false)
+            cSC4ViewInputControl* tool = host_->CreatePlaceLotTool(id, facing);   // cSC4ViewInputControlPlaceLot(0, id, 0, false)
             if (!tool) break;
             tool->AddRef();
             SetCurrentViewInputControl(tool, 2);

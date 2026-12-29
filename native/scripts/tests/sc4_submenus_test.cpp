@@ -82,6 +82,12 @@ int main() {
     submenus::Current().buttonForCreateMenu = submenus::kVirtualSubmenuButton;
     const submenus::Request nested = submenus::TakeRequest();   // a submenu's: the open one is its menu, group and buttons' parent
     CHECK(nested.nested && nested.menu == 0x3 && nested.group == 0x3 && nested.parent == 0x3);
+    // ours (the "Pick" key): in some menu by the mod's rules: a toolbar's, or the one that the building names; else its groups are left to say
+    cSCResExemplar* own = Building({0x9999});
+    CHECK(submenus::InAnyMenu(plant->AsISCPropertyHolder()) && !submenus::InAnyMenu(own->AsISCPropertyHolder()));
+    cSCPropertyHelp::SetPropertyValue(own->AsISCPropertyHolder(), 0xaa1dd399, std::vector<std::uint32_t>{0x35});
+    CHECK(submenus::InAnyMenu(own->AsISCPropertyHolder()));
+    own->Release();
     plant->Release();
     park->Release();
 
