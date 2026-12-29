@@ -91,6 +91,7 @@ void ApplyRule(const Rule& rule, double strength, double ratio, Record& record) 
         double& v = property->values[static_cast<std::size_t>(i)];
         v *= factor;
         if (IsInteger(property->type)) v = std::round(v);
+        if (rule.property == 0x27812834) v = std::min(v, 65535.0);   // the game keeps a building's capacity in 16 bits
     }
 }
 

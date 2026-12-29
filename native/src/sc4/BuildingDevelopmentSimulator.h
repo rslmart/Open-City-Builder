@@ -125,6 +125,8 @@ public:
     virtual void UnregisterMessageTarget(cSC4BuildingDevelopmentSimulator* simulator) { (void)simulator; }
     virtual IBuildingPlacementServices* PlacementServices() { return nullptr; }
     virtual IConstructionResources* CreateConstructionResources() { return nullptr; }   // new cSC4Demand, one reference
+    // native: puts the game's own (wealth type, count) capacities in place of a built-in mod's where the open city keeps them
+    virtual void GameCapacities(const cGZPersistResourceKey& key, std::vector<std::uint32_t>& pairs) { (void)key; (void)pairs; }
     // native: what the lots under construction will give back: all of it, and how much of that a built-in mod makes
     virtual void ConstructionModShare(float& changed, float& whole) { (void)changed; (void)whole; }
     virtual void DestroyConstructionResources(IConstructionResources* resources) { (void)resources; }   // the simulator is going: what Create made
@@ -381,6 +383,7 @@ public:
     static bool AddLotRetainingWallData(const cGZPersistResourceKey& key);
     static void LoadBuildingProperties(cISCPropertyHolder& exemplar, std::uint32_t type, bool firstLoad);
     static void CalculateMaxCapacity();
+    static void ReloadCapacities();   // native: every profile and the zone capacities again, after GameCapacities' answer changed
     void GetAllBuildingTypes(std::vector<std::uint32_t>& out) const;
     void GetAllBuildingFamilyTypes(std::vector<std::uint32_t>& out) const;
     bool GetBuildingKeyFromType(std::uint32_t type, cGZPersistResourceKey& key) const;

@@ -111,6 +111,9 @@ int main() {
     // 4/10 of the other developer type consumed -> 60% of 20 available
     CHECK(lot.GetAvailableCapacity(0x202, false) == 12);
     CHECK(lot.SetPopulation(0x202, 99) && lot.GetPopulation(0x202) == 12);
+    host.profile.capacities[0][0x201] = 3;   // a slider made the building smaller than its 4 people of the other type: no room, not 65,529
+    CHECK(lot.GetAvailableCapacity(0x202, false) == 0);
+    host.profile.capacities[0][0x201] = 10;
     std::map<std::uint32_t, float> by;
     lot.GetOccupancyByType(by);
     CHECK(by.size() == 2);

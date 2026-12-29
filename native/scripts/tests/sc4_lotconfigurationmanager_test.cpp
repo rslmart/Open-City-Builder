@@ -26,10 +26,11 @@ public:
     }
     bool BuildingMatchesFamily(std::uint32_t type, std::uint32_t family) override { return family == 7 && (type == 101 || type == 105); }
     bool RetainingWallExists(std::uint32_t id) override { return id != 666; }
+    int perType = 2;
     bool BuildingInformation(std::uint32_t type, std::vector<std::uint32_t>& groups, bool& notRegular, std::uint16_t& capacity) override {
         groups = {0x10, 0x20};
         notRegular = false;
-        capacity = static_cast<std::uint16_t>(type * 2);
+        capacity = static_cast<std::uint16_t>(type * perType);
         return true;
     }
     bool IsPropType(std::uint32_t) override { return true; }
@@ -91,6 +92,9 @@ int main() {
     mgr->InitBuildingInformation(a);
     CHECK(a->GetMinBuildingCapacity() == 202 && a->GetMaxBuildingCapacity() == 210 && a->GetBuildingFlag() &&
           a->IsCompatibleWithStyle(0x20) && !a->IsCompatibleWithStyle(0x30));
+    host.perType = 3;   // the next city's buildings have other numbers (BuildingDevelopmentSimulator ReloadCapacities)
+    mgr->DoMessage(kMessageLotConfigurationsInit);
+    CHECK(a->GetMinBuildingCapacity() == 303 && a->GetMaxBuildingCapacity() == 315);
 
     // footprints and object ids
     float rect[4];

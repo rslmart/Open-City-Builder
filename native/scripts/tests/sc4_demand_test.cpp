@@ -98,6 +98,10 @@ int main() {
     PortMemoryIStream in1(v1.data(), v1.size());
     cSC4Demand legacy(&host);
     CHECK(legacy.Read(in1) && std::fabs(legacy.GetDemandCap() - 0.25f) < 1e-6f && legacy.GetId() == 7);
+    PortMemoryOStream marked, plain;               // the marks beside a 0 there (byte 42) are no "not 0" of their own
+    CHECK(legacy.WriteWithout(marked, 1.0f, 0.0f, true) && marked.bytes()[42] == 6);
+    PortMemoryIStream inMarked(marked.bytes().data(), marked.bytes().size());
+    CHECK(legacy.Read(inMarked) && legacy.SliderCity() && legacy.ShareTakenOff() && legacy.Write(plain) && plain.bytes()[42] == 2);
     std::vector<unsigned char> v3 = {3, 0};
     PortMemoryIStream in3(v3.data(), v3.size());
     CHECK(!legacy.Read(in3));                      // newer versions are refused

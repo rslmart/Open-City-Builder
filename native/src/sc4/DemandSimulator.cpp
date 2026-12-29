@@ -205,7 +205,7 @@ void cSC4DemandSimulator::InitDynamicDataFromExemplar(const cGZPersistResourceKe
     if (!holder) return;
     std::uint32_t exemplarType = 0;
     const bool hasType = cSCPropertyHelp::GetPropertyValue(holder, 0x10, exemplarType);
-    if (hasType && exemplarType == kExemplarTypeDemand) self->CreateDemandFromExemplar(key.instance, holder);
+    if (hasType && exemplarType == kExemplarTypeDemand) self->CreateDemandFromExemplar(key.instance, holder, &key);
     h->ReleaseExemplar(holder);
 }
 
@@ -213,21 +213,34 @@ void cSC4DemandSimulator::InitDynamicDataFromExemplar(const cGZPersistResourceKe
 // Init / Shutdown
 // ---------------------------------------------------------------------------------------------------------
 
-bool cSC4DemandSimulator::Init() {
-    if (initialized_) return true;
+void cSC4DemandSimulator::TakeLoadedDemands() {
     for (auto& [demand, object] : pendingDemandObjects_) {   // the loaded demands, now that every record is read
         void* plain = nullptr;
         if (object->QueryInterface(kGZIID_PlainObject, &plain) && plain) demand->CopyStateFrom(*static_cast<cSC4Demand*>(plain));
         object->Release();
     }
     pendingDemandObjects_.clear();
+}
+
+bool cSC4DemandSimulator::FoundedWithSlider() {
+    TakeLoadedDemands();
+    return std::any_of(demands_.begin(), demands_.end(), [](const auto& entry) { return entry.second && entry.second->SliderCity(); });
+}
+
+bool cSC4DemandSimulator::Init() {
+    if (initialized_) return true;
+    TakeLoadedDemands();
     StaticInit(this);
     IDemandSimulatorHost* h = host();
     if (!h) return true;
 
     std::vector<cGZPersistResourceKey> keys;
     h->ExemplarKeysOfType(kDemandTuningType, keys);
-    for (const cGZPersistResourceKey& key : keys) InitDynamicDataFromExemplar(key, this);
+    // port: the mods' packed file lists a record it patches a second time, and a record's links are added at every reading (CAM's halved
+    // links count on two). Every other record the mods patch is read as often as without the file.
+    std::map<cGZPersistResourceKey, int, cGZPersistResourceKeyOrder> listed;
+    for (const cGZPersistResourceKey& key : keys)
+        if (!h->ReadsOnce(key) || ++listed[key] != 2) InitDynamicDataFromExemplar(key, this);
 
     if (!census_) {
         census_ = new CensusInfo();
@@ -281,6 +294,7 @@ bool cSC4DemandSimulator::Init() {
             demand->AddToDemandValue(share.demand);
         }
     }
+    CountShippedShares();
     DoDemandIndexLinks();
     if (std::getenv("SC4_DEMANDDEBUG")) std::fprintf(stderr, "demand: init %zu exemplar keys, %zu demands\n", keys.size(), demands_.size());
     if (std::getenv("SC4_DEMANDDEBUG")) {
@@ -395,7 +409,7 @@ void cSC4DemandSimulator::ReadSimulatorTunableValues() {
     h->ReleaseExemplar(holder);
 }
 
-void cSC4DemandSimulator::CreateDemandFromExemplar(std::uint32_t exemplarId, cISCPropertyHolder* holder) {
+void cSC4DemandSimulator::CreateDemandFromExemplar(std::uint32_t exemplarId, cISCPropertyHolder* holder, const cGZPersistResourceKey* key) {
     if (!holder) return;
     std::uint32_t interfaceId = 0x0797a4e8;
     cSCPropertyHelp::GetPropertyValue(holder, kDemandPropInterfaceId, interfaceId);
@@ -435,6 +449,8 @@ void cSC4DemandSimulator::CreateDemandFromExemplar(std::uint32_t exemplarId, cIS
     auto addPairLinks = [&](std::uint32_t property, std::uint32_t type, std::uint32_t base) {
         std::vector<std::uint32_t> values;
         if (!cSCPropertyHelp::GetPropertyValue(holder, property, values)) return;
+        std::vector<std::uint32_t> shipped;   // port: where a built-in mod changes the percents
+        if (!key || !host() || !host()->PairsWithoutMods(*key, property, shipped) || shipped.size() != values.size()) shipped = values;
         for (std::size_t i = 0; i + 1 < values.size(); i += 2) {
             DemandEconomyLink link;
             link.id = id;
@@ -443,6 +459,7 @@ void cSC4DemandSimulator::CreateDemandFromExemplar(std::uint32_t exemplarId, cIS
             link.targetId = values[i];
             link.type = type;
             link.percent = static_cast<float>(values[i + 1]) * 0.01f;
+            link.shipped = static_cast<float>(shipped[i + 1]) * 0.01f;
             links_.emplace(id, link);
             ++g_linkCount;
         }
@@ -583,7 +600,11 @@ void cSC4DemandSimulator::DoDemandIndexLinks() {
                 }
                 case 0x47bb3f41: {
                     const float supply = owner->QuerySupplyValue();
-                    const float requested = owner->QueryDemandValue();
+                    float requested = owner->QueryDemandValue();
+                    if (!shippedShare_.empty())   // port (the slider): the people and jobs that use the cap, as the game counts them
+                        for (const auto& [from, feed] : links_)
+                            if (feed.type == 0x47bb3f30 && feed.targetId == key)
+                                if (const cSC4Demand* fed = DemandAt(from)) requested -= (fed->QuerySupplyValue() - AtShippedNumbers(from)) * feed.percent;
                     float cap = supply;
                     if (cap < kComparisonEpsilon) cap = kComparisonEpsilon;
                     float used = requested;
@@ -617,7 +638,26 @@ void cSC4DemandSimulator::DoDemandIndexLinks() {
 // the tax / economy modifiers
 // ---------------------------------------------------------------------------------------------------------
 
+float cSC4DemandSimulator::AtShippedNumbers(std::uint32_t id) const {
+    const auto demand = demands_.find(id);
+    if (demand == demands_.end() || !demand->second) return 0.0f;
+    const auto share = shippedShare_.find(id & ~1u);   // a census is its developer type + 1
+    return demand->second->QuerySupplyValue() * (share == shippedShare_.end() ? 1.0f : share->second);
+}
+
+void cSC4DemandSimulator::CountShippedShares() {
+    shippedShare_.clear();
+    if (!host() || !host()->CountAtShippedNumbers()) return;
+    for (const auto& [id, share] : ModShares())
+        if (share.whole > 0.0f && share.changed != 0.0f) shippedShare_[id] = (share.whole - share.changed) / share.whole;
+}
+
 float cSC4DemandSimulator::GetNeutralTaxRate() {
+    if (!shippedShare_.empty()) {   // port (the slider): the same city as the game sizes it, in the parts of the three totals below
+        float size = 0.0f;
+        for (std::uint32_t id : {0x1010u, 0x1020u, 0x1030u, 0x3111u, 0x3121u, 0x3131u, 0x3321u, 0x3331u, 0x4201u, 0x4301u, 0x4401u}) size += AtShippedNumbers(id);
+        return taxCurve_ ? taxCurve_->GetOutputValue(size) : 0.0f;
+    }
     cSC4Demand* residential = DemandAt(0x1001);
     cSC4Demand* commercial = DemandAt(0x3001);
     cSC4Demand* industrial = DemandAt(0x4001);
@@ -908,6 +948,7 @@ void cSC4DemandSimulator::DoDailySimulation() {
 void cSC4DemandSimulator::DoMonthlySimulation() {
     EvaluateConnectionUtilization();
     ExportDemand();
+    CountShippedShares();
     if (state_ == 3) state_ = 0;
     if (std::getenv("SC4_DEMANDDEBUG")) {
         int shown = 0, nonzero = 0;
@@ -1332,6 +1373,12 @@ std::map<std::uint32_t, cSC4DemandSimulator::ModShare> cSC4DemandSimulator::ModS
             if (pairs[i] == developerType) without = static_cast<std::uint16_t>(pairs[i + 1]);   // as the building's profile reads them
         share.changed += static_cast<float>(count * (capacity - without));
     }
+    for (const auto& [id, link] : links_) {   // a link whose percent a mod changes: what the other percent passed on
+        const auto owner = link.percent == link.shipped ? demands_.end() : demands_.find(id);
+        if (owner == demands_.end() || !owner->second) continue;
+        if (link.type == kDemandPropLinkSupply) shares[link.targetId].demand += owner->second->QuerySupplyValue() * (link.percent - link.shipped);
+        else if (link.type == kDemandPropLinkHi) shares[link.targetId].demand += owner->second->QueryDemandValue() * (link.percent - link.shipped);
+    }
     return shares;
 }
 
@@ -1430,8 +1477,8 @@ namespace {
 // by the simulator's map, so the view only borrows it; the serializer's references keep the view alive through the save.
 class DemandSerializable final : public cIGZSerializable {
 public:
-    DemandSerializable(const cSC4Demand* demand, float supplyShare, float demandShare)
-        : demand_(const_cast<cSC4Demand*>(demand)), supplyShare_(supplyShare), demandShare_(demandShare) {}
+    DemandSerializable(const cSC4Demand* demand, float supplyShare, float demandShare, bool sliderCity)
+        : demand_(const_cast<cSC4Demand*>(demand)), supplyShare_(supplyShare), demandShare_(demandShare), sliderCity_(sliderCity) {}
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid == kGZIID_cIGZUnknown || iid == kGZIID_cIGZSerializable) { *out = static_cast<cIGZSerializable*>(this); AddRef(); return true; }
         if (iid == kGZIID_PlainObject) { *out = demand_; return true; }
@@ -1440,12 +1487,13 @@ public:
     }
     std::uint32_t AddRef() override { return ++refs_; }
     std::uint32_t Release() override { if (--refs_ == 0) { delete this; return 0; } return refs_; }
-    bool Write(cIGZOStream& stream) const override { return demand_->WriteWithout(stream, supplyShare_, demandShare_); }
+    bool Write(cIGZOStream& stream) const override { return demand_->WriteWithout(stream, supplyShare_, demandShare_, sliderCity_); }
     bool Read(cIGZIStream& stream) override { return demand_->Read(stream); }
     std::uint32_t GetGZCLSID() const override { return demand_->GetGZCLSID(); }
 private:
     cSC4Demand* demand_;
     float supplyShare_, demandShare_;
+    bool sliderCity_;
     std::uint32_t refs_ = 0;
 };
 }  // namespace
@@ -1462,15 +1510,17 @@ bool cSC4DemandSimulator::Write(cIGZOStream& stream) const {
     const bool references = stream.QueryInterface(kGZIID_cISC4DBSegmentOStream, &dbStream) && dbStream;
     if (dbStream) static_cast<cIGZUnknown*>(dbStream)->Release();
     const std::map<std::uint32_t, ModShare> shares = ModShares();   // empty while no built-in mod changes what buildings count for
+    const bool sliderCity = host() && host()->SliderCity();
     for (const auto& entry : demands_) {
         stream.SetUint32(entry.first);
         if (!entry.second) return false;
         const auto it = shares.find(entry.first);
         const ModShare share = it == shares.end() ? ModShare{} : it->second;
+        const bool mark = sliderCity && entry.first == demands_.begin()->first;   // the city's one mark stands in its first record
         if (references) {   // a city file: each demand is its own object, referenced here (as Read reads it)
-            cRZAutoRefCount<cIGZSerializable> view(new DemandSerializable(entry.second, share.changed, share.demand));
+            cRZAutoRefCount<cIGZSerializable> view(new DemandSerializable(entry.second, share.changed, share.demand, mark));
             if (!SC4WriteGZSerializable(stream, view.get())) return false;
-        } else if (!entry.second->WriteWithout(stream, share.changed, share.demand)) {
+        } else if (!entry.second->WriteWithout(stream, share.changed, share.demand, mark)) {
             return false;
         }
     }

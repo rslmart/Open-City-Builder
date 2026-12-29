@@ -75,8 +75,9 @@ public:
     bool Write(cIGZOStream& stream) const;
     bool Read(cIGZIStream& stream);      // accepts versions 1 and 2 (and 0)
     // Port: the record with a built-in mod's share of the supply and of the demand taken off as pending changes (ModShareToAdd).
-    bool WriteWithout(cIGZOStream& stream, float supplyShare, float demandShare) const;
+    bool WriteWithout(cIGZOStream& stream, float supplyShare, float demandShare, bool sliderCity = false) const;
     bool ShareTakenOff() const { return shareTakenOff_; }   // the record read was written so
+    bool SliderCity() const { return sliderCity_; }         // and with this mark (cSC4DemandSimulator::FoundedWithSlider)
     std::uint32_t GetGZCLSID() const { return kDemandClassId; }
 
 private:
@@ -90,6 +91,7 @@ private:
     float active_ = 0;
     bool dirty_ = true;
     bool shareTakenOff_ = false;
+    bool sliderCity_ = false;
     float economyModifier_ = 0, taxModifier_ = 0, demandCap_ = 0;
     std::int32_t regionUse_ = 0;
 };

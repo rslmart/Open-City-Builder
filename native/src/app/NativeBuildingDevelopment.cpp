@@ -477,6 +477,9 @@ public:
     }
     IConstructionResources* CreateConstructionResources() override { return new ConstructionResources(); }
     void DestroyConstructionResources(IConstructionResources* resources) override { delete resources; }
+    void GameCapacities(const cGZPersistResourceKey& key, std::vector<std::uint32_t>& pairs) override {
+        if (NativeKeepsGameCapacities()) NativePairsWithoutMods(key, sc4::kBuildingPropCapacities, pairs);
+    }
     void ConstructionModShare(float& changed, float& whole) override { NativeConstructionModShare(changed, whole); }
     float DemandChannelSupply(std::uint32_t type) override {
         cSC4DemandSimulator* demand = CityComponent<cSC4DemandSimulator>(sc4::CityComponent::DemandSimulator, kGZCLSID_cSC4DemandSimulator);

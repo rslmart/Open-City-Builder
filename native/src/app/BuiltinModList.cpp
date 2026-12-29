@@ -152,6 +152,21 @@ std::vector<Rule> RealisticCity() {
             r.minStrength = 0.001;   // the slider at 0: no record is touched
             rules.push_back(r);
         }
+    // Demand, so that a city settles near one job per worker. As shipped a worker asks for 1.48 jobs (every education band's
+    // percents add up to 147-149) and a job for 2 residents, of whom half work: cities end at 1.4-1.5 jobs per worker. Here a
+    // worker asks for 0.96 job places and a job for 2.9 home places. Only what stands counts, at about 0.885 jobs per job place
+    // and 0.405 workers per home place (measured, the slider at 100, year 20), so by itself a worker's jobs must bring about one
+    // worker or a city stops growing: 0.96 x 0.885 x 2.9 x 0.405 = 1.0 here, 0.79 at 2.3 home places, 1.06 as shipped. The mix
+    // of shops, offices and industry a worker asks for stays as shipped. Saved totals follow through the links' shares (ModShares).
+    constexpr std::uint32_t kDemandGroup = 0xc7bb4816, kWorkersAskJobs = 0x47bb3f30, kJobsAskResidents = 0x47bb3f32;
+    Rule jobs = Scale(kExemplarType, kDemandGroup, 0, kWorkersAskJobs, 0.65, 1, 2), residents = Scale(kExemplarType, kDemandGroup, 0, kJobsAskResidents, 1.45, 1, 2);
+    for (std::uint32_t wealth : {0x22110u, 0x22120u, 0x22130u})
+        for (std::uint32_t band = 1; band <= 4; ++band) jobs.select.instances.push_back(wealth + band);   // Total WF by wealth and education
+    residents.select.instances = {0x22010, 0x22020, 0x22030};                                          // Total Jobs by wealth
+    for (Rule* r : {&jobs, &residents}) {
+        r->minStrength = 0.001;
+        rules.push_back(*r);
+    }
     return rules;
 }
 
@@ -421,8 +436,8 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "own traffic, for routes and jams; the figures shown there are for both. Pointing at a road names its junction. Schools, "
          "hospitals, landmarks, power plants and other placed buildings offer jobs in realistic numbers, and every building's jobs of each wealth reach the commute. The slider does the same for zoned "
          "buildings by their size: fewer people in low- and medium-wealth homes, more jobs in offices and industry; above 0% it "
-         "replaces the Industry Jobs Multiplier. Standing buildings follow after about a month. Takes effect when the game starts.",
-         kCity, MakeAmount("People and jobs", "%.0f%%", 0, 100, 10, 0, 0, 100), RealisticCity(), nullptr, false, true},
+         "replaces the Industry Jobs Multiplier. A city founded without the slider keeps the game's numbers in its buildings, new ones too, and only its demand changes. Not made to go with CAM Demand, which sets some of the same demand. Takes effect when the game starts.",
+         kCity, MakeAmount("People and jobs", "%.0f%%", 0, 100, 10, 100, 0, 100), RealisticCity(), nullptr, false, true},
         {"mapcolours", "Clearer Map Colours",
          "The data maps use blue to orange instead of red to green, so that they can also be read with colour blindness: orange "
          "and brown for what is bad, blue for what is good, light in between. Takes effect when the game starts.",
@@ -619,6 +634,17 @@ std::map<Key, Record> BuildRecords(const Choices& choices, const RecordSource& s
     return records;
 }
 
+std::set<Key> ReadOnce(const Choices& choices, const RecordSource& source, const std::map<Key, Record>& records) {
+    Choices cam = choices;
+    for (const BuiltinMod& mod : BuiltinMods())
+        if (mod.category != kCam) cam.on.erase(mod.key);
+    const std::map<Key, Record> twice = BuildRecords(cam, source);
+    std::set<Key> once;
+    for (const auto& [key, record] : records)
+        if (!twice.count(key)) once.insert(key);
+    return once;
+}
+
 std::map<std::pair<Key, std::uint32_t>, PairChange> PairChanges(const Choices& choices, const RecordSource& source, std::map<Key, Record>& records) {
     std::map<std::pair<Key, std::uint32_t>, PairChange> changes;
     Choices others = choices;
@@ -629,7 +655,7 @@ std::map<std::pair<Key, std::uint32_t>, PairChange> PairChanges(const Choices& c
     for (auto& [key, record] : records) {
         std::vector<std::uint8_t> bytes;
         if (!before.count(key) && !(source.load(key, bytes) && Parse(bytes, before[key]))) continue;
-        for (std::uint32_t property : {kCapacities, kSupplyPairs, kJobPairs}) {
+        for (std::uint32_t property : {kCapacities, kSupplyPairs, kJobPairs, 0x47bb3f30u, 0x47bb3f32u}) {   // and the demand links' percents
             const Property* with = record.Find(property);
             const Property* without = before[key].Find(property);
             if (with && (!without || without->values != with->values))

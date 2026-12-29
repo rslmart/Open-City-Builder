@@ -37,6 +37,12 @@ const BuildingCheats& ChosenBuildingCheats();
 // False: none changes this building (a player's plugin may supply its numbers). Known limit: a player's plugin for a building that is
 // added, exchanged or removed between two loads leaves the building's old contribution in the totals.
 bool NativeModsChangePairs();
+// Realistic City's slider, as the game started with it. A city founded without it keeps the game's capacities and gets only the slider's
+// demand links; which one the open city is, is settled before its components' Init (NativeDemandHost.cpp). True: the answer changed.
+bool NativeSliderOn();
+bool NativeKeepsGameCapacities();
+bool NativeSetOldCity(bool foundedWithoutSlider);
+bool NativeModsReadOnce(const cGZPersistResourceKey& key);   // our packed file's record is one to read once (mods::ReadOnce)
 bool NativeModsChangeCapacities();   // of zoned buildings (0x27812834) among them
 bool NativePairsWithoutMods(const cGZPersistResourceKey& key, std::uint32_t property, std::vector<std::uint32_t>& pairs);
 
