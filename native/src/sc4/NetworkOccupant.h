@@ -44,6 +44,8 @@ constexpr std::uint32_t kNetworkPropPathOverride = 0x4835c6a9;    // u32
 constexpr std::uint32_t kNetworkPropOneWay = 0x4835c6aa;          // u8
 constexpr std::uint32_t kNetworkPropComplexOrigin = 0x4835c6ab;   // u32: x | z << 16
 constexpr std::uint32_t kNetworkPropRetrofit = 0x4835c6ac;        // presence
+constexpr std::uint32_t kNetworkPropTrafficCircle = 0x0cbc4f20;   // port (mod "realistic"): presence, only on traffic circles
+constexpr std::uint32_t kTrafficCircleTypes = 1u << 0 | 1u << 3 | 1u << 10 | 1u << 11;   // road, street, one-way, dirt road
 
 // cSC4EdgeConnectionStore: the edge configuration (4 edges x 8 bits) of the tile for its primary network
 // type plus up to a few other network types (type byte -> config).
@@ -90,6 +92,7 @@ public:
     virtual bool IntersectionPieceId(std::uint32_t pieceId) = 0;               // sAvenueIntersectionPieceIds
     virtual void ReadPersistRef(cIGZIStream& stream, std::uint32_t clsid, cIGZUnknown*& out) = 0;
     virtual void WritePersistRef(cIGZOStream& stream, cIGZUnknown* object) = 0;
+    virtual bool TrafficCircles() { return false; }   // port: the mod "realistic", asked for marked pieces only
 };
 INetworkOccupantHost* NetworkOccupantHost();
 void SetNetworkOccupantHost(INetworkOccupantHost* host);
@@ -236,6 +239,14 @@ public:
     void SetPassageCeiling(float ceiling);
     std::uint8_t GetOneWayDirections();
     void SetOneWayDirections(std::uint8_t directions);
+    // port (mod "realistic"): a traffic circle on one cell. The mark is a property of its own, so that another road mark can stand
+    // beside it; saves keep it, the original game too. Drawing, lights, capacity and query all ask IsTrafficCircle, each time
+    // afresh: a mark on a piece that cannot be one, or with the mod off, has no effect.
+    bool HasTrafficCircleMark() const { return cSC4Occupant::HasProperty(kNetworkPropTrafficCircle); }
+    void SetTrafficCircleMark(bool on);
+    bool CanBeTrafficCircle() const;   // a plain piece of road, street, one-way or dirt road with three or four arms
+    bool IsTrafficCircle() const;
+    static bool TrafficCirclesOn();    // the mod
     bool GetComplexPieceOrigin(int& x, int& z);
     void SetComplexPieceOrigin(int x, int z);
     std::uint32_t GetSortValue() const;

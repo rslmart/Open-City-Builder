@@ -399,6 +399,8 @@ struct tTunnel {
 };
 static_assert(sizeof(tTunnel) == 0x10, "tTunnel stride");
 
+constexpr std::uint8_t kCellMarkTrafficCircle = 1;   // port: cSC4NetworkCellInfo::marks, one bit for each road mark
+
 // The two bounds of one tile corner's allowed height (a std::pair<float, float> in the original).
 struct tVertexHeightRange {
     float low = 0.0f;              // +0x0
@@ -419,7 +421,9 @@ struct cSC4NetworkCellInfo {
     // takes and drops a reference.
     cSC4NetworkOccupant* occupant = nullptr;
     std::uint8_t status = 0;                 // +0x18 1 = the record was (re)solved for the current drag
-    std::uint8_t unknown19[3] = {};          // +0x19
+    std::uint8_t marks = 0;                  // +0x19 port: the old piece's road marks (kCellMarkTrafficCircle), noted beside the
+                                             // one-way directions before that piece leaves; a spare byte of the original's
+    std::uint8_t unknown1a[2] = {};          // +0x1a
     std::int32_t stepIndex = 0;              // +0x1c the drag step (+0xa0 vector) that produced the cell
     // +0x20 + type*4: the packed cSC4TileNeighborhoodCompact of this cell for that network type. OccupantExists
     // returns it as its out value (0x10018fe2e) and IsSimpleDiagonalNetwork classifies its edges (0x10018b0a0).
@@ -627,6 +631,8 @@ public:
     virtual cSC4NetworkOccupant* NetworkOccupantAt(std::uint32_t /*x*/, std::uint32_t /*z*/, std::uint32_t /*typeMask*/) { return nullptr; }
     // The same query through cSC4PlacedNetworkOccupantFilter(the tool's network filter): only a placed piece (IsPlaced) counts.
     virtual cSC4NetworkOccupant* PlacedNetworkOccupantAt(std::uint32_t /*x*/, std::uint32_t /*z*/, std::uint32_t /*typeMask*/) { return nullptr; }
+    // port (mod "realistic"): the cell is on a one-way ring that counts as a roundabout (cSC4TrafficSimulator::Roundabout).
+    virtual bool OnRoundabout(std::uint32_t /*x*/, std::uint32_t /*z*/) { return false; }
     // SL::spSurfaceWater vslot 0x28: the water surface height at a terrain vertex (or below every height when dry).
     virtual float WaterSurfaceAtVertex(std::int32_t /*x*/, std::int32_t /*z*/) { return -3.4e38f; }
     // sNetworkTypeInfo[type] +0: 1 = simple edge subtypes, 2 = complex ones, 0 = none.
@@ -733,6 +739,9 @@ public:
     virtual bool OccupantExists(int x, int z, std::uint32_t typeMask, std::uint32_t& occupantId) = 0;  // [9] 0x048
     virtual void UpdateOnZoneChange(SC4RectU rect, std::uint32_t network) = 0;              // [10] 0x050
     virtual void ForceReload() = 0;                                                        // [11] 0x058
+    // port (mod "realistic"): Ctrl+click with a road tool. The crossing on the cell becomes a traffic circle, a traffic circle an
+    // ordinary crossing again; false: refused, nothing changed.
+    virtual bool ToggleTrafficCircle(const SC4PointU& /*cell*/) { return false; }
     virtual void SetTraceFinal(bool final) = 0;                                            // [12] 0x060
     virtual void ClearFailureReason() = 0;                                                 // [13] 0x068
     virtual bool GetFailureState() = 0;                                                    // [14] 0x070
@@ -831,6 +840,7 @@ public:
     bool OccupantExists(int x, int z, std::uint32_t typeMask, std::uint32_t& occupantId) override;  // 0x10018fe2e
     void UpdateOnZoneChange(SC4RectU rect, std::uint32_t network) override;  // 0x100190604 (empty)
     void ForceReload() override;                                          // 0x100193650
+    bool ToggleTrafficCircle(const SC4PointU& cell) override;
     void SetTraceFinal(bool final) override;                              // 0x100190618 (empty)
     void ClearFailureReason() override;                                   // 0x1002ed3e0
     bool GetFailureState() override;                                      // 0x1002ed3f0
@@ -926,6 +936,7 @@ public:
     void BuildSetOfCellsToBeSolved();
     void ExpandToSolveSetBasedOnConnectivity(std::vector<std::uint32_t>& frontier, int rings);
     void ResolveOneWayConflicts(std::uint32_t networkType);   // i386 0x004cde90 (type 10)
+    bool TrafficCircleFits(const cSC4NetworkOccupant& piece, std::uint32_t x, std::uint32_t z) const;   // port (mod "realistic")
     void MarkNeighborConnections();
     // i386 0x00125a22 / 0x00123e36: a drag that ends at the city edge becomes neighbour-city connections (recorded on the
     // last step's edge cells), and placing the drag creates them in the neighbours simulator.

@@ -31,6 +31,8 @@ struct PieceHost final : INetworkOccupantHost {
     bool IntersectionPieceId(std::uint32_t) override { return false; }
     void ReadPersistRef(cIGZIStream&, std::uint32_t, cIGZUnknown*&) override {}
     void WritePersistRef(cIGZOStream&, cIGZUnknown*) override {}
+    bool circles = false;
+    bool TrafficCircles() override { return circles; }
 };
 
 struct Lighting final : INetworkOccupantLighting {
@@ -136,6 +138,20 @@ int main() {
     CHECK(moves([&] { view(2); }));
     CHECK(moves([&] { host.textures[0x102] = 31; }));
     CHECK(!moves([&] { piece->SetUsable(true); }));   // nothing its draw reads
+
+    // a traffic circle (mod "realistic"): the dome is drawn over a marked piece that can be one, with the mod on
+    piece->SetNetworkFlag(1);
+    piece->SetEdgeTypesFlag(0, 0x02020202);
+    pieceHost.circles = true;
+    const std::string flat = sc4test::Calls(*model, zoom, false);
+    CHECK(tells([&] { piece->SetTrafficCircleMark(true); }) && sc4test::Calls(*model, zoom, false).size() > flat.size());
+    CHECK(tells([&] { piece->SetNetworkFlag(kNetworkFlagImmovable); }) && sc4test::Calls(*model, zoom, false) == flat);   // a fixed piece is none
+    CHECK(tells([&] { piece->ClearNetworkFlag(kNetworkFlagImmovable); }));
+    CHECK(moves([&] { pieceHost.circles = false; }) && sc4test::Calls(*model, zoom, false) == flat);   // the mod off
+    pieceHost.circles = true;
+    CHECK(tells([&] { piece->SetTrafficCircleMark(false); }) && sc4test::Calls(*model, zoom, false) == flat);
+    piece->ClearNetworkFlag(1);
+    piece->SetEdgeTypesFlag(0, 0);
 
     // a one-way road: the arrow over it, and the second pass of a highlighted piece
     piece->SetEdgeTypesFlag(10, 0x20002);

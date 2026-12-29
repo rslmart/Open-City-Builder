@@ -907,6 +907,58 @@ struct HighwayCity final : sc4::ISimGridCity {
     }
 };
 
+// A traffic circle (mod "realistic") counts as an intersection one cell further away than it is: 0.8 of the road on its cell, 0.9 beside
+// it, where an intersection has 0.7, 0.8 and 0.9. From the piece's mark, by the messages of the click, to the capacities.
+void TestTrafficCircles() {
+    using City = HighwayCity;
+    struct Mod final : INetworkOccupantHost {
+        void PostMessage(std::uint32_t, cISC4Occupant*, std::uint32_t) override {}
+        void RegisterWithNetworkManager(cISC4Occupant*) override {}
+        bool IntersectionPieceId(std::uint32_t) override { return false; }
+        void ReadPersistRef(cIGZIStream&, std::uint32_t, cIGZUnknown*&) override {}
+        void WritePersistRef(cIGZOStream&, cIGZUnknown*) override {}
+        bool TrafficCircles() override { return true; }
+    } mod;
+    SetNetworkOccupantHost(&mod);
+    const std::map<int, std::uint32_t> crossing{{0, City::kWestEast | City::kNorthSouth}};
+    const std::vector<City::Link> everyWay{{0, 2, 1, 0}, {2, 0, 1, 0}, {1, 3, 1, 0}, {3, 1, 1, 0}};
+    City on(true, crossing);
+    const auto whole = [](City& c) {
+        c.sim.UpdateIntersectionData();
+        std::vector<int> capacities;
+        for (int x = 0; x < 16; ++x)
+            for (int z = 0; z < 16; ++z) capacities.push_back(c.Capacity(x, z));
+        return capacities;
+    };
+    const auto click = [](City& c) {   // the mark, then the piece out of the city and in again
+        cSC4NetworkOccupant* piece = c.host.network.at({8, 8});
+        piece->SetTrafficCircleMark(!piece->HasTrafficCircleMark());
+        c.sim.DoNetworkOccupantChanged(piece, false);
+        c.sim.DoNetworkOccupantChanged(piece, true);
+    };
+    on.Start(0);
+    const std::vector<int> crossed = whole(on);
+    CHECK(on.Capacity(8, 8) == 700 && on.Capacity(7, 8) == 800 && on.Capacity(6, 8) == 900 && on.Capacity(5, 8) == 1000);
+    click(on);
+    const std::vector<int> circled = whole(on);
+    CHECK(on.Capacity(8, 8) == 800 && on.Capacity(7, 8) == 900 && on.Capacity(6, 8) == 1000 && on.Capacity(8, 7) == 900 && on.Capacity(8, 6) == 1000);
+    on.sim.DoConnectionsChanged(0, 0, 15, 15);   // the click's own update is the whole city's
+    CHECK(whole(on) == circled);
+    // where intersections meet the nearest counts, the circle's distance plus one: a crossing beside it, and one a cell away
+    on.Put(9, 8, crossing, everyWay);
+    on.Put(6, 8, crossing, everyWay);
+    on.sim.DoConnectionsChanged(6, 8, 9, 8);
+    on.sim.UpdateIntersectionData();
+    CHECK(on.Capacity(8, 8) == 800 && on.Capacity(9, 8) == 700 && on.Capacity(6, 8) == 700);
+    CHECK(on.Capacity(7, 8) == 800 && on.Capacity(8, 7) == 900 && on.Capacity(8, 6) == 1000);   // (7, 8): from the crossing beside it
+    // clicked again: the capacities of before
+    City again(true, crossing);
+    again.Start(0);
+    click(again), click(again);
+    CHECK(whole(again) == crossed && !again.host.network.at({8, 8})->HasTrafficCircleMark());
+    SetNetworkOccupantHost(nullptr);
+}
+
 // The mod "realistic" on highways: one-lane ramps carry 1,200, and the levels of a bridge have their own cars (T1_HIGHWAY_PLAN B1 - B7).
 void TestHighways() {
     using City = HighwayCity;
@@ -2932,6 +2984,7 @@ int main() {
 
     TestRouteBatches();
     TestHighways();
+    TestTrafficCircles();
 
     if (failures) return 1;
     std::printf("sc4_trafficsimulator: all passed\n");

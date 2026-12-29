@@ -1,5 +1,13 @@
+#include <bit>
 #include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+#include <unistd.h>
 #include "rz/PortMemoryStreams.h"
+#include "rz/cRZAutoRefCount.h"
+#include "rz/cRZString.h"
+#include "sc4/DBSegment.h"
 #include "sc4/NetworkOccupant.h"
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -14,7 +22,14 @@ public:
     bool IntersectionPieceId(std::uint32_t id) override { return id == 67122432; }
     void ReadPersistRef(cIGZIStream&, std::uint32_t, cIGZUnknown*& out) override { out = nullptr; }
     void WritePersistRef(cIGZOStream&, cIGZUnknown*) override {}
+    bool circles = true;   // the mod "realistic"
+    bool TrafficCircles() override { return circles; }
 };
+std::vector<std::uint8_t> Saved(const cSC4NetworkOccupant& piece) {
+    PortMemoryOStream out;
+    CHECK(piece.Write(out));
+    return out.bytes();
+}
 }
 int main() {
     Host host;
@@ -147,6 +162,66 @@ int main() {
     n->MarkLightingUpdateNeeded();
     CHECK(!n->HasNetworkFlag(kNetworkFlagLightingDone));
     n->Release();
+
+    // The traffic circle (mod "realistic"): a mark on a plain piece of local road with three or four arms; asked afresh each time.
+    {
+        const auto make = [&](std::uint32_t type, std::uint32_t edges) {
+            auto* piece = new cSC4NetworkOccupant();
+            piece->AddRef();
+            CHECK(piece->Init(corners));
+            piece->SetNetworkFlag(cSC4NetworkOccupant::FlagForNetworkType(type));
+            piece->SetEdgeTypesFlag(static_cast<std::uint8_t>(type), edges);
+            return piece;
+        };
+        cSC4NetworkOccupant* t = make(3, 0x00020202);   // a street's T
+        const std::vector<std::uint8_t> plain = Saved(*t);
+        CHECK(t->CanBeTrafficCircle() && !t->HasTrafficCircleMark() && !t->IsTrafficCircle());   // no mark, no circle
+        t->SetTrafficCircleMark(true);
+        CHECK(t->IsTrafficCircle() && Saved(*t).size() > plain.size());
+        host.circles = false;   // the mod off: an ordinary crossing that keeps its mark
+        CHECK(!t->IsTrafficCircle() && t->HasTrafficCircleMark());
+        host.circles = true;
+        // each thing a circle may not be ends it, and it is one again when that is gone
+        for (const std::uint32_t flag : {1u << 1, 1u << 6, 1u << 2, 0x100000u, 0x200000u, 0x400000u}) {   // rail, avenue, highway; the three flags
+            t->SetNetworkFlag(flag);
+            CHECK(!t->IsTrafficCircle());
+            t->ClearNetworkFlag(flag);
+            CHECK(t->IsTrafficCircle());
+        }
+        t->SetEdgeTypesFlag(3, 0x00020002);   // one arm bulldozed: two left
+        CHECK(!t->IsTrafficCircle());
+        t->SetEdgeTypesFlag(3, 0x00020202);
+        t->SetNetworkFlag(1u << 0);           // a road crosses the street: four arms of two types
+        t->SetEdgeTypesFlag(0, 0x02000000);
+        CHECK(t->IsTrafficCircle() && std::popcount(t->GetActiveEdges()) == 4);
+        // save and load through a city file's streams (a property's value travels in no other), with the mod on and off: the mark
+        // comes back; taken away, the record is the one from before
+        const std::string path = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") + "/sc4_networkoccupant_circle.seg";
+        const cGZPersistResourceKey key{0x10101010, 0x20202020, 7};
+        cRZAutoRefCount<cSC4DBSegment> file(new cSC4DBSegment());
+        CHECK(file->Init() && file->SetPath(cRZString(path.c_str())) && file->Open(false, true));
+        cISC4DBSegmentOStream* out = nullptr;
+        CHECK(file->OpenOStream(key, &out, true) && t->Write(*out) && file->CloseOStream(out));
+        out->Release();
+        for (const bool on : {true, false}) {
+            host.circles = on;
+            auto* back = new cSC4NetworkOccupant();
+            back->AddRef();
+            cISC4DBSegmentIStream* in = nullptr;
+            CHECK(file->OpenIStream(key, &in) && back->Read(*in) && file->CloseIStream(in));
+            in->Release();
+            CHECK(back->HasTrafficCircleMark() && back->IsTrafficCircle() == on);
+            back->Release();
+        }
+        file->Close();
+        unlink(path.c_str());
+        host.circles = true;
+        t->ClearNetworkFlag(1u << 0);
+        t->SetEdgeTypesFlag(0, 0);
+        t->SetTrafficCircleMark(false);
+        CHECK(!t->IsTrafficCircle() && Saved(*t) == plain);
+        t->Release();
+    }
     std::puts(failures ? "sc4_networkoccupant: FAILED" : "sc4_networkoccupant ok");
     return failures != 0;
 }

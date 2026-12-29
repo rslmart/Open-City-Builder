@@ -19,6 +19,7 @@
 #include "app/NativeBuildingDevelopment.h"
 #include "app/NativeCity.h"
 #include "app/NativeFlora.h"
+#include "app/NativeMods.h"
 #include "app/NativeNetworkLots.h"
 #include "app/NativeZoneDeveloperHost.h"
 #include "gz/cGZPersistResourceManager.h"
@@ -465,6 +466,7 @@ public:
         out = static_cast<cIGZUnknown*>(raw);
     }
     void WritePersistRef(cIGZOStream& stream, cIGZUnknown* object) override { SC4WriteGZPersistRef(stream, object); }
+    bool TrafficCircles() override { return native::BuiltinModOn("realistic"); }
 };
 NetworkOccupantHost g_occupantHost;
 

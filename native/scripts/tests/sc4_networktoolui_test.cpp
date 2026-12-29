@@ -15,6 +15,7 @@
 #include "gz/WinSlider.h"
 #include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
+#include "sc4/NetworkOccupant.h"
 #include "sc4/NetworkToolUI.h"
 #include "sc4/ResourceAsFile.h"
 #include "sc4/ServiceLocator.h"
@@ -183,7 +184,8 @@ struct AskTool : sc4::cSC4NetworkTool {
 };
 struct UiHost : sc4::INetworkToolUIHost {
     bool answer = true;
-    void PlaySound(std::uint32_t) override {}
+    std::uint32_t sound = 0;
+    void PlaySound(std::uint32_t id) override { sound = id; }
     void StartTick(cIGZMessageTarget2*) override {}
     void StopTick(cIGZMessageTarget2*) override {}
     void EnterToolView(std::uint32_t) override {}
@@ -251,6 +253,56 @@ void ReleaseAsks() {
     ui->Release();
     tool->Release();
     sc4::SetNetworkToolUIHost(nullptr);
+}
+
+// The traffic circle's click (mod "realistic"): Ctrl with the road, street or one-way road tool asks the tool and begins no drag.
+struct CircleTool final : AskTool {
+    bool can = true;
+    bool ToggleTrafficCircle(const sc4::SC4PointU& cell) override { Note("circle" + std::to_string(cell.x) + "," + std::to_string(cell.z)); return can; }
+};
+void CircleClick() {
+    struct Mod final : sc4::INetworkOccupantHost {
+        bool on = true;
+        void PostMessage(std::uint32_t, sc4::cISC4Occupant*, std::uint32_t) override {}
+        void RegisterWithNetworkManager(sc4::cISC4Occupant*) override {}
+        bool IntersectionPieceId(std::uint32_t) override { return false; }
+        void ReadPersistRef(cIGZIStream&, std::uint32_t, cIGZUnknown*&) override {}
+        void WritePersistRef(cIGZOStream&, cIGZUnknown*) override {}
+        bool TrafficCircles() override { return on; }
+    } mod;
+    sc4::SetNetworkOccupantHost(&mod);
+    sc4::SetNetworkToolUIHost(&g_uiHost);
+    auto* tool = new CircleTool();
+    tool->AddRef();
+    const auto click = [&](std::uint32_t type, std::uint32_t modifiers) {   // press, drag and let go
+        auto* ui = new sc4::cSC4NetworkToolUI();
+        ui->AddRef();
+        ui->Init(tool, type);
+        ui->AttachToView(&g_uiView);
+        g_calls.clear();
+        g_uiHost.sound = 0;
+        ui->OnMouseDownL(4, 6, modifiers);
+        const std::uint32_t sound = g_uiHost.sound;
+        ui->OnMouseMove(9, 6, modifiers);
+        ui->OnMouseUpL(9, 6, modifiers);
+        const std::string calls = std::exchange(g_calls, "");
+        ui->AbortPlacement();
+        ui->Shutdown();
+        ui->Release();
+        g_uiHost.sound = sound;
+        return calls;
+    };
+    CHECK(click(0, 2) == "circle4,6 " && g_uiHost.sound == 0x6a5ec1d8);   // nothing laid on letting go; the road's own sound
+    tool->can = false;
+    CHECK(click(3, 2) == "circle4,6 " && g_uiHost.sound == 0xaa62c9d5);   // refused: the error sound
+    CHECK(click(10, 2) == "circle4,6 ");
+    CHECK(click(0, 0).starts_with("begin "));   // no Ctrl: the drag
+    CHECK(click(6, 2).starts_with("begin "));   // the avenue tool
+    mod.on = false;
+    CHECK(click(0, 2).starts_with("begin "));   // the mod off: Ctrl is nothing
+    tool->Release();
+    sc4::SetNetworkToolUIHost(nullptr);
+    sc4::SetNetworkOccupantHost(nullptr);
 }
 
 // A drag across water: the bridge chooser is open and its altitude slider marks the preview, which the tool's tick makes.
@@ -483,6 +535,7 @@ void DragOnSimThread() {
         g_controlHost.view = nullptr;
     }
     ReleaseAsks();
+    CircleClick();
     BridgePreview();
     ChooserInFreeFrames();
     platform::CityShutdownRelease();

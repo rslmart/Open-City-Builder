@@ -468,6 +468,7 @@ public:
     void PushDeferredForTest(cISC4Occupant* occupant, DeferredOccupantOperation::OperationType type) { PushDeferred(occupant, type); }
     void ClearDeferredForTest() { deferred_.clear(); }
     bool OccupantFilterIterationFunction(cISC4Occupant* occupant);       // 0x100311ee4
+    bool Shown(cISC4Occupant* occupant);                                 // port: the view's filter, less a traffic circle's signals
     bool NeedsModelsNow(cISC4Occupant* occupant, cISC43DPlaceableObject* placeable, std::uint32_t type) const;   // port
     bool DoTerrainHidingForCells(const SC4RectT<int>& rect, bool hide);  // 0x10031200e
     void RemoveModelsInappropriateForRotation(int rotation);             // 0x1003127ec

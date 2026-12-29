@@ -125,6 +125,7 @@ public:
     virtual void GetOccupiedCell(std::uint32_t& x, std::uint32_t& z) const = 0;           // 0x1d8
     virtual bool IsOfType(std::uint32_t networkType) const = 0;                           // 0xb0
     virtual bool IsUsable() const = 0;                                                    // 0x98
+    virtual bool IsTrafficCircle() const { return false; }   // port (mod "realistic"): cSC4NetworkOccupant::IsTrafficCircle
 };
 
 // cISC4Lot calls (slots 0x70 / 0x128 / 0x148 / 0x1c0 of the recovered cSC4Lot).

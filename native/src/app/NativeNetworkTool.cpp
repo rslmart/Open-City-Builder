@@ -21,6 +21,7 @@
 #include "sc4/PipeTool.h"
 #include "sc4/SubwayOccupant.h"
 #include "sc4/SubwayTool.h"
+#include "sc4/TrafficSimulator.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/NetworkToolUI.h"
 #include "sc4/NetworkPreview.h"
@@ -516,6 +517,11 @@ public:
         return water ? water->AltitudeAtWhichFloodingWillOccur(x, z) : -3.4e38f;
     }
     int NetworkTypeKind(std::uint32_t type) override { return type < 13 ? kTypeKinds[type] : 0; }
+    bool OnRoundabout(std::uint32_t x, std::uint32_t z) override {
+        cIGZUnknown* object = CurrentCity() ? CurrentCity()->GetComponent(sc4::CityComponent::TrafficSimulator) : nullptr;
+        auto* traffic = object ? dynamic_cast<sc4::cSC4TrafficSimulator*>(object) : nullptr;
+        return traffic && traffic->Roundabout(static_cast<int>(x), static_cast<int>(z));
+    }
     int InsertNetworkOccupant(sc4::cSC4NetworkOccupant* occupant, std::uint32_t data) override {
         sc4::cISC4OccupantManager* occupants = Occupants();
         return occupants && occupants->InsertOccupant(static_cast<sc4::cISC4Occupant*>(occupant), data) ? 1 : 0;

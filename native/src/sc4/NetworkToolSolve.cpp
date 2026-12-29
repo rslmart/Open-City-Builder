@@ -149,6 +149,7 @@ cSC4NetworkCellInfo* cSC4NetworkTool::ComputeAndStoreCellInfo(std::uint32_t key)
         if (occupant->IsOfType(type)) info.tileNeighborhoods[type] = occupant->GetEdgeTypesFlag(static_cast<std::uint8_t>(type));   // vslot 0x58 / 0x98
     }
     info.unknown58 = occupant->GetOneWayDirections();                  // vslot 0x114
+    info.marks = occupant->HasTrafficCircleMark() ? kCellMarkTrafficCircle : 0;
     info.occupant = occupant;
     info.networkFlags = occupant->GetNetworkFlag() & 0x1fff;           // vslot 0x30
     info.status = 0;
@@ -3125,8 +3126,39 @@ void cSC4NetworkTool::CreateNetworkOccupant(cSC4NetworkCellInfo* cell, cSC4Netwo
         for (std::uint32_t type = 0; type < 13; ++type)
             if (kFlagForNetworkType[type] & cell->networkFlags) occupant->SetEdgeTypesFlag(static_cast<std::uint8_t>(type), cell->tileNeighborhoods[type]);
         occupant->SetOneWayDirections(cell->unknown58);
+        // port: the piece that was here was a traffic circle, and this one can be (three arms left, none off the map)
+        occupant->SetTrafficCircleMark((cell->marks & kCellMarkTrafficCircle) && TrafficCircleFits(*occupant, cell->x, cell->z));
     }
     occupant->SetCostOfDemolition(static_cast<std::int64_t>(placement_.unknownA8[9]));   // i386 +0x36c = params +0x9c
+}
+
+// port (mod "realistic"): a piece that can be a traffic circle and has no arm to a neighbour city (the ring rule refuses those too).
+bool cSC4NetworkTool::TrafficCircleFits(const cSC4NetworkOccupant& piece, std::uint32_t x, std::uint32_t z) const {
+    if (!piece.CanBeTrafficCircle()) return false;
+    for (std::uint32_t e = 0; e < 4; ++e)
+        if (((piece.GetActiveEdges() >> e) & 1) && (x + static_cast<std::uint32_t>(kNextX[e]) >= static_cast<std::uint32_t>(cityWidth_) ||
+                                                  z + static_cast<std::uint32_t>(kNextZ[e]) >= static_cast<std::uint32_t>(cityHeight_)))
+            return false;
+    return true;
+}
+
+// The mark, then the piece out of the city and back in and usable again, as a lot's connection node is placed: by those messages
+// the simulator works out the cell's capacity again, the car map drops the junction and builds it anew, and the cell's poles and
+// signs are placed again. A mark is always taken away; it is set only where a circle is allowed.
+bool cSC4NetworkTool::ToggleTrafficCircle(const SC4PointU& at) {
+    INetworkToolHost* host = GetNetworkToolHost();
+    cSC4NetworkOccupant* piece = host ? host->PlacedNetworkOccupantAt(at.x, at.z, kTrafficCircleTypes) : nullptr;
+    const bool change = piece && (piece->HasTrafficCircleMark() || (TrafficCircleFits(*piece, at.x, at.z) && !host->OnRoundabout(at.x, at.z)));
+    if (change) {
+        piece->SetTrafficCircleMark(!piece->HasTrafficCircleMark());
+        host->RemoveNetworkOccupant(piece);
+        piece->SetUsable(false);
+        host->InsertNetworkOccupant(piece, 0);
+        piece->SetUsable(true);
+        forceReload_ = true;   // the cell's record is of the piece as it was
+    }
+    if (piece) piece->Release();
+    return change;
 }
 
 // i386 0x00123f2a (vslot 0x148): which of the quad's triangles a piece draws. Without supports (network flag 0x40000000)

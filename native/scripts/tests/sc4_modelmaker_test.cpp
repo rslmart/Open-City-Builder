@@ -31,6 +31,7 @@
 #include "sc4/NetworkBridgeOccupant.h"
 #include "sc4/NetworkOccupant.h"
 #include "sc4/NetworkTunnelOccupant.h"
+#include "sc4/PropOccupant.h"
 #include "sc4/PipeOccupant.h"
 #include "sc4/LotBaseTextureOccupant.h"
 #include "sc4/SCPropertyHelp.h"
@@ -3447,6 +3448,66 @@ int main() {
         SL::spRM = nullptr;
         sc4::SetModelMakerUtility(nullptr);
         sc4::SetModelMakerHost(nullptr);
+    }
+
+    // ---- a traffic circle's cell (mod "realistic"): its traffic lights and its stop sign are not shown, all else is -----------
+    {
+        struct Mod final : sc4::INetworkOccupantHost {
+            bool on = true;
+            void PostMessage(std::uint32_t, cISC4Occupant*, std::uint32_t) override {}
+            void RegisterWithNetworkManager(cISC4Occupant*) override {}
+            bool IntersectionPieceId(std::uint32_t) override { return false; }
+            void ReadPersistRef(cIGZIStream&, std::uint32_t, cIGZUnknown*&) override {}
+            void WritePersistRef(cIGZOStream&, cIGZUnknown*) override {}
+            bool TrafficCircles() override { return on; }
+        } mod;
+        sc4::SetNetworkOccupantHost(&mod);
+        FakeHost host;
+        FakeOccupantManager occupants;
+        auto* viewFilter = new FakeFilter();
+        host.occupantManager = &occupants;
+        host.viewFilter = viewFilter;
+        sc4::SetModelMakerHost(&host);
+        auto* maker = new sc4::cSC4ModelMaker();
+        maker->Init();
+        maker->DoPostCityInit();
+        auto* piece = new sc4::cSC4NetworkOccupant();   // the road crossing of the cell every position here lies on
+        piece->AddRef();
+        const float corners[4][3] = {{0, 0, 0}, {0, 0, 16}, {16, 0, 16}, {16, 0, 0}};
+        piece->Init(corners);
+        piece->SetNetworkFlag(1);
+        piece->SetEdgeTypesFlag(0, 0x02020202);
+        piece->SetTrafficCircleMark(true);
+        occupants.occupants.push_back(piece);
+        const auto shown = [&](std::uint8_t usage, std::uint32_t group, std::uint32_t type) {
+            auto* prop = new sc4::cSC4PropOccupant();
+            prop->AddRef();
+            prop->Init();
+            prop->SetPropUsage(usage);
+            prop->SetPropType(type);
+            if (group) prop->AddOccupantGroup(group);
+            const bool is = maker->Shown(prop);
+            prop->Release();
+            return is;
+        };
+        CHECK(!shown(4, 0x5002, 0x1234) && !shown(4, 0x5003, 0x1234) && !shown(4, 0, 0x1dd60000));   // the lights' two groups, the stop sign
+        CHECK(shown(4, 0x5001, 0x1234) && shown(4, 0, 0x1234));   // a lamp, a street name
+        CHECK(shown(2, 0x5002, 0x1dd60000));                      // a lot's prop
+        CHECK(maker->Shown(piece));
+        mod.on = false;                                           // the mod off
+        CHECK(shown(4, 0x5002, 0x1234) && shown(4, 0, 0x1dd60000));
+        mod.on = true;
+        piece->SetTrafficCircleMark(false);                       // an ordinary crossing
+        CHECK(shown(4, 0x5003, 0x1234) && shown(4, 0, 0x1dd60000));
+        viewFilter->included = false;                             // and the view's filter decides as before
+        CHECK(!shown(2, 0, 0x1234));
+        occupants.occupants.clear();
+        piece->Release();
+        maker->Shutdown();
+        maker->Release();
+        viewFilter->Release();
+        sc4::SetModelMakerHost(nullptr);
+        sc4::SetNetworkOccupantHost(nullptr);
     }
 
     std::printf(g_failures == 0 ? "all model-maker tests passed\n" : "%d failure(s)\n", g_failures);

@@ -946,6 +946,7 @@ const TrafficTrainJunctionArray* cSC4TrafficNetworkMap::FindTrainJunction(
 // The rule of InitializeIntersectionEdge (0x10029c42a), shared with the road query.
 int cSC4TrafficNetworkMap::ApproachControl(ITrafficNetworkMapOccupant* occupant, ITrafficNetworkMapOccupant* neighbor,
                                            std::uint8_t edge) {
+    if (occupant->IsTrafficCircle()) return kApproachFree;   // port: no approach of a traffic circle has a light or a stop sign
     // A tile that is neither the common road types nor rail has no approach.
     ITrafficNetworkMapPathInfo* pathInfo = occupant->GetPathInfo();
     if (!pathInfo || pathInfo->GetStopPointCount(0, edge, 0xff, 0xff) == 0) return kApproachFree;
@@ -960,6 +961,7 @@ std::string cSC4TrafficNetworkMap::JunctionKind(int x, int z, unsigned entries, 
     // the cell's road piece: road, street, avenue, one-way, dirt road or ground highway
     ITrafficNetworkMapOccupant* piece = FindNetworkOccupant(x, z, 0x1c49u, false);
     if (!piece) return {};
+    if (piece->IsTrafficCircle()) return "Traffic circle";
     unsigned found = 0;
     for (std::uint8_t edge = 0; edge < 4; ++edge) {
         if (!((entries >> edge) & 1)) continue;
