@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -66,11 +67,13 @@ bool AnyIn(const std::vector<std::uint32_t>& values, const std::set<std::uint32_
     return false;
 }
 
-}  // namespace
+// Which buildings a list has: `listed`, the menu's own choice; `unhidden`, a locked reward that is shown all the same.
+struct Choice {
+    std::function<bool(cISCPropertyHolder*)> listed, unhidden;
+};
 
-std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude, bool rewardsUnlocked,
-                                      const sc4::submenus::Request& request, std::uint32_t only) {
-    const double began = platform::PerfNowMs();   // the city's owner makes no step meanwhile
+// The rows of `types` from `next` on, at least one type's and then until `until` (PerfNowMs).
+std::vector<BuildingRow> RowsOf(const std::vector<std::uint32_t>& types, std::size_t& next, double until, bool rewardsUnlocked, const Choice& choice) {
     std::vector<BuildingRow> rows;
     auto* civic = Component<cSC4CivicBuildingSimulator>(CityComponent::CivicBuildingSimulator, kGZCLSID_cSC4CivicBuildingSimulator);
     auto* lots = Plain<cSC4LotConfigurationManager>(CityComponent::LotConfigurationManager);
@@ -81,9 +84,9 @@ std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, co
     auto* detokenizer = new cSCStringDetokenizer();
     detokenizer->AddRef();
     int rewardsListed = 0, rewardsEnabled = 0;   // SC4_DEBUG: the menu's reward items
-    std::vector<std::uint32_t> types;
-    only ? types.push_back(only) : NativeAllBuildingTypes(types);
-    for (std::uint32_t type : types) {
+    for (const std::size_t first = next; next < types.size();) {
+        if (next > first && platform::PerfNowMs() >= until) break;
+        const std::uint32_t type = types[next++];
         const BuildingProfile* profile = NativeBuildingProfile(type);
         if (!profile || (profile->categoryFlags & 7) != 0) continue;   // R / C / I buildings grow, they are not plopped
         cGZPersistResourceKey key{};
@@ -91,14 +94,8 @@ std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, co
         cISCResExemplar* exemplar = nullptr;
         if (!manager->GetResource(key, kGZIID_cISCResExemplar, reinterpret_cast<void**>(&exemplar), 0, nullptr) || !exemplar) continue;
         cISCPropertyHolder* holder = exemplar->AsISCPropertyHolder();
-        // Shown when one occupant group is included and none is excluded. memo.submenus.dll (Windows 007f0073) decides first
-        // where its submenus and rules place the building, the occupant groups only when they leave it open.
-        std::vector<std::uint32_t> groups;
-        const int inMenu = !sc4::submenus::On() ? 2 : !only ? sc4::submenus::BuildingInMenu(holder, request) : sc4::submenus::InAnyMenu(holder) ? 1 : 2;
-        const bool listed = inMenu == 1 || (inMenu == 2 && cSCPropertyHelp::GetPropertyValue(holder, kPropOccupantGroups, groups) &&
-                                            AnyIn(groups, include) && !AnyIn(groups, exclude));
         std::uint32_t lot = 0;
-        if (listed) cSCPropertyHelp::GetPropertyValue(holder, kPropLotConfiguration, lot);
+        if (choice.listed(holder)) cSCPropertyHelp::GetPropertyValue(holder, kPropLotConfiguration, lot);
         if (lot != 0 && (!lots || !lots->GetLotConfiguration(lot))) lot = 0;
         if (lot == 0) {
             exemplar->Release();
@@ -128,10 +125,12 @@ std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, co
 
         // A unique building that already stands is greyed out with the reason in its tooltip.
         bool enabled = true;
+        std::string why;
         if (cSCPropertyHelp::GetPropertyValue(holder, kCivicPropertyExclusionId, exclusion) && civic && civic->IsBuildingExcluded(exclusion)) {
             description.AppendChars("\n\n", 2);
             cSLString reason(cGZPersistResourceKey{0x2026960b, 0x6a231eaa, 0x0a765619}, true);
             description.AppendString(reason);
+            why.assign(reason.Data(), reason.Strlen());
             enabled = false;
         }
         bool shown = true;
@@ -146,9 +145,10 @@ std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, co
             } else {
                 description.AppendChars("\n\n", 2);
                 description.AppendString(status->text);
+                why.assign(status->text.Data(), status->text.Strlen());
                 enabled = false;
             }
-            shown = !status || (status->state & 1) == 0 || (sc4::submenus::On() && sc4::submenus::UnhideInSubmenu(holder, request));   // 007f0493
+            shown = !status || (status->state & 1) == 0 || choice.unhidden(holder);   // 007f0493
             ferryCheck = enabled;
             if (rewardsUnlocked) shown = ferryCheck = true;
         } else if (conditional) {
@@ -166,14 +166,71 @@ std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, co
             if (conditional) { ++rewardsListed; if (enabled) ++rewardsEnabled; }
             rows.push_back({.order = static_cast<int>(order * 0x10000 + cost), .id = lot, .icon = icon, .cost = cost,
                             .name = std::string(name.Data(), name.Strlen()), .description = std::string(description.Data(), description.Strlen()),
-                            .enabled = enabled});
+                            .enabled = enabled, .type = type, .reason = enabled ? std::string() : std::move(why)});
         }
         exemplar->Release();
     }
     detokenizer->Release();
-    platform::PerfNote("building menu: %.1f ms, %zu types, %zu rows", platform::PerfNowMs() - began, types.size(), rows.size());
     if (rewardsListed && std::getenv("SC4_DEBUG")) std::fprintf(stderr, "building menu: %d rewards listed, %d enabled\n", rewardsListed, rewardsEnabled);
     return rows;
+}
+
+bool InGroups(cISCPropertyHolder* holder, const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude) {
+    std::vector<std::uint32_t> groups;
+    return cSCPropertyHelp::GetPropertyValue(holder, kPropOccupantGroups, groups) && AnyIn(groups, include) && !AnyIn(groups, exclude);
+}
+
+}  // namespace
+
+std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude, bool rewardsUnlocked,
+                                      const sc4::submenus::Request& request) {
+    const double began = platform::PerfNowMs();   // the city's owner makes no step meanwhile
+    std::vector<std::uint32_t> types;
+    NativeAllBuildingTypes(types);
+    std::size_t next = 0;
+    // Shown when one occupant group is included and none is excluded. memo.submenus.dll (Windows 007f0073) decides first
+    // where its submenus and rules place the building, the occupant groups only when they leave it open.
+    const Choice choice{
+        .listed = [&](cISCPropertyHolder* holder) {
+            const int inMenu = !sc4::submenus::On() ? 2 : sc4::submenus::BuildingInMenu(holder, request);
+            return inMenu == 1 || (inMenu == 2 && InGroups(holder, include, exclude));
+        },
+        .unhidden = [&](cISCPropertyHolder* holder) { return sc4::submenus::On() && sc4::submenus::UnhideInSubmenu(holder, request); }};
+    std::vector<BuildingRow> rows = RowsOf(types, next, std::numeric_limits<double>::infinity(), rewardsUnlocked, choice);
+    platform::PerfNote("building menu: %.1f ms, %zu types, %zu rows", platform::PerfNowMs() - began, types.size(), rows.size());
+    return rows;
+}
+
+void SearchRows(sc4::SearchRead& read, bool rewardsUnlocked, const std::function<bool(std::uint32_t)>& ordinanceOn) {
+    const double began = platform::PerfNowMs();
+    if (read.types.empty()) NativeAllBuildingTypes(read.types);
+    struct Menu { std::uint32_t button; std::set<std::uint32_t> include, exclude; };
+    std::vector<Menu> menus;
+    for (const BuildingMenu& menu : kBuildingMenus) {
+        Menu& m = menus.emplace_back(Menu{menu.button, {}, {}});
+        for (std::uint32_t group : menu.include) if (group) m.include.insert(group);
+        if (menu.exclude) m.exclude.insert(menu.exclude);
+        if (menu.ordinance && ordinanceOn(menu.ordinance)) m.exclude.insert(menu.ordinanceExclude);
+    }
+    const Choice choice{
+        .listed = [&](cISCPropertyHolder* holder) {
+            const bool on = sc4::submenus::On();
+            if (on && sc4::submenus::InAnyMenu(holder)) return true;
+            return std::any_of(menus.begin(), menus.end(), [&](const Menu& m) {
+                return (!on || sc4::submenus::BuildingInMenu(holder, {.menu = m.button}) == 2) && InGroups(holder, m.include, m.exclude);
+            });
+        },
+        .unhidden = [](cISCPropertyHolder* holder) {   // only a submenu shows a locked reward
+            return sc4::submenus::On() && sc4::submenus::InAnyMenu(holder, true) && sc4::submenus::UnhideInSubmenu(holder, {.nested = true});
+        }};
+    read.rows = RowsOf(read.types, read.next, began + 10, rewardsUnlocked, choice);
+    platform::PerfNote("search: %.1f ms, %zu of %zu types, %zu rows", platform::PerfNowMs() - began, read.next, read.types.size(), read.rows.size());
+}
+
+std::vector<BuildingRow> RowOfBuilding(std::uint32_t type, bool rewardsUnlocked, const std::function<bool(std::uint32_t)>& ordinanceOn) {
+    sc4::SearchRead read;
+    if (type) read.types = {type}, SearchRows(read, rewardsUnlocked, ordinanceOn);   // (no types: it would read all)
+    return read.rows;
 }
 
 // i386 0x0052108e. Per record of the manager's GetExemplarData (vslot 0x70, 100-byte i386 records: +0x28 the exemplar, +0x60 the

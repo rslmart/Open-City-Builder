@@ -26,6 +26,7 @@
 #include "app/NativeCredits.h"
 #include "app/NativeAutoSave.h"
 #include "app/NativeCheetahSpeed.h"
+#include "app/NativeSearch.h"
 #include "app/ShownCity.h"
 #include "sc4/DemandSimulator.h"
 #include "sc4/cSC4Demand.h"
@@ -752,7 +753,9 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         tool->SetFacing(facing);
         return tool;
     }
-    sc4::Picked PickedAt(int x, int y) override { return native::PickedAt(x, y, RewardsUnlocked()); }
+    sc4::Picked PickedAt(int x, int y) override {
+        return native::PickedAt(x, y, RewardsUnlocked(), [this](std::uint32_t ordinance) { return OrdinanceOn(ordinance); });
+    }
     cSC4ViewInputControl* CreatePlopTool(int toolKind) override { return new cSC4ViewInputControlPlaceLot(toolKind, 0, 0, false); }
     cSC4ViewInputControl* CreateDemolishTool() override { return native::CreateDemolishTool(); }
     cSC4ViewInputControl* CreateLabelTool() override { return native::CreateLabelTool(); }   // NativeSignLabel.cpp
@@ -943,6 +946,10 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
                                                bool rewardsUnlocked, const sc4::submenus::Request& request) override {
         return native::BuildingRows(include, exclude, rewardsUnlocked, request);
     }
+    void SearchRows(sc4::SearchRead& read, bool rewardsUnlocked) override {
+        native::SearchRows(read, rewardsUnlocked, [this](std::uint32_t ordinance) { return OrdinanceOn(ordinance); });
+    }
+    void OpenSearch(sc4::cSC4View3DWin& view) override { native::OpenSearch(view); }
     // DoVehicleMenu (i386 0x0052ad2e): 0xebfac717 SL::spVehicleManager, 0xebfac718 SL::spAircraftManager, 0xebfac719
     // SL::spWatercraftManager (borrowed city components).
     std::optional<std::vector<BuildingRow>> VehicleRows(int which) override {

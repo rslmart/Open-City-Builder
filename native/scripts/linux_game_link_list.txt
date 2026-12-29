@@ -152,6 +152,7 @@ src/app/NativeTips.cpp
 src/app/NativeCredits.cpp
 src/app/NativeAutoSave.cpp
 src/app/NativeMods.cpp
+src/app/NativeSearch.cpp
 src/app/NativeCheetahSpeed.cpp
 src/app/NativeLotFill.cpp
 src/app/NativeNam.cpp

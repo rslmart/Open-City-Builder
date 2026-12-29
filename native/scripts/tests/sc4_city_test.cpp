@@ -121,6 +121,9 @@ int main() {
         city.SetMayorName(longName);
         city.GetMayorName(got);
         CHECK(got.Strlen() == 0x80);
+        city.SetMayorName(cRZString((std::string(0x7f, 'x') + "\xc3\xa9").c_str()));
+        city.GetMayorName(got);
+        CHECK(got.Strlen() == 0x7f);   // no half letter
         city.SetCityDescription(longName);
         city.GetCityDescription(got);
         CHECK(got.Strlen() == 0x100);

@@ -1,4 +1,6 @@
 #include "app/NativeMods.h"
+#include "app/NativeSearch.h"
+#include "app/UiScriptText.h"
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +46,7 @@
 namespace native {
 
 namespace {
+using namespace uiscript;
 
 using mods::BuiltinMod;
 using mods::BuiltinMods;
@@ -171,81 +174,6 @@ constexpr std::uint32_t kGraphsCrimeButton = 0x0000400c;
 constexpr int kRow = 32;                                     // one button row: Reset Tutorials to Credits in the shipped layout
 constexpr int kLine = 20;                                    // one setting row of the Play Options page
 constexpr int kFirstLine = 47;                               // under the category buttons and the On heading
-
-std::vector<std::string> Lines(const std::string& text) {
-    std::vector<std::string> lines;
-    std::istringstream in(text);
-    std::string line;
-    while (std::getline(in, line)) lines.push_back(line);
-    return lines;
-}
-
-std::string Join(const std::vector<std::string>& lines) {
-    std::string out;
-    for (const std::string& l : lines) out += l + "\n";
-    return out;
-}
-
-// Sets `key=value` in a script line (replacing the old value, or adding it before the closing '>').
-// A UI script attribute value in double quotes: the script has no escape, so a double quote inside the text (it would end
-// the value and break the whole window's script) is written as a single one.
-std::string Quoted(std::string text) {
-    std::replace(text.begin(), text.end(), '"', '\'');
-    return "\"" + text + "\"";
-}
-
-std::string SetKey(std::string line, const std::string& key, const std::string& value) {
-    const std::string tag = " " + key + "=";
-    const auto at = line.find(tag);
-    if (at == std::string::npos) {
-        const auto close = line.rfind('>');
-        return line.substr(0, close) + tag + value + line.substr(close);
-    }
-    auto end = at + tag.size();
-    if (end < line.size() && line[end] == '"') end = line.find('"', end + 1) + 1;
-    else if (end < line.size() && (line[end] == '(' || line[end] == '{')) end = line.find(line[end] == '(' ? ')' : '}', end) + 1;
-    else end = line.find_first_of(" >", end);
-    return line.substr(0, at) + tag + value + line.substr(end);
-}
-
-std::string DropKey(std::string line, const std::string& key) {
-    const std::string tag = " " + key + "=";
-    const auto at = line.find(tag);
-    if (at == std::string::npos) return line;
-    auto end = at + tag.size();
-    if (line[end] == '{') end = line.find('}', end) + 1;
-    else if (line[end] == '"') end = line.find('"', end + 1) + 1;
-    else end = line.find_first_of(" >", end);
-    return line.substr(0, at) + line.substr(end);
-}
-
-std::string Area(int l, int t, int r, int b) {
-    return "(" + std::to_string(l) + "," + std::to_string(t) + "," + std::to_string(r) + "," + std::to_string(b) + ")";
-}
-
-std::string Hex(std::uint32_t v) {
-    char text[16];
-    std::snprintf(text, sizeof text, "0x%08x", v);
-    return text;
-}
-
-// Our captions in the shipped interface fonts: their style tables scale the advance by 0.99, which the font code answers by
-// drawing the space a pixel narrower than the face's own (Windows 0x008991a0), so a word break is barely wider than the
-// gap between letters. Two spaces per break give our labels a readable gap in the same font.
-std::string Spaced(const std::string& text) {
-    std::string out;
-    for (char c : text) {
-        out += c;
-        if (c == ' ') out += ' ';
-    }
-    return out;
-}
-
-int FindLine(const std::vector<std::string>& lines, const std::string& needle) {
-    for (std::size_t i = 0; i < lines.size(); ++i)
-        if (lines[i].find(needle) != std::string::npos) return static_cast<int>(i);
-    return -1;
-}
 
 std::string ScriptLine(std::uint32_t group, std::uint32_t script, std::uint32_t id);
 
@@ -658,6 +586,18 @@ bool PatchedScript(std::uint32_t group, std::uint32_t instance, bool found, std:
         return patched;
     }
     if (instance == kOptionsScript && found) return PatchOptionsScript(group, text);
+    if (instance == kSearchScript && !found) {
+        const auto source = [group](std::uint32_t script) {
+            std::vector<std::uint8_t> bytes;
+            if (!LoadResourceBytes(0, group, script, bytes)) LoadResourceBytes(0, sc4::kUIScriptGroup, script, bytes);
+            return std::string(bytes.begin(), bytes.end());
+        };
+        const bool built = SearchScript(source(kBridgeChooserScript), source(kNewRegionScript), text);
+        if (const char* dump = std::getenv("SC4_SEARCHDUMP")) {   // dev: the window's script
+            if (FILE* f = std::fopen(dump, "wb")) { std::fwrite(text.data(), 1, text.size(), f); std::fclose(f); }
+        }
+        return built;
+    }
     if (instance == kModsScript && !found) {
         std::vector<std::uint8_t> bytes;
         const bool loaded = LoadResourceBytes(0, group, kOptionsScript, bytes) || LoadResourceBytes(0, sc4::kUIScriptGroup, kOptionsScript, bytes);

@@ -577,6 +577,25 @@ struct BuildingRow {
     std::uint32_t id = 0, icon = 0, cost = 0;        // the item's: a lot, or a vehicle's exemplar
     std::string name, description;
     bool enabled = false;
+    std::uint32_t type = 0;                          // ours: a building's type
+    std::string reason;                              // ... and what a greyed one's description ends in
+};
+
+// The building menus as their buttons ask (DoTransportMenu, DoUtilitiesMenu, kCivicCatalogs): ours, "Search", lists what they all list.
+struct BuildingMenu { std::uint32_t button = 0, include[4] = {}, exclude = 0, ordinance = 0, ordinanceExclude = 0; };
+inline constexpr BuildingMenu kBuildingMenus[] = {
+    {0x03, {0x1006}}, {0x34, {0x150b}}, {0x37, {0x1500, 0x1501}}, {0x38, {0x1502}}, {0x42, {0x1503, 0x1504, 0x1505, 0x1506}},
+    {0x89dd5405, {0x1507}}, {0x09930709, {0x150a}},
+    {0x29, {0x1300}}, {0x31, {}}, {0x299237bf, {0x130a}}, {0x2b730c5b, {}}, {0x6999bf56, {}}, {0xa99234a6, {0x1519}}, {0xe99234b3, {0x1508}},
+    {0x40, {0x1402}, 0x1401}, {0x39, {0x1401}}, {0x35, {0x1400}, 0x1402, 0xe0d0722e, 0x6a650ffe},
+};
+
+// Ours, "Search": one read of what those menus list, made in parts by the city's owner.
+struct SearchRead {
+    std::vector<std::uint32_t> types;   // empty at the start: all of the city's
+    std::size_t next = 0;               // the first of them not looked at yet
+    std::vector<BuildingRow> rows;      // this part's
+    bool Done() const { return next >= types.size(); }   // after a part
 };
 
 // Ours, the "Pick" key: what stands under the pointer as plain values, read by the city's owner.
@@ -591,9 +610,6 @@ struct Picked {
 };
 // A network piece gives its first type; a building of the menus its lot, whatever zone its cells have; else a zoned cell (what grew on it too)
 // its zone. networks: one bit for each type the piece has; zone: the cell's; lot: the menu item of the building that stands there, 0 without one.
-// The occupant groups that the building menus list (DoTransportMenu, DoUtilitiesMenu, kCivicCatalogs): a building with none of them is in no menu.
-inline constexpr std::uint32_t kMenuBuildingGroups[] = {0x1006, 0x150b, 0x1500, 0x1501, 0x1502, 0x1503, 0x1504, 0x1505, 0x1506, 0x1507, 0x150a,
-                                                        0x1300, 0x130a, 0x1519, 0x1508, 0x1400, 0x1401, 0x1402};
 Picked PickedOf(std::uint32_t networks, std::uint32_t zone, std::uint32_t lot, int facing);
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -822,6 +838,9 @@ public:
         (void)include; (void)exclude; (void)rewardsUnlocked; (void)request;
         return {};
     }
+    // Ours, "Search": the next part of `read` (the city's owner's), and the small window that shows it (the windows' thread's).
+    virtual void SearchRows(SearchRead& read, bool rewardsUnlocked) { (void)read; (void)rewardsUnlocked; }
+    virtual void OpenSearch(cSC4View3DWin& view) { (void)view; }
     // cSC4View3DWin::DoEstablishCityDialog @ 0x10078ff30: the modal city dialog (the native host builds it).
     virtual bool ShowEstablishCityDialog() = 0;
     // SL::spCity vslot 0x240 (cSC4City::GetDisasterLayer) -> the disaster layer's vslot 0x50 (IsADisasterOngoing).
@@ -1126,6 +1145,9 @@ public:
     void InvokeCatalogItemCommand(std::uint32_t itemType, std::uint32_t id, bool closeMenu, int facing = -1);   // @ 0x10078410a; ours: a lot's facing
     void Pick(const platform::ToolEvent* key = nullptr);   // ours: the key's command, on the windows' thread; key: the event, with its place
     void PickAt(int x, int y);   // ... and its step with the city, in the line of the tools' events
+    void Search();        // ours: the "Search" key's window (app/NativeSearch.h), in Mayor mode
+    void CloseSearch();
+    IView3DWinHost* Host() const { return host_; }
     void SetCursorTextPosition3D(const cS3DVector3& position) override;   // @ 0x100791cc4
 
     // --- not virtual in the original

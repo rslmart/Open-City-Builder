@@ -2228,8 +2228,7 @@ void HandleEvent(const SDL_Event& e) {
         break;
     }
     case SDL_EVENT_TEXT_INPUT:
-        for (const char* c = e.text.text; *c; ++c)
-            if (static_cast<unsigned char>(*c) >= 0x20 && static_cast<unsigned char>(*c) < 0x80) gMgr->ProcessInputKeyboard(kGZMsgCharacter, std::uint32_t(*c), 0);
+        gMgr->ProcessInputText(e.text.text);
         break;
     default: break;
     }
@@ -4365,8 +4364,9 @@ int RunScenario(const std::string& path) {
             std::string text; words >> text;
             for (char& c : text) if (c == '_') c = ' ';
             static std::string character;   // the event keeps a pointer: it lives until the event is pumped below
-            for (char c : text) {
-                character.assign(1, c);
+            for (std::size_t at = 0, end = 1; at < text.size(); at = end++) {
+                while (end < text.size() && (text[end] & 0xc0) == 0x80) ++end;   // a whole letter, as the keyboard sends it
+                character = text.substr(at, end - at);
                 SDL_Event t{};
                 t.type = SDL_EVENT_TEXT_INPUT; t.text.windowID = SDL_GetWindowID(gWindow); t.text.text = character.c_str();
                 SDL_PushEvent(&t); PlayedFrame();

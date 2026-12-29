@@ -35,6 +35,7 @@
 #include "app/NativeGamePause.h"
 #include "app/NativeInput.h"
 #include "app/NativeSimThread.h"
+#include "app/NativeSearch.h"
 #include "app/ToolDialog.h"
 #include "app/NativeWinMgr.h"
 #include "sc4/ServiceLocator.h"
@@ -73,6 +74,7 @@
 #include "sc4/SC4UI.h"
 #include "sc4/ModernCamera.h"
 #include "sc4/SLBuffer.h"
+#include "sc4/SC4Utilities.h"
 #include "sc4/View3DWin.h"
 #include "s3d/ModelInstance.h"
 
@@ -282,10 +284,10 @@ struct FakeAccelerator final : cIGZWinKeyAccelerator {
     bool Shutdown() override { return true; }
     bool RegisterAccelerator(std::uint32_t key, std::uint32_t command) override { registered.emplace_back(key, command); return true; }
     std::vector<std::pair<std::uint32_t, std::uint32_t>> registered;
-    std::uint32_t withModifier = 0;   // a key that a key pack binds with Shift, Control or Alt alone
+    std::uint32_t taken = 0;   // a key of the game's table or a key pack's, its modifiers in bits 16-18
     bool RegisterAccelerator(std::uint32_t, const cGZMessage&) override { return true; }
     bool UnregisterAccelerator(std::uint32_t) override { return true; }
-    bool IsAcceleratorPresent(std::uint32_t key, bool withModifiers, bool) override { return !withModifiers && key == withModifier; }
+    bool IsAcceleratorPresent(std::uint32_t key, bool withModifiers, bool) override { return taken && key == (withModifiers ? taken : taken & 0xfff8ffffu); }
     bool TestForAccelerator(const cGZMessage&, std::uint32_t&) override { return false; }
     bool TestForAccelerator(const cGZMessage&, cGZMessage&) override { return false; }
     // The overload the view's key path (0x100784ed5) uses: key, modifiers, key-down flag, out command.
@@ -1301,6 +1303,22 @@ struct FakeHost final : IView3DWinHost {
     int placeLots = 0;
     std::uint32_t lastPlaceLot = 0;
     int lastFacing = -1;
+    // ours, "Search": what the menus list together (a building's type is its place here, from 1), read `searchPart` at a time
+    std::vector<BuildingRow> searchable;
+    std::size_t searchPart = SIZE_MAX;
+    int searchReads = 0;
+    bool unlocked = false, searchedUnlocked = false;   // the reward cheat, and what the last read was asked with
+    bool RewardsUnlocked() override { return unlocked; }
+    std::function<void(cSC4View3DWin&)> openSearch;
+    void SearchRows(SearchRead& read, bool rewards) override {
+        ++searchReads, searchedUnlocked = rewards;
+        if (read.types.empty())
+            for (const BuildingRow& row : searchable) read.types.push_back(row.type);
+        read.rows.clear();
+        for (std::size_t n = 0; read.next < read.types.size() && n < searchPart; ++n)
+            if (const BuildingRow& row = searchable[read.types[read.next++] - 1]; row.id) read.rows.push_back(row);
+    }
+    void OpenSearch(cSC4View3DWin& view) override { if (openSearch) openSearch(view); }
     cSC4ViewInputControl* CreatePlaceLotTool(std::uint32_t lot, int facing) override { ++placeLots; lastPlaceLot = lot; lastFacing = facing; return toolToCreate; }
     Picked picked;   // the "Pick" key: what stands under the pointer, asked with the city
     int pickAsks = 0, pickX = 0;
@@ -3079,13 +3097,15 @@ void TestPick(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host) {
     CHECK(of(0, 1, 0) == std::tuple(Picked::kZone, 1u, 0) && of(0, 5, 0) == std::tuple(Picked::kZone, 5u, 0) && of(0, 7, 0) == std::tuple(Picked::kZone, 7u, 0));
     CHECK(of(0, 0xe, 0) == std::tuple(Picked::kZone, 0xeu, 0) && of(0, 0xf, 9) == std::tuple(Picked::kLot, 9u, 2));
     CHECK(of(0, 6, 9) == std::tuple(Picked::kLot, 9u, 2));   // a clinic placed on cells that were zoned
-    for (const std::uint32_t withModifier : {0x4au, 0u}) {   // a key pack that has J with a modifier keeps J: no "Pick" key then
-        host.accelerator.withModifier = withModifier;
+    for (const std::uint32_t taken : {0x4au, 0x4fu, 0x0003004fu, 0u}) {   // a key pack's J or O stays its own; with modifiers (the game has one on O) it is another key
+        host.accelerator.taken = taken;
         host.accelerator.registered.clear();
         auto* const other = new cSC4View3DWin(&mgr);
         other->AddRef();
         View3DWinTestAccess::Coverage(*other) = &host.coverage;
-        CHECK(other->Init() && host.accelerator.registered == (withModifier ? std::vector<std::pair<std::uint32_t, std::uint32_t>>() : std::vector{std::pair(0x4au, kPick)}));
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> ours = {{0x4au, kPick}, {0x4fu, 0x0cbc4f08u}};
+        std::erase_if(ours, [&](const auto& bound) { return bound.first == taken; });
+        CHECK(other->Init() && host.accelerator.registered == ours);
         CHECK(other->Shutdown());
         other->Release();
     }
@@ -4341,11 +4361,19 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
 // A UI script of the game: its windows, with the classes, places, flags and parents that it gives them. The gauges (their classes say of themselves
 // that they take the mouse: WinRCI.h, WinTrendBar.h, WinAuraAlert.h) are bare windows here, none of which gets a key; the map view is a window
 // without a procedure, which answers as its class does (WinMapView.h).
-cIGZWin* WindowsOfScript(const dbpf::Package& game, std::uint32_t instance, cIGZWin* root, std::uint32_t id, FakeMgr& mgr, std::vector<cGZWin*>& made) {
+cIGZWin* WindowsOfText(const std::string& text, cIGZWin* root, std::uint32_t id, cIGZWinMgr& mgr, std::vector<cGZWin*>& made);
+std::string ScriptText(const dbpf::Package& game, std::uint32_t instance) {
     const dbpf::Entry* entry = game.Find(0, kView3DGuiGroup, instance);
     std::vector<std::uint8_t> bytes;
-    if (!entry || !game.Read(*entry, bytes)) return nullptr;
-    std::istringstream script(std::string(bytes.begin(), bytes.end()));
+    if (!entry || !game.Read(*entry, bytes)) return {};
+    return std::string(bytes.begin(), bytes.end());
+}
+cIGZWin* WindowsOfScript(const dbpf::Package& game, std::uint32_t instance, cIGZWin* root, std::uint32_t id, FakeMgr& mgr, std::vector<cGZWin*>& made) {
+    const std::string text = ScriptText(game, instance);
+    return text.empty() ? nullptr : WindowsOfText(text, root, id, mgr, made);
+}
+cIGZWin* WindowsOfText(const std::string& text, cIGZWin* root, std::uint32_t id, cIGZWinMgr& mgr, std::vector<cGZWin*>& made) {
+    std::istringstream script(text);
     std::vector<cIGZWin*> parents{root};
     cIGZWin *last = nullptr, *asked = nullptr;
     for (std::string line; std::getline(script, line);) {
@@ -4416,6 +4444,316 @@ struct TakesAllProc final : gz::cIGZWinProc, platform::HearsInput {
     bool DoWinProcMessage(cIGZWin*, cGZMessage&) override { return false; }
     bool HearsFree(const cGZMessage&) const override { return true; }
 };
+
+// The "Search" window (app/NativeSearch.cpp) in a real view under the real window manager, its windows built from the script that it makes of
+// the game's own.
+void TestSearch(FakeHost& host) {
+    const char* folder = std::getenv("SC4_TEST_GAME_DIR");
+    dbpf::Package game;
+    if (!folder || !game.Open(std::string(folder) + "/SimCity_1.dat")) {
+        std::printf("sc4_view3dwin: no SC4_TEST_GAME_DIR, the search window is not looked at\n");
+        return;
+    }
+    std::string script;
+    CHECK(native::SearchScript(ScriptText(game, 0xebd0d36c), ScriptText(game, 0x8a5ab1cb), script));
+    struct Money final : sc4::ILanguageFormatter {   // the language's, for the price
+        void FormatMoney(std::int64_t value, cIGZString& out, const cRZString& symbol) override {
+            out.AssignFromCString((symbol.ToChar() + std::to_string(value)).c_str());
+        }
+        void FormatMoney(double, cIGZString&, const cIGZString&, const cRZString&) override {}
+        void FormatNumber(std::int64_t, cRZString&) override {}
+    } money;
+    sc4::ILanguageFormatter* const formatter = sc4::GetLanguageFormatter();
+    sc4::SetLanguageFormatter(&money);
+
+    native::WinMgr mgr;
+    CHECK(mgr.Init());
+    native::SetActiveWinMgr(&mgr);
+    mgr.GetMainWindow()->SetArea(0, 0, 800, 600);
+    auto* const view = new cSC4View3DWin(&mgr);
+    view->AddRef();
+    View3DWinTestAccess::Coverage(*view) = &host.coverage;
+    CHECK(view->Init());
+    view->SetArea(0, 0, 800, 600);
+    CHECK(mgr.GetMainWindow()->ChildAdd(view->AsIGZWin()));
+    ControlLog log;
+    log.hearsChars = log.tellsKeys = true;
+    auto* const tool = new TestControl(log);
+    tool->AddRef();
+    CHECK(view->SetCurrentViewInputControl(tool, 0));
+    const bool found = host.accelerator.found;
+    const std::uint32_t only = host.accelerator.only, command = host.accelerator.command;
+    host.accelerator.found = true, host.accelerator.only = 'O', host.accelerator.command = 0x0cbc4f08;
+    view->SetKeyAccelerator(&host.accelerator);
+    View3DWinTestAccess::CurrentPanel(*view) = 1;
+    const bool zones = std::exchange(host.canZone, true);
+    cSC4ViewInputControl* const made = std::exchange(host.toolToCreate, nullptr);
+    const int lots = host.placeLots;
+
+    std::vector<cGZWin*> windows;
+    host.openSearch = [&](cSC4View3DWin& into) {
+        cIGZWin* const window = WindowsOfText(script, into.AsIGZWin(), native::kSearchWindow, mgr, windows);
+        CHECK(window);
+        native::AttachSearch(into, *window);
+        window->Release();
+    };
+    const auto building = [&](std::uint32_t id, const char* name, std::uint32_t cost, const char* reason = "") {
+        BuildingRow row;
+        row.id = id, row.name = name, row.cost = cost, row.reason = reason, row.enabled = !*reason;
+        row.type = static_cast<std::uint32_t>(host.searchable.size()) + 1;
+        host.searchable.push_back(std::move(row));
+    };
+    building(11, "Fire Station", 1000);
+    building(12, "Caf\xc3\xa9 Op\xc3\xa9ra", 0);
+    building(13, "Police Station", 800, "One only.");
+    building(14, "Stadium", 50000);
+    building(15, "Bus Stop", 10);
+    building(14, "Stadium", 50000);   // two building types on one lot: one row
+
+    const auto key = [&](std::uint32_t code, std::uint32_t mods = 0) {
+        mgr.ProcessInputKeyboard(kGZMsgKeyDown, code, mods);
+        mgr.ProcessInputKeyboard(kGZMsgKeyUp, code, mods);
+    };
+    const auto type = [&](const char* text) {
+        for (const char* c = text; *c; ++c) mgr.ProcessInputKeyboard(kGZMsgCharacter, static_cast<std::uint32_t>(*c), 0);
+    };
+    const auto window = [&] { return view->GetChildWindowFromID(native::kSearchWindow); };
+    const auto child = [&](std::uint32_t id) { return window() ? window()->GetChildWindowFromIDRecursive(id) : nullptr; };
+    const auto shows = [&](std::uint32_t id) { cIGZWin* const w = child(id); return w && w->IsVisible() ? std::string(w->GetCaption().ToChar()) : std::string("-"); };
+    const auto names = [&] {
+        std::string all;
+        for (int i = 0; i < native::kSearchRows; ++i)
+            if (const std::string name = shows(native::kSearchName + i); name != "-") all += name + "|";
+        return all;
+    };
+    const auto marked = [&] {
+        for (int i = 0; i < native::kSearchRows; ++i)
+            if (child(native::kSearchMark + i) && child(native::kSearchMark + i)->IsVisible()) return shows(native::kSearchName + i);
+        return std::string("-");
+    };
+    const auto line = [&] { return shows(native::kSearchLine); };
+    const auto clear = [&] {
+        for (int i = 0; i < 100 && !line().empty(); ++i) key(0x08);
+        CHECK(line().empty());
+    };
+
+    // O opens it, and neither the key nor its letter reaches a tool or the line; every building once, by name
+    log.heard.clear();
+    mgr.GZSetFocus(view->AsIGZWin());
+    mgr.ProcessInputKeyboard(kGZMsgKeyDown, 'O', 0);
+    type("o");
+    mgr.ProcessInputKeyboard(kGZMsgKeyUp, 'O', 0);
+    CHECK(window() && line().empty() && log.heard.empty() && mgr.GZGetFocus() == child(native::kSearchLine));
+    CHECK(names() == "Bus Stop|Caf\xc3\xa9 Op\xc3\xa9ra|Fire Station|Police Station|Stadium|" && marked() == "Bus Stop");
+    CHECK(shows(native::kSearchPrice + 1).empty() && shows(native::kSearchPrice + 2) == "\xc2\xa7" "1000");
+
+    // the narrowing: case and accents do not matter, every word has to be there, a name that starts with one comes first
+    type("STA");
+    CHECK(line() == "sta" && names() == "Stadium|Fire Station|Police Station|");
+    type(" fi");
+    CHECK(names() == "Fire Station|");
+    clear();
+    type("opera cafe");
+    CHECK(names() == "Caf\xc3\xa9 Op\xc3\xa9ra|");
+    clear();
+    type("zzz");
+    CHECK(names().empty() && shows(native::kSearchNote) == "No building has these words.");
+    CHECK(native::SearchFold("\xc3\x84pfel \xc5\x81\xc3\xb3" "d\xc5\xba \xc3\x97 e\xcc\x81") == "apfel lodz \xc3\x97 e");
+    // typing started no tool, and so after a click on the city or on a button of it
+    CHECK(log.heard.empty() && log.characters == 0 && log.keysDown == 0);
+    clear();
+    mgr.GZSetFocus(view->AsIGZWin());
+    type("b");
+    CHECK(line() == "b" && mgr.GZGetFocus() == child(native::kSearchLine) && log.characters == 0);
+    mgr.GZSetFocus(view->AsIGZWin());
+    key(0x08);
+    CHECK(line().empty() && log.keysDown == 0);
+
+    // the arrows move the mark; a greyed building shows its reason and is not taken; a press that drags does not click
+    key(0x28), key(0x28), key(0x28);
+    CHECK(marked() == "Police Station" && shows(native::kSearchNote) == "One only.");
+    key(0x0d);
+    CHECK(window() && host.placeLots == lots && marked() == "Police Station");
+    key(0x26);
+    CHECK(marked() == "Fire Station" && shows(native::kSearchNote).empty());
+    // a reward lost between the list and the choice is refused with the reason
+    host.searchable[0].enabled = false, host.searchable[0].reason = "The mayor lost it.";
+    key(0x0d);
+    CHECK(window() && host.placeLots == lots && shows(native::kSearchNote) == "The mayor lost it.");
+    host.searchable[0].enabled = true, host.searchable[0].reason.clear();
+    key(0x0d);   // and taken once it is back: the window goes, the tool is made, the city has the keys
+    CHECK(!window() && host.placeLots == lots + 1 && host.lastPlaceLot == 11 && mgr.GZGetFocus() == view->AsIGZWin());
+    mgr.Pump();
+    type("b");
+    CHECK(log.characters == 1);   // ... as the tool hears now what it did not before
+
+    // while it is open O is a letter, the first one too ("Opera"); Esc closes
+    key('O');
+    CHECK(window());
+    key('O');
+    type("o");
+    CHECK(window() && line() == "o");
+    key(0x1b);
+    CHECK(!window());
+    mgr.Pump();
+    // not for a held key's repeat or while a button drags, nor in the god panels and My Sim's
+    mgr.ProcessInputKeyboard(kGZMsgKeyDown, 'O', 0x40000000);
+    mgr.ProcessInputKeyboard(kGZMsgKeyDown, 'O', 0x20);
+    for (const int panel : {0, 2, 4}) {
+        View3DWinTestAccess::CurrentPanel(*view) = panel;
+        key('O');
+    }
+    View3DWinTestAccess::CurrentPanel(*view) = 1;
+    CHECK(!window());
+
+    // a click takes its row, the wheel scrolls; the list shows six of many
+    for (int i = 0; i < 20; ++i) building(100 + i, ("Yard " + std::string(1, static_cast<char>('a' + i))).c_str(), 1);
+    key('O');
+    type("yard");
+    for (int i = 0; i < 8; ++i) key(0x28);
+    CHECK(marked() == "Yard i" && shows(native::kSearchName) == "Yard d" && shows(native::kSearchName + 5) == "Yard i");
+    cIGZWin* const list = child(native::kSearchList);
+    cGZMessage wheel{kGZMsgMouseWheel, 0, 0, static_cast<std::uint16_t>(-240)};
+    CHECK(list && (list->DoMessage(wheel), shows(native::kSearchName) == "Yard f"));
+    {
+        int x = 0, y = 2 * native::kSearchRowHeight + 5;
+        list->WindowToScreenCoordinates(x, y);
+        cGZMessage down{kGZMsgMouseDownL, static_cast<std::uint64_t>(x + 100), static_cast<std::uint64_t>(y), 0x10u << 16};
+        cGZMessage up{kGZMsgMouseUpL, static_cast<std::uint64_t>(x + 100), static_cast<std::uint64_t>(y), 0};
+        mgr.ProcessMouseMessage(down);
+        mgr.ProcessMouseMessage(up);
+    }
+    CHECK(!window() && host.placeLots == lots + 2 && host.lastPlaceLot == 107);
+    mgr.Pump();
+
+    // the list is read in parts, a frame each; Enter before it is all there waits for it
+    host.searchPart = 3;
+    key('O');
+    type("yard a");
+    key(0x0d);
+    CHECK(window() && host.placeLots == lots + 2);
+    for (int i = 0; i < 20 && window(); ++i) mgr.Pump();
+    CHECK(!window() && host.placeLots == lots + 3 && host.lastPlaceLot == 100);
+    mgr.Pump();
+
+    // a marked building that is gone when it is chosen leaves the list, the last one read too; the reward cheat is read anew then
+    host.searchPart = SIZE_MAX;
+    host.searchable.clear();
+    building(31, "Ash", 1);
+    building(32, "Birch", 1);
+    key('O');
+    key(0x28);
+    CHECK(marked() == "Birch");
+    host.searchable[1].id = 0, host.unlocked = true;
+    key(0x0d);
+    CHECK(window() && names() == "Ash|" && marked() == "Ash" && shows(native::kSearchNote) == "Birch is no longer offered." && host.searchedUnlocked);
+    host.unlocked = false;
+    key(0x1b);
+    mgr.Pump();
+
+    // letters outside ASCII arrive as the window system sends them, all their bytes: a text event's, from mgr.ProcessInputText on
+    host.searchable.clear();
+    building(41, "\xd0\x9f\xd0\xbe\xd0\xb6\xd0\xb0\xd1\x80\xd0\xbd\xd0\xb0\xd1\x8f", 1);   // "Pozharnaya", Cyrillic
+    building(42, "Cl\xc3\xadnica", 1);
+    building(43, "\xd0\x81\xd0\xbb\xd0\xba\xd0\xb0", 1);                                             // "Yolka", with the two dots
+    mgr.ProcessInputKeyboard(kGZMsgKeyDown, 'O', 0);
+    mgr.ProcessInputText("\xd1\x89");   // the O key's letter on a Russian keyboard is not typed
+    mgr.ProcessInputKeyboard(kGZMsgKeyUp, 'O', 0);
+    CHECK(window() && line().empty());
+    mgr.ProcessInputText("\xc3\xad");
+    CHECK(line() == "\xc3\xad" && names() == "Cl\xc3\xadnica|");
+    key(0x1b);
+    mgr.Pump();
+    key('O');   // an input method's: the key gave no letter
+    mgr.ProcessInputText("\xc3\xad");
+    CHECK(line() == "\xc3\xad");
+    clear();
+    mgr.ProcessInputText("\xd0\x9f\xd0\x9e\xd0\x96");   // capitals
+    CHECK(line() == "\xd0\x9f\xd0\x9e\xd0\x96" && names() == "\xd0\x9f\xd0\xbe\xd0\xb6\xd0\xb0\xd1\x80\xd0\xbd\xd0\xb0\xd1\x8f|");
+    clear();
+    mgr.ProcessInputText("\xd0\xb5\xd0\xbb");
+    CHECK(names() == "\xd0\x81\xd0\xbb\xd0\xba\xd0\xb0|");
+    CHECK(native::SearchFold("\xd0\x90\xd0\xaf\xd0\x84\xd2\x90") == "\xd0\xb0\xd1\x8f\xd1\x94\xd2\x91");
+    key(0x1b);
+    mgr.Pump();
+
+    // an answer that comes while a dialog is open is not taken: the window stays, and has the keys again when the dialog ends
+    {
+        host.searchable.clear();
+        building(51, "Ash", 1);
+        building(52, "Birch", 1);
+        host.searchPart = 1;
+        const int placed = host.placeLots;
+        auto* const dialog = new BoxWindow(&mgr);
+        dialog->AddRef();
+        view->AsIGZWin()->ChildAdd(dialog);   // as a sign's
+        key('O');
+        key(0x0d);   // waits for the whole list, which comes under the dialog
+        int frames = 0;
+        mgr.modalPump = [&] {
+            mgr.Pump();
+            if (frames == 0) {   // the dialog's keys are not the search's
+                mgr.GZSetFocus(dialog);
+                key(0x1b);
+                CHECK(window() && mgr.GZGetFocus() == dialog);
+            }
+            if (++frames == 20) mgr.EndModal(dialog, 1);
+        };
+        mgr.DoModalWin(dialog);
+        mgr.modalPump = nullptr;
+        CHECK(window() && host.placeLots == placed && mgr.GZGetFocus() == child(native::kSearchLine));
+        key(0x0d);
+        CHECK(!window() && host.placeLots == placed + 1 && mgr.GZGetFocus() == view->AsIGZWin());
+        mgr.Pump();
+        key('O');
+        CHECK(window());   // the keys still reach the city
+        key(0x1b);
+        mgr.Pump();
+        dialog->Release();
+    }
+
+    // 5,000 buildings of plug-ins: no key and no frame's part takes long
+    host.searchable.clear();
+    for (int i = 0; i < 5000; ++i) building(1000 + i, ("Plug-in building " + std::to_string(i * 7919 % 5000) + " of the made-up set").c_str(), 100);
+    host.searchPart = 500;
+    double part = 0, stroke = 0;
+    const auto timed = [](double& longest, const auto& step) {
+        const double began = platform::PerfNowMs();
+        step();
+        longest = std::max(longest, platform::PerfNowMs() - began);
+    };
+    timed(part, [&] { key('O'); });
+    for (int i = 0; i < 20; ++i) timed(part, [&] { mgr.Pump(); });
+    for (const char* letter : {"b", "u", "i", "l", "d", " ", "4", "2"}) timed(stroke, [&] { type(letter); });
+    for (int i = 0; i < 8; ++i) timed(stroke, [&] { key(0x28); });
+    for (int i = 0; i < 100 && !line().empty(); ++i) timed(stroke, [&] { key(0x08); });
+    CHECK(line().empty());
+    std::printf("search window with 5000 rows: longest frame's part %.1f ms, longest key %.1f ms\n", part, stroke);
+#if !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
+    CHECK(part < 50 && stroke < 50);
+#endif
+    // the city closing with it open, parts still to come: nothing is read for a window that is gone
+    key(0x1b);
+    mgr.Pump();
+    key('O');
+    const int reads = host.searchReads;
+    CHECK(window() && view->Shutdown() && !window());
+    for (int i = 0; i < 20; ++i) mgr.Pump();
+    CHECK(host.searchReads == reads);
+
+    host.openSearch = nullptr;
+    host.searchable.clear();
+    host.searchPart = SIZE_MAX;
+    host.accelerator.found = found, host.accelerator.only = only, host.accelerator.command = command;
+    host.canZone = zones;
+    host.toolToCreate = made;
+    sc4::SetLanguageFormatter(formatter);
+    mgr.GetMainWindow()->ChildRemove(view->AsIGZWin());
+    view->Release();
+    tool->Release();
+    CHECK(mgr.Shutdown());
+    native::SetActiveWinMgr(nullptr);
+}
 
 // The toolbar, the five panels of the F keys and what is opened from them, as AddGUI (and the budget) makes them of the game's own scripts; the
 // menus of their buttons, a mission's panel, the dashboards, the help of the keys and the bridge chooser: every window that the mouse can reach
@@ -6654,6 +6992,7 @@ int main() {
         cityBegins->Release();
     }
     TestPanelsTakeTheMouse(mgr, host);
+    TestSearch(host);
 
     // ------------------------------------------------------------------ without a host
     SetView3DWinHost(nullptr);
