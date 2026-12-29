@@ -756,6 +756,11 @@ public:
     // Where the caller's view is on the screen (cSC4CameraControl::LevelOffset), and which one it is.
     // A zoom that is shown before it is made is none that the city has ever had: what is noted on it is on no place there.
     std::pair<cS3DVector2, std::uint32_t> ViewPlace() const { return {ViewAt(), !Drawing() ? cityView_.load() : preview_ || storeStale_ || ShowsOldView() || farShown_ ? ~0u : shownView_.load()}; }
+    // For SC4_PERFLOG: the pitch of the picture that was drawn last; 0 while a new view's parts are drawn and the old one's stays.
+    float ShownPitch() const {
+        const cSC4CameraControl* const drawn = drawnControl_ ? drawnControl_.get() : cameraControl_;
+        return farShown_ ? far_[farShown_].look.pitch : ShowsOldView() || !drawn ? 0.0f : drawn->PitchAngle();
+    }
     static inline double zoomAheadMs = 150.0;           // how long a zoom that was asked for may take before it is shown so (ShowAskedZoom)
     static inline double zoomAheadCostMs = 50.0;        // ... and what its picture may cost at most: the main thread draws all of the view for it
     void RedrawForLight();                              // the city's side: ForceFullRedraw for the daylight alone, which the drawing may take in parts
