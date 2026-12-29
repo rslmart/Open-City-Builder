@@ -444,6 +444,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "loses no road capacity as other junctions do. "
          "A highway ramp of one lane carries 1,200 cars instead of 4,000, and where a highway crosses a road on a bridge each has its "
          "own traffic, for routes and jams; the figures shown there are for both. Roads filled beyond their capacity get much slower, and people travel up to 7 minutes to work instead of 6. "
+         "An abandoned building makes the blocks around it less wanted, more so the longer it stands empty, until it is used again or demolished. "
          "Pointing at a road names its junction. Schools, "
          "hospitals, landmarks, power plants and other placed buildings offer jobs in realistic numbers, and every building's jobs of each wealth reach the commute. The slider does the same for zoned "
          "buildings by their size: fewer people in low- and medium-wealth homes, more jobs in offices and industry; above 0% it "
@@ -621,7 +622,7 @@ std::string FormatChoices(const Choices& choices) {
 
 namespace {
 // Realistic City's settings for test runs, by hand in mods.conf (the Mods window drops them when it saves): realistic.commute=MINUTES,
-// and realistic.oldcurve=1 for the game's congestion curve on the roads too.
+// realistic.oldcurve=1 for the game's congestion curve on the roads too, and realistic.noempty=1 (NativeEmptyBuildingsOn).
 std::vector<Rule> WithLabSettings(std::vector<Rule> rules, const Choices& choices) {
     const auto setting = [&](const char* name) { const auto it = choices.amounts.find(name); return it == choices.amounts.end() ? 0.0 : it->second; };
     if (setting("realistic.oldcurve") == 1) std::erase_if(rules, [](const Rule& r) { return r.property == kRoadCurve; });

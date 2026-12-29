@@ -1094,6 +1094,7 @@ struct QueryDebug final : IQueryDebugReadouts {
     static cISC4AuraSimulator* Aura() { return CityAs<cISC4AuraSimulator>(CityComponent::AuraSimulator); }
     std::int16_t ParkEffectValue(int x, int z) override { cISC4AuraSimulator* a = Aura(); return a ? CellOf(a->GetParkMap(), x, z) : 0; }
     std::int16_t LandmarkEffectValue(int x, int z) override { cISC4AuraSimulator* a = Aura(); return a ? CellOf(a->GetLandmarkMap(), x, z) : 0; }
+    int EmptyBuildingPoints(int x, int z) override { const auto* map = NativeEmptyBuildingMap(false); return map ? map->GetCellValue(x, z) : 0; }
     std::uint8_t TransientEffectValue(int x, int z) override {
         cISC4AuraSimulator* aura = Aura();
         return aura ? static_cast<std::uint8_t>(CellOf(aura->GetTransientAuraGrid(), x, z)) : 0;

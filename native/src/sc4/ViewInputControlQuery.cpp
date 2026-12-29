@@ -4529,6 +4529,10 @@ void cSC4ViewInputControlQuery::WriteDesirabilityEquation(int x, int z, std::uin
         QueryDebugOutput("|   + transient effect, f(%d): %d\n", value, effect);
         total += effect;
     }
+    if (const int points = debug->EmptyBuildingPoints(x, z)) {   // port (mod "realistic")
+        QueryDebugOutput("|   + abandoned buildings nearby: %d\n", points);
+        total += points;
+    }
     QueryDebugOutput("|   = %d\n", total);
     std::int16_t population = 0, desirability = 0;
     std::uint16_t capacity = 0, maxCapacity = 0;

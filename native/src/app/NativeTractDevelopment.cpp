@@ -18,6 +18,7 @@
 #include "app/NativeCity.h"
 #include "app/NativeGrowthDevelopers.h"
 #include "app/NativeLotConstruction.h"
+#include "app/NativeMods.h"
 #include "app/NativePlumbing.h"
 #include "app/NativePower.h"
 #include "app/NativeTraffic.h"
@@ -28,6 +29,7 @@
 #include "rz/cRZRandom.h"
 #include "sc4/AuraSimulator.h"
 #include "sc4/CommonIIDs.h"
+#include "sc4/EmptyBuildings.h"
 #include "sc4/FireProtectionSimulator.h"
 #include "sc4/LandValueSimulator.h"
 #include "sc4/cSC4SimGrid.h"
@@ -653,10 +655,21 @@ void NativeDeclineReport() {
 
 void InstallTractDeveloperHost() { sc4::SetTractDeveloperHost(&g_host); }
 
+// city state, as the maps it is added to: whoever asks has the city
+static sc4::EmptyBuildingMap g_emptyBuildings;
+const sc4::cSC4SimGrid<std::int16_t>* NativeEmptyBuildingMap(bool renew) {
+    const auto* simulator = Com<cSC4Simulator>(sc4::CityComponent::Simulator, kGZCLSID_cSC4Simulator);
+    return g_emptyBuildings.Get(NativeEmptyBuildingsOn(), simulator ? static_cast<std::int32_t>(simulator->GetSimDateNumber()) : 0, renew, [](auto& map) {
+        const cSC4LotDeveloper* developer = LotDeveloper();
+        if (const cSC4ZoneDeveloper* zones = ZoneDeveloper()) FillEmptyBuildingMap(zones->Lots(), developer ? developer->Tunables().conditionThreshold : 0, map);
+    });
+}
+
 // The closing city's growth developers go with it: their views (and the stale developer keys) are dropped.
 void TractDevelopmentCityClosed() {
     for (auto& [developer, view] : g_views) delete view;
     g_views.clear();
+    g_emptyBuildings.Clear();
 }
 
 }  // namespace native
