@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <list>
 #include <map>
@@ -1764,17 +1765,8 @@ void TestRemovalsMatchPlainErase() {
 }
 
 // Printed, not checked: removals at the size of a full 1024-cell city (its save: 158,178 state, 485,140 timed and 196,060 power
-// props, 185,548 of them timed too), a sixteenth of it under a sanitizer.
+// props, 185,548 of them timed too). Only with SC4_TEST_TIMES set.
 void PrintRemovalTimes() {
-#if defined(__has_feature)
-#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
-    constexpr std::size_t kShare = 16;
-#else
-    constexpr std::size_t kShare = 1;
-#endif
-#else
-    constexpr std::size_t kShare = 1;
-#endif
     using Clock = std::chrono::steady_clock;
     const auto since = [](Clock::time_point start) { return std::chrono::duration<double, std::micro>(Clock::now() - start).count(); };
     Fixture fixture;
@@ -1786,7 +1778,7 @@ void PrintRemovalTimes() {
     std::vector<std::pair<FakeOccupant*, Kind>> props;
     for (const auto& [kind, count] : {std::pair{kStateProp, 158178}, std::pair{kTimeProp, 299592}, std::pair{kTimePowerProp, 185548},
                                       std::pair{kPowerProp, 10512}})
-        for (std::size_t i = 0; i < static_cast<std::size_t>(count) / kShare; ++i) {
+        for (std::size_t i = 0; i < static_cast<std::size_t>(count); ++i) {
             FakeOccupant* prop = fixture.MakeProp(0x2977aa47, 0.0f, 0.0f, 0.0f);
             if (kind == kStateProp) AddByte(prop->holder, kPropPropertyNightState, 1);
             if (kind == kTimeProp || kind == kTimePowerProp) AddFloatArray(prop->holder, kPropPropertyTimeWindow, window, 2);
@@ -1884,7 +1876,7 @@ int main() {
     TestStreams();
     TestShutdownReleasesProps();
     TestRemovalsMatchPlainErase();
-    PrintRemovalTimes();
+    if (std::getenv("SC4_TEST_TIMES")) PrintRemovalTimes();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;
