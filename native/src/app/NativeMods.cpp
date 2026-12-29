@@ -98,7 +98,7 @@ void WritePackedFile(const std::map<mods::Key, std::vector<std::uint8_t>>& recor
 
 std::map<std::pair<mods::Key, std::uint32_t>, mods::PairChange> gPairChanges;   // of the mods that are on in this run
 bool gSliderOn = false, gGameCapacities = false;
-std::set<mods::Key> gCountedOnly;                     // records in it that only the counted mods patch
+std::set<mods::Key> gReadOnce;                        // records in it the demand simulator reads once (mods::ReadOnce)
 const cIGZPersistDBSegment* gModsSegment = nullptr;   // our packed file, compared only
 
 const cIGZPersistDBSegment* SegmentOf(const cGZPersistResourceKey& key) {
@@ -134,7 +134,8 @@ void RegisterChosenMods() {
     std::vector<std::string> log;
     std::map<mods::Key, mods::Record> records = mods::BuildRecords(choices, source, &log);
     gSliderOn = choices.on.count("realistic") && choices.AmountOf(*mods::FindBuiltinMod("realistic")) > 0.0;
-    gPairChanges = mods::PairChanges(choices, source, records, &gCountedOnly);
+    gPairChanges = mods::PairChanges(choices, source, records);
+    gReadOnce = mods::ReadOnce(choices, source, records);
     for (const std::string& line : log) std::fprintf(stderr, "mods: %s\n", line.c_str());
     if (std::getenv("SC4_DEBUG"))
         for (const BuiltinMod& mod : BuiltinMods())
@@ -876,7 +877,7 @@ bool NativeSetOldCity(bool foundedWithoutSlider) {
     gGameCapacities = gSliderOn && foundedWithoutSlider;
     return gGameCapacities != before;
 }
-bool NativeOnlyCountedModsPatch(const cGZPersistResourceKey& key) { return gCountedOnly.count({key.type, key.group, key.instance}) != 0; }
+bool NativeModsReadOnce(const cGZPersistResourceKey& key) { return gReadOnce.count({key.type, key.group, key.instance}) != 0; }
 bool NativeModsChangeCapacities() {   // the slider replaces the only other mod that does
     return !gGameCapacities && std::any_of(gPairChanges.begin(), gPairChanges.end(), [](const auto& change) { return change.first.second == 0x27812834; });
 }

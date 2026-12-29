@@ -47,9 +47,11 @@ std::map<Key, Record> BuildRecords(const Choices& choices, const RecordSource& s
 
 // By record and property, the (id, value) pairs a city's saved totals count that the counted mods change in `records` (BuildRecords for
 // the same choices): capacities, and a placed building's supply and jobs. (No mod changes the last two's float tables, 0x27812842 / 43.)
-// countedOnly (optional): the records of `records` that only the counted mods patch.
 struct PairChange { std::vector<double> without, with; };   // the values without those mods and with them
-std::map<std::pair<Key, std::uint32_t>, PairChange> PairChanges(const Choices& choices, const RecordSource& source, std::map<Key, Record>& records,
-                                                                std::set<Key>* countedOnly = nullptr);
+std::map<std::pair<Key, std::uint32_t>, PairChange> PairChanges(const Choices& choices, const RecordSource& source, std::map<Key, Record>& records);
+
+// The records of `records` the demand simulator reads once, as it reads the game's own: all but those a CAM mod patches, whose halved
+// links are meant for two readings.
+std::set<Key> ReadOnce(const Choices& choices, const RecordSource& source, const std::map<Key, Record>& records);
 
 }  // namespace native::mods

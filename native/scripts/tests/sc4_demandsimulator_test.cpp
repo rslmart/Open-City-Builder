@@ -188,11 +188,11 @@ struct FakeHost final : IDemandSimulatorHost {
     std::uint32_t CurrentDayNumber() override { return day; }
     std::uint64_t NowCycles() override { cycles += cycleStep; return cycles; }
     float MillisecondsToCycles() override { return msToCycles; }
-    std::set<std::uint32_t> patched, countedOnly;   // by instance: the records a mods' packed file lists again, and those of counted mods
+    std::set<std::uint32_t> patched, once;   // by instance: the records a mods' packed file lists again, and those read once
     void ExemplarKeysOfType(std::uint32_t, std::vector<cGZPersistResourceKey>& out) override {
         for (const auto& entry : exemplars) out.insert(out.end(), patched.count(entry.first.instance) ? 2 : 1, entry.first);
     }
-    bool OnlyCountedModsPatch(const cGZPersistResourceKey& key) override { return countedOnly.count(key.instance) != 0; }
+    bool ReadsOnce(const cGZPersistResourceKey& key) override { return once.count(key.instance) != 0; }
     cISCPropertyHolder* LoadExemplar(const cGZPersistResourceKey& key) override {
         Exemplar* exemplar = Find(key);
         return exemplar ? &exemplar->holder : nullptr;
@@ -414,7 +414,7 @@ void CheckShippedNumbers() {
     SetDemandSimulatorHost(nullptr);
 }
 
-// The mods' packed file lists a record it patches a second time: the slider's is read as without the file, another mod's (CAM's) twice.
+// The mods' packed file lists a record it patches a second time: one to read once is read as without the file, another (CAM's) twice.
 void CheckListedTwice() {
     cSC4DemandSimulator::ResetStaticStateForTest();
     FakeHost host;
@@ -423,7 +423,7 @@ void CheckListedTwice() {
     for (const auto& [from, to] : {std::pair<std::uint32_t, std::uint32_t>{0x3001, 0x90003}, {0x4001, 0x90005}})
         cSCPropertyHelp::SetPropertyValue(&host.MakeExemplar(Key(0x6534284a, 1, from)).holder, kDemandPropLinkSupply, std::vector<std::uint32_t>{to, 100});
     host.patched = {0x3001, 0x4001};
-    host.countedOnly = {0x3001};
+    host.once = {0x3001};
     ModCity city(host);
     CHECK(city.sim->Init());
     for (std::uint32_t id : {0x3001u, 0x4001u}) city.sim->GetDemand(id, 0)->AddToSupplyValue(100);

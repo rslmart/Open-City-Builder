@@ -42,7 +42,7 @@ bool NativeModsChangePairs();
 bool NativeSliderOn();
 bool NativeKeepsGameCapacities();
 bool NativeSetOldCity(bool foundedWithoutSlider);
-bool NativeOnlyCountedModsPatch(const cGZPersistResourceKey& key);   // our packed file's record is one only the counted mods patch
+bool NativeModsReadOnce(const cGZPersistResourceKey& key);   // our packed file's record is one to read once (mods::ReadOnce)
 bool NativeModsChangeCapacities();   // of zoned buildings (0x27812834) among them
 bool NativePairsWithoutMods(const cGZPersistResourceKey& key, std::uint32_t property, std::vector<std::uint32_t>& pairs);
 

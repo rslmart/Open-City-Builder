@@ -458,15 +458,14 @@ int main() {
         CHECK(Values(linked, workers, 0x47bb3f30) == (std::vector<double>{0x23110, 14, 0x23120, 10, 0x23320, 44, 0x23330, 14, 0x24300, 14}));   // 148 -> 96
         CHECK(Values(linked, jobsOf, 0x47bb3f32) == (std::vector<double>{0x21010, 290}) && !linked.count(census));
         CHECK(PairChanges(choices, zoned.Source(), linked).size() == 6);
-        {   // the records only the slider patches: not the census the High-Tech Jobs Fix patches too
+        {   // read once: the slider's records and the High-Tech Jobs Fix's census, but not what CAM Demand patches
             const Key highTech{kExemplarType, 0xc7bb4816, 0x4401};
             zoned.records[highTech] = MakeRecord("EQZB1###", {{0x47bb3f30, kUint32, true, {0x2010, 10, 0x2020, 80, 0x2030, 10}}});
             Choices both = choices;
             both.on.insert("ihjobs");
             std::map<Key, Record> mixed = BuildRecords(both, zoned.Source());
-            std::set<Key> countedOnly;
-            PairChanges(both, zoned.Source(), mixed, &countedOnly);
-            CHECK(countedOnly.count(workers) && countedOnly.count(jobsOf) && mixed.count(highTech) && !countedOnly.count(highTech));
+            const std::set<Key> once = ReadOnce(both, zoned.Source(), mixed);
+            CHECK(once.count(workers) && once.count(jobsOf) && once.count(highTech));
         }
         choices.amounts["realistic"] = 50;
         linked = BuildRecords(choices, zoned.Source());
@@ -501,6 +500,15 @@ int main() {
         std::vector<std::string> log;
         std::map<Key, Record> out = BuildRecords(on, game, &log);
         CHECK(log.empty() && out.size() == 107);
+        {   // the High-Tech Jobs Fix's census is read once, as the game reads its own; with CAM Demand on too it is read as CAM's
+            const Key highTech{kExemplarType, 0xc7bb4816, 0x4401};
+            Choices fix;
+            fix.on = {"ihjobs"};
+            CHECK(ReadOnce(fix, game, BuildRecords(fix, game)) == std::set<Key>{highTech});
+            fix.on.insert("camdemand");
+            const std::map<Key, Record> cam = BuildRecords(fix, game);
+            CHECK(cam.count(highTech) && ReadOnce(fix, game, cam).empty());
+        }
         for (auto& [key, record] : out) {
             std::vector<std::uint8_t> bytes;
             Record shipped;

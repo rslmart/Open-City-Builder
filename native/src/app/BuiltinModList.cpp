@@ -580,8 +580,18 @@ std::map<Key, Record> BuildRecords(const Choices& choices, const RecordSource& s
     return records;
 }
 
-std::map<std::pair<Key, std::uint32_t>, PairChange> PairChanges(const Choices& choices, const RecordSource& source, std::map<Key, Record>& records,
-                                                                std::set<Key>* countedOnly) {
+std::set<Key> ReadOnce(const Choices& choices, const RecordSource& source, const std::map<Key, Record>& records) {
+    Choices cam = choices;
+    for (const BuiltinMod& mod : BuiltinMods())
+        if (mod.category != kCam) cam.on.erase(mod.key);
+    const std::map<Key, Record> twice = BuildRecords(cam, source);
+    std::set<Key> once;
+    for (const auto& [key, record] : records)
+        if (!twice.count(key)) once.insert(key);
+    return once;
+}
+
+std::map<std::pair<Key, std::uint32_t>, PairChange> PairChanges(const Choices& choices, const RecordSource& source, std::map<Key, Record>& records) {
     std::map<std::pair<Key, std::uint32_t>, PairChange> changes;
     Choices others = choices;
     for (const BuiltinMod& mod : BuiltinMods())
@@ -590,7 +600,6 @@ std::map<std::pair<Key, std::uint32_t>, PairChange> PairChanges(const Choices& c
     std::map<Key, Record> before = BuildRecords(others, source);
     for (auto& [key, record] : records) {
         std::vector<std::uint8_t> bytes;
-        if (countedOnly && !before.count(key)) countedOnly->insert(key);
         if (!before.count(key) && !(source.load(key, bytes) && Parse(bytes, before[key]))) continue;
         for (std::uint32_t property : {kCapacities, kSupplyPairs, kJobPairs, 0x47bb3f30u, 0x47bb3f32u}) {   // and the demand links' percents
             const Property* with = record.Find(property);
