@@ -121,6 +121,10 @@ void cSC4BuildingDevelopmentSimulator::LoadBuildingProperties(cISCPropertyHolder
         profile.capacities.push_back(capacities);
         const std::uint32_t ownType = GetDeveloperType_Static(profile.purpose, static_cast<std::int32_t>(profile.wealth));
         profile.capacity = capacities[ownType];           // (operator[]: 0 when the own type is missing)
+        const auto key = g_buildingKeys.find(type);
+        if (g_host && key != g_buildingKeys.end() && g_host->CapacitiesWithoutSlider(key->second, pairs))
+            for (std::size_t i = 0; i + 1 < pairs.size(); i += 2)
+                if (pairs[i] == ownType && pairs[i + 1] != profile.capacity) profile.shippedCapacity = static_cast<std::uint16_t>(pairs[i + 1]);
     }
     bool partial = false;
     if (cSCPropertyHelp::GetPropertyValue(&exemplar, kBuildingPropPartialCapacity, partial)) profile.allowPartialCapacity = partial;

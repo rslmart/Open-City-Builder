@@ -399,6 +399,8 @@ struct FakeHost : ITractDeveloperHost {
         return tunablesPresent;
     }
     std::int32_t SimulatorDay() override { return day; }
+    bool workers = true;
+    bool WorkersForMoreJobs() override { return workers; }
     std::uint32_t RandomBelow(std::uint32_t range) override { return range ? 0 : 0; }
     void ForEachCellInTract(int tractX, int tractZ, int shift,
                             const std::function<void(int, int)>& fn) override {
@@ -1568,6 +1570,80 @@ void TestUpdatePopulation() {
     SetTractDeveloperHost(nullptr);
 }
 
+// Realistic City's slider: a standing lot goes from the game's number to the slider's within ten years, a workplace only while there are
+// workers; a new lot starts there; without the slider it is back at the game's number the next month.
+void TestStandingPopulation() {
+    FakeHost host;
+    struct : FakeLotHost {   // the game's own type numbers, so that a new lot is filled
+        std::uint32_t DeveloperType(std::uint32_t, std::int32_t) override { return profile.capacities[0].begin()->first; }
+    } lotHost;
+    SetTractDeveloperHost(&host);
+    SetLotHost(&lotHost);
+    host.tunablesResult.populationJitter = 0.0f;
+    host.growthDeveloper.wealth = 1;
+    host.growthDeveloper.desirability.shift = 2;
+    host.growthDeveloper.desirability.cells[{1, 1}] = 80;
+    cSC4TractDeveloper developer;
+    CHECK(developer.Init());
+    cSC4Lot* lot = AddLot(host, 4, 4, 1, 1, 0);
+    const GrowthProfile grow = TractOneOne(host);
+    struct Case { std::uint32_t purpose, type; std::uint16_t shipped, slider, firstYear; };
+    // 80 % full. Homes: 1,600 people go down by 10 or 11 a month to 700, then the new number, 560. Offices: 80 jobs go up by 1 or 2 to 208
+    for (const Case& c : {Case{1, 0x1010, 2000, 700, 1470}, Case{2, 0x3110, 100, 260, 96}}) {
+        const auto numbers = [&](std::uint16_t capacity, std::uint16_t shipped) {
+            lotHost.profile.purpose = c.purpose;
+            lotHost.profile.wealth = 1;
+            lotHost.profile.capacity = capacity;
+            lotHost.profile.capacities = {{{c.type, capacity}}};
+            lotHost.profile.shippedCapacity = shipped;
+            host.buildingDevelopment.profiles[0x1234] = lotHost.profile;
+        };
+        const auto months = [&](int count) {
+            for (int i = 0; i < count; ++i, host.day += 30) developer.UpdatePopulation(grow);
+            return static_cast<int>(lot->GetPopulation(c.type));
+        };
+        const int before = c.shipped * 8 / 10, after = c.slider * 8 / 10;
+        host.growthDeveloper.developerType = static_cast<std::int32_t>(c.type);
+        host.workers = true;
+        numbers(c.shipped, 0);
+        lot->SetBuildingType(0x1234);
+        lot->SetState(kLotStateUnderConstruction, 1, 0);
+        lot->SetState(kLotStateLivable, 1, 0);
+        CHECK(months(1) == before);
+        numbers(c.slider, c.shipped);
+        CHECK(std::abs(months(12) - c.firstYear) <= 2);
+        CHECK(lot->GetOccupancy() <= 1.0f);
+        if (c.purpose == 2) {   // no workers: it stays as it is
+            host.workers = false;
+            const int now = lot->GetPopulation(c.type);
+            CHECK(months(12) == now);
+            host.workers = true;
+        }
+        CHECK(months(120) == after);
+        numbers(c.shipped, 0);   // the way back
+        CHECK(months(1) == before);
+        numbers(c.slider, c.shipped);
+        host.workers = false;
+        lot->SetState(kLotStateUnderConstruction, 1, 0);
+        lot->SetState(kLotStateLivable, 1, 0);
+        CHECK(lot->GetPopulation(c.type) == c.slider && months(1) == after);   // a new lot
+    }
+    {   // a crowded home has no room for another wealth
+        lotHost.profile.purpose = 1;
+        lotHost.profile.capacity = 100;
+        lotHost.profile.shippedCapacity = 200;
+        lotHost.profile.allowPartialCapacity = true;
+        lotHost.profile.capacities = {{{0x1010, 100}, {0x1020, 50}}};
+        lot->SetState(kLotStateUnderConstruction, 1, 0);
+        lot->SetState(kLotStateLivable, 1, 0);
+        CHECK(lot->SetPopulation(0x1010, 150, true) && lot->GetPopulation(0x1010) == 150);
+        CHECK(lot->GetAvailableCapacity(0x1020, false) == 0);
+    }
+    developer.Shutdown();
+    SetLotHost(nullptr);
+    SetTractDeveloperHost(nullptr);
+}
+
 // FindNetworks' per-pass cell cache (port speed-up) changes nothing: a tract of mixed 1x1 / 2x1 lots, configurations of
 // several sizes and a network of every counted type by position grows the same with the cache on and off (outcomes, built
 // capacity, histograms, lots made and deleted, every candidate's per-edge network counts, in order) while asking the network
@@ -1706,6 +1782,7 @@ int main() {
     TestSubdivision();
     TestBuildFarm();
     TestUpdatePopulation();
+    TestStandingPopulation();
     TestNetworkCellCache();
     if (g_failures == 0) std::puts("sc4_tractdeveloper ok");
     return g_failures == 0 ? 0 : 1;

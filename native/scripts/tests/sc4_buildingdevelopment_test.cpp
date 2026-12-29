@@ -46,6 +46,10 @@ public:
     }
     void ReleaseExemplar(cISCPropertyHolder*) override {}
     std::int64_t MaintenanceCost(cISCPropertyHolder*) override { return 25; }
+    bool CapacitiesWithoutSlider(const cGZPersistResourceKey& key, std::vector<std::uint32_t>& pairs) override {
+        pairs = {0x1010, 30, 0x1020, 57};
+        return key.instance == 0x1001;
+    }
     bool LoadLocalizedName(cISCPropertyHolder*, std::uint32_t, cRZString&) override { return false; }
     void CityCellSize(float& x, float& z) override { x = z = 16.0f; }
     void PostBuildingTypesUpdated() override { ++posted; }
@@ -337,6 +341,7 @@ int main() {
     const BuildingProfile* profile = sim->GetBuildingProfilePtr(0x1001);
     CHECK(profile && profile->purpose == 1 && profile->wealth == 2 && profile->capacity == 40 &&
           profile->capacities.size() == 1 && profile->capacities[0].at(0x1020) == 40);
+    CHECK(profile->shippedCapacity == 57 && sim->GetBuildingProfilePtr(0x1002)->shippedCapacity == 0);   // Realistic City's slider
     CHECK(profile->growthStage == 30 && profile->size[0] == 16 && profile->size[2] == 16 && profile->cost == 5000 &&
           profile->maintenance == 25);
     CHECK((profile->categoryFlags & 1) && (profile->categoryFlags & (1u << 8)) && !(profile->categoryFlags & (1u << 7)));

@@ -860,7 +860,10 @@ std::uint32_t cSC4LotDeveloper::TestCondition(cSC4Lot& lot) const {
         std::int32_t gap = static_cast<std::int32_t>(profile ? profile->wealth : 0) - static_cast<std::int32_t>(lot.GetOccupantWealth());
         const bool behind = gap < static_cast<std::int32_t>(condition - 1);
         if (behind || tunables_.conditionThreshold < static_cast<std::uint32_t>(lot.GetDaysSinceLastStateChange())) {
-            const float occupancy = lot.GetOccupancy();
+            float occupancy = lot.GetOccupancy();
+            // native: a workplace on its way to the slider's number (StandingPopulation) is no emptier than the game's makes it
+            if (profile && profile->shippedCapacity != 0 && profile->shippedCapacity < profile->capacity)
+                occupancy *= static_cast<float>(profile->capacity) / static_cast<float>(profile->shippedCapacity);
             if (occupancy < tunables_.ratioB || (behind && occupancy < tunables_.ratioC)) gap = gap + 1;
         }
         grade = 2;

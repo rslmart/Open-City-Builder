@@ -125,6 +125,8 @@ public:
     virtual void UnregisterMessageTarget(cSC4BuildingDevelopmentSimulator* simulator) { (void)simulator; }
     virtual IBuildingPlacementServices* PlacementServices() { return nullptr; }
     virtual IConstructionResources* CreateConstructionResources() { return nullptr; }   // new cSC4Demand, one reference
+    // native: a zoned building's (wealth type, count) capacities as the game ships them, where Realistic City's slider changes them
+    virtual bool CapacitiesWithoutSlider(const cGZPersistResourceKey& key, std::vector<std::uint32_t>& pairs) { (void)key; (void)pairs; return false; }
     // native: what the lots under construction will give back: all of it, and how much of that a built-in mod makes
     virtual void ConstructionModShare(float& changed, float& whole) { (void)changed; (void)whole; }
     virtual void DestroyConstructionResources(IConstructionResources* resources) { (void)resources; }   // the simulator is going: what Create made

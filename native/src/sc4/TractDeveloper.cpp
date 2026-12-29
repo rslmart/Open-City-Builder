@@ -804,6 +804,20 @@ const cISC4LotConfigurationFilter* cSC4TractDeveloper::CachedFilter(int wealth, 
 
 namespace {
 bool g_networkCellCacheEnabled = true;
+
+// native (Realistic City's slider): the people of a standing lot this month. The slider's number would reach a grown city at once:
+// its offices offer 2.7 times the jobs while homes for the workers take years to build. So a lot goes from the game's number to the
+// slider's in steps of a 120th of the way, ten years in all, and a workplace only while the city has workers for more jobs. Its way is
+// in the saved population itself: a home above today's `maximum` still holds the people from before, a workplace is taken
+// to start at the game's number. A new lot starts at the slider's number (SetState), and every way back to the game's is at once.
+int StandingPopulation(int now, int goal, float occupancy, int maximum, float shippedMaximum, std::uint32_t turn, bool workers) {
+    constexpr int kMonths = 120;
+    const int shipped = static_cast<int>(std::nearbyint(shippedMaximum * occupancy));
+    // whole people: over kMonths turns, one a month, the steps add up to the way
+    const int step = (static_cast<int>(std::fabs(static_cast<float>(maximum) - shippedMaximum)) + static_cast<int>(turn % kMonths)) / kMonths;
+    if (shippedMaximum < static_cast<float>(maximum)) return std::min(goal, std::max(now, shipped) + (workers ? step : 0));
+    return now > maximum ? std::max(goal, std::min(now, shipped) - step) : goal;
+}
 }
 
 void cSC4TractDeveloper::SetNetworkCellCacheEnabled(bool enabled) { g_networkCellCacheEnabled = enabled; }
@@ -1041,9 +1055,19 @@ void cSC4TractDeveloper::UpdatePopulation(const GrowthProfile& profile) {   // @
         }
         // The PC rounds to nearest even (fistp) and keeps the low 16 bits; a NaN occupancy gives 0.
         const float people = static_cast<float>(maximum) * occupancy;
-        const auto population = std::isnan(people) ? std::uint16_t{0}
-                                                   : static_cast<std::uint16_t>(static_cast<std::int32_t>(std::nearbyint(people)));
-        lot->SetPopulation(developerType, population);                             // lot vslot 0x1b8
+        auto population = std::isnan(people) ? std::uint16_t{0}
+                                             : static_cast<std::uint16_t>(static_cast<std::int32_t>(std::nearbyint(people)));
+        const BuildingProfile* building = buildingDevelopment_ ? &buildingDevelopment_->GetBuildingProfile(lot->GetBuildingType(true)) : nullptr;
+        const bool steps = building && building->shippedCapacity != 0 && building->capacity != 0 && !std::isnan(people);
+        if (steps) {   // native: see StandingPopulation; every wealth's capacity is scaled as the building's own
+            int x, z;
+            lot->GetLocation(x, z);
+            const auto turn = static_cast<std::uint32_t>(g_host->SimulatorDay() / 30 * 37 + x * 7 + z * 13);   // 37: every turn once in 120 months
+            const float shipped = static_cast<float>(maximum) * building->shippedCapacity / building->capacity;
+            population = static_cast<std::uint16_t>(StandingPopulation(lot->GetPopulation(developerType), population, occupancy, maximum,
+                                                                       shipped, turn, g_host->WorkersForMoreJobs()));
+        }
+        lot->SetPopulation(developerType, population, steps);                      // lot vslot 0x1b8
     }
     lots.clear();
 }

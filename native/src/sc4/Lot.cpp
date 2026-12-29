@@ -468,6 +468,7 @@ std::uint16_t cSC4Lot::GetAvailableCapacity(std::uint32_t developerType, bool in
             if (const auto* pop = FindExact(populations_[i], kv.first))
                 fraction -= static_cast<float>(*pop) / static_cast<float>(kv.second);
         }
+        if (fraction < 0.0f && profile->shippedCapacity != 0) return 0;   // native: more people than today's capacity (the slider)
         if (fraction == 1.0f) return static_cast<std::uint16_t>(static_cast<std::uint32_t>(capacity) & 0xffff);
         if (profile->allowPartialCapacity)
             return static_cast<std::uint16_t>(static_cast<std::uint32_t>(std::lrint(fraction * capacity)) & 0xffff);
@@ -476,9 +477,9 @@ std::uint16_t cSC4Lot::GetAvailableCapacity(std::uint32_t developerType, bool in
     return 0;
 }
 
-bool cSC4Lot::SetPopulation(std::uint32_t developerType, std::uint16_t population) {
+bool cSC4Lot::SetPopulation(std::uint32_t developerType, std::uint16_t population, bool aboveCapacity) {
     const std::uint16_t available = GetAvailableCapacity(developerType, false);
-    if (available < population) population = available;
+    if (available < population && !aboveCapacity) population = available;
     if (!g_lotHost) return false;
     const LotBuildingProfile* profile = g_lotHost->BuildingProfile(GetBuildingType(true));
     if (!profile) return false;
@@ -514,7 +515,8 @@ float cSC4Lot::GetOccupancy() const {
         totalCapacity += perLevel;
         weighted = static_cast<float>(static_cast<int>(weighted + static_cast<float>(perLevel) * fraction));
     }
-    return totalCapacity > 0 ? weighted / static_cast<float>(totalCapacity) : 0.0f;
+    const float occupancy = totalCapacity > 0 ? weighted / static_cast<float>(totalCapacity) : 0.0f;
+    return profile->shippedCapacity != 0 ? std::min(occupancy, 1.0f) : occupancy;   // native: a crowded home (the slider) counts as full
 }
 
 void cSC4Lot::GetOccupancyByType(std::map<std::uint32_t, float>& out) const {

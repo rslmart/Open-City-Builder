@@ -26,6 +26,7 @@ const sc4::BuildingProfile* NativeBuildingProfile(std::uint32_t buildingType);  
 float NativeMaxCapacity(int zoneType, std::uint32_t purpose, std::uint32_t wealth);      // vslot 0x168
 void NativeSpecialBuildings(std::list<cRZAutoRefCount<sc4::cISC4Occupant>>& out);              // vslot 0x160
 sc4::cSC4Demand* NativeDemandChannel(std::uint32_t type, std::uint32_t keyOffset);       // SL::spDemandSim vslot 0x30
+bool NativeWorkersForMoreJobs();   // the city and its neighbours have fewer than 1.1 jobs per worker (ITractDeveloperHost::WorkersForMoreJobs)
 std::uint32_t NativeDeveloperType(std::uint32_t purpose, std::int32_t wealth);           // GetDeveloperType_Static
 std::uint32_t NativeDeveloperWealth(std::uint32_t developerType);                          // GetWealth_Static
 void NativeAllBuildingTypes(std::vector<std::uint32_t>& out);

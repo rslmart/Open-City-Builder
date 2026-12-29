@@ -477,6 +477,9 @@ public:
     }
     IConstructionResources* CreateConstructionResources() override { return new ConstructionResources(); }
     void DestroyConstructionResources(IConstructionResources* resources) override { delete resources; }
+    bool CapacitiesWithoutSlider(const cGZPersistResourceKey& key, std::vector<std::uint32_t>& pairs) override {
+        return BuiltinModAmount("realistic") > 0.0 && NativePairsWithoutMods(key, 0x27812834, pairs);
+    }
     void ConstructionModShare(float& changed, float& whole) override { NativeConstructionModShare(changed, whole); }
     float DemandChannelSupply(std::uint32_t type) override {
         cSC4DemandSimulator* demand = CityComponent<cSC4DemandSimulator>(sc4::CityComponent::DemandSimulator, kGZCLSID_cSC4DemandSimulator);
@@ -566,6 +569,12 @@ void NativeSpecialBuildings(std::list<cRZAutoRefCount<cISC4Occupant>>& out) {
 sc4::cSC4Demand* NativeDemandChannel(std::uint32_t type, std::uint32_t keyOffset) {
     cSC4DemandSimulator* demand = CityComponent<cSC4DemandSimulator>(sc4::CityComponent::DemandSimulator, kGZCLSID_cSC4DemandSimulator);
     return demand ? demand->GetDemand(type, keyOffset) : nullptr;
+}
+bool NativeWorkersForMoreJobs() {
+    const cSC4DemandSimulator* demand = CityComponent<cSC4DemandSimulator>(sc4::CityComponent::DemandSimulator, kGZCLSID_cSC4DemandSimulator);
+    const cSC4Demand* jobs = demand ? demand->CityDemand(0x2000) : nullptr;
+    const cSC4Demand* workers = demand ? demand->CityDemand(0x2100) : nullptr;
+    return !jobs || !workers || jobs->QueryDemandValue() < 1.1f * workers->QuerySupplyValue();
 }
 std::uint32_t NativeDeveloperType(std::uint32_t purpose, std::int32_t wealth) { return cSC4BuildingDevelopmentSimulator::GetDeveloperType_Static(purpose, wealth); }
 std::uint32_t NativeDeveloperWealth(std::uint32_t developerType) { return cSC4BuildingDevelopmentSimulator::GetWealth_Static(developerType); }

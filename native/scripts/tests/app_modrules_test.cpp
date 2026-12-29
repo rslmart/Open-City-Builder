@@ -393,6 +393,7 @@ int main() {
         placed.records[bare] = MakeRecord("EQZB1###", {{0x8922041b, kUint32, false, {100}}});
         Choices off, on;
         on.on = {"realistic"};
+        on.amounts["realistic"] = 0;   // the placed buildings alone
         CHECK(BuildRecords(off, placed.Source()).empty());   // the mod off: nothing changed
         std::map<Key, Record> out = BuildRecords(on, placed.Source());
         for (const Building& b : five) {
@@ -432,7 +433,10 @@ int main() {
         add(cohort, {0x4400, 20});
         Choices choices;
         choices.on = {"realistic"};
-        CHECK(BuildRecords(choices, zoned.Source()).empty());   // it starts at 0: no record is touched
+        CHECK(choices.AmountOf(*FindBuiltinMod("realistic")) == 100);   // it starts at 100; a stored amount stays, 0 too
+        choices = ParseChoices(FormatChoices(ParseChoices("realistic=1\nrealistic.amount=0\n")));
+        CHECK(choices.on.count("realistic") && choices.AmountOf(*FindBuiltinMod("realistic")) == 0);
+        CHECK(BuildRecords(choices, zoned.Source()).empty());   // no record is touched
         choices.amounts["realistic"] = 50;
         std::map<Key, Record> half = BuildRecords(choices, zoned.Source());
         CHECK(half.size() == 4 && Values(half, home, kCapacity) == (std::vector<double>{0x1010, 170, 0x1020, 85}));
@@ -490,6 +494,7 @@ int main() {
         };
         Choices on;
         on.on = {"realistic"};
+        on.amounts["realistic"] = 0;
         std::vector<std::string> log;
         std::map<Key, Record> out = BuildRecords(on, game, &log);
         CHECK(log.empty() && out.size() == 107);
