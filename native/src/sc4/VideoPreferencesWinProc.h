@@ -70,10 +70,11 @@ constexpr std::uint32_t kRendererOpenGLId = 0x4f43b508, kRendererOpenGLLabelId =
 constexpr std::uint32_t kEffectsHeadingId = 0x4f43b510;
 constexpr std::uint32_t kEffectIds[4] = {0x4f43b511, 0x4f43b512, 0x4f43b513, 0x4f43b514};
 constexpr std::uint32_t kEffectLabelIds[4] = {0x4f43b515, 0x4f43b516, 0x4f43b517, 0x4f43b518};
-// The Interface row: its caption, the two radio buttons (Original, Faithful) and their captions.
+// The Interface row: its caption, the radio buttons (Original, Faithful, Modern) and their captions.
 constexpr std::uint32_t kLookHeadingId = 0x4f43b520;
-constexpr std::uint32_t kLookIds[2] = {0x4f43b521, 0x4f43b522};
-constexpr std::uint32_t kLookLabelIds[2] = {0x4f43b523, 0x4f43b524};
+constexpr int kLookCount = 3;
+constexpr std::uint32_t kLookIds[kLookCount] = {0x4f43b521, 0x4f43b522, 0x4f43b525};
+constexpr std::uint32_t kLookLabelIds[kLookCount] = {0x4f43b523, 0x4f43b524, 0x4f43b526};
 VideoPreferencesServices& GetVideoPreferencesServices();
 
 class cSC4VideoPreferencesWinProc final : public gz::cIGZWinProc {

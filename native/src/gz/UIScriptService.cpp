@@ -9,6 +9,7 @@
 #include "gz/cIGZPersistResourceManager.h"
 #include "rz/RZStringUtils.h"          // RZAtoUint32HexA
 #include "rz/cRZAutoRefCount.h"
+#include "gz/LowBar.h"
 
 // The object size is part of the class's contract (the original's factory allocates exactly 0xb0 bytes:
 // cGZUIScriptCOMDirector::CreateScriptService, 0x100523972). The members must keep the original offsets.
@@ -219,7 +220,7 @@ cIGZWin* cGZUIScriptService::CreateWindowFromScript(const cGZPersistResourceKey&
                         // (the data has 800x600 ones for the city panels); from 1024x768 up the default stays.
                         static constexpr unsigned kModes[][2] = {{1600, 1200}, {1280, 1024}, {1280, 960}, {1152, 864}, {1024, 768}, {800, 600}};
                         const unsigned w = static_cast<unsigned>(main->GetW()), h = static_cast<unsigned>(main->GetH());
-                        const bool belowDefault = w < 1024 || h < 768;
+                        const bool belowDefault = (w < 1024 || h < 768) && !gz::g_lowBar;   // the low bar has room for the default at 1280x720
                         static const bool exactOnly = std::getenv("SC4_UIVARIANT_EXACT") != nullptr;   // debug: the original's rule
                         for (const auto& mode : kModes) {
                             if (exactOnly || !belowDefault) break;   // from 1024x768 up the default stays, as in the original

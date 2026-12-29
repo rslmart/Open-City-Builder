@@ -29,6 +29,7 @@
 #include <utility>
 
 #include "gz/CommandParameterSet.h"
+#include "gz/LowBar.h"
 #include "gz/cIGZVariant.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZVariant.h"
@@ -1888,6 +1889,16 @@ void cSC4View3DWin::ToolsMove(int x, int y, std::uint32_t modifiers) {
         platform::ToolEventQueue().SetCaptured(false);
 }
 
+// Port: the low bar takes the mouse down to the screen's last row, where the city scrolls. The view hears of no move over a window of its
+// own, so it looks here.
+bool cSC4View3DWin::ProcessCursorMessage(cGZMessage& message) {
+    const int x = static_cast<int>(message.param1), y = static_cast<int>(message.param2);
+    const bool bar = message.type == kGZMsgMouseMove && gz::g_lowBar && y >= GetH() - gz::g_lowBar && CursorTarget(true, x, y) != this;
+    const bool handled = cGZWin::ProcessCursorMessage(message);
+    if (bar) EdgeScrollMove(x, y, true, false);
+    return handled;
+}
+
 void cSC4View3DWin::EdgeScrollMove(int x, int y, bool allowed, bool selfScrolling) {
     if (allowed && host_ && host_->Preferences()[kPrefsEdgeScrollEnabled]) {
         if (!selfScrolling) {
@@ -2334,7 +2345,7 @@ void cSC4View3DWin::InvokeTertiaryMenu(std::uint32_t menuId, cIGZWin* sender, st
     if (!button) return;
     const int anchorX = button->GetW() / 2 + button->GetL() + sender->GetL();
     const int anchorY = button->GetH() / 2 + button->GetT() + sender->GetT();
-    const int toolbarTop = panelWindow_ ? panelWindow_->GetT() : GetH();
+    const int toolbarTop = gz::g_lowBar ? GetH() - gz::g_lowBar : panelWindow_ ? panelWindow_->GetT() : GetH();
     cSLBuffer image(kView3DImageType, kView3DImageGroup, backgroundImage, 1, false);
     image.Load();
     auto* frame = new cSC4WinTertiaryMenuFrame(GetWindowManager());
@@ -2345,6 +2356,7 @@ void cSC4View3DWin::InvokeTertiaryMenu(std::uint32_t menuId, cIGZWin* sender, st
     ChildAdd(frameWindow);
     frameInterface->SetBackgroundImage(image.GetBuffer(), 0x35, 0x19, 0x50, 0x35, 4, 0x1b, 0x1d);   // vslot 0x20
     frameInterface->PositionFrame(size.x, size.y, anchorX, anchorY, 10, toolbarTop - 10);          // vslot 0x28
+    if (gz::g_lowBar && sender->GetB() > toolbarTop) frame->StandOn(anchorX, toolbarTop - 4);   // port: a button of the low bar
     frameWindow->PullToFront();
     frameWindow->ShowWindow();
     tertiaryMenu_ = frameWindow;
@@ -2424,7 +2436,7 @@ void cSC4View3DWin::InvokeSecondaryMenu(std::uint32_t menuId, cIGZWin* sender, s
     if (!button) { catalog->Release(); return; }
     const int anchorX = button->GetW() / 2 - 1 + sender->GetL() + button->GetL();
     const int anchorY = button->GetH() / 2 + button->GetT() + sender->GetT();
-    const int toolbarTop = panelWindow_ ? panelWindow_->GetT() : GetH();
+    const int toolbarTop = gz::g_lowBar ? GetH() - gz::g_lowBar : panelWindow_ ? panelWindow_->GetT() : GetH();
     cSLBuffer image(kView3DImageType, kView3DImageGroup, backgroundImage, 1, false);
     image.Load();
     auto* frame = new cSC4WinTertiaryMenuFrame(GetWindowManager());
@@ -2434,6 +2446,7 @@ void cSC4View3DWin::InvokeSecondaryMenu(std::uint32_t menuId, cIGZWin* sender, s
     ChildAdd(frameWindow);
     frameInterface->SetBackgroundImage(image.GetBuffer(), 0x35, 0x19, 0x5e, 0x3e, 6, 0x28, 0x22);   // vslot 0x20
     frameInterface->PositionFrame(size.x, size.y, anchorX, anchorY, 10, toolbarTop - 10);          // vslot 0x28
+    if (gz::g_lowBar && sender->GetB() > toolbarTop) frame->StandOn(anchorX, toolbarTop - 4);   // port: a button of the low bar
     frameWindow->PullToFront();
     frameWindow->ShowWindow();
     cRZRect content;
@@ -3077,6 +3090,7 @@ void cSC4View3DWin::AddGUI() {
     cIGZWinMgr* mgr = GetWindowManager();
     const int viewW = GetW();
     const int viewH = GetH();
+    const bool lowBar = host_ && host_->StartLowBar(viewW, viewH) != 0;   // port: the look "Modern", before the first window
     // guiWindows_ holds one reference per window (the original's vector of cRZAutoRefCount<cIGZWin>).
     auto ownWindow = [this](cIGZWin* window) {
         if (window) guiWindows_.push_back(window);
@@ -3109,7 +3123,8 @@ void cSC4View3DWin::AddGUI() {
         const int panelH = panelWindow_->GetH();
         int x = 5;
         if (static_cast<std::uint32_t>(viewH * 3) < static_cast<std::uint32_t>(viewW)) x = viewW / 3 + 5;
-        panelWindow_->GZWinMoveTo(x, (viewH + 0xb) - panelH);           // vslot 0x1c0
+        if (lowBar) panelWindow_->GZWinMoveTo(0, viewH - panelH);
+        else panelWindow_->GZWinMoveTo(x, (viewH + 0xb) - panelH);      // vslot 0x1c0
         panelWindow_->ShowWindow();                                     // vslot 0x228
         panelWindow_->SetFlag(kWinFlag800, false);                      // vslot 0x220
         clearFocus(panelWindow_);
@@ -3882,6 +3897,7 @@ void cSC4View3DWin::RemoveGUI() {
         if (*it) (*it)->Release();                                          // the vector's own references
     }
     guiWindows_.clear();
+    gz::g_lowBar = 0;   // port: the region has none
     for (gz::cIGZWinGen*& attach : panelAttach_) {                           // +0x328..+0x350
         if (attach) { attach->Release(); attach = nullptr; }
     }

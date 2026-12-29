@@ -825,6 +825,8 @@ public:
     // --- HandleButtonActivated's services
     virtual void PlayUISound(std::uint32_t sound) { (void)sound; }      // SL::spSS vslot 0x50(1, sound, 0, 0, 0) (AddRef / Release around it)
     virtual bool SignsAndLabelsVisible() { return true; }               // SL::spPropDeveloper vslot 0x50 AreSignsAndLabelsVisible
+    // Port: a city's windows are about to be made: the height of the look "Modern"'s bar for them (app/UiPlaces.h), 0 without it.
+    virtual int StartLowBar(int viewWidth, int viewHeight) { (void)viewWidth, (void)viewHeight; return 0; }
     // SL::spCity vslot 0x290 (tutorial system) vslot 0x40 (running) -> vslot 0x78(catalog): the tutorial follows an opened catalog
     // true while a tutorial runs (it takes the palette: no remembered item is run again)
     virtual bool TutorialCatalogOpened(cISC4WinCatalogView* catalog) { (void)catalog; return false; }
@@ -1259,6 +1261,7 @@ protected:
     bool initialized_ = false;                          // +0x168
     bool cityLoading_ = false;                          // +0x169 (i386 +0xf1, Windows +0xe5): from DoPreCityInit to DoPostCityInit; GZPaint skips the animation tick
     void WindowMove(int x, int y);                      // the window's own parts of a move, before and after the tools'
+    bool ProcessCursorMessage(cGZMessage& message) override;
     void EdgeScrollMove(int x, int y, bool allowed, bool selfScrolling);
     cIGZUnknown* cameraObject_ = nullptr;               // +0x178 (cS3DCamera, referenced)
     cSC4CameraControl* cameraControl_ = nullptr;        // +0x180 (referenced)

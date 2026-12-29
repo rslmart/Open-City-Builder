@@ -135,6 +135,9 @@ public:
                             int rightColumnWidth, int anchorOffsetX, int anchorOffsetY) override;   // @ 0x1002fea92
     void PositionFrame(int contentWidth, int contentHeight, int anchorX, int anchorY, int minTop,
                        int maxBottom) override;   // @ 0x1002feb52
+    // Port, after PositionFrame: over a button of the low bar (app/UiPlaces.h), its foot at `bottom`, without the ring that the
+    // picture lays round a button at the frame's left.
+    void StandOn(int centre, int bottom);
     void GetContentRect(cRZRect& rect) override;               // @ 0x1002ff0a6
     void EnableScrollArrow(bool up, bool down) override;       // @ 0x1002ff0c2
 
@@ -176,6 +179,7 @@ private:
     bool downArrowEnabled_ = false;            // +0x1a1
     int hoverSide_ = kWinTertiaryMenuSideNone;  // +0x1a4
     int heldSide_ = kWinTertiaryMenuSideNone;   // +0x1a8
+    bool standsOnBar_ = false;                  // port: StandOn
     cRZCallbackTimer timer_;                   // +0x1b0
 };
 

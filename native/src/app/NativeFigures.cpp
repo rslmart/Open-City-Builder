@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "gz/LowBar.h"
 #include "gz/WinBtn.h"
 #include "gz/WinMgrBase.h"
 #include "rz/cRZCallbackTimer.h"
@@ -110,7 +111,7 @@ public:
 private:
     int Room(bool across) const {   // the furthest it may stand
         cIGZWin* const view = view_.AsIGZWin();
-        return std::max(0, across ? view->GetW() - width_ : view->GetH() - height_);
+        return std::max(0, across ? view->GetW() - width_ : view->GetH() - gz::g_lowBar - height_);
     }
     // Where the player put it, or as near to there as the view has room for.
     void Place() {

@@ -35,6 +35,7 @@
 #include "app/NativeMods.h"
 #include "app/NativeSnapshot.h"
 #include "app/NativeTutorial.h"
+#include "app/UiPlaces.h"
 #include "app/NativeCheats.h"
 #include "app/NativeKeyboard.h"
 #include "gz/RZServices.h"
@@ -620,6 +621,7 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         exemplar->Release();
         return true;
     }
+    int StartLowBar(int width, int height) override { return native::StartLowBar(width, height, NativeTutorialStartsWithCity()); }
     void AppIniFilePath(cIGZString& out) override { if (cSC4App* app = native::BootApplication()) app->GetAppIniFilePath(out); }
     cIGZCmdLine* CommandLine() override { cIGZFrameWork* framework = RZGetFramework(); return framework ? framework->CommandLine() : nullptr; }
     // GZCOM()->CreateInstance(0x22ecfc47, cIGZWin): the button that brings the hidden UI back (AddGUI skins it, gives it id 0x43 and

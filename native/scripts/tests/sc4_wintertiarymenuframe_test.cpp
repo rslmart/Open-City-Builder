@@ -311,6 +311,18 @@ int main() {
         iface->GetContentRect(content);
         CHECK_RECT(content, 0, 7, 2, 47);
 
+        {   // port: over a button of the low bar the frame's foot is where it is told, and its top on the screen
+            auto* onBar = new TestFrame(&mgr);
+            mgr.AddWindowToValidList(onBar);
+            onBar->AddRef();
+            onBar->SetArea(0, 0, 90, 300);
+            onBar->StandOn(400, 632);
+            CHECK_RECT(onBar->GetArea(), 310, 332, 400, 632);
+            onBar->StandOn(400, 200);
+            CHECK_EQ(onBar->GetT(), 10);
+            onBar->Release();
+        }
+
         // Back to the first configuration for the point and paint tests.
         iface->PositionFrame(2, 3, 50, 100, 10, 200);
         CHECK_RECT(frame->GetArea(), 31, 70, 35, 97);

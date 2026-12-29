@@ -20,6 +20,7 @@
 #include "sc4/OccupantGroupTemplate.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4audio/AEMSEvents.h"
+#include "gz/LowBar.h"
 #include "gz/WinBtn.h"
 #include "gz/WinGen.h"
 #include "gz/WinInterfaces.h"
@@ -89,9 +90,9 @@ void SetDashboardButtonChecked(cIGZWin* dashboard, std::uint32_t id, bool checke
         button->Release();
     }
 }
-// Bottom center of the view.
+// Bottom center of the view; port: on the low bar.
 void PlaceAtBottomCenter(cIGZWin* window, cIGZWin* view) {
-    if (window && view) window->GZWinMoveTo((view->GetW() - window->GetW()) / 2, view->GetH() - window->GetH());
+    if (window && view) window->GZWinMoveTo((view->GetW() - window->GetW()) / 2, view->GetH() - gz::g_lowBar - window->GetH());
 }
 // The AEMS events the drive commands start / end (HandleDriveCommandKeyDown / Up).
 constexpr std::uint32_t kAemsEngine = 0, kAemsForward = 1, kAemsReverse = 2, kAemsTurn = 3, kAemsMouse = 4, kAemsCommand5 = 6;
