@@ -200,6 +200,7 @@ src/gz/cGZPersistDBSerialRecord.cpp
 src/gz/cGZDBSDFRecord.cpp
 src/rz/cRZTextFile.cpp
 src/gz/RefPack.cpp
+src/gz/PackedObjectList.cpp
 src/gz/cGZInputMessages.cpp
 src/sc4/ViewInputControlQuery.cpp
 src/sc4/ProtectionSimulator.cpp

@@ -1,7 +1,9 @@
 #include "sc4/CityBuildings.h"
 
+#include <algorithm>
 #include <cstring>
 
+#include "gz/PackedObjectList.h"
 #include "gz/cGZDBSegmentPackedFile.h"
 #include "gz/cGZPersistResourceKeyList.h"
 #include "rz/PortMemoryStreams.h"
@@ -42,6 +44,7 @@ bool LoadCityBuildings(const std::string& cityPath, std::vector<BuildingRecord>&
     cGZPersistResourceKeyFilterByType filter(kGZCLSID_cSC4BuildingOccupant);
     filter.AddRef();
     segment->GetResourceKeyList(keys, &filter);
+    bool ok = true;
     for (std::uint32_t i = 0; i < keys->Size(); ++i) {
         cIGZPersistDBRecord* raw = nullptr;
         if (!segment->OpenRecord(*keys->GetKey(i), &raw, 1)) continue;
@@ -50,13 +53,20 @@ bool LoadCityBuildings(const std::string& cityPath, std::vector<BuildingRecord>&
         auto* record = static_cast<cIGZPersistDBSerialRecord*>(serial);
         std::vector<std::uint8_t> bytes(record->GetSize());
         record->GetFieldVoid(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
+        std::uint32_t first = 0;
+        std::memcpy(&first, bytes.data(), std::min<std::size_t>(bytes.size(), 4));
+        if (first == PackedBlockHeader::kBlockMagic) {   // the port's packed saves; as an object's size it would not fit
+            std::vector<std::uint8_t> list;
+            if (!UnpackObjectList(bytes.data(), bytes.size(), 1u << 30, list, error)) ok = false;
+            bytes.swap(list);
+        }
         std::size_t pos = 0;
         while (pos + 12 <= bytes.size()) {
             std::uint32_t size;
             std::memcpy(&size, &bytes[pos], 4);
             if (size < 16 || pos + size > bytes.size()) break;
             BuildingRecord rec;
-            bool ok = false;
+            bool read = false;
             for (int idWidth : {8, 4}) {      // segment version >= 0x42 stores 64-bit object ids
                 if (size < 8 + std::size_t(idWidth)) continue;
                 const std::uint8_t* idp = &bytes[pos + 8];
@@ -64,11 +74,11 @@ bool LoadCityBuildings(const std::string& cityPath, std::vector<BuildingRecord>&
                 std::memcpy(&id, idp, idWidth);
                 if (ParseEntry(idp + idWidth, size - 8 - idWidth, rec)) {
                     rec.objectId = id;
-                    ok = true;
+                    read = true;
                     break;
                 }
             }
-            if (ok) out.push_back(rec);
+            if (read) out.push_back(rec);
             pos += size;
         }
         record->Release();
@@ -77,7 +87,7 @@ bool LoadCityBuildings(const std::string& cityPath, std::vector<BuildingRecord>&
     }
     segment->Close();
     segment->Release();
-    return true;
+    return ok;
 }
 
 }  // namespace sc4

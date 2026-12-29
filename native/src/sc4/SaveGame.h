@@ -2,7 +2,7 @@
 //  * The save version lives in a 4-byte record {0xea3ff4f5, 0xea3ff506, 0xea3ff4f5}; a file without it counts as version
 //    0x41 (when the record exists but cannot be read the version is 0). The Windows build writes 0x41 and loads 0x3e..0x41
 //    (0x005dbf30 / 0x005dbfa0 and their callers); the Mac 64-bit build writes 0x42 (64-bit object ids, DBSegment.h). The port
-//    writes 0x41 with 32-bit ids, so the Windows game opens its saves, and loads 0x3e..0x44: Mac saves and the saves of
+//    writes 0x41 with 32-bit ids, so the Windows game opens its saves, and loads 0x3e..0x47: Mac saves and the saves of
 //    earlier port builds stay playable. 0x43 is the port's own (phase 14): a city larger than 256 cells a side, 32-bit ids
 //    and 16-bit cells (CellKey.h); the Windows build refuses it. The version is read before any object, so it decides the
 //    cell width of every record of the file. 0x44 is a 1024-cell city (the 1024x1024 Cities mod): as 0x43, and each
@@ -13,6 +13,7 @@
 //  * City serial numbers: the seconds since 1 Jan 2000 (local time) shifted left by four, plus a random nibble.
 #pragma once
 #include "platform/Hook.h"
+#include <atomic>
 #include <cstdint>
 #include <functional>
 
@@ -30,12 +31,15 @@ struct SaveGameServices {
 };
 SaveGameServices& GetSaveGameServices();
 
-constexpr std::uint32_t kLoadSaveVersionDefault = 0x41, kLoadSaveVersionOldest = 0x3e, kLoadSaveVersionNewest = 0x45;
+constexpr std::uint32_t kLoadSaveVersionDefault = 0x41, kLoadSaveVersionOldest = 0x3e, kLoadSaveVersionNewest = 0x47;
 constexpr std::uint32_t kLoadSaveVersionWideCells = 0x43;   // port: a city of 257 to 512 cells (WideCells)
 constexpr std::uint32_t kLoadSaveVersionGiantCells = 0x44;   // port: a 1024-cell city (the same, and occupant boxes of 16 bits)
 constexpr std::uint32_t kLoadSaveVersionGiantLists = 0x45;   // port: the same, and random-walk list entries of 32 bits (written since)
+constexpr std::uint32_t kLoadSaveVersionPackedWide = 0x46, kLoadSaveVersionPackedGiant = 0x47;   // port: as 0x43 and 0x45, with packed class records (gz/PackedObjectList.h)
+// Port: the player's setting (Play Options, app/NativeAutoSave.h). A city up to 256 cells is saved the same either way.
+inline std::atomic<bool> g_packLargeCities{true};
 std::uint32_t SC4ReadAppLoadSaveVersion(cIGZPersistDBSegment* segment);       // @ 0x1001e9148
-bool SC4WriteAppLoadSaveVersion(cIGZPersistDBSegment* segment);               // @ 0x1001e9585
+bool SC4WriteAppLoadSaveVersion(cIGZPersistDBSegment* segment);               // @ 0x1001e9585; port: and has the segment pack its lists if the version says so
 cIGZPersistDBSegment* SC4OpenSaveGame(const cIGZString& path, bool write, bool requireKnownVersion);   // @ 0x1001e9090
 bool SC4CloseSaveGame(cIGZPersistDBSegment* segment);                         // @ 0x1001e91b6
 bool SC4ReadStringRecord(cIGZPersistDBSegment* segment, std::uint32_t group, std::uint32_t instance, cIGZString& out);   // @ 0x1001e9453

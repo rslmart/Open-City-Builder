@@ -88,6 +88,7 @@ src/sc4/AppStartup.cpp
 src/sc4/AutoHelpers.cpp
 src/sc4/AutoRecord.cpp
 src/sc4/DBSegment.cpp
+src/gz/PackedObjectList.cpp
 src/sc4/RenderProperties.cpp
 src/sc4/ServiceLocator.cpp
 src/sc4/SimStreamOps.cpp

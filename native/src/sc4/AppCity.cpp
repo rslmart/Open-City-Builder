@@ -387,6 +387,7 @@ bool cSC4App::LoadCity(const cRZString& path, cRZAutoRefCount<cISC4RegionalCity>
     regionalCity_ = holder;
     BusyScope busy(cityHooks_);
     sc4::cSC4AutoFlushInputMessageQueue flush(1000);
+    sc4::SetCityLoadRefused(false);   // (set by a record that cannot belong to a city of the save's size: CellKey.h, OccupantManager, cSC4City)
     bool result = false;
     cIGZPersistDBSegment* segment = cityHooks_.createCitySegment ? cityHooks_.createCitySegment() : nullptr;
     if (!segment) return false;
@@ -398,7 +399,6 @@ bool cSC4App::LoadCity(const cRZString& path, cRZAutoRefCount<cISC4RegionalCity>
                 // port (phase 14): every record of the file is read with the cell width its version names, from the first
                 // class object on (the city's own record, which holds the size, comes later)
                 sc4::SetCellsForSaveVersion(version);
-                sc4::SetCityLoadRefused(false);   // (set by a record that cannot belong to a city of that size: CellKey.h, OccupantManager, cSC4City)
                 cRZAutoRefCount<cRZString> pathCopy(new cRZString(path.ToChar()));
                 {
                     cRZAutoRefCount<cRZMessage2Standard> loading(new cRZMessage2Standard());
@@ -483,12 +483,16 @@ bool cSC4App::LoadCity(const cRZString& path, cRZAutoRefCount<cISC4RegionalCity>
                     PostCityMessage(city_, 0xea8ae29a, 0, 0, true);
                     result = true;
                 }
+                if (!result && sc4::SaveVersionPacksLists(version)) {
+                    sc4::SetCityLoadFault("its records cannot be read");
+                    std::fprintf(stderr, "city: %s was not loaded: %s\n", path.ToChar(), sc4::CityLoadFault().c_str());
+                }
                 if (!result && city_) {
                     city_->Release();
                     city_ = nullptr;
                 }
             }
-        }
+        } else sc4::SetCityLoadFault("the file cannot be opened");   // cut short, or no package
     }
     if (!result) UnregisterCityDBSegment();
     segment->Release();
@@ -735,7 +739,8 @@ bool cSC4App::WriteCityAside(sc4::SavePictures pictures, sc4::CityAside& out, st
     return true;
 }
 
-bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, const cRZString* copyTo, sc4::CityAside* aside, std::function<bool()>* rest, bool hold) {
+bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, const cRZString* copyTo, sc4::CityAside* aside, std::function<bool()>* rest, bool hold,
+                         std::optional<bool> pack) {
     struct Lap {   // SC4_PERFLOG: the whole save, start to end; without its `rest`
         double start = platform::PerfNowMs();
         ~Lap() { platform::PerfNote("city: SaveCity took %.1f ms", platform::PerfNowMs() - start); }
@@ -796,7 +801,8 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
             if (hold) rawSegment->HoldWrites();
             sendProgress(kSaveStartedMessage);
             sendProgress(kSaveDataWrittenMessage);
-            if (cityHooks_.writeLoadSaveVersion) (void)cityHooks_.writeLoadSaveVersion(segment);
+            const bool versioned = !cityHooks_.writeLoadSaveVersion || cityHooks_.writeLoadSaveVersion(segment);   // port: without it the file would pass for another kind
+            if (pack) rawSegment->PackLists(*pack);
             {
                 sc4::cSC4AutoSaveStream record(segment, kSaveVersionStream[0], kSaveVersionStream[1], kSaveVersionStream[2], 3);
                 if (sc4::cISC4DBSegmentOStream* stream = record.GetStream()) {
@@ -813,7 +819,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
                         platform::PerfScope lapApp("city: save: app record");
                         written = Write(*stream, segment);
                     }
-                    if (written) {
+                    if (written && versioned) {
                         sendProgress(kSaveAppRecordMessage);
                         sendProgress(kSaveFinishedMessage);
                         success = true;
@@ -900,22 +906,24 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
     return success;
 }
 
-// A test switch: before the real save the city, which stands, is written three times beside its file: directly, directly with every number by
-// itself, and held. The other two are compared with the second, but for the header's two dates, then record by record. The first save of a
+// A test switch: before the real save the city, which stands, is written four times beside its file: directly, directly with every number by
+// itself, and held. The first and the held one are compared with the second, but for the header's two dates, then record by record. The first save of a
 // play can change the regional record, so the first of the three may differ there; between the last two nothing may.
+// A fourth is held with packed class records, whatever the city's size and the setting; unpacked they are the second's. It is for comparing
+// only: its version record says what the setting says, so it need not fit the lists, and the file is not one to load.
 // They stay if any two differ.
 void cSC4App::SaveTwice(const cRZString& path, sc4::SavePictures pictures) {
     using Key = std::array<std::uint32_t, 3>;
-    std::string bytes[3];
-    std::map<Key, std::vector<std::uint8_t>> records[3];
-    cRZString names[3];
+    std::string bytes[4];
+    std::map<Key, std::vector<std::uint8_t>> records[4];
+    cRZString names[4];
     bool all = true;
-    for (int i = 0; i < 3; ++i) {
-        constexpr const char* kKinds[] = {".direct1", ".directN", ".held"};
+    for (int i = 0; i < 4; ++i) {
+        constexpr const char* kKinds[] = {".direct1", ".directN", ".held", ".packed"};
         names[i] = cRZString((std::string(path.ToChar()) + kKinds[i]).c_str());
         std::function<bool()> rest;
         g_saveNumberByNumber = i == 1;
-        bool ok = SaveCityTo(path, pictures, &names[i], nullptr, &rest, i == 2) && (!rest || rest());
+        bool ok = SaveCityTo(path, pictures, &names[i], nullptr, &rest, i >= 2, i == 3) && (!rest || rest());
         g_saveNumberByNumber = false;
         std::ifstream file(names[i].ToChar(), std::ios::binary);
         bytes[i].assign(std::istreambuf_iterator<char>(file), {});
@@ -950,6 +958,28 @@ void cSC4App::SaveTwice(const cRZString& path, sc4::SavePictures pictures) {
         for (const Key& key : differ) std::printf(" %08x-%08x-%08x", key[0], key[1], key[2]);
         std::printf("\n");
         equal = equal && same;
+    }
+    if (all) {
+        std::string first;
+        for (auto& [key, record] : records[3]) {
+            std::vector<std::uint8_t> list;
+            std::string error;
+            if (key[1] != sc4::kClassObjectGroup || key[0] == sc4::kClassTableType) continue;
+            if (!UnpackObjectList(record.data(), record.size(), UINT32_MAX, list, error) && first.empty()) first = error;
+            record.swap(list);
+        }
+        for (const int from : {1, 3})
+            for (const auto& [key, record] : records[from]) {
+                const std::vector<std::uint8_t>& other = records[4 - from][key];
+                if (!first.empty() || other == record) continue;
+                const auto at = std::mismatch(record.begin(), record.end(), other.begin(), other.end()).first - record.begin();
+                char text[96];
+                std::snprintf(text, sizeof text, "%08x-%08x-%08x: from byte %zu on (%zu and %zu bytes)", key[0], key[1], key[2], std::size_t(at), records[1][key].size(), records[3][key].size());
+                first = text;
+            }
+        std::printf("savetwice: number by number/packed: unpacked lists and other records %s%s, %zu and %zu bytes, %zu records\n",
+                    first.empty() ? "equal" : "NOT equal, first ", first.c_str(), bytes[1].size(), bytes[3].size(), records[3].size());
+        equal = equal && first.empty();
     }
     std::fflush(stdout);
     if (equal) for (const cRZString& name : names) cRZFile::Remove(name);

@@ -15,6 +15,8 @@
 #include <utility>
 #include <vector>
 
+#include <csignal>
+#include <sys/resource.h>
 #include <SDL.h>
 #include <SDL3/SDL_events.h>
 
@@ -29,7 +31,7 @@
 #include "gz/cGZMessageServer2.h"
 #include "gz/cGZPersistResourceKeyList.h"
 #include "gz/cGZPersistResourceManager.h"
-#include "jobs/ParallelFor.h"
+#include "jobs/ParallelRunner.h"
 #include "platform/CityLock.h"
 #include "platform/ToolEvents.h"
 #include "rz/cRZMessage2Standard.h"
@@ -42,6 +44,7 @@
 #include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
 #include "sc4/Lot.h"
+#include "sc4/SaveGame.h"
 #include "sc4/ShownAdvice.h"
 #include "sc4/cSC4City.h"
 
@@ -315,6 +318,7 @@ int main() {
         // the one that a script wants of the main thread takes it, by name
         g_app = app;
         native::SaveAutoSaveSettings({true, 5, true});
+        CHECK(sc4::g_packLargeCities && native::ParseAutoSaveSettings("on=1\n").smallerSaves && !native::ParseAutoSaveSettings(native::FormatAutoSaveSettings({true, 5, true, false})).smallerSaves);
         auto* resources = new cGZPersistResourceManager();
         resources->AddRef();
         SL::spRM = resources;
@@ -528,7 +532,16 @@ int main() {
         CHECK(screens.size() == screensBefore);   // the region screen stays
         version = 0x43;   // (the application record's stand-in makes no city, so this load ends there: it was reached)
         CHECK(!app->LoadCity(cRZString(file), &holder) && cityRead && appRecords == 1 && !sc4::CityLoadRefused() && sc4::CityTableSide() == 512);
-        CHECK(platform::NoCity());   // neither load brought a city
+        // a packed save that is damaged (here it has no class table) leaves no city, says why, and its file stays as it was
+        const auto stand = std::exchange(hooks.loadClassObjects, nullptr);
+        const auto bytes = [&] { std::ifstream in(file, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
+        const std::string untouched = bytes();
+        version = 0x46;
+        CHECK(!app->LoadCity(cRZString(file), &holder) && appRecords == 1 && !sc4::CityLoadFault().empty() && app->GetCity() == nullptr && bytes() == untouched);
+        CHECK(sc4::WideCells() && sc4::CityTableSide() == 512);
+        hooks.loadClassObjects = stand;
+        version = 0x43;
+        CHECK(platform::NoCity());   // no load brought a city
         // a load that succeeds brings one (its stand-in for the application record makes it as a new city does, which says so too:
         // taken back here, so that it is the load that says it), and closing it takes it away
         hooks.readAppRecord = [&](cIGZPersistDBSegment*, std::uint32_t, const std::function<bool(cIGZIStream&)>&) {
@@ -771,6 +784,22 @@ int main() {
         CHECK(fresh.at(picture)[0] == 1 && fresh.at(kUnderTool) == unmarked);   // the mod off: the city is drawn, each time, also one that has no file yet
         CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 2);
         const Records full = RecordsOf(host, own);
+        {   // a packed save that fills the disk leaves the file as it was
+            const auto bytes = [&] { std::ifstream in(own, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
+            const std::string untouched = bytes();
+            hooks.writeLoadSaveVersion = [](cIGZPersistDBSegment* segment) { static_cast<sc4::cSC4DBSegment*>(segment)->PackLists(true); return true; };
+            rlimit was{};
+            CHECK(getrlimit(RLIMIT_FSIZE, &was) == 0);
+            const rlimit low{untouched.size() / 2, was.rlim_max};
+            const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+            CHECK(setrlimit(RLIMIT_FSIZE, &low) == 0);
+            const bool saved = app->SaveCity(cRZString(own.c_str()), false);
+            CHECK(setrlimit(RLIMIT_FSIZE, &was) == 0);
+            std::signal(SIGXFSZ, handler);
+            CHECK(!saved && bytes() == untouched);
+            hooks.writeLoadSaveVersion = nullptr;
+            host.drawn = 2;
+        }
         CHECK(full.count(picture) == 1 && full.at(kUnderTool) == unmarked && autoSave().at(picture) != full.at(picture) && host.drawn == 3);
         SimHooks sim;
         platform::CityLockData().quit = false;
@@ -916,6 +945,9 @@ int main() {
         --platform::CityLockData().parkDepth;
         CHECK(stock(newest()) && host.drawn == 4 && target.writtenOn == mainThread && notes(byMain) == before + 5);
         next();
+        jobs::JobSystem helpers(2);   // these two are packed, by helpers
+        jobs::SetParallelPool(&helpers);
+        hooks.writeLoadSaveVersion = [](cIGZPersistDBSegment* segment) { static_cast<sc4::cSC4DBSegment*>(segment)->PackLists(true); return true; };
         {   // the player's first save, asked for behind such a one, is drawn as ever
             std::atomic<bool> inside{false};
             target.during = [&] {
@@ -945,6 +977,8 @@ int main() {
                 leave();
             }
             CHECK(newest() == RecordsOf(host, own) && notes(bySim) == 10 && notes(byMain) == before + 5);
+            jobs::SetParallelPool(nullptr);
+            hooks.writeLoadSaveVersion = nullptr;
             platform::PerfLogWrite();
             std::ifstream in(log);
             double took = 0, waited = 0;

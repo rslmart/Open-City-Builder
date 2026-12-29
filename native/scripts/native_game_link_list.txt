@@ -60,6 +60,7 @@ src/html/HTMLDrawContext.cpp
 src/sc4/SimStreamOps.cpp
 src/sc4/AutoHelpers.cpp
 src/sc4/DBSegment.cpp
+src/gz/PackedObjectList.cpp
 src/sc4/DBSegmentFiles.cpp
 src/sc4/FontStyleSpec.cpp
 src/sc4/SLCursor.cpp

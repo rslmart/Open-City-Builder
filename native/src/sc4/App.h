@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <list>
 #include <map>
 #include <memory>
@@ -402,7 +403,7 @@ public:
     bool SaveCityCopy(const cRZString& destination, sc4::SavePictures pictures, std::function<bool()>& rest);
     // SaveCity's body; copyTo: SaveCityCopy; aside: WriteCityAside. hold: false, the simulation thread does all at once too (SaveTwice)
     bool SaveCityTo(const cRZString& path, sc4::SavePictures pictures, const cRZString* copyTo, sc4::CityAside* aside = nullptr,
-                    std::function<bool()>* rest = nullptr, bool hold = true);
+                    std::function<bool()>* rest = nullptr, bool hold = true, std::optional<bool> pack = {});   // pack: SaveTwice only
     void LetLoadedObjectsGo();   // port (simthread): of the mounted city file, which a save of that thread leaves mounted
     void SaveTwice(const cRZString& path, sc4::SavePictures pictures);   // SC4_SAVETWICE: is a held save the file a direct one is
     // Port (simthread): the player's save in two steps. The simulation thread writes all of it beside the city's file, which stays as it is. Then the main

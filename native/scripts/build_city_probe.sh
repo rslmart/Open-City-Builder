@@ -20,5 +20,5 @@ for s in $(cat scripts/city_probe_link_list.txt); do
   if [ -f "$o" ] && [ "$o" -nt "$s" ] && [ -z "$(find src -name '*.h' -newer "$o" | head -1)" ]; then continue; fi
   echo "$s $o"
 done | xargs -r -P 8 -L 1 sh -c 'clang++ '"$CF"' -c "$0" -o "$1"'
-clang++ -stdlib=libc++ $LD $OBJS -o $OUT
+clang++ -stdlib=libc++ $LD $OBJS -lz -o $OUT
 echo "built $OUT"

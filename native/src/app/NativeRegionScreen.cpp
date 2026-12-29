@@ -25,6 +25,7 @@
 #include <vector>
 
 #include <cstdio>
+#include <filesystem>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -43,6 +44,7 @@
 #include "sc4/Nation.h"
 #include "sc4/RegionCityImages.h"
 #include "sc4/RegionalCity.h"
+#include "sc4/CellKey.h"
 #include "sc4/SaveGame.h"
 #include "sc4/SC4UI.h"
 #include "sc4/ServiceLocator.h"
@@ -856,8 +858,10 @@ public:
     // tile without one is left to that call, which follows (a combined tile that cannot open says so once)
     bool LaunchRegionCityByName(const cRZString&, RegionCityRef* city) override {
         auto* adapter = city ? dynamic_cast<CityAdapter*>(city->get()) : nullptr;
+        damagedSave_.clear();
         return adapter && !adapter->SavePath().empty() && LaunchCityFromRegion(city) != 0;
     }
+    std::string damagedSave_;   // the player has been told: the call that follows does not load it again
     cIGZBuffer* heightBitmap_ = nullptr;   // MakeWholeRegion's picture while it runs
     // cISC4App [39] GetNewCitySpecification() +0x200 = 0: no height picture for the next new city
     void ClearRegionViewSlot() override { if (cSC4App* app = BootApplication()) app->SetNewCityHeightImage(nullptr); }
@@ -886,7 +890,14 @@ public:
             CloseParts(parts);
             return made ? 1 : 0;
         }
-        return g_services.loadCity(path, region ? region->GetCity(x, z) : nullptr) ? 1 : 0;
+        if (path == std::exchange(damagedSave_, {})) return 0;
+        if (g_services.loadCity(path, region ? region->GetCity(x, z) : nullptr)) return 1;
+        if (!sc4::CityLoadFault().empty()) {
+            damagedSave_ = path;
+            nSC4UI::GenericNotificationDialog(cRZString("Damaged  Save"), cRZString((std::filesystem::path(path).stem().string() +
+                "  cannot  be  opened:  its  save  is  damaged  (" + sc4::CityLoadFault() + ").  The  file  was  left  as  it  is.").c_str()));
+        }
+        return 0;
     }
     void QuitToRegionSelect(bool ask) override { if (cSC4App* app = BootApplication()) app->RequestQuitFromRegion(ask); }   // cISC4App [11]
 

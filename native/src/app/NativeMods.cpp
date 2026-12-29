@@ -255,7 +255,7 @@ std::string ScriptLine(std::uint32_t group, std::uint32_t script, std::uint32_t 
 // down under them; the Mods button is the Credits button's own line with a new id and caption, one button row (the 32
 // pixels between Reset Tutorials and Credits) above the moved Credits. The page grows by both, the frame by both around
 // its middle, the Accept / Cancel bar moves down by both.
-constexpr int kAutoSaveRows = 3 * kLine;   // Auto Save + its interval, then Intro Videos
+constexpr int kAutoSaveRows = 4 * kLine;   // Auto Save + its interval, Intro Videos, then Smaller saves for large cities
 constexpr int kOptionsGrowth = kRow + kAutoSaveRows;
 bool PatchOptionsScript(std::uint32_t group, std::string& text) {
     std::vector<std::string> lines = Lines(text);
@@ -289,6 +289,11 @@ bool PatchOptionsScript(std::uint32_t group, std::string& text) {
     introLabel = SetKey(SetKey(introLabel, "id", Hex(kIntroVideosLabelId)), "area", Area(0, intro, 275, intro + kLine));
     std::string introBox = SetKey(SetKey(lines[tipsBox], "id", Hex(kIntroVideosCheckBoxId)), "area", Area(279, intro + 3, 295, intro + 19));
     introBox = SetKey(SetKey(introBox, "tips", "yes"), "tiptext", "\"Plays the intro movies at start-up. Off is the same as the -intro:off switch.\"");
+    const int smaller = intro + kLine;
+    std::string smallerLabel = DropKey(SetKey(lines[tipsLabel], "caption", "\"" + Spaced("Smaller saves for large cities") + "\""), "captionres");
+    smallerLabel = SetKey(SetKey(smallerLabel, "id", Hex(kSmallerSavesLabelId)), "area", Area(0, smaller, 275, smaller + kLine));
+    std::string smallerBox = SetKey(SetKey(lines[tipsBox], "id", Hex(kSmallerSavesCheckBoxId)), "area", Area(279, smaller + 3, 295, smaller + 19));
+    smallerBox = SetKey(SetKey(smallerBox, "tips", "yes"), "tiptext", "\"Cities larger than 256 only. Other programs and older versions show such a city's square as empty.\"");
     std::string mods = lines[credits];
     mods = SetKey(mods, "id", Hex(kModsButton));
     mods = SetKey(mods, "caption", "\"Mods\"");
@@ -296,7 +301,7 @@ bool PatchOptionsScript(std::uint32_t group, std::string& text) {
     mods = SetKey(mods, "area", Area(-1, 174 + kAutoSaveRows, 269, 204 + kAutoSaveRows));
     lines[credits] = SetKey(lines[credits], "area", Area(-1, 174 + kOptionsGrowth, 269, 204 + kOptionsGrowth));
     lines.insert(lines.begin() + credits, mods);
-    lines.insert(lines.begin() + tipsBox + (tipsBox >= credits ? 1 : 0) + 1, {label, box, amount, bar2, introLabel, introBox});
+    lines.insert(lines.begin() + tipsBox + (tipsBox >= credits ? 1 : 0) + 1, {label, box, amount, bar2, introLabel, introBox, smallerLabel, smallerBox});
     text = Join(lines);
     return true;
 }

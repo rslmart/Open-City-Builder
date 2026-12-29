@@ -41,6 +41,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include "app/NativeAutoSave.h"
 #include <cstdlib>
 #include <set>
 
@@ -457,6 +458,7 @@ void InstallCityServices(cSC4App& app) {
         return segment->AsIGZPersistDBSegment();
     };
     hooks.readLoadSaveVersion = [](cIGZPersistDBSegment* segment) { return sc4::SC4ReadAppLoadSaveVersion(segment); };
+    sc4::g_packLargeCities = LoadAutoSaveSettings().smallerSaves;   // from here on Play Options sets it
     hooks.writeLoadSaveVersion = [](cIGZPersistDBSegment* segment) { return sc4::SC4WriteAppLoadSaveVersion(segment); };
     hooks.writeRegionalCity = [](cIGZPersistDBSegment* segment, cISC4RegionalCity* city) { return sc4::SC4WriteRegionalCity(segment, city); };
     // SaveCity's last step (i386 SaveCity: SL::spNeighborsSim vslot 0x50 GetAdjacentCities(list, true), then each city's

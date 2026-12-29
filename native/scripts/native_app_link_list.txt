@@ -61,6 +61,7 @@ src/html/HTMLDrawContext.cpp
 src/sc4/SimStreamOps.cpp
 src/sc4/AutoHelpers.cpp
 src/sc4/DBSegment.cpp
+src/gz/PackedObjectList.cpp
 src/rz/cRZMessage2Standard.cpp
 src/rz/RZStringUtils.cpp
 src/rz/Radio.cpp

@@ -28,6 +28,7 @@
 #include "sc4/App.h"
 #include "sc4/ISC4City.h"
 #include "sc4/SC4UI.h"
+#include "sc4/SaveGame.h"
 #include "sc4/SLString.h"
 #include "sc4/Simulator.h"
 #include "sc4/View3DWin.h"
@@ -79,6 +80,7 @@ AutoSaveSettings ParseAutoSaveSettings(const std::string& text) {
         if (line.rfind("on=", 0) == 0) settings.on = line.substr(3) == "1";
         else if (line.rfind("minutes=", 0) == 0) settings.minutes = ClampMinutes(std::atoi(line.c_str() + 8));
         else if (line.rfind("intro=", 0) == 0) settings.introVideos = line.substr(6) != "0";
+        else if (line.rfind("smaller=", 0) == 0) settings.smallerSaves = line.substr(8) != "0";
     }
     return settings;
 }
@@ -86,7 +88,7 @@ AutoSaveSettings ParseAutoSaveSettings(const std::string& text) {
 std::string FormatAutoSaveSettings(const AutoSaveSettings& settings) {
     return "# Play Options: Auto Save, and the minutes of play between saves\non=" + std::string(settings.on ? "1" : "0") +
            "\nminutes=" + std::to_string(ClampMinutes(settings.minutes)) + "\n# Intro Videos at start-up\nintro=" +
-           std::string(settings.introVideos ? "1" : "0") + "\n";
+           std::string(settings.introVideos ? "1" : "0") + "\n# Smaller saves for large cities\nsmaller=" + std::string(settings.smallerSaves ? "1" : "0") + "\n";
 }
 
 AutoSaveSettings LoadAutoSaveSettings() {
@@ -103,6 +105,7 @@ void SaveAutoSaveSettings(const AutoSaveSettings& settings) {
     gSettings = settings;
     gSettings.minutes = ClampMinutes(settings.minutes);
     gCached = true;
+    sc4::g_packLargeCities = settings.smallerSaves;
 }
 
 // Two spaces per word break, as the Mods window's captions (the interface fonts draw a single space a pixel narrow).
@@ -119,6 +122,9 @@ void AutoSaveOptionsShown(cIGZWin* dialog) {
     }
     if (gz::cIGZWinBtn* box = Child<gz::cIGZWinBtn>(dialog, kIntroVideosCheckBoxId, gz::kGZIID_cIGZWinBtn)) {
         if (settings.introVideos) box->ToggleOn(); else box->ToggleOff();
+    }
+    if (gz::cIGZWinBtn* box = Child<gz::cIGZWinBtn>(dialog, kSmallerSavesCheckBoxId, gz::kGZIID_cIGZWinBtn)) {
+        if (settings.smallerSaves) box->ToggleOn(); else box->ToggleOff();
     }
     ShowInterval(dialog);
 }
@@ -138,7 +144,9 @@ void AutoSaveOptionsAccepted(cIGZWin* dialog) {
     gz::cIGZWinSlider* slider = Child<gz::cIGZWinSlider>(dialog, kAutoSaveSliderId, gz::kGZIID_cIGZWinSlider);
     if (!box || !slider) return;   // the dialog was laid out without our rows
     gz::cIGZWinBtn* intro = Child<gz::cIGZWinBtn>(dialog, kIntroVideosCheckBoxId, gz::kGZIID_cIGZWinBtn);
-    SaveAutoSaveSettings({box->IsOn(), slider->GetValue() * kAutoSaveStepMinutes, intro ? intro->IsOn() : Settings().introVideos});
+    gz::cIGZWinBtn* smaller = Child<gz::cIGZWinBtn>(dialog, kSmallerSavesCheckBoxId, gz::kGZIID_cIGZWinBtn);
+    SaveAutoSaveSettings({box->IsOn(), slider->GetValue() * kAutoSaveStepMinutes, intro ? intro->IsOn() : Settings().introVideos,
+                          smaller ? smaller->IsOn() : Settings().smallerSaves});
 }
 
 std::string AutoSaveFolder(const std::string& cityFile) {
