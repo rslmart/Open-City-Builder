@@ -17,8 +17,8 @@
 // building development simulator, cSC4MapUtilities::AddDistanceEffect) are reached through ILandValueHost.
 #pragma once
 #include <cstdint>
-#include <map>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "gz/cIGZMessage2.h"
@@ -146,13 +146,15 @@ private:
     int histogramShift_ = 5;
     float effectPivot_ = 0, effectLowSpan_ = 0, effectHighSpan_ = 0;
     int effectScale_ = 0;
-    std::map<const void*, float>::iterator developerCursor_;
+    std::size_t developerCursor_ = 0;
     std::uint8_t average_ = 0;
     float meanAltitude_ = 0;
     std::uint8_t tractSize_ = 2;
     std::uint8_t d1_ = 0, d2_ = 0, d3_ = 0, d4_ = 0, d5_ = 0, d6_ = 0;
     std::unique_ptr<cSC4ResponseCurve> altitudeCurve_, developerCurve_;
-    std::map<const void*, float> developerWeights_;
+    // In the exemplar's order: each step rounds and clamps, so the order counts. The original keys a std::map by the
+    // developer's address and walks that, so its order is not a fixed one.
+    std::vector<std::pair<const void*, float>> developerWeights_;
     float minAltitude_ = 0, maxAltitude_ = 0, modeAltitude_ = 0;
     cSC4SimGrid<std::uint8_t>* intrinsic_ = nullptr;
     cSC4SimGrid<std::uint8_t>* total_ = nullptr;

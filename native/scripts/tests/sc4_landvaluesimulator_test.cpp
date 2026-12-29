@@ -1,9 +1,11 @@
 #include <cstdio>
+#include <map>
 #include <vector>
 
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/LandValueSimulator.h"
+#include "sc4/SCProperty.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
@@ -23,7 +25,7 @@ struct FakeTerrain final : ILandValueTerrain {
     bool CellHasLand(int x, int) override { return x < 24; }
 };
 
-struct FakeHost final : ILandValueHost {
+struct FakeHost : ILandValueHost {
     FakeTerrain terrain;
     cSC4SimGrid<std::int16_t> desirability;
     int idleKinds = 0, notifications = 0, posts = 0, distanceCalls = 0;
@@ -49,9 +51,52 @@ struct FakeHost final : ILandValueHost {
     bool SliceExpired(std::uint64_t) override { return false; }
 };
 
+// Developers 1 (+300) and 2 (-100), whose addresses stand in either order; the host has no developer 3.
+struct TwoDeveloperHost final : FakeHost {
+    cSCPropertyHolder exemplar;
+    cSC4SimGrid<std::int16_t> up, down;
+    char slots[2] = {};
+    bool reversed;
+    explicit TwoDeveloperHost(bool r) : reversed(r) {
+        for (auto* map : {&up, &down}) { map->Init(); map->SetTractSize(2); }
+        up.SetTractValues(300);
+        down.SetTractValues(-100);
+        const std::uint32_t developers[] = {1, 3, 2, 1};
+        const float weights[] = {0.5f, 1.0f, 1.0f, 1.0f};   // developer 1 again: the later weight counts
+        cRZVariant list, factors;
+        list.RefUint32(developers, 4);
+        factors.RefFloat32(weights, 4);
+        exemplar.AddProperty(0x47e2c330, &list, false);
+        exemplar.AddProperty(0x47e2c331, &factors, false);
+    }
+    const cISCPropertyHolder* SimulatorExemplar() override { return &exemplar; }
+    const void* GrowthDeveloperForType(std::uint32_t type) override { return type == 3 ? nullptr : &slots[(type == 2) != reversed]; }
+    cSC4SimGrid<std::int16_t>* DesirabilityMap(const void* developer) override {
+        if (!developer) return nullptr;
+        return developer == &slots[reversed] ? &up : &down;
+    }
+};
+
+// The developers are applied in the exemplar's order, wherever they lie in memory: 255 after the first, 155 after the second.
+static void CheckDeveloperOrder() {
+    for (bool reversed : {false, true}) {
+        TwoDeveloperHost host(reversed);
+        auto* sim = new cSC4LandValueSimulator(&host);
+        sim->AddRef();
+        sim->SetTractSize(2);
+        CHECK(sim->Init());
+        int ticks = 0;
+        while (sim->Stage() != 9 && ticks++ < 100000) sim->DoIdle(1);
+        CHECK(sim->Stage() == 9 && sim->GetLandValue(0, 0) == 155 && sim->GetAverageLandValue() == 155);
+        CHECK(sim->Shutdown());
+        sim->Release();
+    }
+}
+
 int main() {
     FakeCity city;
     SetSimGridCity(&city);
+    CheckDeveloperOrder();
 
     // cursor semantics
     TractCursor cursor;
