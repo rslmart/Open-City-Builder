@@ -2703,6 +2703,15 @@ int RunScenario(const std::string& path) {
             int gx = 0, gy = 0; words >> gx >> gy;
             PlayInput([x = GameToWindowX(float(gx)), y = GameToWindowY(float(gy))] { SdlClick(x, y); });
             std::printf("tapat %d,%d\n", gx, gy);
+        } else if (command == "wheelat") {   // wheelat X Y N: N real SDL wheel steps at a game point, one a frame; N < 0: towards the player
+            int gx = 0, gy = 0, steps = 0; words >> gx >> gy >> steps;
+            PlayInput([x = GameToWindowX(float(gx)), y = GameToWindowY(float(gy)), steps] {
+                for (int i = 0; i < std::abs(steps); ++i) {
+                    SDL_Event e{};
+                    e.type = SDL_EVENT_MOUSE_WHEEL; e.wheel.windowID = SDL_GetWindowID(gWindow); e.wheel.y = steps < 0 ? -1.0f : 1.0f; e.wheel.mouse_x = x; e.wheel.mouse_y = y;
+                    SDL_PushEvent(&e); PlayedFrame();
+                }
+            });
         } else if (command == "sdlmotion") {   // sdlmotion X Y: a real SDL pointer motion with no button held (window points), then a frame
             float x = 0, y = 0; words >> x >> y;
             SDL_Event e{};
@@ -3107,10 +3116,11 @@ int RunScenario(const std::string& path) {
             native::NativeCityViewReport();
         } else if (command == "registry") {   // registry: the game-data registry's entry tree
             native::NativeRegistryReport();
-        } else if (command == "menubutton" || command == "menuitem" || command == "menureport") {
+        } else if (command == "menubutton" || command == "menuitem" || command == "menureport" || command == "tapentry") {
             // menubutton HEXID: the toolbar button's click as its window sends it (cSC4View3DWin::HandleButtonActivated);
             // menuitem HEXID: the open palette's item with that id clicked (the catalog's own mouse up, so its message is posted);
-            // menureport: the open palette's menu id and items (type, id, name)
+            // menureport: the open palette's menu id and items (type, id, name); of a shelf also where the shown ones lie;
+            // tapentry N|grey: a real SDL click on the shelf's shown entry N (from the end if negative), or on the first grey one
             std::string text;
             words >> text;
             const std::uint32_t id = static_cast<std::uint32_t>(std::strtoul(text.c_str(), nullptr, 16));
@@ -3137,6 +3147,20 @@ int RunScenario(const std::string& path) {
                 catalog->SetHighlightedItem(index);
                 catalog->GZOnMouseUpL(0, 0, 0);
                 std::printf("menuitem %08x: clicked\n", id);
+            } else if (command == "tapentry") {
+                sc4::cSC4WinCatalogView* catalog = catalogOf();
+                std::vector<int> shown;
+                for (int i = 0; catalog && catalog->IsShelf() && i < catalog->GetItemCount(); ++i)
+                    if (catalog->EntryRect(i).right && (text != "grey" || !catalog->ItemAt(i)->GetEnabled())) shown.push_back(i);
+                int at = text == "grey" ? 0 : std::atoi(text.c_str());
+                if (at < 0) at += static_cast<int>(shown.size());
+                if (at < 0 || at >= static_cast<int>(shown.size())) { std::printf("tapentry %s: not found\n", text.c_str()); continue; }
+                sc4::cISC4CatalogItem* item = catalog->ItemAt(shown[at]);
+                const cRZRect rect = catalog->EntryRect(shown[at]);
+                int x = (rect.left + rect.right) / 2, y = (rect.top + rect.bottom) / 2;
+                catalog->WindowToScreenCoordinates(x, y);
+                std::printf("tapentry %s: %d id %08x at %d,%d enabled %d name %s\n", text.c_str(), shown[at], item->GetItemID(), x, y, item->GetEnabled(), item->GetName().ToChar());
+                PlayInput([wx = GameToWindowX(float(x)), wy = GameToWindowY(float(y))] { SdlClick(wx, wy); });
             } else {
                 sc4::cSC4WinCatalogView* catalog = catalogOf();
                 std::printf("menureport: open menu %08x, %d items\n", view->TertiaryMenuState(), catalog ? catalog->GetItemCount() : -1);
