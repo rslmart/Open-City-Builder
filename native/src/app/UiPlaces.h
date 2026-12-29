@@ -22,10 +22,23 @@ constexpr int kMinWidth = 1280, kMinHeight = 720, kWideFrom = 1440;
 
 // Our pictures for the bar alone (UiLook.cpp): in no package of the game, so only the table asks for them.
 constexpr std::uint32_t kPictures = 0x0cb0ba84;
-enum Picture : std::uint32_t { kGround = 1, kPanel, kNarrow, kWide, kGod, kMayor, kSims, kAsk, kTrips, kMore, kDemand, kBox };
+enum Picture : std::uint32_t { kGround = 1, kPanel, kNarrow, kWide, kGod, kMayor, kSims, kAsk, kTrips, kMore, kDemand, kBox, kMarked, kPointed, kScrollUp, kScrollDown };
 
 // The demand bars: their windows (UiPlaces.cpp) and the tracks behind them (UiLook.cpp). Clear of the pause frame along the edge.
 constexpr int kBarsTop = 25, kBarsHeight = 52;
+
+constexpr int kGap = 4, kEdge = 8;   // between the bar and what stands on it; between a box's edge and what is in it
+
+// The shelf (sc4/View3DWin.cpp): a tool's buildings in columns, a few rows of them, between the panel's map and the windows at the right.
+// The tool's groups are one row of buttons, on the bar or, while a list is open, on the shelf. A menu with the window `kMark` is such a
+// row: the mark lies behind the open group's button.
+constexpr std::uint32_t kMark = 0x0cb0ba85;
+constexpr int kShelfRows = 3, kEntryHeight = 50, kGroupsHeight = 54, kScrollWidth = 24;
+struct Shelf { int left, top, right, bottom, columns; };
+constexpr Shelf ShelfFor(int width, int height, int rows = kShelfRows) {
+    const int left = 196, right = width - 554, bottom = height - kHeight - kGap;
+    return {left, bottom - rows * kEntryHeight - 2 * kEdge, right, bottom, (right - left - 2 * kEdge - kScrollWidth) / 160};
+}
 
 // The mayor's figures at the bar's right end: in one column, or in two where there is room.
 struct Figures { int width, fundsX, fundsY, peopleX, peopleY, ratingX, ratingY, meterY, demandX, buttonsX; Picture ground; };

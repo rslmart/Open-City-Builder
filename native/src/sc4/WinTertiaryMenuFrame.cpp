@@ -6,7 +6,6 @@
 // recovered framework under src/gz and src/rz.
 #include "sc4/WinTertiaryMenuFrame.h"
 
-#include <algorithm>
 #include <cstdint>
 
 #include "gz/RZDraw.h"
@@ -107,7 +106,26 @@ bool cSC4WinTertiaryMenuFrame::BlitToDrawBuffer() {
     return true;
 }
 
+// Straight into the window, not by way of the scratch buffer: that has no finer pixels.
+bool cSC4WinTertiaryMenuFrame::PaintShelf() {
+    auto* const context = static_cast<gz::cIGZDrawContext*>(drawContext_);
+    if (!context) return true;
+    const auto width = [&](int i) { return static_cast<int>(shelf_[i]->Width()); };
+    const auto height = [&](int i) { return static_cast<int>(shelf_[i]->Height()); };
+    RZDrawBltEdge(context, shelf_[0], {0, 0, width(0) / 3, height(0) / 3}, drawArea_, true);
+    if (!upArrowEnabled_ && !downArrowEnabled_) return true;   // all of the list is there
+    for (const int side : {kWinTertiaryMenuSideUp, kWinTertiaryMenuSideDown}) {
+        const bool enabled = side == kWinTertiaryMenuSideUp ? upArrowEnabled_ : downArrowEnabled_;
+        const int state = !enabled ? 0 : hoverSide_ != side ? 1 : heldSide_ == side ? 2 : 3, w = width(side) / 4, h = height(side);
+        const int left = drawArea_.right - contentLeft_ - w;   // the edge is as wide at the right
+        const int top = drawArea_.top + (side == kWinTertiaryMenuSideUp ? contentTop_ : contentBottom_ - h);
+        context->Blt(shelf_[side], {state * w, 0, (state + 1) * w, h}, {left, top, left + w, top + h});
+    }
+    return true;
+}
+
 bool cSC4WinTertiaryMenuFrame::GZPaint() {   // @ 0x1002fe668
+    if (shelf_[0]) return PaintShelf();
     if ((repaintFlags_ & kWinTertiaryMenuRepaint) != 0) {
         IWinGraphics* graphics = WinGraphics();
         // The original zeroes the whole 32-bit word at +0x19c, i.e. the flag byte and its three padding bytes.
@@ -177,7 +195,7 @@ bool cSC4WinTertiaryMenuFrame::GZPaint() {   // @ 0x1002fe668
             // 4. The body tile at the content inset (0x1002fe9fa).
             const cRZRect bodySource{0, 0, bodyTileWidth_, bodyTileHeight_};
             const cRZRect bodyDestination{0, contentInset_, bodyTileWidth_, contentInset_ + bodyTileHeight_};
-            if (!standsOnBar_) scratchBuffer_->Blt(backgroundImage_, bodySource, bodyDestination, nullptr);
+            scratchBuffer_->Blt(backgroundImage_, bodySource, bodyDestination, nullptr);
 
             scratchBuffer_->Unlock(kDrawLock);
         }
@@ -236,9 +254,13 @@ void cSC4WinTertiaryMenuFrame::PositionFrame(int contentWidth, int contentHeight
     repaintFlags_ |= kWinTertiaryMenuRepaint;
 }
 
-void cSC4WinTertiaryMenuFrame::StandOn(int centre, int bottom) {
-    standsOnBar_ = true;
-    GZWinMoveTo(centre - GetW() + marginX_ / 2, std::max(10, bottom - GetH()));
+void cSC4WinTertiaryMenuFrame::LayShelf(const cRZRect& area, int edge, int arrowWidth, cIGZBuffer* box, cIGZBuffer* up, cIGZBuffer* down) {
+    shelf_[0] = box, shelf_[kWinTertiaryMenuSideUp] = up, shelf_[kWinTertiaryMenuSideDown] = down;
+    cGZWin::SetArea(area);
+    marginX_ = arrowWidth + edge;
+    contentLeft_ = contentTop_ = edge;
+    contentRight_ = GetW() - marginX_;
+    contentBottom_ = GetH() - edge;
 }
 
 bool cSC4WinTertiaryMenuFrame::IsPointInWindowWindowCoordinates(int px, int py) const {   // @ 0x1002fec82
@@ -249,7 +271,7 @@ bool cSC4WinTertiaryMenuFrame::IsPointInWindowWindowCoordinates(int px, int py) 
     if (width <= px) return false;
     const int height = GetH();
     if (height <= py) return false;
-    return width - marginX_ <= px;
+    return shelf_[0] || width - marginX_ <= px;   // port: a click on the shelf's edge is not the city's
 }
 
 bool cSC4WinTertiaryMenuFrame::IsPointInWindowScreenCoordinates(int px, int py) const {   // @ 0x1002fecfa
@@ -265,10 +287,10 @@ bool cSC4WinTertiaryMenuFrame::GZOnMouseMove(int px, int py, std::uint32_t flags
     if (px < GetW() - marginX_) {   // left of the arrow column
         if (hoverSide_ == kWinTertiaryMenuSideNone) return true;
         hoverSide_ = kWinTertiaryMenuSideNone;
-    } else if (py < contentTop_) {   // top of the arrow column: the up arrow
+    } else if (py < (shelf_[0] ? GetH() / 2 : contentTop_)) {   // top of the arrow column: the up arrow
         if (hoverSide_ == kWinTertiaryMenuSideUp) return true;
         hoverSide_ = kWinTertiaryMenuSideUp;
-    } else if (py > contentBottom_) {   // below the content: the down arrow
+    } else if (shelf_[0] || py > contentBottom_) {   // below the content: the down arrow
         if (hoverSide_ == kWinTertiaryMenuSideDown) return true;
         hoverSide_ = kWinTertiaryMenuSideDown;
     } else {   // the middle of the arrow column

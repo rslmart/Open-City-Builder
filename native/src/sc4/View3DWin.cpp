@@ -39,6 +39,7 @@
 #include "gz/WinGen.h"
 #include "gz/WinMgrBase.h"
 #include "app/NativeSearch.h"
+#include "app/UiPlaces.h"
 #include "gz/WinUtils.h"
 #include "gz/Font.h"
 #include "sc4/WinAuraAlert.h"
@@ -2266,7 +2267,42 @@ void cSC4View3DWin::ShowMissionClock(bool active, std::int32_t limit, std::int32
 void cSC4View3DWin::CancelPendingMenu() {   // port: the palette the city has not answered for yet; nothing of it is made
     menuToken_.Cancel();
     vehicleAsked_ = false;
-    if (std::exchange(menuPending_, false)) tertiaryMenuState_ = 0;
+    if (std::exchange(menuPending_, false)) {
+        tertiaryMenuState_ = 0;
+        PlaceGroups();
+    }
+}
+
+// Port, the look "Modern": the groups of a tool (app/UiPlaces.h lowbar::kMark) stand on the bar, or on the shelf while the list of one is
+// open or on its way; that one is marked.
+void cSC4View3DWin::PlaceGroups() {
+    cIGZWin* const mark = gz::g_lowBar && secondaryMenu_ ? secondaryMenu_->GetChildWindowFromID(native::lowbar::kMark) : nullptr;
+    if (!mark) return;
+    const native::lowbar::Shelf shelf = native::lowbar::ShelfFor(GetW(), GetH());
+    cIGZWin* const button = tertiaryMenuState_ != 0 ? secondaryMenu_->GetChildWindowFromID(groupButton_) : nullptr;
+    secondaryMenu_->GZWinMoveTo(shelf.left, (button ? shelf.top : shelf.bottom) - secondaryMenu_->GetH());
+    if (!button) return mark->HideWindow();
+    mark->SetArea(button->GetL() - 3, button->GetT() - 3, button->GetR() + 3, button->GetB() + 3);
+    mark->ShowWindow();
+}
+
+// Port, the look "Modern": a list from the bar or from a row of groups lies on the shelf. False: it stays beside its button.
+bool cSC4View3DWin::LayOnShelf(cSC4WinTertiaryMenuFrame& frame, cISC4WinCatalogView& catalog, cIGZWin& sender) {
+    namespace lowbar = native::lowbar;
+    const bool groups = sender.GetChildWindowFromID(lowbar::kMark) != nullptr;
+    if (!gz::g_lowBar || (!groups && sender.GetB() <= GetH() - gz::g_lowBar)) return false;
+    const auto picture = [](lowbar::Picture id) {
+        cSLBuffer image(kView3DImageType, lowbar::kPictures, id, 1, false);
+        image.Load();
+        return cRZAutoRefCount<cIGZBuffer>(image.GetBuffer());
+    };
+    const int columns = lowbar::ShelfFor(GetW(), GetH()).columns, needed = (catalog.GetItemCount() + columns - 1) / columns;
+    // one height for all groups of a tool: their row stays where it is
+    const lowbar::Shelf shelf = lowbar::ShelfFor(GetW(), GetH(), groups ? lowbar::kShelfRows : std::clamp(needed, 1, lowbar::kShelfRows));
+    frame.LayShelf({shelf.left, shelf.top, shelf.right, shelf.bottom}, lowbar::kEdge, lowbar::kScrollWidth, picture(lowbar::kBox),
+                   picture(lowbar::kScrollUp), picture(lowbar::kScrollDown));
+    catalog.SetShelf({columns, lowbar::kEntryHeight, lowbar::kEdge + (groups ? sender.GetH() : 0), picture(lowbar::kMarked), picture(lowbar::kPointed)});
+    return true;
 }
 
 void cSC4View3DWin::CloseSecondaryMenu() {                                  // 0x100791d18
@@ -2302,6 +2338,7 @@ void cSC4View3DWin::CloseTertiaryMenu() {                                   // 0
     menu->HideWindow();
     ChildDelete(menu);
     menu->Release();
+    PlaceGroups();
 }
 
 // InvokeTertiaryMenu with a catalog (0x10078d1be): the palette frame to the right of `sender`'s button `alignId`, the
@@ -2356,7 +2393,7 @@ void cSC4View3DWin::InvokeTertiaryMenu(std::uint32_t menuId, cIGZWin* sender, st
     ChildAdd(frameWindow);
     frameInterface->SetBackgroundImage(image.GetBuffer(), 0x35, 0x19, 0x50, 0x35, 4, 0x1b, 0x1d);   // vslot 0x20
     frameInterface->PositionFrame(size.x, size.y, anchorX, anchorY, 10, toolbarTop - 10);          // vslot 0x28
-    if (gz::g_lowBar && sender->GetB() > toolbarTop) frame->StandOn(anchorX, toolbarTop - 4);   // port: a button of the low bar
+    LayOnShelf(*frame, *catalog, *sender);
     frameWindow->PullToFront();
     frameWindow->ShowWindow();
     tertiaryMenu_ = frameWindow;
@@ -2384,6 +2421,7 @@ void cSC4View3DWin::InvokeTertiaryMenu(std::uint32_t menuId, cIGZWin* sender, st
                 if (!item->GetEnabled() || IsCatalogItemInAnotherViewLevel(type, id)) catalog->SetSelectedItemByID(0);
                 // port: a late palette puts no old tool over a choice made since its click
                 else if (!late || *late == toolChoices_) InvokeCatalogItemCommand(type, id, false);
+                else catalog->SetSelectedItemByID(0);   // nor does it mark the old one
             }
         }
     }
@@ -2446,7 +2484,7 @@ void cSC4View3DWin::InvokeSecondaryMenu(std::uint32_t menuId, cIGZWin* sender, s
     ChildAdd(frameWindow);
     frameInterface->SetBackgroundImage(image.GetBuffer(), 0x35, 0x19, 0x5e, 0x3e, 6, 0x28, 0x22);   // vslot 0x20
     frameInterface->PositionFrame(size.x, size.y, anchorX, anchorY, 10, toolbarTop - 10);          // vslot 0x28
-    if (gz::g_lowBar && sender->GetB() > toolbarTop) frame->StandOn(anchorX, toolbarTop - 4);   // port: a button of the low bar
+    LayOnShelf(*frame, *catalog, *sender);
     frameWindow->PullToFront();
     frameWindow->ShowWindow();
     cRZRect content;
@@ -2937,6 +2975,7 @@ void cSC4View3DWin::OpenListedMenu(std::uint32_t menuId, cIGZWin* sender, std::u
     if (!sender) return;
     const bool later = !platform::CityCallsAtOnce();
     std::uint32_t choices = 0;
+    groupButton_ = alignId;
     if (later) {   // InvokeTertiaryMenu's own start
         const std::uint32_t current = tertiaryMenuState_;
         CloseTertiaryMenu();
@@ -2950,11 +2989,13 @@ void cSC4View3DWin::OpenListedMenu(std::uint32_t menuId, cIGZWin* sender, std::u
         tertiaryMenuState_ = menuId;
         menuPending_ = true;
         choices = toolChoices_;
+        PlaceGroups();
     }
     const auto show = [=, this](const CatalogRows& rows) {
         cSC4WinCatalogView* catalog = make(rows);
         InvokeTertiaryMenu(menuId, sender, alignId, catalog, backgroundImage, state, later ? &choices : nullptr);
         if (catalog) catalog->Release();
+        PlaceGroups();
     };
     if (!later) return show(work);
     platform::CityCall(menuToken_, work, [this, show](const std::optional<std::vector<BuildingRow>>& rows) {
@@ -2990,6 +3031,7 @@ void cSC4View3DWin::InvokeSecondaryMenu(std::uint32_t script, std::uint32_t wind
     menu->ShowWindow();                                                 // vslot 0x228
     secondaryMenu_ = menu;
     secondaryMenuState_ = windowId;
+    PlaceGroups();
 }
 
 void cSC4View3DWin::InvokeTertiaryMenu(std::uint32_t script, std::uint32_t windowId, std::uint32_t alignTo) {

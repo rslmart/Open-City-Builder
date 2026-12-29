@@ -54,6 +54,7 @@
 
 #include "gz/Buffer.h"
 #include "gz/Win.h"
+#include "rz/cRZAutoRefCount.h"
 #include "rz/cRZCallbackTimer.h"
 
 namespace sc4 {
@@ -135,9 +136,9 @@ public:
                             int rightColumnWidth, int anchorOffsetX, int anchorOffsetY) override;   // @ 0x1002fea92
     void PositionFrame(int contentWidth, int contentHeight, int anchorX, int anchorY, int minTop,
                        int maxBottom) override;   // @ 0x1002feb52
-    // Port, after PositionFrame: over a button of the low bar (app/UiPlaces.h), its foot at `bottom`, without the ring that the
-    // picture lays round a button at the frame's left.
-    void StandOn(int centre, int bottom);
+    // Port, instead of the two above: the shelf over the low bar (app/UiPlaces.h lowbar::Shelf), a box of 3 x 3 tiles with the list in it
+    // and the arrows at its right, four states side by side each: `up` over `down`, half of the column's height for either.
+    void LayShelf(const cRZRect& area, int edge, int arrowWidth, cIGZBuffer* box, cIGZBuffer* up, cIGZBuffer* down);
     void GetContentRect(cRZRect& rect) override;               // @ 0x1002ff0a6
     void EnableScrollArrow(bool up, bool down) override;       // @ 0x1002ff0c2
 
@@ -158,6 +159,7 @@ private:
 
     // The 0x1002fe68c block of GZPaint: blit the composed buffer into the window's draw buffer.
     bool BlitToDrawBuffer();
+    bool PaintShelf();
 
     cIGZBuffer* backgroundImage_ = nullptr;    // +0x158 (one reference)
     cIGZBuffer* scratchBuffer_ = nullptr;      // +0x160 (one reference)
@@ -179,7 +181,7 @@ private:
     bool downArrowEnabled_ = false;            // +0x1a1
     int hoverSide_ = kWinTertiaryMenuSideNone;  // +0x1a4
     int heldSide_ = kWinTertiaryMenuSideNone;   // +0x1a8
-    bool standsOnBar_ = false;                  // port: StandOn
+    cRZAutoRefCount<cIGZBuffer> shelf_[3];      // port: LayShelf's box and arrows; none: the original's frame
     cRZCallbackTimer timer_;                   // +0x1b0
 };
 

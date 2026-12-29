@@ -22,7 +22,6 @@ using namespace lowbar;
 
 constexpr std::uint32_t kGroup = 0x96a006b0, kNews = 0x2a2aed99, kBudget = 0xcbc3c2b9, kTaxes = 0xca4c332d;
 constexpr const char* kAnchor = "id=0x0000aaaa";
-constexpr int kGap = 4;   // between the bar and what stands on it
 int g_width = 0;          // the screen's
 std::uint32_t g_sizeGroup = 0;   // where the script service looks first: texts for this very size of the screen. The game has none from 1280 x 720 up
 
@@ -138,10 +137,10 @@ std::vector<Part> FigureParts(const Figures& f) {
 
 // ---- what stands on the bar ----
 // The menus of the tools: a column over its button, on a ground of its own. `width` and `top` are the button's; none: beside it (the
-// signs, from a button of the landscape menu).
-struct Menu { std::uint32_t script; int width, top; };
+// signs, from a button of the landscape menu). `groups`: its buttons open lists of buildings and lie in a row (lowbar::Shelf).
+struct Menu { std::uint32_t script; int width, top; bool groups = false; };
 constexpr Menu kMenus[] = {
-    {0x09923283, 64, 17}, {0xe9949936, 64, 17}, {0xe99237ff, 64, 17}, {0x4992f764, 64, 17}, {0xc9930681, 64, 17}, {0x899302fc, 48, 23},
+    {0x09923283, 64, 17}, {0xe9949936, 64, 17}, {0xe99237ff, 64, 17, true}, {0x4992f764, 64, 17, true}, {0xc9930681, 64, 17, true}, {0x899302fc, 48, 23},
     {0xe9923283, 74, 13}, {0xaaa44448, 74, 13}, {0xaa356502, 74, 13}, {0x6bb27447, 74, 13}, {0xcb95403e, 0, 0},
 };
 // The windows of the figures' buttons and of My Sims: at the right. All windows of a script were laid against one button, and some are
@@ -181,22 +180,27 @@ std::string Anchored(const std::string& line, const char* corner, int x, int y) 
 
 // A menu from a player's pack keeps its size, buttons and pictures: only its anchor moves, so that it stands on the bar as well.
 void PlaceMenu(const Menu& menu, bool shipped, std::vector<std::string>& lines) {
-    constexpr int kEdge = 8;
-    int left = INT_MAX, right = 0, height = 0;
+    const bool row = shipped && menu.groups;
+    const auto laid = [row](const Box& a) { return row ? Box{a.t, a.l, a.t + a.r - a.l, a.l + a.b - a.t} : a; };   // the column on its side
+    int left = INT_MAX, top = row ? INT_MAX : kEdge, right = 0, bottom = 0;
     const auto button = [shipped](const std::string& line) { return shipped && Has(line, "clsid=GZWinBtn") && !Has(line, kAnchor); };
     for (const std::string& line : lines) {
         if (!button(line)) continue;
-        const Box a = AreaOf(line);
-        left = std::min(left, a.l), right = std::max(right, a.r), height = std::max(height, a.b + kEdge);
+        const Box a = laid(AreaOf(line));
+        left = std::min(left, a.l), top = std::min(top, a.t), right = std::max(right, a.r), bottom = std::max(bottom, a.b);
     }
-    int width = right - left + 2 * kEdge;
-    if (shipped) std::erase_if(lines, [](const std::string& line) { return Has(line, "clsid=GZWinBMP"); });   // the old ground, with the ring
+    int width = right - left + 2 * kEdge, height = bottom - top + 2 * kEdge;
+    if (shipped && !row) std::erase_if(lines, [](const std::string& line) { return Has(line, "clsid=GZWinBMP"); });   // the old ground, with the ring
     for (std::string& line : lines) {
-        const Box a = AreaOf(line);
+        const Box a = AreaOf(line), to = laid(a);
         if (IsRoot(line) && !shipped) width = a.r - a.l, height = a.b - a.t;
         else if (IsRoot(line)) line = At(Grounded(line, kBox), a.l, a.t, width, height);
-        else if (button(line)) line = At(line, a.l - left + kEdge, a.t, a.r - a.l, a.b - a.t);
-        else if (Has(line, kAnchor)) line = menu.width ? At(line, (width - menu.width) / 2, height + kGap + menu.top, 1, 1) : At(line, -59, height - 45, 1, 1);
+        else if (button(line)) line = At(line, to.l - left + kEdge, to.t - top + kEdge, a.r - a.l, a.b - a.t);
+        else if (row && Has(line, "clsid=GZWinBMP")) {   // the old ground becomes the mark, behind the buttons as before
+            line = SetKey(At(DropKey(Pictured(line, kMarked), "imagerect"), 0, 0, 1, 1), "id", Hex(kMark));
+            for (const char* key : {"edgeimage", "transparentbkg", "winflag_alphablend", "winflag_ignoremouse"}) line = SetKey(line, key, "yes");
+            for (const char* key : {"winflag_visible", "winflag_pbuff"}) line = SetKey(line, key, "no");
+        } else if (Has(line, kAnchor)) line = menu.width ? At(line, (width - menu.width) / 2, height + kGap + menu.top, 1, 1) : At(line, -59, height - 45, 1, 1);
     }
 }
 }  // namespace

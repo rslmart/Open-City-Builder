@@ -38,6 +38,8 @@
 #include "app/NativeSimThread.h"
 #include "app/NativeFigures.h"
 #include "app/NativeSearch.h"
+#include "app/UiPlaces.h"
+#include "gz/LowBar.h"
 #include "app/ToolDialog.h"
 #include "app/NativeWinMgr.h"
 #include "sc4/ServiceLocator.h"
@@ -4031,6 +4033,50 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
             CHECK(shown() == atOnce && host.rowsOnSim && host.ordinanceOnSim && host.rowsExclude.count(0x6a650ffeu));
         }
         view.CloseTertiaryMenu();
+        {   // the look "Modern": the list lies on the shelf and the row of groups on it, from the click on, not only when the list has come
+            namespace lowbar = native::lowbar;
+            const cRZRect before = view.GetArea();
+            view.SetArea(0, 0, 1280, 720);
+            const lowbar::Shelf shelf = lowbar::ShelfFor(1280, 720);
+            auto* const row = new cGZWin(&mgr);
+            row->AddRef();
+            row->SetArea(0, 0, 366, 53);
+            auto* const mark = new cGZWin(&mgr);
+            auto* const group = new cGZWin(&mgr);
+            mark->SetID(lowbar::kMark), group->SetID(0x37), group->SetArea(8, 8, 55, 45);
+            row->ChildAdd(mark), row->ChildAdd(group);
+            host.scriptWindows[0x699306ed] = row;
+            const auto same = [](const cRZRect& a, const cRZRect& b) { return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom; };
+            const auto pick = [&] { cGZMessage message{kGZMsgCommand, gz::kBtnCmdActivated, 0x37, 0}; view.DoMessage(row, message); };
+            click(view, 0x0991ee39);
+            const cRZRect asAlways = row->GetArea();
+            pick();   // the other looks: beside the button, and the row does not move
+            CHECK(view.TertiaryMenu() && same(row->GetArea(), asAlways));
+            const cRZRect beside = view.TertiaryMenu() ? view.TertiaryMenu()->GetArea() : cRZRect{};
+            CHECK(beside.right - beside.left == 0x50 + 0x35 - 4);
+            view.CloseSecondaryMenu();
+            gz::g_lowBar = gz::g_lowBarShown = lowbar::kHeight;
+            click(view, 0x0991ee39);
+            CHECK(row->GetL() == shelf.left && row->GetB() == shelf.bottom && !mark->IsVisible());
+            {
+                const WithoutCity free;
+                pick();
+                CHECK(!view.TertiaryMenu() && row->GetB() == shelf.top && mark->IsVisible() && same(mark->GetArea(), {5, 5, 58, 48}));
+                CHECK(answered(view));
+            }
+            CHECK(row->GetB() == shelf.top && view.TertiaryMenu() && same(view.TertiaryMenu()->GetArea(), {shelf.left, shelf.top, shelf.right, shelf.bottom}));
+            CHECK(shown() == atOnce);
+            pick();   // the same button again
+            CHECK(!view.TertiaryMenu() && row->GetB() == shelf.bottom && !mark->IsVisible());
+            mark->SetID(0);   // a pack's own menu has no mark: its list stays beside its button
+            pick();
+            CHECK(view.TertiaryMenu() && view.TertiaryMenu()->GetW() == beside.right - beside.left && row->GetB() == shelf.bottom);
+            view.CloseSecondaryMenu();
+            gz::g_lowBar = gz::g_lowBarShown = 0;
+            host.scriptWindows.erase(0x699306ed);
+            row->Release();
+            view.SetArea(before);
+        }
         hooks.stops = true;   // called off before the answer, by the same button
         {
             const WithoutCity free;
@@ -4051,6 +4097,7 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
         view.SetKeyAccelerator(&host.accelerator);
         host.accelerator.found = true;
         for (const std::uint32_t meanwhile : {0u, 1u, 0x0b980581u, 0x6a935cd8u}) {   // the remembered item's tool comes back late, but not over a choice
+            View3DWinTestAccess::CatalogSelected(view, 3) = 5;
             const int made = host.placeLots;                                     // made meanwhile (the sign tool's key); a scroll's key and the wheel (1) are none
             {
                 const WithoutCity free;
@@ -4064,6 +4111,8 @@ void TestToolsOnSimThread(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host, Con
             }
             hooks.HandleToolEvents();   // what still waits, with the city
             CHECK(host.placeLots == made + (meanwhile == 0x0b980581u ? 0 : 1));
+            const auto* const list = static_cast<cSC4WinCatalogView*>(view.TertiaryMenu()->GetChildWindowFromID(0x8a2cad8bu));
+            CHECK((list->SelectedIndex() >= 0) == (meanwhile != 0x0b980581u));   // and is marked only then
             closed();
         }
         host.accelerator.found = false;
