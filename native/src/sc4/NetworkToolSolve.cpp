@@ -312,7 +312,9 @@ void cSC4NetworkTool::AssignEdgeMajorTypes(std::uint32_t networkType) {
                     }
                 }
             }
-            if (networkType == kNetworkRoad && TakesRoadVariant(*cell, edges)) cell->marks = static_cast<std::uint8_t>((cell->marks & ~kCellMarkTurningLane) | roadMark_);
+            // with the mod off a road keeps the mark it has: the player had no choice
+            if (networkType == kNetworkRoad && cSC4NetworkOccupant::RoadVariantsOn() && TakesRoadVariant(*cell, edges))
+                cell->marks = static_cast<std::uint8_t>((cell->marks & ~kCellMarkTurningLane) | roadMark_);
             cSC4TileNeighborhoodCompact own(cell->tileNeighborhoods[networkType]);
             own.ResetEdgeMinorTypes();
             own.Merge(edges);

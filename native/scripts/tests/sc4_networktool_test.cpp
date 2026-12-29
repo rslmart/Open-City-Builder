@@ -1867,10 +1867,17 @@ int main() {
         CHECK((deck->marks & kCellMarkTurningLane) && bridge->RoadVariantMark() == 0);
         bridge->Release();
         A::SetPlacing(*tool, false);
-        // The choice is the road tool's, with the mod on.
+        // The choice is the road tool's, with the mod on. With it off a road dragged along (a new game's tool: the ordinary road) keeps its mark.
         mod.on = false;
         CHECK(!tool->NextRoadVariant());
+        auto* laneTool = tool;
+        tool = new cSC4NetworkTool(kNetworkRoad);
+        tool->AddRef();
+        CHECK(tool->Init() && drag({3, 5}, {9, 5}, true) == 70 && road() == "01 11 41 a1 11 01 21 ");
         mod.on = true;
+        CHECK(drag({3, 5}, {9, 5}, true) == 70 && road() == "00 00 00 00 00 00 00 ");
+        tool->Release();
+        tool = laneTool;
         auto* street = new cSC4NetworkTool(kNetworkStreet);
         street->AddRef();
         CHECK(!street->NextRoadVariant());
