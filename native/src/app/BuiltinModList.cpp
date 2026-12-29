@@ -389,6 +389,10 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "lots beside them. Only the picture changes: the city, its saves and your clicks know nothing of them. "
          "Takes effect when a city is opened.",
          kCity, {}, {}, nullptr, true},
+        {"roadstyles", "More Road Types",
+         "Press Tab with the road tool for a road with a turning lane, which carries a quarter more cars at the same price; drag it "
+         "along an old road to change that. Takes effect when a city is opened.",
+         kCity, {}, {}, nullptr, true},
         {"industryjobs", "Industry Jobs Multiplier",
          "Industrial buildings offer more jobs, and use power and water and pay taxes in proportion, so an industrial city "
          "balances as before (Jobs Doubler by Bones1, x2). Bulldoze and rebuild existing industry to use it. Realistic City's "
@@ -493,7 +497,7 @@ int ModSlot(const std::string& key) {
                                         "camdemand", "cambudget", "campolice", "camresidential", "camutilities", "camplaystyle",
                                         "fastcheetah", "giantcities", "smoothframes", "moderncamera", "hugegrowth",
                                         "keptshadows", "simthread", "realistic", "busierstreets", "routebatches",
-                                        "lotfill"};
+                                        "lotfill", "roadstyles"};
     for (int i = 0; i < static_cast<int>(std::size(slots)); ++i)
         if (key == slots[i]) return i;
     return -1;

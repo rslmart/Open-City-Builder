@@ -35,6 +35,7 @@
 #include "sc4/FloraSimulator.h"
 #include "sc4/Lot.h"
 #include "sc4/LotConfigurationManager.h"
+#include "sc4/NamSettings.h"
 #include "sc4/NetworkLotManager.h"
 #include "sc4/NetworkOccupant.h"
 #include "sc4/OccupantManager.h"
@@ -467,6 +468,7 @@ public:
     }
     void WritePersistRef(cIGZOStream& stream, cIGZUnknown* object) override { SC4WriteGZPersistRef(stream, object); }
     bool TrafficCircles() override { return native::BuiltinModOn("realistic"); }
+    bool RoadVariants() override { return native::BuiltinModOn("roadstyles") && !native::NamOn(); }
 };
 NetworkOccupantHost g_occupantHost;
 

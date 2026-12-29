@@ -45,6 +45,8 @@ constexpr std::uint32_t kNetworkPropOneWay = 0x4835c6aa;          // u8
 constexpr std::uint32_t kNetworkPropComplexOrigin = 0x4835c6ab;   // u32: x | z << 16
 constexpr std::uint32_t kNetworkPropRetrofit = 0x4835c6ac;        // presence
 constexpr std::uint32_t kNetworkPropTrafficCircle = 0x0cbc4f20;   // port (mod "realistic"): presence, only on traffic circles
+constexpr std::uint32_t kNetworkPropRoadVariant = 0x0cbc4f21;     // port (mod "roadstyles"): u8, only on road variants, see SetRoadVariantMark
+constexpr std::uint8_t kRoadVariantTurningLane = 1;
 constexpr std::uint32_t kTrafficCircleTypes = 1u << 0 | 1u << 3 | 1u << 10 | 1u << 11;   // road, street, one-way, dirt road
 
 // cSC4EdgeConnectionStore: the edge configuration (4 edges x 8 bits) of the tile for its primary network
@@ -93,6 +95,7 @@ public:
     virtual void ReadPersistRef(cIGZIStream& stream, std::uint32_t clsid, cIGZUnknown*& out) = 0;
     virtual void WritePersistRef(cIGZOStream& stream, cIGZUnknown* object) = 0;
     virtual bool TrafficCircles() { return false; }   // port: the mod "realistic", asked for marked pieces only
+    virtual bool RoadVariants() { return false; }     // port: the mod "roadstyles", off with the Network Addon Mod
 };
 INetworkOccupantHost* NetworkOccupantHost();
 void SetNetworkOccupantHost(INetworkOccupantHost* host);
@@ -247,6 +250,13 @@ public:
     bool CanBeTrafficCircle() const;   // a plain piece of road, street, one-way or dirt road with three or four arms
     bool IsTrafficCircle() const;
     static bool TrafficCirclesOn();    // the mod
+    // port (mod "roadstyles"): a road of another kind, by a mark as the circle's; one piece can have both. The low four bits are the
+    // variant (0: none, the property goes), the high four the sides (bit 4 + side) where the next cell's picture has not its lines:
+    // they close into the ordinary centre line there. Capacity, picture and query ask IsRoadVariant.
+    std::uint8_t RoadVariantMark() const;
+    void SetRoadVariantMark(std::uint8_t mark);
+    bool IsRoadVariant() const;        // a piece with road that is no bridge, tunnel or highway intersection, with the mod on
+    static bool RoadVariantsOn();
     bool GetComplexPieceOrigin(int& x, int& z);
     void SetComplexPieceOrigin(int x, int z);
     std::uint32_t GetSortValue() const;

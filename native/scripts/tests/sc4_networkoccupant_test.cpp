@@ -24,6 +24,8 @@ public:
     void WritePersistRef(cIGZOStream&, cIGZUnknown*) override {}
     bool circles = true;   // the mod "realistic"
     bool TrafficCircles() override { return circles; }
+    bool variants = true;  // the mod "roadstyles", without the Network Addon Mod
+    bool RoadVariants() override { return variants; }
 };
 std::vector<std::uint8_t> Saved(const cSC4NetworkOccupant& piece) {
     PortMemoryOStream out;
@@ -194,6 +196,7 @@ int main() {
         t->SetNetworkFlag(1u << 0);           // a road crosses the street: four arms of two types
         t->SetEdgeTypesFlag(0, 0x02000000);
         CHECK(t->IsTrafficCircle() && std::popcount(t->GetActiveEdges()) == 4);
+        t->SetRoadVariantMark(0x40 | kRoadVariantTurningLane);   // the other road mark beside it
         // save and load through a city file's streams (a property's value travels in no other), with the mod on and off: the mark
         // comes back; taken away, the record is the one from before
         const std::string path = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") + "/sc4_networkoccupant_circle.seg";
@@ -204,23 +207,47 @@ int main() {
         CHECK(file->OpenOStream(key, &out, true) && t->Write(*out) && file->CloseOStream(out));
         out->Release();
         for (const bool on : {true, false}) {
-            host.circles = on;
+            host.circles = host.variants = on;
             auto* back = new cSC4NetworkOccupant();
             back->AddRef();
             cISC4DBSegmentIStream* in = nullptr;
             CHECK(file->OpenIStream(key, &in) && back->Read(*in) && file->CloseIStream(in));
             in->Release();
             CHECK(back->HasTrafficCircleMark() && back->IsTrafficCircle() == on);
+            CHECK(back->RoadVariantMark() == 0x41 && back->IsRoadVariant() == on);
             back->Release();
         }
         file->Close();
         unlink(path.c_str());
-        host.circles = true;
+        host.circles = host.variants = true;
+        t->SetRoadVariantMark(0);
         t->ClearNetworkFlag(1u << 0);
         t->SetEdgeTypesFlag(0, 0);
         t->SetTrafficCircleMark(false);
         CHECK(!t->IsTrafficCircle() && Saved(*t) == plain);
         t->Release();
+    }
+
+    // The road with a turning lane (mod "roadstyles"; saved above): an ordinary road's record is the one of before, and a bridge, a
+    // tunnel or a highway intersection is none.
+    {
+        auto* road = new cSC4NetworkOccupant();
+        road->AddRef();
+        CHECK(road->Init(corners));
+        road->SetNetworkFlag(1u << 0);
+        const std::vector<std::uint8_t> plain = Saved(*road);
+        road->SetRoadVariantMark(0);
+        CHECK(!road->IsRoadVariant() && Saved(*road) == plain);
+        road->SetRoadVariantMark(kRoadVariantTurningLane);
+        CHECK(road->IsRoadVariant() && Saved(*road) != plain);
+        for (const std::uint32_t flag : {0x40000u, 0x80000u, 0x100000u}) {
+            road->SetNetworkFlag(flag);
+            CHECK(!road->IsRoadVariant());
+            road->ClearNetworkFlag(flag);
+        }
+        road->SetRoadVariantMark(0);
+        CHECK(!road->IsRoadVariant() && Saved(*road) == plain);
+        road->Release();
     }
     std::puts(failures ? "sc4_networkoccupant: FAILED" : "sc4_networkoccupant ok");
     return failures != 0;

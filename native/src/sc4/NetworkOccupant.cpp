@@ -420,6 +420,26 @@ bool cSC4NetworkOccupant::TrafficCirclesOn() { return g_host && g_host->TrafficC
 
 bool cSC4NetworkOccupant::IsTrafficCircle() const { return HasTrafficCircleMark() && CanBeTrafficCircle() && TrafficCirclesOn(); }
 
+std::uint8_t cSC4NetworkOccupant::RoadVariantMark() const {
+    std::uint8_t mark = 0;
+    cSCPropertyHelp::GetPropertyValue(this, kNetworkPropRoadVariant, mark);
+    return mark;
+}
+
+void cSC4NetworkOccupant::SetRoadVariantMark(std::uint8_t mark) {
+    if (mark == RoadVariantMark()) return;
+    if (mark) cSCPropertyHelp::SetPropertyValue(AsPropertyHolder(), kNetworkPropRoadVariant, mark);
+    else AsPropertyHolder()->RemoveProperty(kNetworkPropRoadVariant, false);
+    LookChanged();
+}
+
+bool cSC4NetworkOccupant::RoadVariantsOn() { return g_host && g_host->RoadVariants(); }
+
+bool cSC4NetworkOccupant::IsRoadVariant() const {
+    return (networkFlags_ & 1) && !HasAnyNetworkFlag(0x40000 | 0x80000 | 0x100000) && (RoadVariantMark() & 0xf) == kRoadVariantTurningLane &&
+           RoadVariantsOn();
+}
+
 bool cSC4NetworkOccupant::GetComplexPieceOrigin(int& x, int& z) {
     std::uint32_t packed = 0;
     if (!cSCPropertyHelp::GetPropertyValue(AsPropertyHolder(), kNetworkPropComplexOrigin, packed)) return false;
