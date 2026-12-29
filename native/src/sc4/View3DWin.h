@@ -844,6 +844,9 @@ public:
     // Ours, "Search": the next part of `read` (the city's owner's), and the small window that shows it (the windows' thread's).
     virtual void SearchRows(SearchRead& read, bool rewardsUnlocked) { (void)read; (void)rewardsUnlocked; }
     virtual void OpenSearch(cSC4View3DWin& view) { (void)view; }
+    // Ours, "Figures" (app/NativeFigures.h): the N key, and a city view that is up.
+    virtual void ToggleFigures(cSC4View3DWin& view) { (void)view; }
+    virtual void RestoreFigures(cSC4View3DWin& view) { (void)view; }
     // cSC4View3DWin::DoEstablishCityDialog @ 0x10078ff30: the modal city dialog (the native host builds it).
     virtual bool ShowEstablishCityDialog() = 0;
     // SL::spCity vslot 0x240 (cSC4City::GetDisasterLayer) -> the disaster layer's vslot 0x50 (IsADisasterOngoing).
@@ -1150,6 +1153,7 @@ public:
     void PickAt(int x, int y);   // ... and its step with the city, in the line of the tools' events
     void Search();        // ours: the "Search" key's window (app/NativeSearch.h), in Mayor mode
     void CloseSearch();
+    void Figures();       // ours: the "Figures" key's panel, open or closed
     IView3DWinHost* Host() const { return host_; }
     void SetCursorTextPosition3D(const cS3DVector3& position) override;   // @ 0x100791cc4
 

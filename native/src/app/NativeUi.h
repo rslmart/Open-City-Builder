@@ -73,6 +73,7 @@ struct DisplaySettings {
     FullscreenSize size;                      // fullscreen-size= WxH@HZ (Fullscreen only; 0x0 = none chosen)
     RendererChoice renderer = RendererChoice::Automatic;   // renderer= opengl | vulkan (none: automatic)
     std::string effects;                      // effects= the built-in visual effects on (gd::ParseViewEffects: "ao,sharpen,grade,bloom")
+    std::string figures;                      // figures= the Figures panel as it was left (app/NativeFigures.h)
 };
 DisplaySettings LoadDisplaySettings();
 void SaveDisplaySettings(const DisplaySettings& settings);

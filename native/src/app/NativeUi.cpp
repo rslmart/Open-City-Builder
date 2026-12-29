@@ -247,6 +247,8 @@ DisplaySettings LoadDisplaySettings() {
         else if (line.rfind("display-mode=", 0) == 0) {
             const std::string mode = line.substr(13);
             settings.mode = mode == "borderless" ? DisplayMode::Borderless : mode == "fullscreen" ? DisplayMode::Fullscreen : DisplayMode::Windowed;
+        } else if (line.rfind("figures=", 0) == 0) {
+            settings.figures = line.substr(8);
         } else if (line.rfind("effects=", 0) == 0) {
             settings.effects = line.substr(8);
         } else if (line.rfind("renderer=", 0) == 0) {
@@ -267,7 +269,8 @@ void SaveDisplaySettings(const DisplaySettings& settings) {
     std::ofstream out(SettingsDirectory() + "/display.conf");
     out << "# Graphic Options: the game's logical height (Resolution; --scale overrides it), the display mode\n"
            "# (windowed, borderless or fullscreen; --fullscreen overrides it), the fullscreen mode's size and the renderer\n"
-           "# (opengl or vulkan; none: Vulkan where it runs the game, else OpenGL) and the visual effects on (ao, sharpen, grade, bloom)\n";
+           "# (opengl or vulkan; none: Vulkan where it runs the game, else OpenGL) and the visual effects on (ao, sharpen, grade, bloom)\n"
+           "# figures: the Figures panel (open, left, top, ticked figures)\n";
     if (settings.gameHeight > 0) out << "game-height=" << settings.gameHeight << "\n";
     out << "display-mode=" << kModes[static_cast<int>(settings.mode)] << "\n";
     if (settings.size.width > 0 && settings.size.height > 0) {
@@ -276,6 +279,7 @@ void SaveDisplaySettings(const DisplaySettings& settings) {
         out << "fullscreen-size=" << size << "\n";
     }
     if (!settings.effects.empty()) out << "effects=" << settings.effects << "\n";
+    if (!settings.figures.empty()) out << "figures=" << settings.figures << "\n";
     if (settings.renderer != RendererChoice::Automatic) out << "renderer=" << (settings.renderer == RendererChoice::OpenGL ? "opengl" : "vulkan") << "\n";
 }
 int LoadDisplayHeight() { return LoadDisplaySettings().gameHeight; }

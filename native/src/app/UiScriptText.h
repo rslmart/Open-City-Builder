@@ -85,4 +85,25 @@ inline int FindLine(const std::vector<std::string>& lines, const std::string& ne
     return -1;
 }
 
+// The line with `needle`, without its end; empty: none. A window of ours takes its controls from such model lines.
+inline std::string Model(const std::vector<std::string>& lines, const std::string& needle) {
+    const int at = FindLine(lines, needle);
+    return at < 0 ? std::string() : lines[at].substr(0, lines[at].find_last_not_of('\r') + 1);
+}
+
+// A control: a model line with our id and place, and whether it takes the mouse or leaves it to what it is in.
+inline std::string Control(const std::string& line, std::uint32_t id, int l, int t, int r, int b, bool mouse) {
+    const std::string placed = DropKey(SetKey(SetKey(line, "id", Hex(id)), "area", Area(l, t, r, b)), "captionres");
+    return SetKey(placed, "winflag_ignoremouse", mouse ? "no" : "yes");
+}
+
+// A panel apart from what is in it: the frame and title lines of the Select A Bridge chooser, `w` by `h`, with its children to follow.
+// Empty: the chooser is not as shipped.
+inline std::vector<std::string> PanelLines(const std::vector<std::string>& chooser, std::uint32_t id, const std::string& title, int w, int h) {
+    const int root = FindLine(chooser, "id=0x0c525b9e"), caption = FindLine(chooser, "caption=\"Select A Bridge\"");
+    if (root < 0 || caption < 0) return {};
+    return {SetKey(SetKey(chooser[root], "id", Hex(id)), "area", Area(0, 0, w, h)), "<CHILDREN>",
+            DropKey(SetKey(chooser[caption], "caption", Quoted(title)), "captionres")};
+}
+
 }  // namespace native::uiscript

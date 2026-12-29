@@ -35,6 +35,7 @@
 #include "app/NativeGamePause.h"
 #include "app/NativeInput.h"
 #include "app/NativeSimThread.h"
+#include "app/NativeFigures.h"
 #include "app/NativeSearch.h"
 #include "app/ToolDialog.h"
 #include "app/NativeWinMgr.h"
@@ -1317,6 +1318,10 @@ struct FakeHost final : IView3DWinHost {
             if (const BuildingRow& row = searchable[read.types[read.next++] - 1]; row.id) read.rows.push_back(row);
     }
     void OpenSearch(cSC4View3DWin& view) override { if (openSearch) openSearch(view); }
+    std::function<void(cSC4View3DWin&)> toggleFigures;   // ours, "Figures": the N key, and a city view that is up
+    void ToggleFigures(cSC4View3DWin& view) override { if (toggleFigures) toggleFigures(view); }
+    int figureRestores = 0;
+    void RestoreFigures(cSC4View3DWin&) override { ++figureRestores; }
     cSC4ViewInputControl* CreatePlaceLotTool(std::uint32_t lot, int facing) override { ++placeLots; lastPlaceLot = lot; lastFacing = facing; return toolToCreate; }
     Picked picked;   // the "Pick" key: what stands under the pointer, asked with the city
     int pickAsks = 0, pickX = 0;
@@ -3095,13 +3100,13 @@ void TestPick(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host) {
     CHECK(of(0, 1, 0) == std::tuple(Picked::kZone, 1u, 0) && of(0, 5, 0) == std::tuple(Picked::kZone, 5u, 0) && of(0, 7, 0) == std::tuple(Picked::kZone, 7u, 0));
     CHECK(of(0, 0xe, 0) == std::tuple(Picked::kZone, 0xeu, 0) && of(0, 0xf, 9) == std::tuple(Picked::kLot, 9u, 2));
     CHECK(of(0, 6, 9) == std::tuple(Picked::kLot, 9u, 2));   // a clinic placed on cells that were zoned
-    for (const std::uint32_t taken : {0x4au, 0x4fu, 0x0003004fu, 0u}) {   // a key pack's J or O stays its own; with modifiers (the game has one on O) it is another key
+    for (const std::uint32_t taken : {0x4au, 0x4fu, 0x0003004fu, 0x4eu, 0x0003004eu, 0u}) {   // a key pack's J or O stays its own; with modifiers (the game has one on O) it is another key
         host.accelerator.taken = taken;
         host.accelerator.registered.clear();
         auto* const other = new cSC4View3DWin(&mgr);
         other->AddRef();
         View3DWinTestAccess::Coverage(*other) = &host.coverage;
-        std::vector<std::pair<std::uint32_t, std::uint32_t>> ours = {{0x4au, kPick}, {0x4fu, 0x0cbc4f08u}};
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> ours = {{0x4au, kPick}, {0x4fu, 0x0cbc4f08u}, {0x4eu, 0x0cbc4f09u}};
         std::erase_if(ours, [&](const auto& bound) { return bound.first == taken; });
         CHECK(other->Init() && host.accelerator.registered == ours);
         CHECK(other->Shutdown());
@@ -4422,8 +4427,10 @@ cIGZWin* WindowsOfText(const std::string& text, cIGZWin* root, std::uint32_t id,
         window->SetFlag(gz::kWinFlagCanFocus, value("winflag_acceptfocus") != "no");
         window->SetFlag(kWinIgnoreCursor, value("winflag_ignoremouse") == "yes");
         if (type == "0xca318388") window->set_init_flag(true);   // its Init wants the host's picture of the city
+        window->AddRef();   // as the script's loader holds it: a frame that takes no focus is asked for it in its Init
         window->Init();
         parents.back()->ChildAdd(window);
+        window->Release();
         if (button) button->SetBtnFlag(gz::kBtnActOnDown, value("triggerondown") == "on");
         made.push_back(window);
         last = window;
@@ -4442,6 +4449,189 @@ struct TakesAllProc final : gz::cIGZWinProc, platform::HearsInput {
     bool DoWinProcMessage(cIGZWin*, cGZMessage&) override { return false; }
     bool HearsFree(const cGZMessage&) const override { return true; }
 };
+
+// The "Figures" panel (app/NativeFigures.cpp) in a real view under the real window manager, its windows built from the script that it makes of
+// the game's own; its timer is fired by hand (stubs/SDL.h).
+void TestFigures(FakeHost& host) {
+    const char* folder = std::getenv("SC4_TEST_GAME_DIR");
+    dbpf::Package game;
+    if (!folder || !game.Open(std::string(folder) + "/SimCity_1.dat")) {
+        std::printf("sc4_view3dwin: no SC4_TEST_GAME_DIR, the figures panel is not looked at\n");
+        return;
+    }
+    std::string script;
+    CHECK(native::FiguresScript(ScriptText(game, 0xebd0d36c), ScriptText(game, 0x0a7df315), script));
+    native::WinMgr mgr;
+    CHECK(mgr.Init());
+    native::SetActiveWinMgr(&mgr);
+    mgr.GetMainWindow()->SetArea(0, 0, 800, 600);
+    ControlLog log;
+    log.hearsChars = log.tellsKeys = true;
+    auto* const tool = new TestControl(log);
+    tool->AddRef();
+    std::vector<cGZWin*> windows;
+    const auto newView = [&] {
+        auto* const view = new cSC4View3DWin(&mgr);
+        view->AddRef();
+        View3DWinTestAccess::Coverage(*view) = &host.coverage;
+        CHECK(view->Init());
+        view->SetArea(0, 0, 800, 600);
+        CHECK(mgr.GetMainWindow()->ChildAdd(view->AsIGZWin()));
+        view->SetKeyAccelerator(&host.accelerator);
+        CHECK(view->SetCurrentViewInputControl(tool, 0));
+        return view;
+    };
+    struct Game final : native::FiguresHost {
+        native::CityFigures city;
+        std::string stored;
+        std::function<cIGZWin*(cSC4View3DWin&)> make;
+        native::CityFigures Shown() override { return city; }
+        std::string Text(std::uint32_t, std::uint32_t id) override {
+            return id == 0xea946efc ? "Date:  %s" : "Name" + std::to_string(id & 0xfff) + " (B" + std::to_string(id & 0xfff) + ")";
+        }
+        std::string Number(std::int64_t v) override { return std::to_string(v); }
+        std::string Money(std::int64_t v) override { return "$" + std::to_string(v); }
+        std::string Date(int d, int m, int y) override { return std::to_string(m) + "/" + std::to_string(d) + "/" + std::to_string(y); }
+        std::string LoadSettings() override { return stored; }
+        void SaveSettings(const std::string& line) override { stored = line; }
+        cIGZWin* NewWindow(cSC4View3DWin& view) override { return make(view); }
+    } figures;
+    figures.make = [&](cSC4View3DWin& into) { return WindowsOfText(script, into.AsIGZWin(), native::kFiguresWindow, mgr, windows); };
+    figures.city.city = figures.city.simulator = true;
+    figures.city.day = 2, figures.city.month = 3, figures.city.year = 2001, figures.city.population = 1200, figures.city.funds = 50000;
+    figures.city.demands[0].value = 10.6f, figures.city.demands[1].value = -20, figures.city.demands[2].value = 30;
+    const bool found = host.accelerator.found;
+    const std::uint32_t only = host.accelerator.only, command = host.accelerator.command;
+    host.accelerator.found = true, host.accelerator.only = 'N', host.accelerator.command = 0x0cbc4f09;
+    host.toggleFigures = [&](cSC4View3DWin& view) { native::ToggleFigures(view, figures); };
+    auto* view = newView();
+
+    const auto window = [&] { return view->GetChildWindowFromID(native::kFiguresWindow); };
+    const auto child = [&](std::uint32_t id) { return window() ? window()->GetChildWindowFromIDRecursive(id) : nullptr; };
+    const auto shows = [&](std::uint32_t id) { cIGZWin* const w = child(id); return w && w->IsVisible() ? std::string(w->GetCaption().ToChar()) : std::string("-"); };
+    const auto lines = [&] {
+        std::string all;
+        for (int i = 0; i < native::kFigureCount; ++i)
+            if (const std::string name = shows(native::kFigureName + i); name != "-") all += name + "=" + shows(native::kFigureValue + i) + "|";
+        return all;
+    };
+    const auto key = [&](std::uint32_t mods = 0) {
+        mgr.ProcessInputKeyboard(kGZMsgKeyDown, 'N', mods);
+        mgr.ProcessInputKeyboard(kGZMsgKeyUp, 'N', mods);
+    };
+    const auto mouse = [&](std::uint32_t type, int x, int y) {
+        cGZMessage m{type, static_cast<std::uint64_t>(x), static_cast<std::uint64_t>(y), type == kGZMsgMouseUpL ? 0u : 0x10u << 16};
+        mgr.ProcessMouseMessage(m);
+    };
+    const auto click = [&](std::uint32_t id) {
+        cIGZWin* const target = child(id);
+        CHECK(target && target->IsVisible());
+        int x = 5, y = 5;
+        target->WindowToScreenCoordinates(x, y);
+        mouse(kGZMsgMouseDownL, x, y), mouse(kGZMsgMouseUpL, x, y);
+    };
+    const auto at = [&] { return std::pair(window()->GetL(), window()->GetT()); };
+
+    // N: nothing before the city is founded, nor for a held key or a button that drags
+    mgr.GZSetFocus(view->AsIGZWin());
+    key();
+    CHECK(!window() && figures.stored.empty());
+    figures.city.established = true;
+    mgr.ProcessInputKeyboard(kGZMsgKeyDown, 'N', 0x40000000);
+    mgr.ProcessInputKeyboard(kGZMsgKeyDown, 'N', 0x20);
+    CHECK(!window());
+    log.heard.clear();
+    key();
+    CHECK(window() && log.keysDown == 0 && mgr.GZGetFocus() == view->AsIGZWin());
+    const auto fire = g_timerCallback;
+    void* const timer = g_timerParam;
+    const auto tick = [&] { fire(100, timer); };
+    // the six lines of the start, at the upper right
+    CHECK(lines() == "Date=3/2/2001|Name2854  (B2854)=1200|Name3580  (B3580)=$50000|B2457=11|B2458=-20|B2459=30|");
+    CHECK(at() == std::pair(800 - native::kFiguresWidth - 8, 60));
+
+    // a figure that changes writes its line only
+    for (int i = 0; i < native::kFigureCount; ++i) child(native::kFigureValue + i)->SetCaption(cRZString("#"));
+    tick();
+    figures.city.funds = -5;
+    tick();
+    for (int i = 0; i < native::kFigureCount; ++i) CHECK(std::string(child(native::kFigureValue + i)->GetCaption().ToChar()) == (i == 2 ? "$-5" : "#"));
+
+    // no click through and no keyboard taken: on the panel the tool hears nothing, beside it it does
+    log.heard.clear();
+    const auto [left, top] = at();
+    mouse(kGZMsgMouseDownL, left + 100, top + 40), mouse(kGZMsgMouseUpL, left + 100, top + 40);
+    CHECK(log.heard.empty() && mgr.GZGetFocus() == view->AsIGZWin() && at() == std::pair(left, top));
+    mouse(kGZMsgMouseDownL, left - 30, top + 40), mouse(kGZMsgMouseUpL, left - 30, top + 40);
+    CHECK(!log.heard.empty());
+
+    // dragged by its frame, never out of the picture
+    mouse(kGZMsgMouseDownL, left + 100, top + 10);
+    mouse(kGZMsgMouseMove, left + 60, top + 50);
+    CHECK(at() == std::pair(left - 40, top + 40));
+    mouse(kGZMsgMouseMove, -500, 900);
+    mouse(kGZMsgMouseUpL, -500, 900);
+    CHECK(at() == std::pair(0, 600 - window()->GetH()));
+    mouse(kGZMsgMouseMove, 300, 300);
+    CHECK(at() == std::pair(0, 600 - window()->GetH()));
+    mouse(kGZMsgMouseDownL, 100, window()->GetT() + 10);
+    mouse(kGZMsgMouseMove, 300, window()->GetT() - 100), mouse(kGZMsgMouseUpL, 300, window()->GetT() + 10);
+    const auto placed = at();
+    CHECK(std::pair(native::ParseFigures(figures.stored).x, native::ParseFigures(figures.stored).y) == placed);   // saved at the release
+
+    // the button: every figure with its tick, full names; a tick changes what the lines are
+    click(native::kFiguresButton);
+    CHECK(window()->GetW() == native::kFiguresListWidth && shows(native::kFigureName + 14) == "Name2468  (B2468)" && shows(native::kFigureValue) == "-" &&
+          child(native::kFigureTick + 14)->IsVisible());
+    click(native::kFigureTick + 3), click(native::kFigureTick + 1);
+    click(native::kFiguresButton);
+    figures.city.mayorRating = -7;
+    tick();
+    CHECK(window()->GetW() == native::kFiguresWidth && shows(native::kFigureValue + 3) == "-7" && !child(native::kFigureName + 1)->IsVisible() &&
+          !child(native::kFigureTick + 3)->IsVisible());
+
+    // a smaller view (the window, the UI scale): the panel stays in it, and returns to its place with the room
+    view->SetArea(0, 0, 320, 240);
+    tick();
+    CHECK(window()->GetL() + window()->GetW() <= 320 && window()->GetT() + window()->GetH() <= 240 && window()->GetL() >= 0 && window()->GetT() >= 0);
+    view->SetArea(0, 0, 800, 600);
+    tick();
+    CHECK(at() == placed);
+
+    // the city closing with it open: the timer goes with the window, and the next city has the panel as it was left
+    const std::string left_open = figures.stored;
+    CHECK(view->Shutdown() && !window() && !g_timerCallback && figures.stored == left_open);
+    for (int i = 0; i < 5; ++i) mgr.Pump();
+    mgr.GetMainWindow()->ChildRemove(view->AsIGZWin());
+    view->Release();
+    view = newView();
+    figures.city.established = false;   // ... hidden until the next one is founded
+    native::RestoreFigures(*view, figures);
+    CHECK(window() && !window()->IsVisible() && at() == placed);
+    figures.city.established = true;
+    g_timerCallback(100, g_timerParam);
+    CHECK(window()->IsVisible() && shows(native::kFigureValue + 3) == "-7" && !child(native::kFigureName + 1)->IsVisible());
+    mgr.GZSetFocus(view->AsIGZWin());
+    key();   // closed, and so it stays
+    CHECK(!window() && !native::ParseFigures(figures.stored).open);
+    native::RestoreFigures(*view, figures);
+    CHECK(!window());
+
+    // a damaged line is the start's: closed, upper right, the six
+    const native::FiguresChoice start;
+    for (const char* damaged : {"", "1", "1 5 6", "2 5 6 77", "1 5 6 77 x", "1 5 6 ffffff", "garbage"}) {
+        const native::FiguresChoice read = native::ParseFigures(damaged);
+        CHECK(!read.open && read.x == start.x && read.y == start.y && read.ticks == start.ticks);
+    }
+    CHECK(view->Shutdown());
+    mgr.GetMainWindow()->ChildRemove(view->AsIGZWin());
+    view->Release();
+    tool->Release();
+    host.toggleFigures = nullptr;
+    host.accelerator.found = found, host.accelerator.only = only, host.accelerator.command = command;
+    CHECK(mgr.Shutdown());
+    native::SetActiveWinMgr(nullptr);
+}
 
 // The "Search" window (app/NativeSearch.cpp) in a real view under the real window manager, its windows built from the script that it makes of
 // the game's own.
@@ -6383,7 +6573,7 @@ int main() {
             appWindow.ChildRemove(viewWin);
             appWindow.ChildRemove(wallClock);
             viewWin->SetNotificationTarget(notifiedBefore);
-            CHECK(host.postCityInits == 1);
+            CHECK(host.postCityInits == 1 && host.figureRestores == 1);
             CHECK(zoomIn->GetFlag(kWinEnabled) && zoomOut->GetFlag(kWinEnabled));
             CHECK(host.clockChanges == clockBefore + 1 && host.shownHour == 13 && host.shownMinute == 25);
         }
@@ -6911,6 +7101,7 @@ int main() {
     }
     TestPanelsTakeTheMouse(mgr, host);
     TestSearch(host);
+    TestFigures(host);
 
     // ------------------------------------------------------------------ without a host
     SetView3DWinHost(nullptr);

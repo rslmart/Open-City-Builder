@@ -1,4 +1,5 @@
 #include "app/NativeMods.h"
+#include "app/NativeFigures.h"
 #include "app/NativeSearch.h"
 #include "app/UiScriptText.h"
 
@@ -573,13 +574,14 @@ bool ScriptSource(std::uint32_t type, std::uint32_t group, std::uint32_t instanc
         return patched;
     }
     if (instance == kOptionsScript && found) return PatchOptionsScript(group, text);
-    if (instance == kSearchScript && !found) {
+    if ((instance == kSearchScript || instance == kFiguresScript) && !found) {
         const auto source = [group](std::uint32_t script) {
             std::vector<std::uint8_t> bytes;
             if (!LoadResourceBytes(0, group, script, bytes)) LoadResourceBytes(0, sc4::kUIScriptGroup, script, bytes);
             return std::string(bytes.begin(), bytes.end());
         };
-        const bool built = SearchScript(source(kBridgeChooserScript), source(kNewRegionScript), text);
+        const bool built = instance == kSearchScript ? SearchScript(source(kBridgeChooserScript), source(kNewRegionScript), text)
+                                                     : FiguresScript(source(kBridgeChooserScript), source(kOptionsScript), text);
         if (const char* dump = std::getenv("SC4_SEARCHDUMP")) {   // dev: the window's script
             if (FILE* f = std::fopen(dump, "wb")) { std::fwrite(text.data(), 1, text.size(), f); std::fclose(f); }
         }
