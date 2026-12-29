@@ -9,10 +9,12 @@
 // The simulator services and their maps are fakes (the growth planner that owns the class is not recovered),
 // the lots are real cSC4Lot objects behind a fake ILotHost, and the maps are real cSC4SimGrid<T> objects.
 
+#include "sc4/EmptyBuildings.h"
 #include "sc4/GrowthDeveloper.h"
 
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -316,6 +318,14 @@ struct FakeHost final : IGrowthDeveloperHost {
     std::vector<cIGZSerializable*> gridsToRead;
     cSC4Lot* messageLot = nullptr;
 
+    bool emptyBuildingsOn = false;   // the mod "realistic"
+    int lotWalks = 0;
+    std::list<cSC4Lot*> lots;
+    sc4::EmptyBuildingMap emptyBuildings;
+    const cSC4SimGrid<std::int16_t>* EmptyBuildingMap(bool renew) override {
+        return emptyBuildings.Get(emptyBuildingsOn, simDate, renew, [&](auto& map) { ++lotWalks; FillEmptyBuildingMap(lots, 90, map); });
+    }
+
     cIGZMessageServer2* MessageServer() override { return messages; }
     IGrowthCityApi* City() override { return city; }
     IGrowthBuildingDevelopmentApi* BuildingDevelopment() override { return buildingDev; }
@@ -377,8 +387,9 @@ struct FakeHost final : IGrowthDeveloperHost {
 struct FakeLotHost final : ILotHost {
     LotBuildingProfile profile;
     std::uint32_t developerType = 0x1010;
+    std::int32_t day = 0;
     std::uint8_t ZoneTypeAt(int, int) override { return 0; }
-    std::int32_t SimulatorDay() override { return 0; }
+    std::int32_t SimulatorDay() override { return day; }
     float TerrainAltitude(float, float) override { return 0.0f; }
     const LotBuildingProfile* BuildingProfile(std::uint32_t) override { return &profile; }
     float SlopeOf(const cSC4Lot&) override { return 0.0f; }
@@ -505,7 +516,8 @@ struct Fixture {
 
     static constexpr int kTractSize = 4;       // 2 x 2 tracts over the fake city's 8 x 8 cells
 
-    Fixture() {
+    explicit Fixture(int cells = 8) {
+        simGridCity.cellsX = simGridCity.cellsZ = cells;
         SetSimGridCity(&simGridCity);
         messages.AddRef();                      // the host owns one reference
         host.messages = &messages;
@@ -1191,6 +1203,98 @@ void TestEstimateDesirability() {
     CHECK(d->EstimateDesirability(7, 7) == 87);       // the map reads by cell -> tract
 }
 
+// Port (mod "realistic"): one abandoned building on the first day, after two years and after somebody moved in again, in the month's map and in
+// the sum per cell; with the mod off neither, and nobody goes through the lots.
+void TestEmptyBuilding() {
+    Fixture fixture(64);
+    fixture.MakeExemplar(0x1010, 1, 1, 1, 3);
+    cSC4GrowthDeveloper* d = fixture.MakeDeveloper();
+    CHECK(d->Init(fixture.exemplar));
+    FillGrid<std::uint8_t>(fixture.landValue.total, 50);
+    SetLotHost(&fixture.lotHost);
+    const std::int32_t start = fixture.lotHost.day = 1000;
+    cSC4Lot lot(33, 33, 1, 1, 0);   // tract (8, 8)
+    lot.SetBuildingType(0x1000);
+    lot.SetState(kLotStateLivable, 1, 0);
+    fixture.host.lots = {&lot};
+    // the month's points in the building's own tract, the next one, across the corner, and the second and third to the side
+    const auto month = [&](int day) {
+        fixture.host.simDate = fixture.lotHost.day = day;
+        d->StartMapUpdate();
+        for (int i = 0; i < 40 && !d->IsMapUpdateFinished(); ++i) d->DoIdle(5);
+        const auto* map = d->GetDesirabilityMap();
+        for (int x = 0; x < 16; ++x)
+            for (int z = 0; z < 16; ++z) CHECK(d->EstimateDesirability(4 * x + 1, 4 * z + 2) == map->GetTractValue(x, z));
+        std::array<int, 5> out{};
+        const std::pair<int, int> tracts[] = {{8, 8}, {9, 8}, {7, 7}, {8, 10}, {8, 11}};
+        for (std::size_t i = 0; i < out.size(); ++i) out[i] = map->GetTractValue(tracts[i].first, tracts[i].second) - 85;   // 80 and the land value's 5
+        return out;
+    };
+    lot.SetState(kLotStateAbandoned, 0, 1);
+    CHECK((month(start) == std::array<int, 5>{0, 0, 0, 0, 0}));   // the mod off
+    CHECK(fixture.host.lotWalks == 0);
+    fixture.host.emptyBuildingsOn = true;
+    CHECK((month(start) == std::array<int, 5>{0, -2, -2, -1, 0}));
+    CHECK(fixture.host.lotWalks == 1);
+    for (int condition = 1; condition <= 4; ++condition) {   // the game sets the lot's day anew at each step
+        fixture.lotHost.day = start + 91 * (condition - 1);
+        lot.SetCondition(static_cast<std::uint32_t>(condition));
+    }
+    CHECK((month(start + 730) == std::array<int, 5>{0, -5, -5, -2, 0}));
+    lot.SetState(kLotStateLivable, 1, 0);
+    CHECK((month(start + 760) == std::array<int, 5>{0, 0, 0, 0, 0}));
+    CHECK(fixture.host.lotWalks == 3);
+}
+
+// Many of them take no more than the most, and the order of the lots makes no difference.
+void TestEmptyBuildingsCap() {
+    Fixture fixture(64);
+    SetLotHost(&fixture.lotHost);
+    std::list<cSC4Lot> lots;
+    std::list<cSC4Lot*> order;
+    for (int i = 0; i < 40; ++i) {
+        fixture.lotHost.day = 1000 + 37 * i;
+        cSC4Lot& lot = lots.emplace_back(20 + i % 8, 20 + i / 8, 1, 1, 0);
+        lot.SetBuildingType(0x1000);
+        lot.SetState(kLotStateAbandoned, 0, 1);
+        order.push_back(&lot);
+    }
+    cSC4SimGrid<std::int16_t> map, backwards;
+    map.SetTractSize(4);
+    backwards.SetTractSize(4);
+    FillEmptyBuildingMap(order, 90, map);
+    order.reverse();
+    FillEmptyBuildingMap(order, 90, backwards);
+    CHECK(map.GetTractValue(4, 5) == -5 && map.GetTractValue(5, 5) == -5 && map.GetTractValue(12, 5) == 0);
+    CHECK(map.GetGridData() == backwards.GetGridData());
+}
+
+// SC4_TEST_TIMING=1: what a month's map costs, a quarter of the lots abandoned, one lot on every four cells
+void TimeEmptyBuildings() {
+    for (const int cells : {512, 1024}) {
+        Fixture fixture(cells);
+        SetLotHost(&fixture.lotHost);
+        std::list<cSC4Lot> lots;
+        std::list<cSC4Lot*> order;
+        fixture.lotHost.day = 1000;
+        for (int x = 0; x < cells; x += 2)
+            for (int z = 0; z < cells; z += 2) {
+                cSC4Lot& lot = lots.emplace_back(x, z, 2, 2, 0);
+                lot.SetBuildingType(0x1000);
+                lot.SetState(((x + z) / 2) % 4 ? kLotStateLivable : kLotStateAbandoned, 1, 0);
+                order.push_back(&lot);
+            }
+        cSC4SimGrid<std::int16_t> map;
+        map.SetTractSize(4);
+        for (int run = 0; run < 3; ++run) {
+            const auto begin = std::chrono::steady_clock::now();
+            FillEmptyBuildingMap(order, 90, map);
+            const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - begin;
+            std::printf("empty buildings: %d cells a side, %zu lots, %zu abandoned: %.2f ms\n", cells, order.size(), order.size() / 4, took.count());
+        }
+    }
+}
+
 void TestStreams() {
     Fixture fixture;
     fixture.MakeExemplar(0x1010, 1, 1, 1, 3);
@@ -1268,6 +1372,9 @@ int main() {
     TestIndustrialShuffle();
     TestLandmarkPass();
     TestEstimateDesirability();
+    TestEmptyBuilding();
+    TestEmptyBuildingsCap();
+    if (std::getenv("SC4_TEST_TIMING")) TimeEmptyBuildings();
     TestStreams();
     if (g_failures == 0) {
         std::printf("sc4_growthdeveloper ok\n");

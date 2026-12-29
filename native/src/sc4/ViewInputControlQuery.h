@@ -474,6 +474,7 @@ public:
     virtual std::uint8_t CommercialProximityValue(std::uint32_t type, int x, int z) { (void)type; (void)x; (void)z; return 0; }   // SL::spCommercialSim 0x14
     virtual std::int16_t ParkEffectValue(int x, int z) { (void)x; (void)z; return 0; }        // SL::spAuraSim 0x38 GetParkMap
     virtual std::int16_t LandmarkEffectValue(int x, int z) { (void)x; (void)z; return 0; }    // SL::spAuraSim 0x3c GetLandmarkMap
+    virtual int EmptyBuildingPoints(int x, int z) { (void)x; (void)z; return 0; }   // port (mod "realistic"): sc4/EmptyBuildings.h
     virtual std::uint8_t TransientEffectValue(int x, int z) { (void)x; (void)z; return 0; }   // SL::spAuraSim 0x34 GetTransientAuraGrid
     // the building development simulator's growth lock table (+0xd8 hash_map<GrowthProfile, day>, profile {developer, tract x,
     // tract z, stage}) and its lock duration in days (+0x104); 0 = not locked.

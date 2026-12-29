@@ -801,6 +801,9 @@ void cSC4GrowthDeveloper::DoIdle(std::uint32_t budgetMilliseconds) {
         for (int x = 0; x < desirabilityWorkMap_->GetTractCountX(); ++x)
             for (int z = 0; z < desirabilityWorkMap_->GetTractCountZ(); ++z)
                 data[static_cast<std::size_t>(x)][static_cast<std::size_t>(z)] = value;
+        if (const cSC4SimGrid<std::int16_t>* empty = g_host->EmptyBuildingMap(true))   // port (mod "realistic"); no curve
+            ProcessTwoGridsWithCallback<std::int16_t, std::int16_t>(
+                *desirabilityWorkMap_, *empty, [](std::int16_t& sum, std::int16_t points, void*) { sum = static_cast<std::int16_t>(sum + points); }, nullptr);
         mapUpdateStage_ = 3;
         break;
     }
@@ -1369,6 +1372,8 @@ std::int32_t cSC4GrowthDeveloper::EstimateDesirability(int x, int z) const {
     if (auraCurve68_ && g_host && g_host->Aura()) {
         if (auto* map = g_host->Aura()->Int8Map()) addShort(auraCurve68_, static_cast<float>(map->GetCellValue(x, z)));
     }
+    if (const auto* empty = g_host ? g_host->EmptyBuildingMap(false) : nullptr)   // port (mod "realistic")
+        value = static_cast<std::int16_t>(value + empty->GetCellValue(x, z));
     return value;
 }
 

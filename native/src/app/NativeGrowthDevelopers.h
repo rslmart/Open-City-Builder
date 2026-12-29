@@ -50,6 +50,7 @@ const sc4::TractGrowthAttemptRecord* NativeLastFailedBuild(int x, int z, std::ui
 // cSC4TractDeveloper::UpdatePopulation for one developer's tract (building development vslot 0x118 -> tract developer vslot 0x38).
 void NativeTractUpdatePopulation(void* developer, int tractX, int tractZ);
 void InstallTractDeveloperHost();
+const sc4::cSC4SimGrid<std::int16_t>* NativeEmptyBuildingMap(bool renew);   // port (mod "realistic"): IGrowthDeveloperHost::EmptyBuildingMap (NativeTractDevelopment.cpp)
 void TractDevelopmentCityClosed();   // the closing city's growth developer views (NativeTractDevelopment.cpp)
 void NativeDeclineReport();   // kit verb "decline": lots by state, abandonments and reoccupations
 void NativeGrowTractReport(std::uint32_t developerType, int cellX, int cellZ);   // kit verb "growtract": Grow on one cell's tract, with the outcome counts

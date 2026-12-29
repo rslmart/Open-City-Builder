@@ -843,6 +843,11 @@ bool NativeSetOldCity(bool foundedWithoutSlider) {
     gGameCapacities = gSliderOn && foundedWithoutSlider;
     return gGameCapacities != before;
 }
+bool NativeEmptyBuildingsOn() {   // realistic.noempty=1: a setting for test runs (WithLabSettings in BuiltinModList.cpp has the others)
+    if (!BuiltinModOn("realistic")) return false;
+    const auto setting = gCachedChoices.amounts.find("realistic.noempty");
+    return setting == gCachedChoices.amounts.end() || setting->second != 1;
+}
 bool NativeModsReadOnce(const cGZPersistResourceKey& key) { return gReadOnce.count({key.type, key.group, key.instance}) != 0; }
 bool NativeModsChangeCapacities() {   // the slider replaces the only other mod that does
     return !gGameCapacities && std::any_of(gPairChanges.begin(), gPairChanges.end(), [](const auto& change) { return change.first.second == 0x27812834; });

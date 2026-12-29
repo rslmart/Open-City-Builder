@@ -290,6 +290,8 @@ public:
     virtual IGrowthCrimeApi* Crime() = 0;                                     // SL::spCrimeSim
     virtual IGrowthDemandSimulatorApi* DemandSimulator() = 0;                 // SL::spDemandSim
     virtual IGrowthNeighborsApi* Neighbors() = 0;                             // SL::spNeighborsSim
+    // Port (mod "realistic", sc4/EmptyBuildings.h): the points the abandoned buildings take off; null with the mod off. `renew`: for the month's sum.
+    virtual const cSC4SimGrid<std::int16_t>* EmptyBuildingMap(bool renew) { (void)renew; return nullptr; }
 
     virtual std::int32_t SimDateNumber() = 0;                                 // simulator vslot 0x40
     virtual bool SimulatorPresent() = 0;                                      // SL::spSimulator != null

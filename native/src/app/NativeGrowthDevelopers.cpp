@@ -410,6 +410,7 @@ struct GrowthHost final : IGrowthDeveloperHost {
     IGrowthCrimeApi* Crime() override { return &g_crime; }
     IGrowthDemandSimulatorApi* DemandSimulator() override { return &g_demand; }
     IGrowthNeighborsApi* Neighbors() override { return &g_neighbors; }
+    const cSC4SimGrid<std::int16_t>* EmptyBuildingMap(bool renew) override { return NativeEmptyBuildingMap(renew); }
     std::int32_t SimDateNumber() override {
         auto* s = Component<cSC4Simulator>(sc4::CityComponent::Simulator, kGZCLSID_cSC4Simulator);
         return s ? static_cast<std::int32_t>(s->GetSimDateNumber()) : 0;
