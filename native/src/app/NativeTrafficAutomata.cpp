@@ -36,6 +36,7 @@
 #include "sc4/Vehicle.h"
 #include "sc4/VehicleManager.h"
 #include "sc4/OccupantManager.h"
+#include "sc4/FloraOccupant.h"
 #include "sc4/NetworkOccupant.h"
 #include "sc4/PowerPoleOccupant.h"
 #include "sc4/cSC4SimGrid.h"
@@ -723,6 +724,35 @@ std::string NativeJunctionKind(int x, int z) {
     const std::string kind = map->JunctionKind(x, z, entries, simulator->GetConnectionCount(1, x, z) > 2);
     // a ring just laid through a traffic circle: a circle until the next traffic step, as its capacity, lights and look are
     return kind != "Traffic circle" && simulator->Roundabout(x, z) ? "Roundabout" : kind;
+}
+
+// Kit command `roadcells X0 Z0 X1 Z1` (read-only): every road junction of a rectangle (of one cell: the cell whatever it is), with its
+// capacity, its traffic, its pothole, the cars on it now, the plants on it and on the cells round it, and whether it is a traffic circle.
+void NativeRoadCellReport(int x0, int z0, int x1, int z1) {
+    auto* simulator = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator);
+    auto* map = Component<cSC4TrafficNetworkMap>(CityComponent::TrafficNetwork);
+    cISC4OccupantManager* occupants = Component<cISC4OccupantManager>(CityComponent::OccupantManager);
+    if (!simulator || !map || !occupants) { std::printf("roadcells: no city\n"); return; }
+    const auto plants = [&](int x, int z, int round) {
+        const int a[2] = {x - round, z - round}, b[2] = {x + round, z + round};
+        OccupantList found;
+        if (!occupants->GetOccupantsByStandardCityCells(found, a, b, kOccupantTypeFlora, 0xffffffffu)) return 0;
+        const int count = int(std::distance(found.begin(), found.end()));
+        occupants->ReleaseOccupantList(found);
+        return count;
+    };
+    for (int z = z0; z <= z1; ++z)
+        for (int x = x0; x <= x1; ++x) {
+            ITrafficNetworkMapOccupant* view = map->FindNetworkOccupant(x, z, 0x1c49u, false);
+            cSC4NetworkOccupant* piece = view ? view->AsOccupant()->AsNetworkOccupant() : nullptr;
+            const int links = simulator->GetConnectionCount(1, x, z);
+            if (!piece || (links < 3 && (x0 != x1 || z0 != z1))) continue;
+            const TrafficTileInfo* tile = map->GetTileInfoByNetwork(view);
+            std::printf("roadcell %d,%d links %d capacity %ld traffic %ld pothole %d cars %zu flora %d round %d circle %s\n", x, z, links,
+                        std::lround(simulator->GetCapacity(1, x, z)), std::lround(simulator->GetVolumeMap(1)->GetCellValue(x, z)),
+                        simulator->IsRoadDamaged(x, z) ? 1 : 0, tile ? tile->automata.size() : 0, plants(x, z, 0), plants(x, z, 1),
+                        piece->IsTrafficCircle() ? "is" : piece->CanBeTrafficCircle() ? "can" : "no");
+        }
 }
 
 // Kit command `netconn X0 Z0 X1 Z1` (read-only): what the traffic simulator holds for each cell, after `netcells` printed the
