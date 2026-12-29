@@ -14,17 +14,25 @@
 #include "platform/CityLock.h"
 #include "sc4/PropDeveloper.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <list>
 #include <map>
 #include <memory>
+#include <random>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
+#include "platform/CrtRand.h"
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
 #include "rz/cRZRandom.h"
+#include "sc4/DBSegment.h"
 #include "sc4/SCPropertyHelp.h"
 
 namespace {
@@ -51,8 +59,20 @@ namespace {
 // ----------------------------------------------------------------------------------------- fake prop occupant
 struct FakeOccupant;
 
+// What a save stream gets for a prop: the test's stream writes its number (the class id).
+struct FakeSaved final : cIGZSerializable {
+    std::uint32_t number = 0;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+    bool Write(cIGZOStream&) const override { return true; }
+    bool Read(cIGZIStream&) override { return true; }
+    std::uint32_t GetGZCLSID() const override { return number; }
+};
+
 struct FakeProp final : cISC4PropOccupant {
     FakeOccupant* owner = nullptr;
+    FakeSaved saved;
     std::uint32_t propType = 0x2977aa47;
     std::uint32_t state = 0;
     std::uint32_t timerBits = 0;
@@ -66,6 +86,10 @@ struct FakeProp final : cISC4PropOccupant {
     int refs = 1;
 
     bool QueryInterface(std::uint32_t iid, void** out) override {
+        if (iid == kGZIID_cIGZSerializable) {
+            *out = static_cast<cIGZSerializable*>(&saved);
+            return true;
+        }
         if (iid != 1 && iid != kGZIID_cISC4PropOccupant) return false;
         *out = this;
         AddRef();
@@ -1568,6 +1592,250 @@ void TestStreams() {
     fixture.Drop(developer);
 }
 
+// A save stream in memory that writes an object as its number.
+struct NumberStream final : cISC4DBSegmentOStream {
+    PortMemoryOStream to;
+    bool QueryInterface(std::uint32_t iid, void** out) override {
+        *out = static_cast<cISC4DBSegmentOStream*>(this);
+        return iid == kGZIID_cISC4DBSegmentOStream;
+    }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+    void Flush() override {}
+    bool SetSint8(std::int8_t v) override { return to.SetSint8(v); }
+    bool SetUint8(std::uint8_t v) override { return to.SetUint8(v); }
+    bool SetSint16(std::int16_t v) override { return to.SetSint16(v); }
+    bool SetUint16(std::uint16_t v) override { return to.SetUint16(v); }
+    bool SetSint32(std::int32_t v) override { return to.SetSint32(v); }
+    bool SetUint32(std::uint32_t v) override { return to.SetUint32(v); }
+    bool SetSint64(std::int64_t v) override { return to.SetSint64(v); }
+    bool SetUint64(std::uint64_t v) override { return to.SetUint64(v); }
+    bool SetFloat32(float v) override { return to.SetFloat32(v); }
+    bool SetFloat64(double v) override { return to.SetFloat64(v); }
+    bool SetRZCharStr(const char* v) override { return to.SetRZCharStr(v); }
+    bool SetGZStr(const cIGZString& v) override { return to.SetGZStr(v); }
+    bool SetGZSerializable(const cIGZSerializable& object) override { return to.SetGZSerializable(object); }
+    bool SetVoid(const void* source, std::uint32_t n) override { return to.SetVoid(source, n); }
+    bool GetError() const override { return false; }
+    void SetUserData(cIGZVariant*) override {}
+    cIGZVariant* GetUserData() override { return nullptr; }
+    bool Open(cISC4DBSegment*, const cGZPersistResourceKey&, bool) override { return true; }
+    bool Close() override { return true; }
+    bool IsOpen() override { return true; }
+    cIGZPersistDBSerialRecord* GetRecord() override { return nullptr; }
+    cISC4DBSegment* GetSegment() override { return nullptr; }
+    bool WriteGZSerializable(const cIGZSerializable* object) override {
+        return to.SetUint32(object ? object->GetGZCLSID() : 0);
+    }
+    bool WriteResKey(const cGZPersistResourceKey&) override { return true; }
+    bool WriteVariant(const cIGZVariant&) override { return true; }
+};
+
+// The developer's lists kept plainly, as the original does: a removal searches for the prop's first entry and erases it.
+struct PlainLists {
+    std::vector<cISC4PropOccupant*> state;
+    std::unordered_map<std::uint32_t, std::list<cISC4PropOccupant*>> effects;
+    std::list<cISC4PropOccupant*> time, date, power, sign;
+    std::uint32_t index = 0, mode = 0, batch = 0;
+
+    template <class List> static bool Erase(List& list, cISC4PropOccupant* prop) {
+        const auto it = std::find(list.begin(), list.end(), prop);
+        if (it == list.end()) return false;
+        list.erase(it);
+        return true;
+    }
+    int Count(const cISC4PropOccupant* prop) const {
+        std::ptrdiff_t n = std::count(state.begin(), state.end(), prop);
+        for (const auto* list : {&time, &date, &power, &sign}) n += std::count(list->begin(), list->end(), prop);
+        for (const auto& entry : effects) n += std::count(entry.second.begin(), entry.second.end(), prop);
+        return static_cast<int>(n);
+    }
+    // What a save holds from the animation state on.
+    std::vector<unsigned char> Bytes(bool night) const {
+        PortMemoryOStream out;
+        const auto write = [&out](const auto& list) {
+            out.SetUint32(static_cast<std::uint32_t>(list.size()));
+            for (cISC4PropOccupant* prop : list) out.SetUint32(static_cast<FakeProp*>(prop)->saved.number);
+        };
+        for (std::uint32_t value : {index, mode, batch, 0u}) out.SetUint32(value);
+        out.SetUint8(night ? 1 : 0);
+        write(state);
+        out.SetUint32(static_cast<std::uint32_t>(effects.size()));
+        for (const auto& entry : effects) {
+            out.SetUint32(entry.first);
+            write(entry.second);
+        }
+        write(time);
+        write(date);
+        write(power);
+        out.SetUint8(1);   // signs visible
+        write(sign);
+        return out.bytes();
+    }
+};
+
+// Random inserts (a prop may be in several lists, and twice in one), removals (also of props that are not listed), shuffles and
+// animation ticks: the developer's lists, its saves and the props' references are always those of the plain lists.
+void TestRemovalsMatchPlainErase() {
+    Fixture fixture;
+    auto* developer = fixture.MakeDeveloper();
+    CHECK(developer->Init());
+    PlainLists plain;
+    std::mt19937 random(20261229);
+    enum { kState = 1, kTime = 2, kDate = 4, kPower = 8, kSign = 16, kEffect = 32 };
+    const float window[2] = {6.0f, 18.0f};
+    std::vector<FakeOccupant*> props;
+    for (std::uint32_t i = 0; i < 192; ++i) {
+        FakeOccupant* prop = fixture.MakeProp((i & kSign) ? kPropTypeSignpost : 0x2977aa47, 0.0f, 0.0f, 0.0f);
+        prop->prop.saved.number = i + 1;
+        if (i & kState) AddByte(prop->holder, kPropPropertyNightState, 1);
+        if (i & kTime) AddFloatArray(prop->holder, kPropPropertyTimeWindow, window, 2);
+        if (i & kDate) AddUint(prop->holder, kPropPropertyDatePropType, 0x5001);
+        if (i & kPower) AddByte(prop->holder, kPropPropertyPowerTimer, 1);
+        if (i & kEffect) AddUint(prop->holder, kPropPropertyEffectId, 0x100 + i % 5);
+        props.push_back(prop);
+    }
+    std::size_t twice = 0;
+    for (int step = 0; step < 60000; ++step) {
+        const std::uint32_t i = random() % props.size();
+        FakeOccupant* occupant = props[i];
+        cISC4PropOccupant* prop = &occupant->prop;
+        const std::uint32_t effect = 0x100 + i % 5;
+        if (random() % 2 == 0) {
+            developer->HandleInsertOccupant(occupant);
+            if (i & kState) plain.state.push_back(prop);
+            if (i & kEffect) plain.effects[effect].push_back(prop);
+            if (i & kTime) plain.time.push_back(prop);
+            if (i & kDate) plain.date.push_back(prop);
+            if (i & kPower) plain.power.push_back(prop);
+            if (i & kSign) plain.sign.push_back(prop);
+            if (std::count(plain.time.begin(), plain.time.end(), prop) > 1) ++twice;
+        } else {
+            developer->HandleRemoveOccupant(occupant);
+            PlainLists::Erase(plain.state, prop);
+            const auto it = plain.effects.find(effect);
+            if ((i & kEffect) && it != plain.effects.end() && PlainLists::Erase(it->second, prop) && it->second.empty())
+                plain.effects.erase(it);
+            PlainLists::Erase(plain.time, prop);
+            PlainLists::Erase(plain.date, prop);
+            PlainLists::Erase(plain.power, prop);
+            PlainLists::Erase(plain.sign, prop);
+        }
+        CHECK(occupant->prop.refs == 1 + plain.Count(prop));
+        // The first half reads often, the second hardly ever (the lists then compact by themselves).
+        const std::uint32_t reads = step < 30000 ? 8 : 15000;
+        if (random() % (reads * 4) == 0) {   // a shuffle, from the same random state for both
+            cRZMessage2Standard lights;
+            lights.SetType(random() % 2 ? kPropMessageLightsOn : kPropMessageLightsOff);
+            const std::uint32_t seed = platform::CrtRandState();
+            CHECK(developer->DoMessage(&lights));
+            const std::uint32_t after = platform::CrtRandState();
+            platform::CrtSrand(seed);
+            for (std::size_t k = 1; k < plain.state.size(); ++k)
+                std::swap(plain.state[k], plain.state[static_cast<std::size_t>(platform::CrtRand()) % (k + 1)]);
+            CHECK(platform::CrtRandState() == after);
+            plain.index = 0;
+            plain.mode = developer->IsNight() ? 1 : 2;
+            plain.batch = static_cast<std::uint32_t>((plain.state.size() + 7) / 8);
+        }
+        if (random() % reads == 0 && plain.mode != 0) {   // an animation tick: the next eighth
+            for (FakeOccupant* p : props) p->prop.state = 7;   // the tick sets 0 or 1
+            std::vector<bool> changed(props.size());
+            developer->DoAnimationTick(kPropAnimationStepSeconds + 1);
+            std::uint32_t end = plain.index + plain.batch;
+            if (plain.state.size() < end) {
+                plain.mode = 0;
+                end = static_cast<std::uint32_t>(plain.state.size());
+            }
+            for (; plain.index < end; ++plain.index) changed[static_cast<FakeProp*>(plain.state[plain.index])->saved.number - 1] = true;
+            for (std::size_t p = 0; p < props.size(); ++p) CHECK((props[p]->prop.state != 7) == changed[p]);
+        }
+        if (random() % reads == 0 || step == 59999) {
+            NumberStream stream;
+            CHECK(developer->Write(stream));
+            const std::vector<unsigned char>& bytes = stream.to.bytes();
+            CHECK(bytes.size() > 41 && std::vector<unsigned char>(bytes.begin() + 41, bytes.end()) == plain.Bytes(developer->IsNight()));
+            CHECK(developer->StateProps() == plain.state);
+            CHECK(std::equal(developer->TimeProps().begin(), developer->TimeProps().end(), plain.time.begin(), plain.time.end()));
+        }
+        if (g_failures > 20) break;
+    }
+    CHECK(twice > 0);
+    fixture.Drop(developer);
+}
+
+// Printed, not checked: removals at the size of a full 1024-cell city (its save: 158,178 state, 485,140 timed and 196,060 power
+// props, 185,548 of them timed too). Only with SC4_TEST_TIMES set.
+void PrintRemovalTimes() {
+    using Clock = std::chrono::steady_clock;
+    const auto since = [](Clock::time_point start) { return std::chrono::duration<double, std::micro>(Clock::now() - start).count(); };
+    Fixture fixture;
+    auto* developer = fixture.MakeDeveloper();
+    CHECK(developer->Init());
+    PlainLists plain;
+    const float window[2] = {6.0f, 18.0f};
+    enum Kind { kStateProp, kTimeProp, kTimePowerProp, kPowerProp };
+    std::vector<std::pair<FakeOccupant*, Kind>> props;
+    for (const auto& [kind, count] : {std::pair{kStateProp, 158178}, std::pair{kTimeProp, 299592}, std::pair{kTimePowerProp, 185548},
+                                      std::pair{kPowerProp, 10512}})
+        for (std::size_t i = 0; i < static_cast<std::size_t>(count); ++i) {
+            FakeOccupant* prop = fixture.MakeProp(0x2977aa47, 0.0f, 0.0f, 0.0f);
+            if (kind == kStateProp) AddByte(prop->holder, kPropPropertyNightState, 1);
+            if (kind == kTimeProp || kind == kTimePowerProp) AddFloatArray(prop->holder, kPropPropertyTimeWindow, window, 2);
+            if (kind == kPowerProp || kind == kTimePowerProp) AddByte(prop->holder, kPropPropertyPowerTimer, 1);
+            props.emplace_back(prop, kind);
+        }
+    std::mt19937 random(1024);
+    std::shuffle(props.begin(), props.end(), random);
+    auto start = Clock::now();
+    for (const auto& [prop, kind] : props) developer->HandleInsertOccupant(prop);
+    const double inserted = since(start);
+    for (const auto& [prop, kind] : props) {
+        if (kind == kStateProp) plain.state.push_back(&prop->prop);
+        if (kind == kTimeProp || kind == kTimePowerProp) plain.time.push_back(&prop->prop);
+        if (kind == kPowerProp || kind == kTimePowerProp) plain.power.push_back(&prop->prop);
+    }
+    std::printf("removals with %zu state, %zu time and %zu power props (an insert takes %.2f us):\n", plain.state.size(), plain.time.size(),
+                plain.power.size(), inserted / static_cast<double>(props.size()));
+    std::shuffle(props.begin(), props.end(), random);
+    props.resize(5400);   // as many as a long step has
+    double state = 0, time = 0, power = 0;
+    for (const auto& [prop, kind] : props) {
+        if (kind == kStateProp) {
+            start = Clock::now();
+            PlainLists::Erase(plain.state, &prop->prop);
+            state += since(start);
+        }
+        if (kind == kTimeProp || kind == kTimePowerProp) {
+            start = Clock::now();
+            PlainLists::Erase(plain.time, &prop->prop);
+            time += since(start);
+        }
+        if (kind == kPowerProp || kind == kTimePowerProp) {
+            start = Clock::now();
+            PlainLists::Erase(plain.power, &prop->prop);
+            power += since(start);
+        }
+    }
+    const auto n = [&props](auto... kinds) {
+        return static_cast<double>(std::count_if(props.begin(), props.end(), [=](const auto& p) { return ((p.second == kinds) || ...); }));
+    };
+    const double each = static_cast<double>(props.size());
+    std::printf("  plain search and erase: state %.1f us, time %.1f us, power %.1f us each; %.1f us a prop\n", state / n(kStateProp),
+                time / n(kTimeProp, kTimePowerProp), power / n(kPowerProp, kTimePowerProp), (state + time + power) / each);
+    start = Clock::now();
+    for (const auto& [prop, kind] : props) developer->HandleRemoveOccupant(prop);
+    const double removed = since(start);
+    start = Clock::now();
+    const bool same = developer->StateProps() == plain.state;
+    const double read = since(start);
+    std::printf("  the developer: %.2f us a prop; the next read of the state list %.0f us\n", removed / each, read);
+    CHECK(same);
+    CHECK(std::equal(developer->TimeProps().begin(), developer->TimeProps().end(), plain.time.begin(), plain.time.end()));
+    CHECK(std::equal(developer->PowerProps().begin(), developer->PowerProps().end(), plain.power.begin(), plain.power.end()));
+    fixture.Drop(developer);
+}
+
 void TestShutdownReleasesProps() {
     Fixture fixture;
     auto* developer = fixture.MakeDeveloper();
@@ -1607,6 +1875,8 @@ int main() {
     TestUpdateAllOptionalProps();
     TestStreams();
     TestShutdownReleasesProps();
+    TestRemovalsMatchPlainErase();
+    if (std::getenv("SC4_TEST_TIMES")) PrintRemovalTimes();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;
