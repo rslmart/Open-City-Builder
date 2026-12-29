@@ -554,13 +554,14 @@ int main() {
         }
         const Key traffic{kExemplarType, 0xe7e2c2db, 0xc9133286};
         std::vector<std::uint8_t> trafficBytes;
-        Record tuning, tuned;   // the traffic tuning: the curve kept for stations, lines and the map is the shipped one, nothing else differs
+        Record tuning, tuned;   // the traffic tuning: the curve kept for stations, lines and the map is the shipped one, the trip limit is 7 minutes, nothing else differs
         CHECK(game.load(traffic, trafficBytes) && Parse(trafficBytes, tuning));
         CHECK(Parse(Encode(out[traffic]), tuned) && tuned.Find(0x4f43b9b9) && tuning.Find(0xa92356b9));
         if (failures) return 1;
         CHECK(tuned.Find(0x4f43b9b9)->values == tuning.Find(0xa92356b9)->values);
         for (const Property& p : tuning.properties)
-            CHECK(p.id == 0xa92356b9 || tuned.Find(p.id)->values == p.values);
+            CHECK(p.id == 0xa92356b9 || p.id == 0xa92356ba || tuned.Find(p.id)->values == p.values);
+        CHECK(tuned.Find(0xa92356ba) && tuned.Find(0xa92356ba)->values == std::vector<double>{7});
         for (auto& [key, record] : out) {
             if (key == traffic) continue;
             std::vector<std::uint8_t> bytes;
