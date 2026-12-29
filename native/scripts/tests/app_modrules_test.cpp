@@ -4,6 +4,7 @@
 // slider amounts (clamped to the range and step, shown with their format); the player's choices file; and a mod that
 // shares another's amount and needs it on.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -15,6 +16,7 @@
 #include "app/BuiltinModList.h"
 #include "app/ModRules.h"
 #include "dbpf/DBPFReader.h"
+#include "sc4/SC4UI.h"
 
 using namespace native::mods;
 
@@ -83,6 +85,47 @@ std::vector<double> Values(std::map<Key, Record>& records, const Key& key, std::
     return p ? p->values : std::vector<double>{};
 }
 
+}  // namespace
+
+namespace {
+// ---- the data maps' colours (built-in mod "mapcolours"): the rule of MODERN_UI_PLAN 1.2. Sight after Machado, Oliveira and Fernandes
+// 2009 at full strength in linear RGB (0 normal, 1 protan, 2 deutan, 3 tritan); distance CIE76 in Lab (D65), the smallest of all pairs.
+std::array<double, 3> SeenLab(std::uint32_t colour, int sight) {
+    static const double kSight[3][3][3] = {{{0.152286, 1.052583, -0.204868}, {0.114503, 0.786281, 0.099216}, {-0.003882, -0.048116, 1.051998}},
+                                           {{0.367322, 0.860646, -0.227968}, {0.280085, 0.672501, 0.047413}, {-0.011820, 0.042940, 0.968881}},
+                                           {{1.255528, -0.076749, -0.178779}, {-0.078411, 0.930809, 0.147602}, {0.004733, 0.691367, 0.303900}}};
+    double l[3], v[3];
+    for (int i = 0; i < 3; ++i) {
+        const double c = ((colour >> (16 - 8 * i)) & 255) / 255.0;
+        l[i] = v[i] = c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+    }
+    for (int i = 0; sight && i < 3; ++i)
+        v[i] = std::clamp(kSight[sight - 1][i][0] * l[0] + kSight[sight - 1][i][1] * l[1] + kSight[sight - 1][i][2] * l[2], 0.0, 1.0);
+    const auto f = [](double t) { return t > 0.008856 ? std::cbrt(t) : 7.787 * t + 16.0 / 116; };
+    const double x = f((0.4124564 * v[0] + 0.3575761 * v[1] + 0.1804375 * v[2]) / 0.95047), y = f(0.2126729 * v[0] + 0.7151522 * v[1] + 0.0721750 * v[2]),
+                 z = f((0.0193339 * v[0] + 0.1191920 * v[1] + 0.9503041 * v[2]) / 1.08883);
+    return {116 * y - 16, 500 * (x - y), 200 * (y - z)};
+}
+double Apart(const std::vector<std::uint32_t>& colours, int sight) {
+    double least = 1e9;
+    for (std::size_t a = 0; a < colours.size(); ++a)
+        for (std::size_t b = a + 1; b < colours.size(); ++b) {
+            const auto p = SeenLab(colours[a], sight), q = SeenLab(colours[b], sight);
+            least = std::min(least, std::sqrt((p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1]) + (p[2] - q[2]) * (p[2] - q[2])));
+        }
+    return least;
+}
+// A map's colours: the legend's (zeros left out, no alpha) and the scale's stops that are not zero
+struct MapColours { std::vector<std::uint32_t> legend, scale; };
+MapColours ColoursOf(Record& record) {
+    MapColours out;
+    if (const Property* p = record.Find(0x4a0b47f2))
+        for (double v : p->values) if (v != 0) out.legend.push_back(static_cast<std::uint32_t>(v) & 0xffffff);
+    if (const Property* p = record.Find(0x4a0b47e4))
+        for (std::size_t i = 0; i + 1 < p->values.size(); i += 2)
+            if (p->values[i + 1] != 0) out.scale.push_back(static_cast<std::uint32_t>(p->values[i + 1]));
+    return out;
+}
 }  // namespace
 
 int main() {
@@ -506,6 +549,67 @@ int main() {
         }
         CHECK(largestClaim == 20009);   // of the 20,480 a month gives at most
         CHECK(buildings == (std::map<double, int>{{0x1010, 89}, {0x1020, 68}, {0x3320, 60}, {0x3330, 64}, {0x4200, 35}, {0x4300, 25}, {0x4400, 27}}));
+        // ---- Clearer Map Colours: off, the maps are the game's own; on, 32 of the 48 maps change, in their scale and legend only
+        CHECK(BuildRecords(Choices{}, game).empty());
+        Choices colours;
+        colours.on = {"mapcolours"};
+        std::map<Key, Record> maps = BuildRecords(colours, game, &log);
+        CHECK(log.empty() && maps.size() == 32);   // every map the rules name is there, and each is one of the list
+        int views = 0, withTwo = 0, underBefore = 0, underAfter = 0;
+        for (std::uint32_t instance : groups[kExemplarType ^ 0x690f693f]) {
+            if (instance >> 8 != 0x4a0b68) continue;
+            const Key key{kExemplarType, 0x690f693f, instance};
+            std::vector<std::uint8_t> bytes;
+            Record shipped;
+            CHECK(game.load(key, bytes) && Parse(bytes, shipped));
+            ++views;
+            Record& now = maps.count(key) ? maps[key] : shipped;
+            for (bool on : {false, true}) {   // under the limit: 10 apart or more in normal sight, less in a simulated one
+                const MapColours c = ColoursOf(on ? now : shipped);
+                const std::vector<std::uint32_t>& told = c.legend.size() >= 2 ? c.legend : c.scale;
+                if (told.size() < 2) continue;
+                const bool under = Apart(told, 0) >= 10 && std::min({Apart(told, 1), Apart(told, 2), Apart(told, 3)}) < 10;
+                if (!on) ++withTwo, underBefore += under;
+                else underAfter += under;
+            }
+            if (!maps.count(key)) continue;
+            for (const Property& p : shipped.properties)
+                if (p.id != 0x4a0b47e4 && p.id != 0x4a0b47f2) CHECK(now.Find(p.id) && now.Find(p.id)->values == p.values);
+            CHECK(now.properties.size() == shipped.properties.size());
+            // a pair: the scale's drawn colours, each once, are the legend's in its order
+            const MapColours c = ColoursOf(now);
+            std::vector<std::uint32_t> drawn;
+            for (std::uint32_t v : c.scale)
+                if (v >> 24 && (drawn.empty() || drawn.back() != (v & 0xffffff))) drawn.push_back(v & 0xffffff);
+            CHECK(drawn == c.legend && c.legend.size() >= 5);
+            // the legend stands for equal steps of the scale, from its first drawn place (from 0 when that is 0 or 1) to its last:
+            // the game's own palette has the legend's colour at each. The ten volume maps are the one exception: they are in
+            // bands, as the game's own are, and a band falls between two of those places
+            const std::uint32_t view = instance - 0x4a0b6800;
+            const bool volume = view >= 0x4c && view <= 0x55;
+            const Property* scale = now.Find(0x4a0b47e4);
+            if (!volume && scale) {
+                const std::vector<std::uint32_t> stops(scale->values.begin(), scale->values.end());
+                std::uint32_t palette[256];
+                nSC4UI::InterpolateRampToPalette(palette, 256, stops.data(), static_cast<int>(stops.size()));
+                std::size_t i = 0;
+                while (i + 2 < stops.size() && !(stops[i + 1] >> 24)) i += 2;
+                const double low = stops[i], high = stops[stops.size() - 2], first = low <= 1 ? 0 : low;
+                for (std::size_t k = 0; k < c.legend.size(); ++k) {
+                    const auto at = static_cast<int>(std::max(low, std::floor(first + k * (high - first) / (c.legend.size() - 1) + 0.5)));
+                    CHECK(palette[at] >> 24 && (palette[at] & 0xffffff) == c.legend[k]);
+                }
+            }
+            // much of it is bad in fire, air, traffic, water and garbage (a warm high end), good or neither in all others (blue)
+            const bool bad = view == 0x05 || view == 0x08 || view == 0x09 || view == 0x18 || view == 0x19;
+            CHECK(((c.legend.back() >> 16) > (c.legend.back() & 255)) == bad);
+            if (volume || view == 0x09)   // drawn on roads: both ends stand off grey asphalt and a dark roof in every sight
+                for (std::uint32_t end : {c.legend.front(), c.legend.back()})
+                    for (std::uint32_t ground : {0x6e6e6eu, 0x3a332eu})
+                        for (int sight = 0; sight < 4; ++sight) CHECK(Apart({end, ground}, sight) >= 45);
+            for (int sight = 0; sight < 4; ++sight) CHECK(Apart(c.legend, sight) >= 15);   // the plan's mark for the new colours
+        }
+        CHECK(views == 48 && withTwo == 42 && underBefore == 32 && underAfter == 0);
     } else {
         std::printf("app_modrules: SC4_TEST_GAME_DIR not set, the rules were not checked against the game's data\n");
     }

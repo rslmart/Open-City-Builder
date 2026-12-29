@@ -233,6 +233,52 @@ std::vector<Rule> BusierStreets() {
     return rules;
 }
 
+// Clearer Map Colours: the data maps' scales (place, colour stops) and legends, a pair for each map and the same colours in both
+// (the game reads them apart). Orange to brown: bad, or much of something bad; blue: good, or much of something that is neither
+// (violet at the top of the volume maps); light: the middle, or little. Maps drawn on roads end bright, not dark. Written and
+// checked by plans/open-city-builder/ocb-bench/mapcolours.py, which reads these lines back.
+constexpr std::uint32_t kMapScale = 0x4a0b47e4, kMapLegend = 0x4a0b47f2;
+
+Rule Colours(std::vector<std::uint32_t> views, std::uint32_t property, std::vector<double> values) {
+    Rule r = Set(0x690f693f, 0, property, kUint32, true, std::move(values));
+    for (std::uint32_t& view : views) view += 0x4a0b6800;   // the view's exemplar
+    r.select.instances = std::move(views);
+    return r;
+}
+
+std::vector<Rule> MapColours() {
+    return {// mapcolours.py --emit: begin
+            Colours({0x01}, kMapScale, {0, 0, 1, 0x996b340c, 51, 0x99d17a17, 102, 0x99f8d39b, 153, 0x99bcd6ef, 204,
+                    0x993f7fcb, 255, 0x990a2a66}),
+            Colours({0x02}, kMapScale, {0, 0x996b340c, 51, 0x99d17a17, 102, 0x99f8d39b, 153, 0x99bcd6ef, 204, 0x993f7fcb,
+                    255, 0x990a2a66}),
+            Colours({0x1b, 0x1c}, kMapScale, {0, 0x006b340c, 10, 0x666b340c, 48, 0x66d17a17, 86, 0x66f8d39b, 124,
+                    0x66bcd6ef, 162, 0x663f7fcb, 200, 0x660a2a66}),
+            Colours({0x28, 0x29, 0x2a, 0x32, 0x33, 0x34, 0x35, 0x36, 0x3c, 0x3d, 0x3e, 0x3f}, kMapScale, {128, 0x996b340c,
+                    148, 0x99d17a17, 168, 0x99f8d39b, 188, 0x99bcd6ef, 208, 0x993f7fcb, 228, 0x990a2a66}),
+            Colours({0x09}, kMapScale, {0, 0x000db6ff, 1, 0x990db6ff, 64, 0x99a6e4ff, 128, 0x99fff6d5, 191, 0x99ffc21f, 255,
+                    0x99ff6a00}),
+            Colours({0x08, 0x18}, kMapScale, {128, 0, 142, 0x99fbecc8, 165, 0x99f5c36b, 187, 0x99e3912a, 210, 0x99b9650f,
+                    232, 0x9986440c, 255, 0x994f2708}),
+            Colours({0x19}, kMapScale, {128, 0, 167, 0x99fbecc8, 185, 0x99f5c36b, 202, 0x99e3912a, 220, 0x99b9650f, 237,
+                    0x9986440c, 255, 0x994f2708}),
+            Colours({0x05}, kMapScale, {0, 0, 5, 0x99fbecc8, 44, 0x99f5c36b, 83, 0x99e3912a, 122, 0x99b9650f, 161,
+                    0x9986440c, 200, 0x994f2708}),
+            Colours({0x20}, kMapScale, {0, 0, 20, 0x99eaf2fb, 36, 0x99b0cbea, 52, 0x9974a3d8, 68, 0x993273bc, 84,
+                    0x99124284, 100, 0x99041a42}),
+            Colours({0x4c, 0x4d, 0x4e, 0x4f, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55}, kMapScale, {0, 0x00eefaff, 1, 0x30eefaff,
+                    2, 0x99eefaff, 10, 0x99eefaff, 11, 0xbb6ae4ff, 31, 0xbb6ae4ff, 32, 0xbb1aadf5, 73, 0xbb1aadf5, 74,
+                    0xbb5276fb, 148, 0xbb5276fb, 149, 0xbbb400d4, 255, 0xbbb400d4}),
+            Colours({0x01, 0x02, 0x1b, 0x1c, 0x28, 0x29, 0x2a, 0x32, 0x33, 0x34, 0x35, 0x36, 0x3c, 0x3d, 0x3e, 0x3f},
+                    kMapLegend, {0x996b340c, 0x99d17a17, 0x99f8d39b, 0x99bcd6ef, 0x993f7fcb, 0x990a2a66, 0, 0, 0}),
+            Colours({0x09}, kMapLegend, {0x990db6ff, 0x99a6e4ff, 0x99fff6d5, 0x99ffc21f, 0x99ff6a00, 0, 0, 0, 0}),
+            Colours({0x05, 0x08, 0x18, 0x19}, kMapLegend, {0x99fbecc8, 0x99f5c36b, 0x99e3912a, 0x99b9650f, 0x9986440c,
+                    0x994f2708, 0, 0, 0}),
+            Colours({0x20}, kMapLegend, {0x99eaf2fb, 0x99b0cbea, 0x9974a3d8, 0x993273bc, 0x99124284, 0x99041a42, 0, 0, 0}),
+            Colours({0x4c, 0x4d, 0x4e, 0x4f, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55}, kMapLegend, {0x99eefaff, 0x996ae4ff,
+                    0x991aadf5, 0x995276fb, 0x99b400d4, 0, 0, 0, 0})};   // mapcolours.py --emit: end
+}
+
 Amount MakeAmount(const char* label, const char* format, double min, double max, double step, double def, double shipped,
                   double modded, double scale = 1, bool thousands = false) {
     Amount a;
@@ -377,6 +423,10 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "buildings by their size: fewer people in low- and medium-wealth homes, more jobs in offices and industry; above 0% it "
          "replaces the Industry Jobs Multiplier. Standing buildings follow after about a month. Takes effect when the game starts.",
          kCity, MakeAmount("People and jobs", "%.0f%%", 0, 100, 10, 0, 0, 100), RealisticCity(), nullptr, false, true},
+        {"mapcolours", "Clearer Map Colours",
+         "The data maps use blue to orange instead of red to green, so that they can also be read with colour blindness: orange "
+         "and brown for what is bad, blue for what is good, light in between. Takes effect when the game starts.",
+         kCity, {}, MapColours()},
         {"routebatches", "Traffic on Several Cores",
          "Finds the routes of up to 256 homes together, on several processor cores, instead of one home after another, and aims to "
          "finish the route searches in about half as many game days: new roads and workplaces are taken up in little more than half "
@@ -493,7 +543,7 @@ int ModSlot(const std::string& key) {
                                         "camdemand", "cambudget", "campolice", "camresidential", "camutilities", "camplaystyle",
                                         "fastcheetah", "giantcities", "smoothframes", "moderncamera", "hugegrowth",
                                         "keptshadows", "simthread", "realistic", "busierstreets", "routebatches",
-                                        "lotfill"};
+                                        "lotfill", "mapcolours"};
     for (int i = 0; i < static_cast<int>(std::size(slots)); ++i)
         if (key == slots[i]) return i;
     return -1;
