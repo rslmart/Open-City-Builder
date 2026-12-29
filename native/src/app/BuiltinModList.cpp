@@ -443,11 +443,11 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "rate takes that long to count. A small one-way roundabout (2x2 to 5x5 cells; a 4x4 or 5x5 with nothing built in its middle) "
          "loses no road capacity as other junctions do. "
          "A highway ramp of one lane carries 1,200 cars instead of 4,000, and where a highway crosses a road on a bridge each has its "
-         "own traffic, for routes and jams; the figures shown there are for both. Roads filled beyond their capacity get much slower, and people travel up to 7 minutes to work instead of 6. "
+         "own traffic, for routes and jams; the figures shown there are for both. Roads filled beyond their capacity get much slower, and a trip to work or with freight may take up to 7 minutes instead of 6. "
          "Pointing at a road names its junction. Schools, "
          "hospitals, landmarks, power plants and other placed buildings offer jobs in realistic numbers, and every building's jobs of each wealth reach the commute. The slider does the same for zoned "
          "buildings by their size: fewer people in low- and medium-wealth homes, more jobs in offices and industry; above 0% it "
-         "replaces the Industry Jobs Multiplier. A city founded without the slider keeps the game's numbers in its buildings, new ones too, and only its demand changes. Not made to go with CAM Demand, which sets some of the same demand. Takes effect when the game starts.",
+         "replaces the Industry Jobs Multiplier. A city founded without the slider, or saved once with it at 0%, keeps the game's numbers in its zoned buildings, new ones too; there the slider changes demand only. Not made to go with CAM Demand, which sets some of the same demand. Takes effect when the game starts.",
          kCity, MakeAmount("People and jobs", "%.0f%%", 0, 100, 10, 100, 0, 100), RealisticCity(), nullptr, false, true},
         {"mapcolours", "Clearer Map Colours",
          "The data maps use blue to orange instead of red to green, so that they can also be read with colour blindness: orange "
