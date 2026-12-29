@@ -41,7 +41,6 @@ struct BuildingProfile {
     float size[3] = {};                                                      // +0x30
     std::int64_t cost = 0;                                                   // +0x40
     std::int64_t maintenance = 0;                                            // +0x48
-    std::uint16_t shippedCapacity = 0;   // native: `capacity` without the "People and jobs" slider; 0 = the slider does not change it
 };
 
 class cISC4BuildingOccupant : public cIGZUnknown {

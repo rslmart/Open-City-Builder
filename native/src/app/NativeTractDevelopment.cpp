@@ -367,7 +367,6 @@ struct TractHost final : ITractDeveloperHost {
         auto* simulator = Com<cSC4Simulator>(sc4::CityComponent::Simulator, kGZCLSID_cSC4Simulator);
         return simulator ? static_cast<std::int32_t>(simulator->GetSimDateNumber()) : 0;
     }
-    bool WorkersForMoreJobs() override { return NativeWorkersForMoreJobs(); }
     std::uint32_t RandomBelow(std::uint32_t range) override { static cRZRandom random(platform::LaunchSeed(0x4c09c113u)); return range ? random.RandomUint32Uniform(range) : 0; }   // Windows 0x00a74e8b
     void ForEachCellInTract(int tractX, int tractZ, int shift, const std::function<void(int, int)>& fn) override {
         for (int x = tractX << shift; x < ((tractX + 1) << shift); ++x)

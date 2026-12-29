@@ -95,6 +95,29 @@ std::uint8_t cSC4BuildingDevelopmentSimulator::GetBuildingMapKey(std::uint32_t b
 
 // --------------------------------------------------------------------------------------- catalogue
 
+static void SetCapacities(BuildingProfile& profile, const cISCPropertyHolder& exemplar, std::uint32_t type) {
+    std::vector<std::uint32_t> pairs;
+    if (!cSCPropertyHelp::GetPropertyValue(&exemplar, kBuildingPropCapacities, pairs)) return;
+    if (const auto key = g_buildingKeys.find(type); g_host && key != g_buildingKeys.end()) g_host->GameCapacities(key->second, pairs);
+    std::map<std::uint32_t, std::uint16_t> capacities;
+    for (std::size_t i = 0; i + 1 < pairs.size(); i += 2)
+        capacities[pairs[i]] = static_cast<std::uint16_t>(pairs[i + 1]);
+    const std::uint32_t ownType = cSC4BuildingDevelopmentSimulator::GetDeveloperType_Static(profile.purpose, static_cast<std::int32_t>(profile.wealth));
+    profile.capacities.assign(1, capacities);
+    profile.capacity = capacities[ownType];           // (operator[]: 0 when the own type is missing)
+}
+
+void cSC4BuildingDevelopmentSimulator::ReloadCapacities() {
+    if (!g_staticInitialized || !g_host) return;      // StaticInit will read them
+    for (const auto& [type, key] : g_buildingKeys)
+        if (cISCPropertyHolder* exemplar = g_host->AcquireExemplar(key)) {
+            SetCapacities(g_profiles[type], *exemplar, type);
+            g_host->ReleaseExemplar(exemplar);
+        }
+    g_zoneCapacity.clear();
+    CalculateMaxCapacity();
+}
+
 void cSC4BuildingDevelopmentSimulator::LoadBuildingProperties(cISCPropertyHolder& exemplar, std::uint32_t type,
                                                               bool firstLoad) {
     BuildingProfile profile;
@@ -113,19 +136,7 @@ void cSC4BuildingDevelopmentSimulator::LoadBuildingProperties(cISCPropertyHolder
     value = 0;
     if (cSCPropertyHelp::GetPropertyValue(&exemplar, kBuildingPropPurpose, value)) profile.purpose = value;
 
-    std::vector<std::uint32_t> pairs;
-    if (cSCPropertyHelp::GetPropertyValue(&exemplar, kBuildingPropCapacities, pairs)) {
-        std::map<std::uint32_t, std::uint16_t> capacities;
-        for (std::size_t i = 0; i + 1 < pairs.size(); i += 2)
-            capacities[pairs[i]] = static_cast<std::uint16_t>(pairs[i + 1]);
-        profile.capacities.push_back(capacities);
-        const std::uint32_t ownType = GetDeveloperType_Static(profile.purpose, static_cast<std::int32_t>(profile.wealth));
-        profile.capacity = capacities[ownType];           // (operator[]: 0 when the own type is missing)
-        const auto key = g_buildingKeys.find(type);
-        if (g_host && key != g_buildingKeys.end() && g_host->CapacitiesWithoutSlider(key->second, pairs))
-            for (std::size_t i = 0; i + 1 < pairs.size(); i += 2)
-                if (pairs[i] == ownType && pairs[i + 1] != profile.capacity) profile.shippedCapacity = static_cast<std::uint16_t>(pairs[i + 1]);
-    }
+    SetCapacities(profile, exemplar, type);
     bool partial = false;
     if (cSCPropertyHelp::GetPropertyValue(&exemplar, kBuildingPropPartialCapacity, partial)) profile.allowPartialCapacity = partial;
     std::uint8_t stage = 0x1e;

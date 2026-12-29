@@ -296,6 +296,8 @@ public:
     virtual bool OnlyCountedModsPatch(const cGZPersistResourceKey&) { return false; }
     // native (mod "realistic", its slider above 0): the city's size and its caps count people and jobs as the game ships them
     virtual bool CountAtShippedNumbers() { return false; }
+    // native: the open city has Realistic City's capacities because it was founded with the slider on; its save says so
+    virtual bool SliderCity() { return false; }
     virtual std::int32_t DayOfLastSuccessfulBuild(std::uint32_t developerType) = 0;         // +0x1a0
     virtual IDemandLot* LotAt(int x, int z, int ignore) = 0;                                // lot manager +0x28
     // residential simulator
@@ -401,6 +403,7 @@ public:
 
     // Port: the loaded city was once saved with a built-in mod that changes what buildings count for (cSC4Demand::ShareTakenOff).
     bool ModShareWasTakenOff() const { return modShareWasTakenOff_; }
+    bool FoundedWithSlider();   // port: the loaded city bears IDemandSimulatorHost::SliderCity's mark (answers before Init too)
     bool ModShareWasTakenOff(std::uint32_t id) const { const auto it = demands_.find(id); return it != demands_.end() && it->second && it->second->ShareTakenOff(); }
     // Port: the demand GetDemand(id, 0x20000) gives, without its Init.
     const cSC4Demand* CityDemand(std::uint32_t id) const { const auto it = demands_.find(id + 0x20000); return it == demands_.end() ? nullptr : it->second; }
@@ -457,6 +460,7 @@ private:
     std::map<std::uint32_t, float> censusMap_;          // +0x30
     std::map<std::uint32_t, float> previousCensus_;     // +0x48
     std::map<std::uint32_t, cSC4Demand*> demands_;      // +0x98
+    void TakeLoadedDemands();
     std::multimap<std::uint32_t, DemandEconomyLink> links_;  // +0xb0
     std::int32_t salaryWeights_[12] = {100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100};  // +0xc8
     float value128_ = 0.0f;              // +0x128

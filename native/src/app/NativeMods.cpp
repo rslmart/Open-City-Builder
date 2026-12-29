@@ -97,6 +97,7 @@ void WritePackedFile(const std::map<mods::Key, std::vector<std::uint8_t>>& recor
 }
 
 std::map<std::pair<mods::Key, std::uint32_t>, mods::PairChange> gPairChanges;   // of the mods that are on in this run
+bool gSliderOn = false, gGameCapacities = false;
 std::set<mods::Key> gCountedOnly;                     // records in it that only the counted mods patch
 const cIGZPersistDBSegment* gModsSegment = nullptr;   // our packed file, compared only
 
@@ -132,6 +133,7 @@ void RegisterChosenMods() {
     };
     std::vector<std::string> log;
     std::map<mods::Key, mods::Record> records = mods::BuildRecords(choices, source, &log);
+    gSliderOn = choices.on.count("realistic") && choices.AmountOf(*mods::FindBuiltinMod("realistic")) > 0.0;
     gPairChanges = mods::PairChanges(choices, source, records, &gCountedOnly);
     for (const std::string& line : log) std::fprintf(stderr, "mods: %s\n", line.c_str());
     if (std::getenv("SC4_DEBUG"))
@@ -861,20 +863,22 @@ bool BuiltinModOn(const char* key) {
     return !mod->with || gCachedChoices.on.count(mod->with) != 0;
 }
 
-double BuiltinModAmount(const char* key) {
-    const mods::BuiltinMod* mod = BuiltinModOn(key) ? mods::FindBuiltinMod(key) : nullptr;
-    return mod ? gCachedChoices.AmountOf(*mod) : 0.0;
-}
-
 const BuildingCheats& ChosenBuildingCheats() {
     if (!gBuildingCheats.read) gBuildingCheats = {true, BuiltinModOn("nowater"), BuiltinModOn("nopower")};
     return gBuildingCheats;
 }
 
 bool NativeModsChangePairs() { return !gPairChanges.empty(); }
+bool NativeSliderOn() { return gSliderOn; }
+bool NativeKeepsGameCapacities() { return gGameCapacities; }
+bool NativeSetOldCity(bool foundedWithoutSlider) {
+    const bool before = gGameCapacities;
+    gGameCapacities = gSliderOn && foundedWithoutSlider;
+    return gGameCapacities != before;
+}
 bool NativeOnlyCountedModsPatch(const cGZPersistResourceKey& key) { return gCountedOnly.count({key.type, key.group, key.instance}) != 0; }
-bool NativeModsChangeCapacities() {
-    return std::any_of(gPairChanges.begin(), gPairChanges.end(), [](const auto& change) { return change.first.second == 0x27812834; });
+bool NativeModsChangeCapacities() {   // the slider replaces the only other mod that does
+    return !gGameCapacities && std::any_of(gPairChanges.begin(), gPairChanges.end(), [](const auto& change) { return change.first.second == 0x27812834; });
 }
 
 bool NativePairsWithoutMods(const cGZPersistResourceKey& key, std::uint32_t property, std::vector<std::uint32_t>& pairs) {

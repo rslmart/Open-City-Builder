@@ -200,7 +200,7 @@ public:
     // populations
     std::uint16_t GetPopulation(std::uint32_t developerType) const;
     const std::vector<std::map<std::uint32_t, std::uint16_t>>& GetPopulations() const { return populations_; }
-    bool SetPopulation(std::uint32_t developerType, std::uint16_t population, bool aboveCapacity = false);   // native: a crowded home (StandingPopulation)
+    bool SetPopulation(std::uint32_t developerType, std::uint16_t population);
     std::uint16_t GetCapacity(std::uint32_t developerType, bool ignoreState) const;
     std::uint16_t GetCapacityForWealth(std::uint32_t wealth) const;
     std::uint16_t GetAvailableCapacity(std::uint32_t developerType, bool includeAbandoned) const;

@@ -38,6 +38,7 @@
 #include "sc4/Exemplar.h"
 #include "sc4/HistoryWarehouse.h"
 #include "sc4/Lot.h"
+#include "sc4/BuildingDevelopmentSimulator.h"
 #include "sc4/BuildingOccupant.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/Simulator.h"
@@ -92,16 +93,28 @@ public:
     std::int16_t DesirabilityAt(unsigned x, unsigned z) const override { return GrowthDeveloperDesirabilityAt(developer, x, z); }
 };
 
+std::map<std::uint32_t, sc4::DemandBuildingProfile> g_demandProfiles;
 }  // namespace
+
+// Before the city's components Init: the capacities this city is played with (NativeKeepsGameCapacities).
+void NativeChooseCityCapacities() {
+    auto* demand = Com<cSC4DemandSimulator>(sc4::CityComponent::DemandSimulator, kGZCLSID_cSC4DemandSimulator);
+    const cSC4City* city = HostCity();
+    // a region tile saved before the player founded a city on it is no old city
+    const bool changed = NativeSetOldCity(city && city->GetEstablished() && !(demand && demand->FoundedWithSlider()));
+    if (NativeSliderOn()) std::fprintf(stderr, "mods: this city's buildings have %s numbers\n", NativeKeepsGameCapacities() ? "the game's" : "the slider's");
+    if (!changed) return;
+    cSC4BuildingDevelopmentSimulator::ReloadCapacities();
+    g_demandProfiles.clear();
+}
 
 // The census's copy of a building's profile (a structural copy of BuildingProfile's first fields), cached per type.
 const sc4::DemandBuildingProfile* NativeDemandBuildingProfile(std::uint32_t buildingType) {
-    static std::map<std::uint32_t, sc4::DemandBuildingProfile> cache;
-    auto it = cache.find(buildingType);
-    if (it != cache.end()) return &it->second;
+    auto it = g_demandProfiles.find(buildingType);
+    if (it != g_demandProfiles.end()) return &it->second;
     const sc4::BuildingProfile* profile = NativeBuildingProfile(buildingType);
     if (!profile) return nullptr;
-    sc4::DemandBuildingProfile& copy = cache[buildingType];
+    sc4::DemandBuildingProfile& copy = g_demandProfiles[buildingType];
     copy.purpose = profile->purpose;
     copy.wealth = profile->wealth;
     copy.capacity = profile->capacity;
@@ -291,9 +304,10 @@ public:
             if ((lot->GetState() & 0xfe) == 2) out.emplace_back(lot->GetBuildingType(true), lot->GetOccupantWealth());
     }
     bool PairsWithoutMods(const cGZPersistResourceKey& key, std::uint32_t property, std::vector<std::uint32_t>& pairs) override {
-        return NativePairsWithoutMods(key, property, pairs);
+        return !(property == kDemandPropBuildingCapacities && NativeKeepsGameCapacities()) && NativePairsWithoutMods(key, property, pairs);
     }
-    bool CountAtShippedNumbers() override { return BuiltinModAmount("realistic") > 0.0; }
+    bool CountAtShippedNumbers() override { return NativeSliderOn(); }
+    bool SliderCity() override { return NativeSliderOn() && !NativeKeepsGameCapacities(); }
     std::int32_t DayOfLastSuccessfulBuild(std::uint32_t developerType) override { return NativeDayOfLastSuccessfulBuild(developerType); }
     IDemandLot* LotAt(int x, int z, int) override {
         auto* developer = Com<cSC4ZoneDeveloper>(sc4::CityComponent::ZoneDeveloper, cSC4ZoneDeveloper::kZoneDeveloperClassId);

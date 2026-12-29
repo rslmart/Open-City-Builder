@@ -163,6 +163,8 @@ struct FakeHost final : IDemandSimulatorHost {
     }
     bool shippedNumbers = false;   // the slider "People and jobs" above 0
     bool CountAtShippedNumbers() override { return shippedNumbers; }
+    bool sliderCity = false;       // the open city was founded with it
+    bool SliderCity() override { return sliderCity; }
 
     Exemplar& MakeExemplar(const cGZPersistResourceKey& key) {
         auto& slot = exemplars[key];
@@ -493,6 +495,28 @@ void CheckModSwitches() {
         CHECK(empty.sim->Init());
         again.CheckSame(empty);
         CHECK(again.sim->GetDemand(0x2010, 0)->QueryDemandValue() == 0.0f && again.sim->GetDemand(0x4c00, 0)->QuerySupplyValue() == 0.0f);
+    }
+    // the mark of a city founded with the slider: one bit of one byte, beside the shares' mark in it, read before Init, gone once the
+    // city is saved without the slider
+    for (double strength : {1.0, 2.0}) {
+        setStrength(strength);
+        ModCity city(host), loaded(host), plain(host);
+        build(city);
+        const std::vector<unsigned char> old = city.Save();
+        host.sliderCity = true;
+        const std::vector<unsigned char> marked = city.Save();
+        std::vector<int> differ;
+        for (std::size_t i = 0; i < old.size() && old.size() == marked.size(); ++i)
+            if (old[i] != marked[i]) differ.push_back(old[i] ^ marked[i]);
+        CHECK(differ == std::vector<int>{4});
+        host.counted = loaded.buildings = city.buildings;
+        PortMemoryIStream in(marked.data(), marked.size());
+        CHECK(loaded.sim->Read(in) && loaded.sim->FoundedWithSlider() && loaded.sim->Init() && loaded.sim->FoundedWithSlider());
+        CHECK(loaded.sim->ModShareWasTakenOff() == (strength != 1) && loaded.Save() == marked);
+        host.sliderCity = false;
+        CHECK(loaded.Save() == old);
+        plain.Load(old, city);
+        CHECK(!plain.sim->FoundedWithSlider());
     }
     // the mod off, on and off again, with one of each demolished in every state
     {

@@ -390,7 +390,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "own traffic, for routes and jams; the figures shown there are for both. Pointing at a road names its junction. Schools, "
          "hospitals, landmarks, power plants and other placed buildings offer jobs in realistic numbers, and every building's jobs of each wealth reach the commute. The slider does the same for zoned "
          "buildings by their size: fewer people in low- and medium-wealth homes, more jobs in offices and industry; above 0% it "
-         "replaces the Industry Jobs Multiplier. An existing city changes over some years, its offices and industry as it has the workers. Takes effect when the game starts.",
+         "replaces the Industry Jobs Multiplier. A city founded without the slider keeps the game's numbers in its buildings, new ones too, and only its demand changes. Not made to go with CAM Demand, which sets some of the same demand. Takes effect when the game starts.",
          kCity, MakeAmount("People and jobs", "%.0f%%", 0, 100, 10, 100, 0, 100), RealisticCity(), nullptr, false, true},
         {"routebatches", "Traffic on Several Cores",
          "Finds the routes of up to 256 homes together, on several processor cores, instead of one home after another, and aims to "

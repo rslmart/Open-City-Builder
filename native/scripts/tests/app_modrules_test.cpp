@@ -474,6 +474,9 @@ int main() {
         choices.amounts["realistic"] = 0;
         CHECK(BuildRecords(choices, zoned.Source()).empty());
         choices.amounts["realistic"] = 100;
+        zoned.records[office] = MakeRecord("EQZB1###", {{kCapacity, kUint32, true, {0x3320, 40000, 0x3330, 200}}});   // the game keeps 16 bits
+        full = BuildRecords(choices, zoned.Source());
+        CHECK(Values(full, office, kCapacity) == (std::vector<double>{0x3320, 65535, 0x3330, 560}));
         choices.on.insert({"industryjobs", "industrypollution"});   // with the multiplier too: the slider alone
         std::map<Key, Record> both = BuildRecords(choices, zoned.Source());
         CHECK(Values(both, factory, kCapacity) == (std::vector<double>{0x4300, 90}) && Values(both, cohort, kPower) == std::vector<double>{30});

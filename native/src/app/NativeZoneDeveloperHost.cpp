@@ -846,6 +846,8 @@ void ModsPostCityInit() {
         auto* growth = static_cast<cSC4GrowthDeveloper*>(each);
         if (NativeModsChangeCapacities() || (demand && demand->ModShareWasTakenOff(static_cast<std::uint32_t>(growth->GetSubType()))))
             growth->RecountCapacity(developer->Lots());
+        // a city founded with the slider: its zones' largest capacities too, should the slider stand elsewhere now
+        if (demand && demand->FoundedWithSlider()) growth->UpdateMaxCapacity({0, 0, 0x7fff, 0x7fff});
     }
 }
 

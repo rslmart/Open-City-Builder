@@ -26,7 +26,6 @@ const sc4::BuildingProfile* NativeBuildingProfile(std::uint32_t buildingType);  
 float NativeMaxCapacity(int zoneType, std::uint32_t purpose, std::uint32_t wealth);      // vslot 0x168
 void NativeSpecialBuildings(std::list<cRZAutoRefCount<sc4::cISC4Occupant>>& out);              // vslot 0x160
 sc4::cSC4Demand* NativeDemandChannel(std::uint32_t type, std::uint32_t keyOffset);       // SL::spDemandSim vslot 0x30
-bool NativeWorkersForMoreJobs();   // the city and its neighbours have fewer than 1.1 jobs per worker (ITractDeveloperHost::WorkersForMoreJobs)
 std::uint32_t NativeDeveloperType(std::uint32_t purpose, std::int32_t wealth);           // GetDeveloperType_Static
 std::uint32_t NativeDeveloperWealth(std::uint32_t developerType);                          // GetWealth_Static
 void NativeAllBuildingTypes(std::vector<std::uint32_t>& out);
@@ -34,6 +33,7 @@ bool NativeBuildingKeyFromType(std::uint32_t type, cGZPersistResourceKey& key);
 std::int32_t NativeDayOfLastSuccessfulBuild(std::uint32_t developerType);
 bool NativeCheatDebugGrowth();   // vslot 0xe4 (i386) CheatDebugGrowth: the tract developer keeps its attempt records only with it
 const sc4::DemandBuildingProfile* NativeDemandBuildingProfile(std::uint32_t buildingType);   // the census's copy of the profile
+void NativeChooseCityCapacities();   // once a city, before its components' Init (NativeDemandHost.cpp)
 void NativeEnsureBuildingCatalogue();   // cSC4BuildingDevelopmentSimulator::StaticInit (idempotent)
 bool NativeIsBuildingType(std::uint32_t id);                                           // IsBuildingTypeValid
 const char* NativeBuildingExemplarName(std::uint32_t type);                           // vslot 0x94 GetExemplarName ("" without a city)

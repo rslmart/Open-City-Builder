@@ -46,9 +46,9 @@ public:
     }
     void ReleaseExemplar(cISCPropertyHolder*) override {}
     std::int64_t MaintenanceCost(cISCPropertyHolder*) override { return 25; }
-    bool CapacitiesWithoutSlider(const cGZPersistResourceKey& key, std::vector<std::uint32_t>& pairs) override {
-        pairs = {0x1010, 30, 0x1020, 57};
-        return key.instance == 0x1001;
+    bool oldCity = false;   // the slider made 57 people 40, and this city keeps the game's
+    void GameCapacities(const cGZPersistResourceKey& key, std::vector<std::uint32_t>& pairs) override {
+        if (oldCity && key.instance == 0x1001) pairs = {0x1020, 57};
     }
     bool LoadLocalizedName(cISCPropertyHolder*, std::uint32_t, cRZString&) override { return false; }
     void CityCellSize(float& x, float& z) override { x = z = 16.0f; }
@@ -341,7 +341,6 @@ int main() {
     const BuildingProfile* profile = sim->GetBuildingProfilePtr(0x1001);
     CHECK(profile && profile->purpose == 1 && profile->wealth == 2 && profile->capacity == 40 &&
           profile->capacities.size() == 1 && profile->capacities[0].at(0x1020) == 40);
-    CHECK(profile->shippedCapacity == 57 && sim->GetBuildingProfilePtr(0x1002)->shippedCapacity == 0);   // Realistic City's slider
     CHECK(profile->growthStage == 30 && profile->size[0] == 16 && profile->size[2] == 16 && profile->cost == 5000 &&
           profile->maintenance == 25);
     CHECK((profile->categoryFlags & 1) && (profile->categoryFlags & (1u << 8)) && !(profile->categoryFlags & (1u << 7)));
@@ -350,6 +349,14 @@ int main() {
     // zone capacity: the 40-capacity building on a 2x2 lot -> 40/4 + 0.5 = 10.5 -> 10; the big one does not fit
     CHECK(sim->GetMaxCapacity(1, 1, 2) == 10 && sim->GetMaxCapacity(2, 1, 2) == 10);
     CHECK(sim->GetMaxCapacity(1, 2, 1) == 0 && sim->GetMaxCapacity(3, 1, 2) == 0);
+    // cities of both kinds opened one after the other: each has its own numbers, in the profile and per zone cell
+    for (bool old : {true, false, true, false}) {
+        host.oldCity = old;
+        S::ReloadCapacities();
+        CHECK(profile->capacity == (old ? 57 : 40) && profile->capacities.size() == 1 && profile->capacities[0].at(0x1020) == profile->capacity);
+        CHECK(sim->GetMaxCapacity(1, 1, 2) == (old ? 14 : 10) && sim->GetMaxCapacity(1, 2, 1) == 0);
+        CHECK(profile->growthStage == 30 && profile->cost == 5000);
+    }
 
     // The building map (i386 0x000fafaa: tract size 1, instance 0x49d5b678) and DoBuildingChanged (0x000f99ca).
     {

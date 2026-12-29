@@ -212,14 +212,23 @@ void cSC4DemandSimulator::InitDynamicDataFromExemplar(const cGZPersistResourceKe
 // Init / Shutdown
 // ---------------------------------------------------------------------------------------------------------
 
-bool cSC4DemandSimulator::Init() {
-    if (initialized_) return true;
+void cSC4DemandSimulator::TakeLoadedDemands() {
     for (auto& [demand, object] : pendingDemandObjects_) {   // the loaded demands, now that every record is read
         void* plain = nullptr;
         if (object->QueryInterface(kGZIID_PlainObject, &plain) && plain) demand->CopyStateFrom(*static_cast<cSC4Demand*>(plain));
         object->Release();
     }
     pendingDemandObjects_.clear();
+}
+
+bool cSC4DemandSimulator::FoundedWithSlider() {
+    TakeLoadedDemands();
+    return std::any_of(demands_.begin(), demands_.end(), [](const auto& entry) { return entry.second && entry.second->SliderCity(); });
+}
+
+bool cSC4DemandSimulator::Init() {
+    if (initialized_) return true;
+    TakeLoadedDemands();
     StaticInit(this);
     IDemandSimulatorHost* h = host();
     if (!h) return true;
@@ -1483,8 +1492,8 @@ namespace {
 // by the simulator's map, so the view only borrows it; the serializer's references keep the view alive through the save.
 class DemandSerializable final : public cIGZSerializable {
 public:
-    DemandSerializable(const cSC4Demand* demand, float supplyShare, float demandShare)
-        : demand_(const_cast<cSC4Demand*>(demand)), supplyShare_(supplyShare), demandShare_(demandShare) {}
+    DemandSerializable(const cSC4Demand* demand, float supplyShare, float demandShare, bool sliderCity)
+        : demand_(const_cast<cSC4Demand*>(demand)), supplyShare_(supplyShare), demandShare_(demandShare), sliderCity_(sliderCity) {}
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid == kGZIID_cIGZUnknown || iid == kGZIID_cIGZSerializable) { *out = static_cast<cIGZSerializable*>(this); AddRef(); return true; }
         if (iid == kGZIID_PlainObject) { *out = demand_; return true; }
@@ -1493,12 +1502,13 @@ public:
     }
     std::uint32_t AddRef() override { return ++refs_; }
     std::uint32_t Release() override { if (--refs_ == 0) { delete this; return 0; } return refs_; }
-    bool Write(cIGZOStream& stream) const override { return demand_->WriteWithout(stream, supplyShare_, demandShare_); }
+    bool Write(cIGZOStream& stream) const override { return demand_->WriteWithout(stream, supplyShare_, demandShare_, sliderCity_); }
     bool Read(cIGZIStream& stream) override { return demand_->Read(stream); }
     std::uint32_t GetGZCLSID() const override { return demand_->GetGZCLSID(); }
 private:
     cSC4Demand* demand_;
     float supplyShare_, demandShare_;
+    bool sliderCity_;
     std::uint32_t refs_ = 0;
 };
 }  // namespace
@@ -1515,15 +1525,17 @@ bool cSC4DemandSimulator::Write(cIGZOStream& stream) const {
     const bool references = stream.QueryInterface(kGZIID_cISC4DBSegmentOStream, &dbStream) && dbStream;
     if (dbStream) static_cast<cIGZUnknown*>(dbStream)->Release();
     const std::map<std::uint32_t, ModShare> shares = ModShares();   // empty while no built-in mod changes what buildings count for
+    const bool sliderCity = host() && host()->SliderCity();
     for (const auto& entry : demands_) {
         stream.SetUint32(entry.first);
         if (!entry.second) return false;
         const auto it = shares.find(entry.first);
         const ModShare share = it == shares.end() ? ModShare{} : it->second;
+        const bool mark = sliderCity && entry.first == demands_.begin()->first;   // the city's one mark stands in its first record
         if (references) {   // a city file: each demand is its own object, referenced here (as Read reads it)
-            cRZAutoRefCount<cIGZSerializable> view(new DemandSerializable(entry.second, share.changed, share.demand));
+            cRZAutoRefCount<cIGZSerializable> view(new DemandSerializable(entry.second, share.changed, share.demand, mark));
             if (!SC4WriteGZSerializable(stream, view.get())) return false;
-        } else if (!entry.second->WriteWithout(stream, share.changed, share.demand)) {
+        } else if (!entry.second->WriteWithout(stream, share.changed, share.demand, mark)) {
             return false;
         }
     }

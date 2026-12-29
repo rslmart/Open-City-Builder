@@ -242,23 +242,6 @@ int main() {
         CHECK(dev.TestCondition(lot) == 0);
         cSCPropertyHelp::SetPropertyValue(&lot.Properties(), kLotPropFailureCounter, std::int32_t(5));
         CHECK(dev.TestCondition(lot) == 1);
-        // Realistic City's slider: 36 of 100 jobs are 94 of the game's 38, not a run-down building
-        FakeLotHost lotHost;
-        lotHost.profile.purpose = 2;
-        lotHost.profile.wealth = 1;
-        lotHost.profile.capacity = 100;
-        lotHost.profile.capacities = {{{0x3110, 100}}};
-        SetLotHost(&lotHost);
-        cSC4Lot office(3, 2, 2, 2, 0);
-        office.SetBuildingType(0x4567);
-        office.SetState(3, 1, 0);
-        CHECK(office.SetPopulation(0x3110, 36));
-        office.SetCondition(3);
-        gates.profile = lotHost.profile;
-        CHECK(dev.TestCondition(office) == 2);
-        gates.profile.shippedCapacity = 38;
-        CHECK(dev.TestCondition(office) != 2);
-        SetLotHost(nullptr);
         dev.SetGateServices(nullptr);
     }
     {   // AbandonBuilding / ReoccupyBuilding

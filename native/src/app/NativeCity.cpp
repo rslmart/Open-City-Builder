@@ -307,6 +307,7 @@ struct CityHost final : sc4::ICityHost {
     void OnCityInitialized() override {
         BindCityServices(g_hostCity);
         ReportCityWiring();
+        NativeChooseCityCapacities();
     }
     // SetEstablished: the simulator's SetCityEstablished (vslot 0x108) switches the agents of an established city on.
     void OnEstablishedChanged(bool established) override {
