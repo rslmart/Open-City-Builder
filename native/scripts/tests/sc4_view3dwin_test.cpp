@@ -4574,6 +4574,26 @@ void TestFigures(FakeHost& host) {
     // the six lines of the start, at the upper right
     CHECK(lines() == "Date=3/2/54|Name2854  (B2854)=1200|Name3580  (B3580)=$50000|B2457=11|B2458=-20|B2459=30|");
     CHECK(at() == std::pair(800 - native::kFiguresWidth - 8, 60));
+    // the look "Modern": beside a drive's mission panel; and over the bar the city scrolls at the last row, but not under a tool that scrolls itself
+    gz::g_lowBar = gz::g_lowBarShown = 84;
+    auto* const other = new cGZWin(&mgr);
+    CHECK(other->Init() && view->ChildAdd(other));
+    other->SetID(kMissionPanelId), other->SetArea(580, 8, 792, 328);
+    tick();
+    CHECK(at() == std::pair(580 - native::kFiguresWidth - 8, 60));
+    other->SetArea(0, 516, 800, 600);
+    const std::uint8_t edges = std::exchange(host.preferences[kPrefsEdgeScrollEnabled], std::uint8_t{1});
+    for (const bool self : {true, false}) {
+        platform::ToolEventQueue().Publish({.selfScrolling = self});
+        mouse(kGZMsgMouseMove, 400, 599);
+        CHECK(View3DWinTestAccess::Scrolling(*view) != self);
+    }
+    mouse(kGZMsgMouseMove, 20, 300);   // away from the edge, it stops
+    host.preferences[kPrefsEdgeScrollEnabled] = edges;
+    view->ChildDelete(other);
+    gz::g_lowBar = gz::g_lowBarShown = 0;
+    tick();
+    CHECK(at() == std::pair(800 - native::kFiguresWidth - 8, 60));
 
     // a figure that changes writes its line only
     for (int i = 0; i < native::kFigureCount; ++i) child(native::kFigureValue + i)->SetCaption(cRZString("#"));

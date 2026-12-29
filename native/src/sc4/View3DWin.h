@@ -262,6 +262,7 @@ constexpr std::uint32_t kPanel2ChildId = 0xabb26b0e;
 // The toolbar button (+0x290): GZCOM exemplar 0x22ecfc47, a cIGZWinBtn (iid 0x8810).
 constexpr std::uint32_t kToolbarButtonExemplar = 0x22ecfc47;
 constexpr std::uint32_t kToolbarButtonId = 0x43;
+constexpr std::uint32_t kMissionPanelId = 0x10000006;         // ShowMissionStatusPanel
 constexpr std::uint32_t kToolbarButtonSkinInstance = 0x53244588;
 constexpr std::uint32_t kToolbarButtonStyle = 2;              // three-frame image
 constexpr std::uint32_t kToolbarButtonTipGroup = 0x8a51545d;

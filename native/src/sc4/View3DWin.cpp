@@ -1893,9 +1893,9 @@ void cSC4View3DWin::ToolsMove(int x, int y, std::uint32_t modifiers) {
 // own, so it looks here.
 bool cSC4View3DWin::ProcessCursorMessage(cGZMessage& message) {
     const int x = static_cast<int>(message.param1), y = static_cast<int>(message.param2);
-    const bool bar = message.type == kGZMsgMouseMove && gz::g_lowBarShown && y >= GetH() - gz::g_lowBarShown && CursorTarget(true, x, y) != this;
+    const bool bar = message.type == kGZMsgMouseMove && gz::g_lowBarShown && y >= GetH() - gz::g_lowBarShown;
     const bool handled = cGZWin::ProcessCursorMessage(message);
-    if (bar) EdgeScrollMove(x, y, true, false);
+    if (bar) EdgeScrollMove(x, y, true, pan_ || platform::ToolEventQueue().State().selfScrolling);   // as over the city
     return handled;
 }
 
@@ -2189,7 +2189,7 @@ void cSC4View3DWin::HideMissionStatusPanel() {                              // 0
 }
 
 namespace {
-constexpr std::uint32_t kMissionPanelGroup = 0x96a006b0u, kMissionPanelId = 0x10000006u;
+constexpr std::uint32_t kMissionPanelGroup = 0x96a006b0u;
 constexpr std::uint32_t kMissionDetailsId = 0xcc1a6983u, kMissionSummaryId = 0x10000005u, kMissionProgressTextId = 0x0c3cb614u;
 constexpr std::uint32_t kMissionTimerTextId = 0x4c081a8eu, kMissionConditionId = 0x8c087e51u, kMissionProgressId = 0x6c3cb626u;
 constexpr std::uint32_t kMissionTimerRed = 0xffff0000u, kMissionTimerDefault = 0xffffffffu;

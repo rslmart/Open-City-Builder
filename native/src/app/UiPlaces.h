@@ -10,10 +10,10 @@ namespace native {
 
 // Decides, before a city's first window: with "Modern" the city has the bar, if the screen has room for it (1280 x 720), no tutorial
 // runs (its pages point at the old places) and the bar's scripts are the game's own (a pack that brings its own panel has its own
-// places). Without the bar the city looks "Faithful". Answers gz::g_lowBar.
+// places). A pack may bring the texts for one size of the screen alone: then there is no bar at that size. Without the bar the city looks "Faithful". Answers gz::g_lowBar.
 int StartLowBar(int width, int height, bool tutorial);
 
-// Gives the windows of one script their places. False: not one of the table's, or no bar; the text is as it was.
+// Gives the windows of one script their places; of what the bar opens, a pack's own text keeps all but its anchor. False: not one of the table's, or no bar; the text is as it was.
 bool UiPlaces(std::uint32_t group, std::uint32_t script, std::string& text);
 
 namespace lowbar {

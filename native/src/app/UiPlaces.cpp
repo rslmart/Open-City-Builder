@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <climits>
+#include <cstdio>
 #include <cstdlib>
 #include <iterator>
 #include <vector>
 
 #include "app/NativeFigures.h"
 #include "app/NativeSearch.h"
+#include "app/NativeUi.h"
 #include "app/UiLook.h"
 #include "app/UiScriptText.h"
 #include "gz/LowBar.h"
@@ -22,6 +24,7 @@ constexpr std::uint32_t kGroup = 0x96a006b0, kNews = 0x2a2aed99, kBudget = 0xcbc
 constexpr const char* kAnchor = "id=0x0000aaaa";
 constexpr int kGap = 4;   // between the bar and what stands on it
 int g_width = 0;          // the screen's
+std::uint32_t g_sizeGroup = 0;   // where the script service looks first: texts for this very size of the screen. The game has none from 1280 x 720 up
 
 // ---- the bar's windows, from left to right: the panel; the tools of the mode, in the middle or up to the right edge; the figures ----
 enum class Span { Panel, Tools, Rest, Figures };
@@ -176,20 +179,22 @@ std::string Grounded(const std::string& line, std::uint32_t picture) {
 // The anchor's point (x, y) of its window comes to lie on an edge or corner of the screen.
 std::string Anchored(const std::string& line, const char* corner, int x, int y) { return SetKey(At(line, x, y, 1, 1), "caption", Quoted(corner)); }
 
-void PlaceMenu(const Menu& menu, std::vector<std::string>& lines) {
+// A menu from a player's pack keeps its size, buttons and pictures: only its anchor moves, so that it stands on the bar as well.
+void PlaceMenu(const Menu& menu, bool shipped, std::vector<std::string>& lines) {
     constexpr int kEdge = 8;
     int left = INT_MAX, right = 0, height = 0;
-    const auto button = [](const std::string& line) { return Has(line, "clsid=GZWinBtn") && !Has(line, kAnchor); };
+    const auto button = [shipped](const std::string& line) { return shipped && Has(line, "clsid=GZWinBtn") && !Has(line, kAnchor); };
     for (const std::string& line : lines) {
         if (!button(line)) continue;
         const Box a = AreaOf(line);
         left = std::min(left, a.l), right = std::max(right, a.r), height = std::max(height, a.b + kEdge);
     }
-    const int width = right - left + 2 * kEdge;
-    std::erase_if(lines, [](const std::string& line) { return Has(line, "clsid=GZWinBMP"); });   // the old ground, with the ring
+    int width = right - left + 2 * kEdge;
+    if (shipped) std::erase_if(lines, [](const std::string& line) { return Has(line, "clsid=GZWinBMP"); });   // the old ground, with the ring
     for (std::string& line : lines) {
         const Box a = AreaOf(line);
-        if (IsRoot(line)) line = At(Grounded(line, kBox), a.l, a.t, width, height);
+        if (IsRoot(line) && !shipped) width = a.r - a.l, height = a.b - a.t;
+        else if (IsRoot(line)) line = At(Grounded(line, kBox), a.l, a.t, width, height);
         else if (button(line)) line = At(line, a.l - left + kEdge, a.t, a.r - a.l, a.b - a.t);
         else if (Has(line, kAnchor)) line = menu.width ? At(line, (width - menu.width) / 2, height + kGap + menu.top, 1, 1) : At(line, -59, height - 45, 1, 1);
     }
@@ -197,22 +202,28 @@ void PlaceMenu(const Menu& menu, std::vector<std::string>& lines) {
 }  // namespace
 
 int StartLowBar(int width, int height, bool tutorial) {
+    char size[32];
+    std::snprintf(size, sizeof size, "%.4d%.4d", width, height);
+    g_sizeGroup = static_cast<std::uint32_t>(std::strtoul(size, nullptr, 16));
+    std::vector<std::uint8_t> packs;
     const bool own = SessionUiLook() == UiLook::Modern && width >= kMinWidth && height >= kMinHeight && !tutorial &&
-                     std::all_of(std::begin(kWindows), std::end(kWindows), [](const BarWindow& w) { return UiLookShipped(0, kGroup, w.script); });
+                     std::all_of(std::begin(kWindows), std::end(kWindows), [&](const BarWindow& w) {
+                         return !LoadResourceBytes(0, g_sizeGroup, w.script, packs) && UiLookShipped(0, kGroup, w.script);
+                     });
     g_width = width;
     gz::g_lowBar = gz::g_lowBarShown = own ? kHeight : 0;
     return gz::g_lowBar;
 }
 
 bool UiPlaces(std::uint32_t group, std::uint32_t script, std::string& text) {
-    if (!gz::g_lowBar || group != kGroup) return false;
+    if (!gz::g_lowBar || (group != kGroup && group != g_sizeGroup)) return false;
     const Menu* const menu = Find(kMenus, script);
     const Above* const above = Find(kAbove, script);
     const bool ours = script == kSearchScript || script == kFiguresScript;
     if (!menu && !above && !ours && script != kNews && !Find(kWindows, script)) return false;
     std::vector<std::string> lines = Lines(text), out;
     if (menu) {
-        PlaceMenu(*menu, lines);
+        PlaceMenu(*menu, UiLookShipped(0, group, script), lines);
         text = Join(lines);
         return true;
     }
@@ -230,7 +241,8 @@ bool UiPlaces(std::uint32_t group, std::uint32_t script, std::string& text) {
             else if (window) line = At(line, 0, 0, window->span == Span::Tools ? middle : window->span == Span::Rest ? middle + figures.width : figures.width, kHeight);
             if (window && window->span != Span::Panel && root != parts.front().root) line = SetKey(Grounded(line, kGround), "winflag_pbuff", "no");   // its own buffer (the options have one) is cut at half the screen at scale 2
             if (ours) line = Grounded(line, kBox);
-            if (script == kBudget && root == kTaxes) line = At(line, 3, 165, 500, 353);   // has no anchor: above the map
+            const Box a = AreaOf(line);
+            if (script == kBudget && root == kTaxes) line = At(line, 3, 165, a.r - a.l, a.b - a.t);   // has no anchor: above the map
         } else if (Has(line, kAnchor)) {
             const Box a = AreaOf(line);
             if (window) line = Anchored(line, "-bl", window->span == Span::Figures ? figures.width - g_width : -kPanelWidth, kHeight - 1);

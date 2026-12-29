@@ -21,10 +21,11 @@ static int failures = 0;
 
 // app_uilook checks these two; here a pack can bring one script
 static native::UiLook g_look = native::UiLook::Modern;
-static std::uint32_t g_packs = 0;
+static std::uint32_t g_packs = 0, g_variant = 0;   // ... for every size of the screen, or for 1920x1080 alone
 namespace native {
 UiLook SessionUiLook() { return g_look; }
 bool UiLookShipped(std::uint32_t, std::uint32_t, std::uint32_t instance) { return instance != g_packs; }
+bool LoadResourceBytes(std::uint32_t, std::uint32_t group, std::uint32_t instance, std::vector<std::uint8_t>&) { return group == 0x19201080 && instance == g_variant; }
 }  // namespace native
 
 namespace {
@@ -219,6 +220,20 @@ void CheckScreen(const Screen& screen) {
         }
 }
 
+// A pack's own menu, for this size of the screen alone: it stands on the bar, and nothing but its anchor has changed.
+void CheckPacksMenu(Screen screen) {
+    const std::uint32_t script = g_packs = 0xe99237ff;
+    const std::string& before = g_shipped.at(script);
+    std::string text = before;
+    CHECK(native::UiPlaces(0x19201080, script, text));
+    g_packs = 0;
+    const std::vector<std::string> was = native::uiscript::Lines(before), now = native::uiscript::Lines(text);
+    CHECK(was.size() == now.size());
+    for (std::size_t i = 0; i < std::min(was.size(), now.size()); ++i) CHECK((was[i] == now[i]) == (Key(was[i], "id") != "0x0000aaaa"));
+    screen.scripts[script] = Read(script, text);
+    CHECK(screen.Place(screen.scripts[script].front()).b == screen.bar().t - 4);
+}
+
 // The map is twice as wide as before and square: in its corners a click must still be the map's, and the buttons round it their own.
 void CheckMap(const Screen& screen) {
     const Window& panel = screen.Get(kPanel);
@@ -245,6 +260,9 @@ int main() {
     for (const std::uint32_t script : kBar) {
         g_packs = script;
         CHECK(!StartLowBar(1920, 1080, false));
+        g_packs = 0, g_variant = script;
+        CHECK(!StartLowBar(1920, 1080, false) && StartLowBar(1600, 900, false));
+        g_variant = 0;
     }
     g_packs = 0x09923283;   // a pack's own tool menu: the bar stays
     CHECK(StartLowBar(1920, 1080, false));
@@ -279,6 +297,7 @@ int main() {
             const Screen screen = At(width, height, selector);
             CheckScreen(screen);
             CheckMap(screen);
+            if (width == 1920) CheckPacksMenu(screen);
         }
     if (failures) std::printf("%d failure(s)\n", failures);
     else std::printf("app_uiplaces: all checks passed (%zu window texts)\n", g_shipped.size());
