@@ -582,7 +582,7 @@ bool ScriptSource(std::uint32_t type, std::uint32_t group, std::uint32_t instanc
         };
         const bool built = instance == kSearchScript ? SearchScript(source(kBridgeChooserScript), source(kNewRegionScript), text)
                                                      : FiguresScript(source(kBridgeChooserScript), source(kOptionsScript), text);
-        if (const char* dump = std::getenv("SC4_SEARCHDUMP")) {   // dev: the window's script
+        if (const char* dump = std::getenv("SC4_SEARCHDUMP"); dump && instance == kSearchScript) {   // dev: the window's script
             if (FILE* f = std::fopen(dump, "wb")) { std::fwrite(text.data(), 1, text.size(), f); std::fclose(f); }
         }
         return built;

@@ -1154,6 +1154,7 @@ public:
     void Search();        // ours: the "Search" key's window (app/NativeSearch.h), in Mayor mode
     void CloseSearch();
     void Figures();       // ours: the "Figures" key's panel, open or closed
+    static int ClockYear(int year, int startYear);   // the year as the city's clock shows it
     IView3DWinHost* Host() const { return host_; }
     void SetCursorTextPosition3D(const cS3DVector3& position) override;   // @ 0x100791cc4
 

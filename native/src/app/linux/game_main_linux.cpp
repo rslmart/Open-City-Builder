@@ -3364,7 +3364,7 @@ int RunScenario(const std::string& path) {
                 if (name && value && value->IsVisible()) std::printf("figures %s: line %d %s = %s\n", tag.c_str(), i, name->GetCaption().ToChar(), value->GetCaption().ToChar());
             }
             const native::CityFigures own = native::g_shownCity.Take();
-            std::printf("figures %s: own date %d %d %d population %d funds %lld rating %d demands", tag.c_str(), own.year, own.month, own.day, own.population,
+            std::printf("figures %s: own date %d %d %d population %d funds %lld rating %d demands", tag.c_str(), sc4::cSC4View3DWin::ClockYear(own.year, own.startYear), own.month, own.day, own.population,
                         static_cast<long long>(own.funds), own.mayorRating);
             for (std::size_t i = 0; i < std::size(native::kShownDemands); ++i) std::printf(" %04x:%lld", native::kShownDemands[i], std::llround(own.demands[i].value));
             std::printf("\n");

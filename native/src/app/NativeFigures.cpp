@@ -47,7 +47,7 @@ std::string FigureName(FiguresHost& host, int figure, bool brief) {
 
 std::string FigureText(FiguresHost& host, int figure, const CityFigures& now) {
     switch (figure) {
-        case 0: return now.simulator ? host.Date(now.day, now.month, now.year) : std::string();
+        case 0: return now.simulator ? host.Date(now.day, now.month, sc4::cSC4View3DWin::ClockYear(now.year, now.startYear)) : std::string();
         case 1: return host.Number(now.population);
         case 2: return host.Money(now.funds);
         case 3: return host.Number(now.mayorRating);

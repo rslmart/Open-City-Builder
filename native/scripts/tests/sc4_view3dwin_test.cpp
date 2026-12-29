@@ -4500,7 +4500,7 @@ void TestFigures(FakeHost& host) {
     } figures;
     figures.make = [&](cSC4View3DWin& into) { return WindowsOfText(script, into.AsIGZWin(), native::kFiguresWindow, mgr, windows); };
     figures.city.city = figures.city.simulator = true;
-    figures.city.day = 2, figures.city.month = 3, figures.city.year = 2001, figures.city.population = 1200, figures.city.funds = 50000;
+    figures.city.day = 2, figures.city.month = 3, figures.city.year = 2054, figures.city.startYear = 2000, figures.city.population = 1200, figures.city.funds = 50000;
     figures.city.demands[0].value = 10.6f, figures.city.demands[1].value = -20, figures.city.demands[2].value = 30;
     const bool found = host.accelerator.found;
     const std::uint32_t only = host.accelerator.only, command = host.accelerator.command;
@@ -4549,7 +4549,7 @@ void TestFigures(FakeHost& host) {
     void* const timer = g_timerParam;
     const auto tick = [&] { fire(100, timer); };
     // the six lines of the start, at the upper right
-    CHECK(lines() == "Date=3/2/2001|Name2854  (B2854)=1200|Name3580  (B3580)=$50000|B2457=11|B2458=-20|B2459=30|");
+    CHECK(lines() == "Date=3/2/54|Name2854  (B2854)=1200|Name3580  (B3580)=$50000|B2457=11|B2458=-20|B2459=30|");
     CHECK(at() == std::pair(800 - native::kFiguresWidth - 8, 60));
 
     // a figure that changes writes its line only
