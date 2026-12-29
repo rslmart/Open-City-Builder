@@ -1,6 +1,7 @@
 #include "sc4/NetworkOccupant.h"
 
 #include <algorithm>
+#include <bit>
 #include <cfloat>
 #include <cmath>
 #include <utility>
@@ -311,7 +312,8 @@ void cSC4NetworkOccupant::AddPathConnection(std::uint32_t pathType, std::uint8_t
 namespace {
 // What the plain tile's and the underground piece's draws read.
 constexpr std::uint32_t kDrawnFlags = kNetworkFlagQuadDrawA | kNetworkFlagQuadDrawB | kNetworkFlagSupportPylon | 0x01000000u | 0x00080000u |
-                                      0x00200000u /* underground: no piece */ | 0x00030000u /* underground: pipe pressure, subway use */;
+                                      0x00200000u /* underground: no piece */ | 0x00030000u /* underground: pipe pressure, subway use */ |
+                                      0x00001fffu | 0x00100000u | kNetworkFlagImmovable /* port: what a traffic circle may not be */;
 }  // namespace
 
 void cSC4NetworkOccupant::LookChanged() {
@@ -397,6 +399,58 @@ void cSC4NetworkOccupant::SetOneWayDirections(std::uint8_t directions) {
     if (holder->GetProperty(kNetworkPropOneWay) == nullptr && directions == 0) return;
     cSCPropertyHelp::SetPropertyValue(holder, kNetworkPropOneWay, directions);
     LookChanged();
+}
+
+void cSC4NetworkOccupant::SetTrafficCircleMark(bool on) {
+    if (on == HasTrafficCircleMark()) return;
+    if (on) cSCPropertyHelp::SetPropertyValue(AsPropertyHolder(), kNetworkPropTrafficCircle, true);
+    else AsPropertyHolder()->RemoveProperty(kNetworkPropTrafficCircle, false);
+    onRing_ = false;
+    TrafficCircleChanged();
+}
+
+void cSC4NetworkOccupant::SetOnRing(bool on) {
+    if (std::exchange(onRing_, on) != on) TrafficCircleChanged();
+}
+
+// The piece stays where it is, with its pothole, its cars and the plants beside it: only what shows a circle is told.
+void cSC4NetworkOccupant::TrafficCircleChanged() {
+    LookChanged();
+    if (!(GetFlags() & 1) || !g_host) return;   // not in the city yet
+    g_host->TrafficCircleChanged(*this);
+    PostChanged();   // the model maker: the dome, and the street props of the cell
+}
+
+// Not one: an avenue or highway, rail on the cell, a bridge, tunnel or pre-built piece, a piece of a highway intersection
+// (0x100000), a lot's piece (0x200000, a bus stop on the road) or a fixed one (0x400000).
+bool cSC4NetworkOccupant::CanBeTrafficCircle() const {
+    const std::uint32_t types = networkFlags_ & 0x1fff;
+    return types && !(types & ~kTrafficCircleTypes) && !HasAnyNetworkFlag(0x100000 | 0x200000 | kNetworkFlagImmovable) &&
+           GetGZCLSID() == kGZCLSID_cSC4NetworkOccupant && std::popcount(GetActiveEdges()) >= 3;
+}
+
+bool cSC4NetworkOccupant::TrafficCirclesOn() { return g_host && g_host->TrafficCircles(); }
+
+bool cSC4NetworkOccupant::IsTrafficCircleOffRing() const { return HasTrafficCircleMark() && CanBeTrafficCircle() && TrafficCirclesOn(); }
+
+std::uint8_t cSC4NetworkOccupant::RoadVariantMark() const {
+    std::uint8_t mark = 0;
+    cSCPropertyHelp::GetPropertyValue(this, kNetworkPropRoadVariant, mark);
+    return mark;
+}
+
+void cSC4NetworkOccupant::SetRoadVariantMark(std::uint8_t mark) {
+    if (mark == RoadVariantMark()) return;
+    if (mark) cSCPropertyHelp::SetPropertyValue(AsPropertyHolder(), kNetworkPropRoadVariant, mark);
+    else AsPropertyHolder()->RemoveProperty(kNetworkPropRoadVariant, false);
+    LookChanged();
+}
+
+bool cSC4NetworkOccupant::RoadVariantsOn() { return g_host && g_host->RoadVariants(); }
+
+bool cSC4NetworkOccupant::IsRoadVariant() const {
+    return (networkFlags_ & 1) && !HasAnyNetworkFlag(0x40000 | 0x80000 | 0x100000) && (RoadVariantMark() & 0xf) == kRoadVariantTurningLane &&
+           RoadVariantsOn();
 }
 
 bool cSC4NetworkOccupant::GetComplexPieceOrigin(int& x, int& z) {

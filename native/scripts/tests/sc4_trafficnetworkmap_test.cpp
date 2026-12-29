@@ -117,6 +117,8 @@ struct FakeOccupant : ITrafficNetworkMapOccupant {
     float altitude = 42.0f;
     bool usable = true;
     bool connects = true;
+    bool circle = false;
+    bool IsTrafficCircle() const override { return circle; }
     int releases = 0;
     FakeOccupant() { base.owner = this; }
     bool QueryInterface(std::uint32_t iid, void** out) override {
@@ -490,6 +492,16 @@ int main() {
         CHECK(kinds.JunctionKind(3, 1, both, true) == "Traffic lights");
         CHECK(kinds.JunctionKind(3, 1, both, false) == "Traffic lights");   // an avenue's half of a crossing: two movements only
         CHECK(kinds.JunctionKind(5, 1, both, true).empty());    // no road piece
+        // a traffic circle: the query names it, and no approach has a light or a stop sign, so nothing there turns red or ticks
+        piece.circle = true;
+        CHECK(kinds.JunctionKind(3, 1, both, true) == "Traffic circle");
+        piece.pathInfo.intersections[kPathTypeCar] = true;
+        kinds.AddIntersection(&piece);
+        auto& circle = const_cast<TrafficIntersectionArray&>(kinds.GetIntersectionMap().at(&piece));
+        kinds.TickSingleIntersection(&piece, circle, 100.0f);
+        for (const TrafficIntersectionInfo& approach : circle.approaches) CHECK(approach.type == 0 && approach.green == 1);
+        kinds.RemoveIntersection(&piece);
+        piece.circle = piece.pathInfo.intersections[kPathTypeCar] = false;
         piece.pathInfo.freeEdge = 2;
         CHECK(kinds.JunctionKind(3, 1, both, true) == "Mixed: traffic lights, free flow");
         piece.types = 1u << 6;   // an avenue: that edge is its other half, where the cars have stopped already

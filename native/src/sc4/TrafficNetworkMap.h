@@ -125,6 +125,7 @@ public:
     virtual void GetOccupiedCell(std::uint32_t& x, std::uint32_t& z) const = 0;           // 0x1d8
     virtual bool IsOfType(std::uint32_t networkType) const = 0;                           // 0xb0
     virtual bool IsUsable() const = 0;                                                    // 0x98
+    virtual bool IsTrafficCircle() const { return false; }   // port (mod "realistic"): cSC4NetworkOccupant::IsTrafficCircle
 };
 
 // cISC4Lot calls (slots 0x70 / 0x128 / 0x148 / 0x1c0 of the recovered cSC4Lot).
@@ -423,6 +424,7 @@ public:
     int CheckIntersection(ITrafficNetworkMapOccupant* occupant, ITrafficNetworkMapAutomaton* automaton,
                           std::uint32_t edge, float& time);   // 0x10029c2cc
     void UpdateIntersection(ITrafficNetworkMapOccupant* occupant);   // 0x10029c256
+    void RefreshIntersection(ITrafficNetworkMapOccupant* occupant);  // port: its approaches anew, in place: cars, trains and lane counts stay
     void InitIntersectionProps(ITrafficNetworkMapOccupant* occupant, TrafficIntersectionArray& intersections);   // 0x10029b628
     void UpdateIntersectionMap();   // 0x10029b9e0
     void TickIntersections(float milliseconds);   // 0x10029b7dc

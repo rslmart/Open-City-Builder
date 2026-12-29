@@ -65,6 +65,7 @@ public:
     virtual std::uint32_t DirectionalCursorBase() = 0;                    // 0x38
     virtual int LastDragDirection() = 0;                                  // 0x3c
     virtual void AttachToView(cISC4View3DWin* view) = 0;                  // 0x40
+    virtual bool NextRoadVariant() { return false; }                      // port (mod "roadstyles"): Tab; false: the key is not the tool's
     virtual ~cISC4NetworkToolUI() = default;                              // 0x44 / 0x48
 };
 
@@ -139,6 +140,7 @@ public:
     std::uint32_t DirectionalCursorBase() override { return tool_->DirectionalCursorBase(); }   // @ 0x004cf76c
     int LastDragDirection() override;                                     // @ 0x004d0368
     void AttachToView(cISC4View3DWin* view) override;                     // @ 0x004cf88c
+    bool NextRoadVariant() override;
 
     bool DoMessage(cIGZMessage2* message) override;                       // @ 0x004d01c4
     // cIGZWinProc of the bridge chooser: its buttons (0x287259f6), the altitude slider and the list's scroll bar (0x887113a3).

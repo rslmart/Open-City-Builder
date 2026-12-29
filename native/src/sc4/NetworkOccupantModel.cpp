@@ -1,5 +1,6 @@
 #include "sc4/NetworkOccupantModel.h"
 
+#include <cmath>
 #include <cstring>
 
 #include "sc4/ViewUtilities.h"
@@ -67,6 +68,20 @@ bool DrawsBlended(const cSC4NetworkOccupant& piece) {
     return !byEdges || EdgeConfigBlends(piece.GetEdgeStore().CombinedConfig());
 }
 
+// port (mod "roadstyles"): the sides of the city in a road variant's mark (0 west, 1 north, 2 east, 3 south) as sides of its picture.
+unsigned PictureSides(const cSC4NetworkOccupant& piece) {
+    static constexpr int kCorners[4][2] = {{0, 1}, {0, 3}, {3, 2}, {1, 2}};
+    SC4TileCorner corner[4];
+    cSC4NetworkOccupant::TextureCoordinates(corner, piece.GetRotationAndFlip());
+    unsigned sides = 0;
+    for (int side = 0; side < 4; ++side) {
+        if (!((piece.RoadVariantMark() >> (4 + side)) & 1)) continue;
+        const SC4TileCorner &a = corner[kCorners[side][0]], &b = corner[kCorners[side][1]];
+        sides |= a.u == b.u ? (a.u < 0.5f ? 1u : 4u) : (a.v < 0.5f ? 2u : 8u);
+    }
+    return sides;
+}
+
 struct QuadTextures {
     std::uint32_t under = 0, piece = 0;
 };
@@ -75,7 +90,9 @@ struct QuadTextures {
 QuadTextures TexturesOf(const cSC4NetworkOccupant& piece, int zoom) {
     QuadTextures out;
     if (const std::uint32_t under = piece.UnderTexture()) out.under = cSC4NetworkOccupantModel::GetTexture(under, 0, zoom);
-    out.piece = cSC4NetworkOccupantModel::GetTexture(piece.GetVariation() * 0x10u + piece.PieceId(), piece.PieceId(), zoom);
+    if (g_host && piece.IsRoadVariant() && (piece.GetNetworkFlag() & 0x1fff) == 1 && (piece.PieceId() & 0xf) == 0)
+        out.piece = g_host->TurningLaneTexture(piece.GetVariation() * 0x10u + piece.PieceId() + static_cast<std::uint32_t>(zoom), PictureSides(piece));
+    if (!out.piece) out.piece = cSC4NetworkOccupantModel::GetTexture(piece.GetVariation() * 0x10u + piece.PieceId(), piece.PieceId(), zoom);
     return out;
 }
 
@@ -89,6 +106,41 @@ std::uint32_t PartTexture(const SC4AddOnPart& part, bool water, int zoom) {
 // With the city: what a draw or a record reads of the colours is of the view now.
 void Light(cSC4NetworkOccupant& piece) {
     if (INetworkOccupantLighting* lighting = g_host ? g_host->Lighting() : nullptr) piece.LightForView(*lighting);
+}
+
+// port (mod "realistic"): a traffic circle's island, drawn by us (the game has no picture of one): a low white dome 4 m across
+// on a dark rim, two fans of plain colour without a texture. It lies on the piece at the piece's own heights, so it follows a
+// slope, and takes the light of the piece's corners, so it is dark at night.
+void DrawTrafficCircle(SC4DrawContext* context, const cSC4NetworkOccupant& piece) {
+    constexpr int kSides = 16;
+    constexpr float kRadius[2] = {2.3f, 2.0f}, kEdge[2] = {0.04f, 0.06f}, kCrown[2] = {0.04f, 0.18f}, kGrey[2] = {70.0f, 235.0f};   // rim, dome
+    float centre[3];
+    piece.GetPosition(centre);
+    float light[3] = {};
+    for (int corner = 0; corner < 4; ++corner)
+        for (int c = 0; c < 3; ++c) light[c] += static_cast<float>(piece.Corner(corner).color[c]) * (0.25f / 255.0f);
+    SC4TileCorner fans[2 * kSides * 3];
+    SC4TileCorner* next = fans;
+    for (int fan = 0; fan < 2; ++fan) {
+        const auto point = [&](float radius, int side, float lift) {
+            const float angle = static_cast<float>(side) * (6.2831853f / kSides);
+            SC4TileCorner at;
+            at.x = centre[0] + radius * std::cos(angle);
+            at.z = centre[2] + radius * std::sin(angle);
+            at.y = piece.GetAltitude(at.x, at.z) + lift;
+            for (int c = 0; c < 3; ++c) at.color[c] = static_cast<std::uint8_t>(kGrey[fan] * light[c]);
+            at.color[3] = piece.Corner(0).color[3];
+            return at;
+        };
+        for (int side = 0; side < kSides; ++side) {   // wound as the piece's own triangles
+            *next++ = point(0.0f, 0, kCrown[fan]);
+            *next++ = point(kRadius[fan], side + 1, kEdge[fan]);
+            *next++ = point(kRadius[fan], side, kEdge[fan]);
+        }
+    }
+    context->EnableTextureStateFlag(false, 0);
+    context->DrawPrims(0, 10, 2 * kSides * 3, fans);
+    context->EnableTextureStateFlag(true, 0);
 }
 
 struct OneWayArrow {
@@ -160,6 +212,7 @@ int cSC4NetworkOccupantModel::Draw(SC4DrawContext* context, bool highlight) {
                 if (highlight) DrawHighlighted(context, *state, 2, quads);
             }
             DrawOneWayArrow(context, highlight, *state, zoom);   // over the piece (vslot 0x170)
+            if (occupant_.IsTrafficCircle()) DrawTrafficCircle(context, occupant_);
         }
     }
     const std::vector<SC4AddOnPart>& parts = occupant_.AddOnParts();
@@ -184,6 +237,7 @@ bool cSC4NetworkOccupantModel::AddDrawState(const SC4DrawContext& context, DrawS
     Light(occupant_);
     const int zoom = context.Zoom();
     state.Add(DrawsBlended(occupant_));
+    state.Add(occupant_.IsTrafficCircle());
     for (const std::uint32_t flag : {kNetworkFlagQuadDrawA, kNetworkFlagQuadDrawB, 0x1000000u}) state.Add(occupant_.HasNetworkFlag(flag));
     if (occupant_.HasAnyNetworkFlag(kNetworkFlagQuadDrawA | kNetworkFlagQuadDrawB)) {
         const QuadTextures textures = TexturesOf(occupant_, zoom);

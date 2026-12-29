@@ -15,6 +15,7 @@
 #include "rz/RZTime.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZKeyboard.h"
+#include "sc4/NetworkOccupant.h"
 #include "sc4/SC4Utilities.h"
 
 namespace sc4 {
@@ -31,6 +32,7 @@ INetworkToolUIHost* g_host = nullptr;
 // SC4_NETDEBUG=1 traces the drag's decisions on stderr (a port aid; the original has no such output).
 bool Trace() { static const bool on = std::getenv("SC4_NETDEBUG") != nullptr; return on; }
 constexpr std::uint32_t kKeyShift = 0x10;
+constexpr std::uint32_t kModifierCtrl = 2, kCircleTools = 1u << 0 | 1u << 3 | 1u << 10;   // port: road, street, one-way road
 constexpr std::uint32_t kErrorSound = 0xaa62c9d5;        // OnMouseUpL on a failed drag
 constexpr float kPickAltitudeWindow = 50.0f;             // cSC4Helicopter::...::kDeltaAltitude 0x00a7079c
 constexpr float kBridgeIndicatorClearance = 30.0f;       // cSC4Tank::sfBarrelMinVelocity 0x00a70894
@@ -241,9 +243,11 @@ bool cSC4NetworkToolUI::UpdatePreview() {
     const bool ok = TestPlacement(true);
     cRZString why;
     tool_->GetFailureReasonString(why);
+    const bool failure = why.Strlen() != 0;
+    if (!failure) why = cRZString(tool_->RoadVariantName());   // port (mod "roadstyles"): empty for the ordinary road
     if (why.Strlen() != failureText_.Strlen() || std::string(why.Data(), why.Strlen()) != std::string(failureText_.Data(), failureText_.Strlen())) {
         failureText_.Copy(why);
-        view_->SetCursorText(kNetworkToolCursorText, 0, nullptr, &failureText_, 1);
+        view_->SetCursorText(kNetworkToolCursorText, 0, nullptr, &failureText_, failure ? 1 : 0);
     }
     cRZString costText;
     bool affordable = false;
@@ -253,6 +257,7 @@ bool cSC4NetworkToolUI::UpdatePreview() {
     } else {
         const std::uint32_t cost = static_cast<std::uint32_t>(tool_->GetCostOfSolution());
         view_->SetCostIndicator(cost);
+        if (Trace()) std::fprintf(stderr, "network ui: shown, cost %u, \"%s\"\n", cost, failureText_.ToChar());
         const std::int64_t funds = g_host ? g_host->Funds() : 0;
         affordable = !(funds < 0x100000000LL && (funds < 0 || static_cast<std::uint32_t>(funds) < cost));
         SC4MakeMoneyString(static_cast<std::int64_t>(cost), costText);
@@ -261,6 +266,15 @@ bool cSC4NetworkToolUI::UpdatePreview() {
         if (cIGZWin* text = chooser.GetChildWindowFromID(kCostText)) text->SetCaption(costText);
     });
     return affordable;
+}
+
+// The pointer says which road comes next, and in a drag again while it is not the ordinary one (UpdatePreview).
+bool cSC4NetworkToolUI::NextRoadVariant() {
+    const char* name = placing_ || !view_ ? nullptr : tool_->NextRoadVariant();
+    if (!name) return false;
+    const cRZString text(name);
+    view_->SetCursorText(kNetworkToolCursorText, 0, nullptr, &text, 0);
+    return true;
 }
 
 void cSC4NetworkToolUI::UpdateIndicators(bool affordable) {
@@ -492,6 +506,12 @@ bool cSC4NetworkToolUI::OnMouseDownL(int x, int y, std::uint32_t modifiers) {
     SC4PointU cell;
     const bool picked = ScreenToCell(x, y, cell, &startAltitude_, false, 0.0f, 0.0f, 0.0f);
     if (Trace()) std::fprintf(stderr, "network ui: mouse down at %d,%d picked %d cell %u,%u this %p\n", x, y, picked ? 1 : 0, cell.x, cell.z, static_cast<void*>(this));
+    // port (mod "realistic"): Ctrl+click with the road, street or one-way road tool is the traffic circle's click. No drag begins,
+    // so letting go lays no road.
+    if (picked && (modifiers & kModifierCtrl) && ((1u << networkType_) & kCircleTools) && cSC4NetworkOccupant::TrafficCirclesOn()) {
+        if (g_host) g_host->PlaySound(tool_->ToggleTrafficCircle(cell) ? kNetworkPlopSound[networkType_] : kErrorSound);
+        return true;
+    }
     if (picked) {
         BeginDrag(cell);
         OnMouseMove(x, y, modifiers);

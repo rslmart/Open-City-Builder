@@ -876,7 +876,9 @@ public:
     }
     std::string JunctionKind(int x, int z) override {
         cSC4TrafficSimulator* traffic = Serializable<cSC4TrafficSimulator>(CityComponent::TrafficSimulator, kGZCLSID_cSC4TrafficSimulator);
-        return traffic && traffic->RealisticJunctions() ? NativeJunctionKind(x, z) : std::string();
+        std::string kind = traffic && traffic->RealisticJunctions() ? NativeJunctionKind(x, z) : std::string();
+        const NetworkInfo* road = traffic ? traffic->GetNetworkInfo(1, x, z) : nullptr;
+        return kind.empty() && road && road->turningLane ? "Road with turning lane" : kind;   // the mod "roadstyles"
     }
 
     static cSTETerrain* Terrain() {

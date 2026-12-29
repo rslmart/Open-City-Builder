@@ -97,6 +97,7 @@ void NativeWatercraftReport();       // the watercraft manager's terminals, rout
 void NativeAircraftReport();          // the aircraft manager's airports, runway markers and aircraft (app/NativeAircraft.cpp)
 void NativeTrainReport(int limit);    // track cells, trains and buses, the first engines with their cars (app/NativeTrafficAutomata.cpp)
 std::string NativeJunctionKind(int x, int z);   // the road query's and netconn's kind of junction (app/NativeTrafficAutomata.cpp)
+void NativeRoadCellReport(int x0, int z0, int x1, int z1);            // kit verb roadcells: a road junction's traffic, pothole, cars and plants
 void NativeNetworkConnectionReport(int x0, int z0, int x1, int z1);   // kit verb netconn: the traffic simulator's networks, connection masks and transit switches per cell (app/NativeTrafficAutomata.cpp)
 // The city view's render stack, built as the original's view does: SetCityRenderTarget when the city screen is made,
 // PrepareCityRenderStack on DoPreCityInit (before cSC4City::Init: camera, control, 3D render), FinishCityRenderStack on

@@ -3,6 +3,7 @@
 // straight/diagonal splitter). The engine globals the original touches are replaced by INetworkToolHost.
 #include <cmath>
 #include <algorithm>
+#include <bit>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -18,9 +19,11 @@
 #include "platform/MainSide.h"
 #include "platform/SimClock.h"
 #include "sc4/NetworkTool.h"
+#include "sc4/NetworkWorldCache.h"
 #include "sc4/Occupant.h"
 #include "sc4/ResourceAsFile.h"
 #include "sc4/NetworkOccupant.h"
+#include "sc4/NetworkBridgeOccupant.h"
 #include "sc4/TileRules.h"
 #include "sc4/SCProperty.h"
 #include "rz/cRZVariant.h"
@@ -96,6 +99,13 @@ struct NetworkToolTestAccess {
     static const std::unordered_set<std::uint32_t>& FixedVertices(const cSC4NetworkTool& t) { return t.unknown150_; }
     static void ResolveOneWay(cSC4NetworkTool& t, std::uint32_t type) { t.ResolveOneWayConflicts(type); }
     static std::unordered_set<std::uint32_t>& SolveSet(cSC4NetworkTool& t) { return t.solvedCells_; }
+    static cSC4NetworkCellInfo* Cell(cSC4NetworkTool& t, std::uint32_t key) { return t.GetCellInfo(key); }
+    static cSC4NetworkOccupant* Create(cSC4NetworkTool& t, cSC4NetworkCellInfo* cell, std::uint32_t clsid) {
+        cSC4NetworkOccupant* made = nullptr;
+        float corners[4][3];
+        t.CreateNetworkOccupant(cell, &made, corners, clsid);
+        return made;
+    }
 };
 }  // namespace sc4
 
@@ -241,6 +251,8 @@ struct FakeHost : INetworkToolHost {
     }
     int inserted = 0;
     int InsertNetworkOccupant(cSC4NetworkOccupant*, std::uint32_t) override { return ++inserted; }
+    bool ring = false;
+    bool OnRoundabout(std::uint32_t, std::uint32_t) override { return ring; }
     int CityWidth() override { return width; }
     std::int32_t TerrainVertexIndex(std::int32_t x, std::int32_t z) override { return z * 1000 + x; }
     int CityHeight() override { return height; }
@@ -1665,6 +1677,230 @@ int main() {
         run(true, bridges, steps);
         CHECK(bridges.empty());
         for (const tDraggedStep& step : steps) CHECK(step.direction == 0);
+    }
+
+    struct RoadMods final : INetworkOccupantHost {   // "realistic" and "roadstyles"
+        int told = 0;          // placed pieces whose lights and look were asked to follow
+        bool variants = true;
+        void PostMessage(std::uint32_t, cISC4Occupant*, std::uint32_t) override {}
+        void RegisterWithNetworkManager(cISC4Occupant*) override {}
+        bool IntersectionPieceId(std::uint32_t) override { return false; }
+        void ReadPersistRef(cIGZIStream&, std::uint32_t, cIGZUnknown*&) override {}
+        void WritePersistRef(cIGZOStream&, cIGZUnknown*) override {}
+        bool TrafficCircles() override { return true; }
+        bool RoadVariants() override { return variants; }
+        void TrafficCircleChanged(cSC4NetworkOccupant&) override { ++told; }
+    };
+
+    // ---- the traffic circle (mod "realistic"): the tool lays the roads, marks the crossing and solves it again ------------
+    {
+        RoadMods pieceHost;
+        SetNetworkOccupantHost(&pieceHost);
+        SetTileRuleResourceLoader([](const cGZPersistResourceKey& key, std::string& out) {
+            if (key.instance != 7) return false;   // the roads' simple rules: an end, a straight piece, a corner, three arms, four
+            out = "#Transmogrify\n1,0,0,2,0\n3,0,0x7100,0,0\n1,2,0,2,0\n3,0,0x7200,0,0\n1,0,2,2,0\n3,0,0x7300,0,0\n"
+                  "1,2,0,2,2\n3,0,0x7400,0,0\n1,2,2,2,2\n3,0,0x7500,0,0\n";
+            return true;
+        });
+        CHECK(LoadNetworkTileEvaluators() == 1);
+        struct City final : FakeHost {   // what the tool inserts is in the city, and what it clears is gone
+            cSC4NetworkWorldCache cache;
+            int toggled = 0;
+            INetworkWorldCache* CreateWorldCache() override { return &cache; }
+            int NetworkTypeKind(std::uint32_t) override { return 1; }
+            int InsertNetworkOccupant(cSC4NetworkOccupant* piece, std::uint32_t) override {
+                std::uint32_t x = 0, z = 0;
+                piece->GetOccupiedCell(x, z);
+                piece->AddRef();
+                piece->SetFlag(1);
+                pieces[x | (z << 16)] = piece;
+                return 1;
+            }
+            void ClearCellForNetwork(std::uint32_t x, std::uint32_t z, std::uint32_t, std::uint32_t) override {
+                if (auto it = pieces.find(x | (z << 16)); it != pieces.end()) RemoveNetworkOccupant(it->second);
+            }
+            cSC4NetworkOccupant* PlacedNetworkOccupantAt(std::uint32_t x, std::uint32_t z, std::uint32_t types) override { return NetworkOccupantAt(x, z, types); }
+            void TrafficCircleToggled(std::uint32_t, std::uint32_t, bool) override { ++toggled; }
+            ~City() override { for (auto& entry : pieces) entry.second->Release(); }
+        } city;
+        city.typeInfo.penX = 1;
+        city.typeInfo.placement = {};
+        city.terrainAllows = false;   // no water
+        SetNetworkToolHost(&city);
+        auto* tool = new cSC4NetworkTool(kNetworkRoad);
+        tool->AddRef();
+        CHECK(tool->Init());
+        const auto at = [&](std::uint32_t x, std::uint32_t z) { auto it = city.pieces.find(x | (z << 16)); return it == city.pieces.end() ? nullptr : it->second; };
+        const auto drag = [&](SC4PointU from, SC4PointU to, bool place) {   // as the mouse's tool does it (cSC4NetworkToolUI)
+            tool->Reset();
+            tool->SetAnchorPoints({from, to});
+            tool->EnablePreviewUpdate(true);
+            tool->PlaceAllSegments(place, true, false, kNetworkRoad);
+            tool->Reset();
+        };
+        const auto arms = [&] { return std::popcount(at(8, 8)->GetActiveEdges()); };
+        const auto click = [&](std::uint32_t x, std::uint32_t z) { return tool->ToggleTrafficCircle(SC4PointU{x, z}); };
+        drag({4, 8}, {12, 8}, true);
+        drag({8, 4}, {8, 12}, true);
+        cSC4NetworkOccupant* cross = at(8, 8);
+        CHECK(cross && cross->PieceId() == 0x7500 && arms() == 4 && cross->IsUsable() && !click(20, 20) && !click(7, 8));   // no piece; two arms
+        // in place: the piece stays, usable all the while; again takes the mark away
+        const std::size_t removed = city.removedPieces.size();
+        pieceHost.told = 0;
+        CHECK(click(8, 8) && cross->IsTrafficCircle() && pieceHost.told == 1 && city.toggled == 1);
+        CHECK(click(8, 8) && !cross->HasTrafficCircleMark() && pieceHost.told == 2 && city.toggled == 2);
+        CHECK(at(8, 8) == cross && city.removedPieces.size() == removed);
+        // still being built: neither marked nor unmarked
+        cross->SetUsable(false);
+        CHECK(!click(8, 8) && !cross->HasTrafficCircleMark());
+        cross->SetUsable(true);
+        CHECK(click(8, 8));
+        cross->SetUsable(false);
+        CHECK(!click(8, 8) && cross->HasTrafficCircleMark() && city.toggled == 3);
+        cross->SetUsable(true);
+        // a cell of a ring that counts as a roundabout gets no mark; one that is there is always taken away
+        city.ring = true;
+        CHECK(click(8, 8) && !cross->HasTrafficCircleMark() && !click(8, 8));
+        city.ring = false;
+        // an arm to the neighbour city
+        drag({0, 16}, {4, 16}, true);
+        drag({0, 14}, {0, 18}, true);
+        at(0, 16)->SetEdgeTypesFlag(kNetworkRoad, 0x02020202);
+        CHECK(!click(0, 16) && !at(0, 16)->HasTrafficCircleMark());
+
+        // a drag across it that is given up leaves the piece and its mark, one that is laid hands the mark to the new piece
+        CHECK(click(8, 8));
+        drag({6, 8}, {10, 8}, false);
+        CHECK(at(8, 8) == cross && cross->IsTrafficCircle());
+        cross->AddRef();   // so that no new piece has its address
+        drag({6, 8}, {10, 8}, true);
+        CHECK(at(8, 8) != cross && at(8, 8)->IsTrafficCircle() && arms() == 4);
+        // the road with a turning lane laid along through it: the new piece has both marks, and the ordinary road takes only the lane's away
+        CHECK(tool->NextRoadVariant() && !at(8, 8)->RoadVariantMark());
+        drag({4, 8}, {12, 8}, true);
+        CHECK(at(8, 8)->IsTrafficCircle() && at(8, 8)->IsRoadVariant() && at(7, 8)->IsRoadVariant() && !at(8, 7)->RoadVariantMark());
+        tool->NextRoadVariant();
+        drag({4, 8}, {12, 8}, true);
+        CHECK(at(8, 8)->IsTrafficCircle() && !at(8, 8)->RoadVariantMark());
+        // bulldozed arm by arm: three keep the circle, two are an ordinary road, and an arm laid again brings none back
+        tool->DestroyOccupantsAndResolve({at(8, 9)});
+        CHECK(arms() == 3 && at(8, 8)->PieceId() == 0x7400 && at(8, 8)->IsTrafficCircle());
+        tool->DestroyOccupantsAndResolve({at(9, 8)});
+        CHECK(arms() == 2 && at(8, 8)->PieceId() == 0x7300 && !at(8, 8)->HasTrafficCircleMark());
+        drag({4, 8}, {12, 8}, true);
+        CHECK(arms() == 3 && !at(8, 8)->HasTrafficCircleMark());
+        // a lot put on the cell: the crossing goes, and the lot's own piece of road is no circle
+        CHECK(click(8, 8));
+        tool->DestroyOccupantsAndResolve({at(8, 8)});
+        CHECK(!at(8, 8));
+        tool->PlaceNetworkOccupantById(8, 8, 0x7500, true, kNetworkRoad);
+        CHECK(at(8, 8) && !at(8, 8)->HasTrafficCircleMark());
+        cross->Release();
+        tool->Release();
+        delete city.preview;
+        SetNetworkToolHost(nullptr);
+        SetTileRuleResourceLoader(nullptr);
+        LoadNetworkTileEvaluators();
+        SetNetworkOccupantHost(nullptr);
+    }
+
+    // ---- the road with a turning lane (mod "roadstyles"): drags in a small city, as PlaceNetwork makes them once a drag is solved -----
+    {
+        RoadMods mod;
+        SetNetworkOccupantHost(&mod);
+        struct City final : FakeHost {   // a new piece takes the old one's place
+            int InsertNetworkOccupant(cSC4NetworkOccupant* piece, std::uint32_t) override {
+                std::uint32_t x = 0, z = 0;
+                piece->GetOccupiedCell(x, z);
+                cSC4NetworkOccupant*& at = pieces[x | (z << 16)];
+                piece->AddRef();
+                if (at) at->Release();
+                at = piece;
+                return 1;
+            }
+        } city;
+        city.typeInfo.penX = 1;
+        city.typeInfo.placement.unknownA8[5] = 10;   // a road cell's price
+        SetNetworkToolHost(&city);
+        auto* tool = new cSC4NetworkTool(kNetworkRoad);
+        tool->AddRef();
+        CHECK(tool->Init());
+        using A = NetworkToolTestAccess;
+        // The drag's price; -1: not drawn. `bridge`: a step that is one.
+        const auto drag = [&](SC4PointU from, SC4PointU to, bool place, int bridge = -1) {
+            tool->Reset();
+            if (!tool->DrawNetworkLine(from, to, true, kNetworkRoad)) return -1;
+            A::SetPlacing(*tool, place);
+            tool->SetValidStepCount(A::TotalSteps(*tool));
+            if (bridge >= 0) A::Steps(*tool)[static_cast<std::size_t>(bridge)].direction = 1;
+            tool->CreateCellInfosForCurrentPlacementTiles(kNetworkRoad);
+            tool->AssignEdgeMajorTypes(kNetworkRoad);
+            A::SolveSet(*tool).clear();
+            tool->BuildSetOfCellsToBeSolved();
+            std::vector<tSolvedCell>& solved = A::SolvedCellList(*tool);
+            solved.clear();
+            for (const std::uint32_t key : A::SolveSet(*tool)) solved.push_back({0x4b00, 0, {}, key});
+            const int price = tool->GetCostOfSolution();
+            std::list<cSC4NetworkOccupant*> placed;
+            tool->InsertOccupantsForSolvedCells(solved, &placed, false);
+            for (cSC4NetworkOccupant* piece : placed) piece->Release();
+            A::SetPlacing(*tool, false);
+            return price;
+        };
+        const auto marks = [&](SC4PointU from, SC4PointU to) {   // two digits a cell
+            std::string text;
+            for (std::uint32_t z = from.z; z <= to.z; ++z)
+                for (std::uint32_t x = from.x; x <= to.x; ++x) {
+                    char digits[4];
+                    std::snprintf(digits, sizeof digits, "%02x ", city.pieces.count(x | (z << 16)) ? city.pieces[x | (z << 16)]->RoadVariantMark() : 0xff);
+                    text += digits;
+                }
+            return text;
+        };
+        const auto road = [&] { return marks({3, 5}, {9, 5}); };
+        // Shown and taken: the same, 10 a cell. Until it is really placed there is no piece. The lines close before the two ends.
+        CHECK(!tool->RoadVariantName() && std::string(tool->NextRoadVariant()) == "Road with turning lane" && tool->RoadVariantName());
+        CHECK(drag({3, 5}, {9, 5}, false) == 70 && city.pieces.empty());
+        CHECK(drag({3, 5}, {9, 5}, true) == 70 && road() == "01 11 01 01 01 41 01 ");
+        // An ordinary road across it, and one that ends on it: both leave its mark, and its lines close before the crossings.
+        CHECK(std::string(tool->NextRoadVariant()) == "Road" && !tool->RoadVariantName());
+        const std::string before = road();
+        CHECK(drag({6, 2}, {6, 8}, false) == 70 && road() == before);   // a cancelled drag
+        CHECK(drag({6, 2}, {6, 8}, true) == 70 && marks({6, 2}, {6, 8}) == "00 00 00 a1 00 00 00 " && road() == "01 11 41 a1 11 41 01 ");
+        CHECK(drag({9, 2}, {9, 5}, true) == 40 && marks({9, 2}, {9, 4}) == "00 00 00 " && road() == "01 11 41 a1 11 01 21 ");
+        CHECK(drag({4, 5}, {4, 5}, true) != -1 && road() == "01 11 41 a1 11 01 21 ");   // a click on it
+        // Dragged along with the ordinary road it is one again, the crossing too, at the same price; and back.
+        CHECK(drag({3, 5}, {9, 5}, true) == 70 && road() == "00 00 00 00 00 00 00 ");
+        tool->NextRoadVariant();
+        CHECK(drag({3, 5}, {9, 5}, true) == 70 && road() == "01 11 41 a1 11 01 21 " && marks({6, 2}, {6, 4}) == "00 00 00 ");
+        // A bridge is an ordinary road, and the lines close before it.
+        CHECK(drag({3, 12}, {9, 12}, true, 3) != -1 && marks({3, 12}, {9, 12}) == "01 11 41 ff 11 41 01 ");
+        cSC4NetworkCellInfo* deck = A::Cell(*tool, 6 | (12 << 16));
+        A::SetPlacing(*tool, true);
+        cSC4NetworkOccupant* bridge = A::Create(*tool, deck, kGZCLSID_cSC4NetworkBridgeOccupant);
+        CHECK((deck->marks & kCellMarkTurningLane) && bridge->RoadVariantMark() == 0);
+        bridge->Release();
+        A::SetPlacing(*tool, false);
+        // The choice is the road tool's, with the mod on. With it off a road dragged along (a new game's tool: the ordinary road) keeps its mark.
+        mod.variants = false;
+        CHECK(!tool->NextRoadVariant());
+        auto* laneTool = tool;
+        tool = new cSC4NetworkTool(kNetworkRoad);
+        tool->AddRef();
+        CHECK(tool->Init() && drag({3, 5}, {9, 5}, true) == 70 && road() == "01 11 41 a1 11 01 21 ");
+        mod.variants = true;
+        CHECK(drag({3, 5}, {9, 5}, true) == 70 && road() == "00 00 00 00 00 00 00 ");
+        tool->Release();
+        tool = laneTool;
+        auto* street = new cSC4NetworkTool(kNetworkStreet);
+        street->AddRef();
+        CHECK(!street->NextRoadVariant());
+        street->Release();
+        tool->Release();
+        for (auto& entry : city.pieces) entry.second->Release();
+        delete city.worldCache;
+        delete city.preview;
+        SetNetworkOccupantHost(nullptr);
     }
 
     // ---- Unregister the host and finish ---------------------------------------------------------------------

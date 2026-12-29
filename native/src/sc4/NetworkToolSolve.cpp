@@ -149,6 +149,8 @@ cSC4NetworkCellInfo* cSC4NetworkTool::ComputeAndStoreCellInfo(std::uint32_t key)
         if (occupant->IsOfType(type)) info.tileNeighborhoods[type] = occupant->GetEdgeTypesFlag(static_cast<std::uint8_t>(type));   // vslot 0x58 / 0x98
     }
     info.unknown58 = occupant->GetOneWayDirections();                  // vslot 0x114
+    info.marks = static_cast<std::uint8_t>((occupant->HasTrafficCircleMark() ? kCellMarkTrafficCircle : 0) |
+                                           (occupant->RoadVariantMark() ? kCellMarkTurningLane : 0));
     info.occupant = occupant;
     info.networkFlags = occupant->GetNetworkFlag() & 0x1fff;           // vslot 0x30
     info.status = 0;
@@ -262,6 +264,21 @@ void cSC4NetworkTool::CreateCellInfosForCurrentPlacementTiles(std::uint32_t netw
 // edges
 // ============================================================================================================
 
+// port (mod "roadstyles"): a cell of the drag gets the variant being laid where no road was, or where the drag follows the road that
+// is there: it was joined on every side the drag uses. A road that the drag crosses, or begins or ends on, stays what it is. The
+// sides are the old piece's: the record's own may have the drag's in them already (a drag is solved a second time for a neighbour city).
+static bool TakesRoadVariant(const cSC4NetworkCellInfo& cell, const cSC4TileNeighborhoodCompact& drag) {
+    if (!cell.occupant || !cell.occupant->IsOfType(kNetworkRoad)) return true;
+    const std::uint32_t old = cell.occupant->GetEdgeTypesFlag(kNetworkRoad);
+    int sides = 0;
+    for (int e = 0; e < 4; ++e) {
+        if (!drag.HasConnectionOnEdge(e)) continue;
+        if (!cSC4TileNeighborhoodCompact::HasConnectionOnEdge(old, e)) return false;
+        ++sides;
+    }
+    return sides != 0;   // none: a click on a road
+}
+
 // i386: the edges the drag itself makes. On the straight part each cell connects to the previous and the next step
 // (major type = direction A, the last straight cell = direction B); on the diagonal part a cell connects to every
 // neighbour solved this drag. One-way roads (type 10) also get their one-way bits per edge.
@@ -295,6 +312,9 @@ void cSC4NetworkTool::AssignEdgeMajorTypes(std::uint32_t networkType) {
                     }
                 }
             }
+            // with the mod off a road keeps the mark it has: the player had no choice
+            if (networkType == kNetworkRoad && cSC4NetworkOccupant::RoadVariantsOn() && TakesRoadVariant(*cell, edges))
+                cell->marks = static_cast<std::uint8_t>((cell->marks & ~kCellMarkTurningLane) | roadMark_);
             cSC4TileNeighborhoodCompact own(cell->tileNeighborhoods[networkType]);
             own.ResetEdgeMinorTypes();
             own.Merge(edges);
@@ -3125,8 +3145,63 @@ void cSC4NetworkTool::CreateNetworkOccupant(cSC4NetworkCellInfo* cell, cSC4Netwo
         for (std::uint32_t type = 0; type < 13; ++type)
             if (kFlagForNetworkType[type] & cell->networkFlags) occupant->SetEdgeTypesFlag(static_cast<std::uint8_t>(type), cell->tileNeighborhoods[type]);
         occupant->SetOneWayDirections(cell->unknown58);
+        // port: the piece that was here was a traffic circle, and this one can be (three arms left, none off the map)
+        occupant->SetTrafficCircleMark((cell->marks & kCellMarkTrafficCircle) && TrafficCircleFits(*occupant, cell->x, cell->z));
+        occupant->SetRoadVariantMark(RoadVariantMark(*cell));
     }
     occupant->SetCostOfDemolition(static_cast<std::int64_t>(placement_.unknownA8[9]));   // i386 +0x36c = params +0x9c
+}
+
+// port (mod "realistic"): a piece that can be a traffic circle and has no arm to a neighbour city (the ring rule refuses those too).
+bool cSC4NetworkTool::TrafficCircleFits(const cSC4NetworkOccupant& piece, std::uint32_t x, std::uint32_t z) const {
+    if (!piece.CanBeTrafficCircle()) return false;
+    for (std::uint32_t e = 0; e < 4; ++e)
+        if (((piece.GetActiveEdges() >> e) & 1) && (x + static_cast<std::uint32_t>(kNextX[e]) >= static_cast<std::uint32_t>(cityWidth_) ||
+                                                  z + static_cast<std::uint32_t>(kNextZ[e]) >= static_cast<std::uint32_t>(cityHeight_)))
+            return false;
+    return true;
+}
+
+// port (mod "roadstyles"): the cell's road variant for its new piece, with the sides where the next cell's picture has not the variant's
+// lines: no such road there, a crossing, an end, a bridge, a tunnel or a lot's piece. Those cells are solved anew with any change of
+// theirs, and so is this one beside them.
+std::uint8_t cSC4NetworkTool::RoadVariantMark(const cSC4NetworkCellInfo& cell) {
+    constexpr std::uint32_t kRoadAlone = 1, kNoLines = 0x1fff | 0x40000 | 0x80000 | 0x100000 | 0x200000;
+    if (!(cell.marks & kCellMarkTurningLane) || !(cell.networkFlags & 1) || (cell.networkFlags & (0x40000 | 0x80000))) return 0;
+    std::uint8_t mark = kRoadVariantTurningLane;
+    for (int e = 0; e < 4; ++e) {
+        if (!cSC4TileNeighborhoodCompact::HasConnectionOnEdge(cell.tileNeighborhoods[kNetworkRoad], e)) continue;
+        const cSC4NetworkCellInfo* next = GetCellInfo(Key(cell.x + static_cast<std::uint32_t>(kNextX[e]), cell.z + static_cast<std::uint32_t>(kNextZ[e])));
+        int sides = 0;
+        for (int side = 0; next && side < 4; ++side) sides += cSC4TileNeighborhoodCompact::HasConnectionOnEdge(next->tileNeighborhoods[kNetworkRoad], side);
+        if (sides != 2 || !(next->marks & kCellMarkTurningLane) || (next->networkFlags & kNoLines) != kRoadAlone || next->unknown5a || next->buildable)
+            mark = static_cast<std::uint8_t>(mark | 0x10 << e);
+    }
+    return mark;
+}
+
+const char* cSC4NetworkTool::RoadVariantName() const { return roadMark_ ? "Road with turning lane" : nullptr; }
+
+const char* cSC4NetworkTool::NextRoadVariant() {
+    if (networkType_ != kNetworkRoad || !cSC4NetworkOccupant::RoadVariantsOn()) return nullptr;
+    roadMark_ ^= kCellMarkTurningLane;
+    return roadMark_ ? RoadVariantName() : "Road";
+}
+
+// In place: out of the city and back in would mend the cell's pothole, drop its cars and clear the plants beside it. The piece tells
+// the car map and the model maker, the host the simulator. A mark is always taken away; it is set only where a circle is allowed.
+// A piece that is still being built is left alone: its crew has yet to bring it into use.
+bool cSC4NetworkTool::ToggleTrafficCircle(const SC4PointU& at) {
+    INetworkToolHost* host = GetNetworkToolHost();
+    cSC4NetworkOccupant* piece = host ? host->PlacedNetworkOccupantAt(at.x, at.z, kTrafficCircleTypes) : nullptr;
+    const bool change = piece && piece->IsUsable() &&
+                        (piece->HasTrafficCircleMark() || (TrafficCircleFits(*piece, at.x, at.z) && !host->OnRoundabout(at.x, at.z)));
+    if (change) {
+        piece->SetTrafficCircleMark(!piece->HasTrafficCircleMark());
+        host->TrafficCircleToggled(at.x, at.z, piece->IsTrafficCircleOffRing());
+    }
+    if (piece) piece->Release();
+    return change;
 }
 
 // i386 0x00123f2a (vslot 0x148): which of the quad's triangles a piece draws. Without supports (network flag 0x40000000)

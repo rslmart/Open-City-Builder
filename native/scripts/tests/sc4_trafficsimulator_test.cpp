@@ -22,12 +22,23 @@
 #include "sc4/PathFinder.h"
 #include "sc4/PathInfo.h"
 #include "sc4/SCProperty.h"
+#include "sc4/NetworkTool.h"
+#include "sc4/ResourceAsFile.h"
+#include "sc4/TrafficNetworkMap.h"
 #include "sc4/TrafficSimulator.h"
 #include "sc4/WaterPathFinder.h"
 #include "rz/cRZMessage2Standard.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
+
+class cIGZPersistResourceManager;
+namespace SL {
+cIGZPersistResourceManager* spRM = nullptr;   // the road tool's: nothing is read here
+}
+namespace sc4 {
+bool SC4GetResourceAsFile(const cGZPersistResourceKey&, cIGZFile**, bool) { return false; }
+}
 
 using namespace sc4;
 
@@ -797,7 +808,7 @@ void TestRouteBatches() {
 }  // namespace
 
 // A 16 x 16 city of network pieces with lanes: a two-way road along z 8 and a one-way road down x 8, which cross at (8, 8) on a bridge.
-struct HighwayCity final : sc4::ISimGridCity {
+struct HighwayCity : sc4::ISimGridCity {
     std::int32_t CitySizeXInCells() const override { return 16; }
     std::int32_t CitySizeZInCells() const override { return 16; }
     float CellSizeXMeters() const override { return 16.0f; }
@@ -906,6 +917,262 @@ struct HighwayCity final : sc4::ISimGridCity {
         to.sim.DoPostCityInit();
     }
 };
+
+// The mods "realistic" and "roadstyles".
+struct RoadMods : INetworkOccupantHost {
+    void PostMessage(std::uint32_t, cISC4Occupant*, std::uint32_t) override {}
+    void RegisterWithNetworkManager(cISC4Occupant*) override {}
+    bool IntersectionPieceId(std::uint32_t) override { return false; }
+    void ReadPersistRef(cIGZIStream&, std::uint32_t, cIGZUnknown*&) override {}
+    void WritePersistRef(cIGZOStream&, cIGZUnknown*) override {}
+    bool TrafficCircles() override { return true; }
+    bool RoadVariants() override { return true; }
+};
+
+namespace sc4 {
+struct NetworkToolTestAccess {
+    static void SetCity(cSC4NetworkTool& tool, int cells) { tool.cityWidth_ = tool.cityHeight_ = cells; }
+};
+}  // namespace sc4
+
+// The city around a traffic circle's click: the road tool, the traffic simulator and the car map are the game's own. What the tool takes
+// out of the city or puts in reaches both, as by the messages.
+struct CircleCity final : HighwayCity, INetworkToolHost, RoadMods {
+    struct MapPiece final : ITrafficNetworkMapOccupant, ITrafficNetworkMapPathInfo {   // a crossing with a stop point on every side
+        cSC4NetworkOccupant* piece = nullptr;
+        bool QueryInterface(std::uint32_t, void**) override { return false; }
+        std::uint32_t AddRef() override { return 1; }
+        std::uint32_t Release() override { return 1; }
+        bool HasNetworkFlag(std::uint32_t flags) const override { return piece->HasNetworkFlag(flags); }
+        bool HasAnyNetworkFlag(std::uint32_t flags) const override { return piece->HasAnyNetworkFlag(flags); }
+        void SetNetworkFlag(std::uint32_t flags) override { piece->SetNetworkFlag(flags); }
+        void ClearNetworkFlag(std::uint32_t flags) override { piece->ClearNetworkFlag(flags); }
+        bool ConnectsToNeighbor(int, std::uint32_t) const override { return true; }
+        cISC4Occupant* AsOccupant() override { return piece; }
+        ITrafficNetworkMapPathInfo* GetPathInfo() override { return this; }
+        void ReleasePathInfo() override {}
+        bool PathConnectionExists(std::uint32_t, std::uint8_t, std::uint8_t) const override { return true; }
+        bool IsIntersection() const override { return false; }
+        float GetAltitude(float, float) const override { return 0; }
+        void GetOccupiedCell(std::uint32_t& x, std::uint32_t& z) const override { piece->GetOccupiedCell(x, z); }
+        bool IsOfType(std::uint32_t type) const override { return piece->IsOfType(type); }
+        bool IsUsable() const override { return piece->IsUsable(); }
+        bool IsTrafficCircle() const override { return piece->IsTrafficCircle(); }
+        bool IsIntersection(std::uint32_t type) override { return type == kPathTypeCar; }
+        int SnapPointToAnyPath(cS3DVector3&, std::uint32_t, std::uint32_t*) override { return 0; }
+        int GetStopPointCount(std::uint32_t, std::uint8_t, std::uint8_t, std::uint8_t) override { return 1; }
+        bool GetJunctionKeys(std::uint32_t, std::uint8_t, std::vector<std::uint32_t>&) override { return false; }
+        void MakeTunnelPaths(ITrafficNetworkMapOccupant*, ITrafficNetworkMapOccupant*) override {}
+    } view;
+    struct MapHost final : ITrafficNetworkMapHost {
+        int CityCellsX() override { return 16; }
+        int CityCellsZ() override { return 16; }
+        void PositionToCell(float x, float z, int& cx, int& cz) override { cx = int(x / 16), cz = int(z / 16); }
+        bool SimulationActive() override { return true; }
+        ITrafficNetworkMapLot* LotAtCell(int, int) override { return nullptr; }
+        ITrafficNetworkMapLot* LotOf(cISC4Occupant*) override { return nullptr; }
+        std::vector<cISC4Occupant*> NetworkOccupantsInBox(const float*, const float*) override { return {}; }
+        void ReleaseOccupants(const std::vector<cISC4Occupant*>&) override {}
+        std::vector<ITrafficNetworkMapProp*> PropsAtCell(int, int) override { return {}; }
+        bool HasTerrain() override { return false; }
+        float TerrainHeightAt(float, float) override { return 0; }
+        ITrafficNetworkMapBuilding* LotBuilding(ITrafficNetworkMapLot*) override { return nullptr; }
+        int ActiveEdgesForBuilding(std::uint32_t, std::uint8_t) override { return 0; }
+        void GetViewPosition(float& x, float& y, float& z) override { x = y = z = 0; }
+        void GetViewTarget(float& x, float& y, float& z) override { x = y = z = 0; }
+        void SubscribeMessage(std::uint32_t) override {}
+        void UnsubscribeMessage(std::uint32_t) override {}
+        void MakeTunnelPaths(ITrafficNetworkMapPathInfo*, ITrafficNetworkMapOccupant*, ITrafficNetworkMapOccupant*) override {}
+    } mapHost;
+    struct Car final : ITrafficNetworkMapAutomaton {
+        std::uint32_t AddRef() override { return 1; }
+        std::uint32_t Release() override { return 1; }
+        bool IsRemoved() override { return false; }
+        std::uint32_t GetLane() override { return 1u << 24 | 2; }
+        std::uint32_t PathTypeWord() const override { return 0; }
+    } car;
+    cSC4TrafficNetworkMap map{&mapHost};
+    cSC4NetworkTool* tool = nullptr;
+    int looks = 0;   // the messages by which the model maker draws a piece afresh
+
+    CircleCity(std::map<int, std::uint32_t> edges, std::vector<Link> links) : HighwayCity(true, edges) {
+        SetNetworkOccupantHost(this);
+        SetNetworkToolHost(this);
+        Put(8, 8, edges, links);
+        for (auto& [cell, piece] : host.network) piece->SetUsable(true), piece->SetFlag(1);
+        view.piece = Cross();
+        CHECK(map.Init() && map.HandleNetworkOccupantUsable(&view, false) && map.EnterNetwork(&car, &view));
+        tool = new cSC4NetworkTool(0);
+        tool->AddRef();
+        sc4::NetworkToolTestAccess::SetCity(*tool, 16);
+    }
+    ~CircleCity() override {
+        tool->Release();
+        map.Shutdown();
+        SetNetworkToolHost(nullptr);
+        SetNetworkOccupantHost(nullptr);
+    }
+    cSC4NetworkOccupant* Cross() { return host.network.at({8, 8}); }
+    bool Click() { return tool->ToggleTrafficCircle(SC4PointU{8, 8}); }
+    int Light(int side) { return map.GetIntersectionMap().at(&view).approaches[side].type; }
+    std::vector<int> Whole() {   // every capacity, as the next traffic step leaves it
+        sim.UpdateIntersectionData();
+        std::vector<int> capacities;
+        for (int x = 0; x < 16; ++x)
+            for (int z = 0; z < 16; ++z) capacities.push_back(Capacity(x, z));
+        return capacities;
+    }
+
+    void PostMessage(std::uint32_t message, cISC4Occupant*, std::uint32_t) override { looks += message == kMessageOccupantChanged; }
+    void TrafficCircleChanged(cSC4NetworkOccupant&) override { map.RefreshIntersection(&view); }
+
+    cSC4NetworkOccupant* PlacedNetworkOccupantAt(std::uint32_t x, std::uint32_t z, std::uint32_t) override {
+        const auto it = host.network.find({int(x), int(z)});
+        if (it == host.network.end()) return nullptr;
+        it->second->AddRef();
+        return it->second;
+    }
+    bool OnRoundabout(std::uint32_t x, std::uint32_t z) override { return sim.Roundabout(int(x), int(z)); }
+    void TrafficCircleToggled(std::uint32_t x, std::uint32_t z, bool circle) override { sim.SetTrafficCircle(int(x), int(z), circle); }
+    bool RemoveNetworkOccupant(cSC4NetworkOccupant* piece) override {
+        sim.DoNetworkOccupantChanged(piece, false);
+        return map.HandleRemoveNetworkOccupant(&view);
+    }
+    int InsertNetworkOccupant(cSC4NetworkOccupant* piece, std::uint32_t) override {
+        sim.DoNetworkOccupantChanged(piece, true);
+        return map.HandleNetworkOccupantUsable(&view, false);
+    }
+    void RegisterShutdownCallback(bool (*)(void*), void*) override {}
+    cIGZUnknown* AcquireTerrain() override { return nullptr; }
+    float TerrainCellSize() override { return 16; }
+    bool TerrainAllowsNetwork(std::uint32_t, std::uint32_t) override { return false; }
+    int CityWidth() override { return 16; }
+    int CityHeight() override { return 16; }
+    cIGZUnknown* AcquireOccupantManager() override { return nullptr; }
+    void AddRenderLayer(INetworkPreview*, std::uint32_t, std::int32_t) override {}
+    void RemoveRenderLayer(INetworkPreview*) override {}
+    std::uint32_t RendererZoom() override { return 0; }
+    void RegisterMessage(cIGZMessageTarget2*, std::uint32_t) override {}
+    void UnregisterMessage(cIGZMessageTarget2*, std::uint32_t) override {}
+    INetworkPreview* CreatePreview() override { return nullptr; }
+    INetworkWorldCache* CreateWorldCache() override { return nullptr; }
+    INetworkConstraintSatisfier* CreateConstraintSatisfier() override { return nullptr; }
+    const INetworkTypeInfo* NetworkTypeInfo(std::uint32_t) override { return nullptr; }
+    cIGZUnknown* GetTuningProperty(std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) override { return nullptr; }
+    bool LoadString(std::uint32_t, std::uint32_t, cIGZString&) override { return false; }
+};
+
+// A traffic circle (mod "realistic") counts as an intersection one cell further away than it is: 0.8 of the road on its cell, 0.9 beside
+// it, where an intersection has 0.7, 0.8 and 0.9. From the click on a cell with a pothole and cars to the capacities and the lights.
+void TestTrafficCircles() {
+    using City = HighwayCity;
+    const std::map<int, std::uint32_t> crossing{{0, City::kWestEast | City::kNorthSouth}};
+    const std::vector<City::Link> everyWay{{0, 2, 1, 0}, {2, 0, 1, 0}, {1, 3, 1, 0}, {3, 1, 1, 0}};
+    {
+        CircleCity on(crossing, everyWay);
+        on.Start(0);
+        on.sim.DoNetworkOccupantChanged(on.Cross(), true);
+        on.Road(100);
+        CHECK(on.sim.HealthyRoadCells().Erase(CellKey(8, 8)));
+        on.sim.DamagedRoadCells().Insert(CellKey(8, 8));
+        // what the click leaves alone: the pothole, the traffic of the cell, the car on it and its lane's count
+        const auto kept = [&] {
+            const auto counts = on.map.GetCounts();
+            return on.sim.IsRoadDamaged(8, 8) && on.sim.GetTrafficEdgeDensity(8, 8, 1, false).current[2] == 100 && counts.tiles == 1 &&
+                   counts.tileAutomata == 1 && *on.map.GetAutomataCount(&on.view, kPathTypeCar) == 1;
+        };
+        const std::vector<int> crossed = on.Whole();
+        CHECK(on.Capacity(8, 8) == 700 && on.Capacity(7, 8) == 800 && on.Capacity(6, 8) == 900 && on.Capacity(5, 8) == 1000);
+        CHECK(kept() && on.Light(0) == 2 && on.looks == 0);
+        CHECK(on.Click() && on.Cross()->IsTrafficCircle() && kept() && on.looks == 1);
+        for (int side = 0; side < 4; ++side) CHECK(on.Light(side) == 0);
+        CHECK(on.Capacity(8, 8) == 700 && on.Capacity(7, 8) == 800 && on.Capacity(6, 8) == 900);   // as they were, until the traffic step
+        const std::vector<int> circled = on.Whole();
+        CHECK(on.Capacity(8, 8) == 800 && on.Capacity(7, 8) == 900 && on.Capacity(6, 8) == 1000 && on.Capacity(8, 7) == 900 && on.Capacity(8, 6) == 1000);
+        on.sim.DoConnectionsChanged(0, 0, 15, 15);   // the click's own update is the whole city's
+        CHECK(on.Whole() == circled);
+        CHECK(on.Click() && !on.Cross()->HasTrafficCircleMark() && kept() && on.looks == 2 && on.Light(0) == 2 && on.Whole() == crossed);
+        // a road with a turning lane through it: the circle is the junction (its lights, name and dome), and the lane's quarter more counts too
+        on.Cross()->SetRoadVariantMark(kRoadVariantTurningLane);
+        on.sim.DoConnectionsChanged(8, 8, 8, 8);
+        CHECK((on.Whole(), on.Capacity(8, 8)) == 875 && on.Click() && on.Cross()->IsTrafficCircle() && on.Cross()->IsRoadVariant() && on.Light(0) == 0);
+        CHECK((on.Whole(), on.Capacity(8, 8)) == 1000 && on.Click() && on.Cross()->IsRoadVariant() && (on.Whole(), on.Capacity(8, 8)) == 875);
+        on.Cross()->SetRoadVariantMark(0);
+        on.sim.DoConnectionsChanged(8, 8, 8, 8);
+        CHECK(on.Whole() == crossed && on.Click() && kept());
+        // where intersections meet the nearest counts, the circle's distance plus one: a crossing beside it, and one a cell away
+        on.Put(9, 8, crossing, everyWay);
+        on.Put(6, 8, crossing, everyWay);
+        on.sim.DoConnectionsChanged(6, 8, 9, 8);
+        on.sim.UpdateIntersectionData();
+        CHECK(on.Capacity(8, 8) == 800 && on.Capacity(9, 8) == 700 && on.Capacity(6, 8) == 700);
+        CHECK(on.Capacity(7, 8) == 800 && on.Capacity(8, 7) == 900 && on.Capacity(8, 6) == 1000);   // (7, 8): from the crossing beside it
+    }
+    {   // a ring of one-way roads laid through the circle is the junction, for everyone, until it is broken: here (8, 8) to (9, 9)
+        constexpr std::uint32_t kWest = 0x02, kNorth = 0x0200, kEast = 0x020000, kSouth = 0x02000000;
+        const std::map<int, std::uint32_t> corner{{10, kWest | kEast | kSouth}};
+        const std::vector<City::Link> ways{{3, 2, 1, 0}, {3, 0, 1, 0}, {0, 2, 1, 0}};
+        const auto ring = [&](City& c) {
+            c.Put(9, 8, {{10, kWest | kSouth}}, {{0, 3, 1, 0}});
+            c.Put(9, 9, {{10, kNorth | kWest}}, {{1, 0, 1, 0}});
+            c.Put(8, 9, {{10, kEast | kNorth}}, {{2, 1, 1, 0}});
+        };
+        CircleCity on(corner, ways);
+        on.Start(0);
+        CHECK(on.Click() && on.Cross()->IsTrafficCircle() && (on.Whole(), on.Capacity(8, 8)) == 800);
+        ring(on);
+        on.sim.DoConnectionsChanged(8, 8, 9, 9);
+        CHECK(on.Cross()->IsTrafficCircle());   // until the traffic step, as its capacity
+        const int looks = on.looks;
+        on.sim.UpdateIntersectionData();
+        CHECK(!on.Cross()->IsTrafficCircle() && on.Cross()->HasTrafficCircleMark() && on.Capacity(8, 8) == 1000 && on.looks == looks + 1);
+        on.sim.DoConnectionsChanged(8, 8, 9, 9);
+        on.sim.UpdateIntersectionData();
+        CHECK(!on.Cross()->IsTrafficCircle() && on.looks == looks + 1);
+        on.Put(9, 9, {{10, kNorth}}, {{1, 1, 1, 0}});   // the ring is broken: the circle is back
+        on.sim.DoConnectionsChanged(9, 9, 9, 9);
+        on.sim.UpdateIntersectionData();
+        CHECK(on.Cross()->IsTrafficCircle() && on.Capacity(8, 8) == 800 && on.looks == looks + 2);
+
+        CircleCity loaded(corner, ways);   // a save's marked piece on a ring
+        ring(loaded);
+        loaded.Cross()->SetTrafficCircleMark(true);
+        loaded.Start(0);
+        CHECK(!loaded.Cross()->IsTrafficCircle() && loaded.Capacity(8, 8) == 1000);
+    }
+}
+
+// A road with a turning lane (mod "roadstyles") carries a quarter more, before the losses near a junction; the same after a change as after a load.
+void TestTurningLanes() {
+    using City = HighwayCity;
+    RoadMods mod;
+    SetNetworkOccupantHost(&mod);
+    const std::map<int, std::uint32_t> crossing{{0, City::kWestEast | City::kNorthSouth}};
+    const auto row = [](City& c) {
+        c.sim.UpdateIntersectionData();
+        std::vector<int> capacities;
+        for (int x = 4; x <= 12; ++x) capacities.push_back(c.Capacity(x, 8));
+        return capacities;
+    };
+    const auto change = [](City& c, int x, std::uint8_t mark) {   // as the tool's new piece in the old one's place
+        cSC4NetworkOccupant* piece = c.host.network.at({x, 8});
+        c.sim.DoNetworkOccupantChanged(piece, false);
+        piece->SetRoadVariantMark(mark);
+        c.sim.DoNetworkOccupantChanged(piece, true);
+    };
+    City city(false, crossing);
+    city.host.network.at({12, 8})->SetNetworkFlag(0x40000);   // a bridge
+    city.Start(0);
+    const std::vector<int> ordinary = row(city), lane{1250, 1250, 1125, 1000, 875, 1000, 1125, 1250, 1000};
+    CHECK((ordinary == std::vector<int>{1000, 1000, 900, 800, 700, 800, 900, 1000, 1000}));
+    for (int x = 4; x <= 12; ++x) change(city, x, kRoadVariantTurningLane);
+    CHECK(row(city) == lane);
+    city.sim.DoConnectionsChanged(0, 0, 15, 15);   // what a load does
+    CHECK(row(city) == lane);
+    for (int x = 4; x <= 12; ++x) change(city, x, 0);
+    CHECK(row(city) == ordinary);
+    SetNetworkOccupantHost(nullptr);
+}
 
 // The mod "realistic" on highways: one-lane ramps carry 1,200, and the levels of a bridge have their own cars (T1_HIGHWAY_PLAN B1 - B7).
 void TestHighways() {
@@ -2932,6 +3199,8 @@ int main() {
 
     TestRouteBatches();
     TestHighways();
+    TestTrafficCircles();
+    TestTurningLanes();
 
     if (failures) return 1;
     std::printf("sc4_trafficsimulator: all passed\n");

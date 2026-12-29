@@ -3255,11 +3255,12 @@ int RunScenario(const std::string& path) {
             const bool taken = sc4::cSC4PowerLineTool::CyclePoleStyle(back == "back");
             const native::PowerPoleStyle* style = sc4::cSC4PowerLineTool::ActivePoleStyle();
             std::printf("polestyle: %s, active %s\n", taken ? "switched" : "no SC4SIM.dll power poles", style ? style->name.c_str() : "vanilla");
-        } else if (command == "netline") {   // netline TYPE X1 Z1 X2 Z2: a network tool lays a line as the drag's release does (neighbor connections too)
+        } else if (command == "netline") {   // netline TYPE X1 Z1 X2 Z2 [lane]: a network tool lays a line as the drag's release does (neighbor connections too)
             std::uint32_t type = 0;
             int x1 = 0, z1 = 0, x2 = 0, z2 = 0;
-            words >> type >> x1 >> z1 >> x2 >> z2;
-            native::NativeLayNetworkLine(type, x1, z1, x2, z2);
+            std::string lane;
+            words >> type >> x1 >> z1 >> x2 >> z2 >> lane;
+            native::NativeLayNetworkLine(type, x1, z1, x2, z2, lane == "lane");
         } else if (command == "dynparticles") {   // dynparticles: the dynamic particle system's bodies (count, kinematic, active cells), read-only
             sc4::cSC4DynamicParticleSystem* system = sc4::cSC4DynamicParticleEffect::DynamicSystem();
             if (!system) {
@@ -3301,6 +3302,10 @@ int RunScenario(const std::string& path) {
             words >> x0 >> z0 >> x1 >> z1;
             native::NativeNetworkCellReport(x0, z0, x1, z1);
             native::NativeNetworkConnectionReport(x0, z0, x1, z1);
+        } else if (command == "roadcells") {   // roadcells X0 Z0 X1 Z1: every road junction: capacity, traffic, pothole, cars on it, plants (read-only)
+            int x0 = 0, z0 = 0, x1 = 0, z1 = 0;
+            words >> x0 >> z0 >> x1 >> z1;
+            native::NativeRoadCellReport(x0, z0, x1, z1);
         } else if (command == "netends") {   // netends [N]: up to N line ends (a piece with one neighbor of its type) and their edges (read-only)
             int limit = 40;
             words >> limit;

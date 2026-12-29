@@ -399,6 +399,8 @@ struct tTunnel {
 };
 static_assert(sizeof(tTunnel) == 0x10, "tTunnel stride");
 
+constexpr std::uint8_t kCellMarkTrafficCircle = 1, kCellMarkTurningLane = 2;   // port: cSC4NetworkCellInfo::marks, one bit for each road mark
+
 // The two bounds of one tile corner's allowed height (a std::pair<float, float> in the original).
 struct tVertexHeightRange {
     float low = 0.0f;              // +0x0
@@ -419,7 +421,9 @@ struct cSC4NetworkCellInfo {
     // takes and drops a reference.
     cSC4NetworkOccupant* occupant = nullptr;
     std::uint8_t status = 0;                 // +0x18 1 = the record was (re)solved for the current drag
-    std::uint8_t unknown19[3] = {};          // +0x19
+    std::uint8_t marks = 0;                  // +0x19 port: the old piece's road marks (kCellMark...), noted beside the
+                                             // one-way directions before that piece leaves; a spare byte of the original's
+    std::uint8_t unknown1a[2] = {};          // +0x1a
     std::int32_t stepIndex = 0;              // +0x1c the drag step (+0xa0 vector) that produced the cell
     // +0x20 + type*4: the packed cSC4TileNeighborhoodCompact of this cell for that network type. OccupantExists
     // returns it as its out value (0x10018fe2e) and IsSimpleDiagonalNetwork classifies its edges (0x10018b0a0).
@@ -627,6 +631,10 @@ public:
     virtual cSC4NetworkOccupant* NetworkOccupantAt(std::uint32_t /*x*/, std::uint32_t /*z*/, std::uint32_t /*typeMask*/) { return nullptr; }
     // The same query through cSC4PlacedNetworkOccupantFilter(the tool's network filter): only a placed piece (IsPlaced) counts.
     virtual cSC4NetworkOccupant* PlacedNetworkOccupantAt(std::uint32_t /*x*/, std::uint32_t /*z*/, std::uint32_t /*typeMask*/) { return nullptr; }
+    // port (mod "realistic"): the cell is on a one-way ring that counts as a roundabout (cSC4TrafficSimulator::Roundabout).
+    virtual bool OnRoundabout(std::uint32_t /*x*/, std::uint32_t /*z*/) { return false; }
+    // port: a traffic circle came or went on the cell (cSC4TrafficSimulator::SetTrafficCircle).
+    virtual void TrafficCircleToggled(std::uint32_t /*x*/, std::uint32_t /*z*/, bool /*circle*/) {}
     // SL::spSurfaceWater vslot 0x28: the water surface height at a terrain vertex (or below every height when dry).
     virtual float WaterSurfaceAtVertex(std::int32_t /*x*/, std::int32_t /*z*/) { return -3.4e38f; }
     // sNetworkTypeInfo[type] +0: 1 = simple edge subtypes, 2 = complex ones, 0 = none.
@@ -790,6 +798,12 @@ public:
     // [78..80] 0x270..0x280 the constraint inserters, [82..83] the remaining placement helpers — not recovered.
     virtual void PropagateSolvedCellsForSmoothing() = 0;                                   // [77] 0x268
     virtual void ReloadNetworkSpecificInfo(std::uint32_t exemplarId) = 0;                  // [81] 0x288
+    // port (mod "realistic"): Ctrl+click with a road tool. The crossing on the cell becomes a traffic circle, a traffic circle an
+    // ordinary crossing again; false: refused, nothing changed.
+    virtual bool ToggleTrafficCircle(const SC4PointU& /*cell*/) { return false; }
+    // port (mod "roadstyles"): the next road the tool lays, ordinary or with a turning lane, and its name; null: a tool without a choice.
+    virtual const char* NextRoadVariant() { return nullptr; }
+    virtual const char* RoadVariantName() const { return nullptr; }   // null for the ordinary road too
 };
 
 class cISCPropertyHolder;
@@ -831,6 +845,9 @@ public:
     bool OccupantExists(int x, int z, std::uint32_t typeMask, std::uint32_t& occupantId) override;  // 0x10018fe2e
     void UpdateOnZoneChange(SC4RectU rect, std::uint32_t network) override;  // 0x100190604 (empty)
     void ForceReload() override;                                          // 0x100193650
+    bool ToggleTrafficCircle(const SC4PointU& cell) override;
+    const char* NextRoadVariant() override;
+    const char* RoadVariantName() const override;
     void SetTraceFinal(bool final) override;                              // 0x100190618 (empty)
     void ClearFailureReason() override;                                   // 0x1002ed3e0
     bool GetFailureState() override;                                      // 0x1002ed3f0
@@ -926,6 +943,8 @@ public:
     void BuildSetOfCellsToBeSolved();
     void ExpandToSolveSetBasedOnConnectivity(std::vector<std::uint32_t>& frontier, int rings);
     void ResolveOneWayConflicts(std::uint32_t networkType);   // i386 0x004cde90 (type 10)
+    bool TrafficCircleFits(const cSC4NetworkOccupant& piece, std::uint32_t x, std::uint32_t z) const;   // port (mod "realistic")
+    std::uint8_t RoadVariantMark(const cSC4NetworkCellInfo& cell);                                      // port (mod "roadstyles")
     void MarkNeighborConnections();
     // i386 0x00125a22 / 0x00123e36: a drag that ends at the city edge becomes neighbour-city connections (recorded on the
     // last step's edge cells), and placing the drag creates them in the neighbours simulator.
@@ -1133,6 +1152,7 @@ private:
     std::uint8_t unknown99_ = 0;                            // +0x099
     bool unknown9a_ = true;                                 // +0x09a
     bool forceReload_ = false;                              // +0x09b
+    std::uint8_t roadMark_ = 0;                             // port: the road being laid: 0 or kCellMarkTurningLane
     std::vector<tDraggedStep> steps_;                       // +0x0a0
     std::vector<SC4PointU> cells_;                          // +0x0b8
     bool stepIsHorizontal_ = false;                         // +0x0d0

@@ -732,10 +732,11 @@ void cSC4ModelMaker::DoOccupantChanged(cISC4Occupant* occupant, bool flag, std::
         return;
     }
     if (!occupant->IsFlagSet(1)) return;   // the original asks for flag 1 (+0x100 slot with value 1)
+    if (type == kModelOccupantTypeNetwork && cSC4NetworkOccupant::TrafficCirclesOn()) SignalsChanged(occupant);
     if (flag) {
         const std::uint32_t occupantType = occupant->GetType();
         RemoveModels(occupant, occupantType);
-        if (viewFilter_ && viewFilter_->IsOccupantIncluded(occupant)) {
+        if (Shown(occupant)) {
             AddModels(occupant, zoom_, rotation_, occupantType, true);
         }
     } else if (cISC43DPlaceableObject* placeable = Placeable(occupant)) {
@@ -821,7 +822,7 @@ void cSC4ModelMaker::DoOccupantShown(cISC4Occupant* occupant, bool shown, std::u
     }
     bool visible = shown;
     if (shown) {
-        if (viewFilter_ && viewFilter_->IsOccupantIncluded(occupant)) {
+        if (Shown(occupant)) {
             occupant->SetFlag(2);
             visible = true;
         } else {
@@ -1138,7 +1139,7 @@ bool cSC4ModelMaker::WalkCells(const SC4RectT<int>& cityCells, int walks, double
                 // LooksLater, by marks of no rotation at all: made at once, also behind a turn. The load that comes with one may be long in coming to it.
                 const bool look = turned_ && HasOldModels(occupant) && Placeable(occupant)->GetRotationsCreatedFor() == 0;
                 TakeOldModels(occupant);
-                if (look && viewFilter_ && viewFilter_->IsOccupantIncluded(occupant)) AddModels(occupant, zoom_, rotation_, occupant->GetType(), false);
+                if (look && Shown(occupant)) AddModels(occupant, zoom_, rotation_, occupant->GetType(), false);
                 if ((now & kFilterWalk) != 0) OccupantFilterIterationFunction(occupant);
             }
             inViewIteration_ = false;
@@ -1248,9 +1249,52 @@ void cSC4ModelMaker::RemoveModelsInappropriateForRotation(int rotation) {
     occupantManager_->ReleaseOccupantList(list);
 }
 
+// What the view's filter takes, but for the traffic lights (the stoplight filter's groups) and the stop sign, which has no group,
+// among the street props (usage 4) of a traffic circle's cell (port, mod "realistic"). They stay in the city and its saves, for the
+// original game and for the mod off; lamps, name signs and lot props are shown as ever.
+static bool IsSignal(cISC4Occupant* occupant) {   // a light or a stop sign of a crossing
+    constexpr std::uint32_t kStopSign = 0x1dd60000;
+    void* raw = nullptr;
+    if (occupant->GetType() != kModelOccupantTypeProp || !occupant->QueryInterface(kGZIID_cISC4PropOccupant, &raw) || !raw) return false;
+    auto* prop = static_cast<cISC4PropOccupant*>(raw);
+    const bool sign = prop->GetPropUsage() == 4 && (occupant->IsOccupantGroup(0x5002) || occupant->IsOccupantGroup(0x5003) || prop->GetPropType() == kStopSign);
+    prop->Release();
+    return sign;
+}
+
+bool cSC4ModelMaker::Shown(cISC4Occupant* occupant) {
+    if (!viewFilter_ || !viewFilter_->IsOccupantIncluded(occupant)) return false;
+    if (!cSC4NetworkOccupant::TrafficCirclesOn() || !occupantManager_ || !g_host || !IsSignal(occupant)) return true;
+    float position[3] = {};
+    occupant->GetPosition(position);
+    int cell[2] = {};
+    g_host->PositionToCityCell(position[0], position[2], cell[0], cell[1]);
+    OccupantList pieces;
+    bool circle = false;
+    if (!occupantManager_->GetOccupantsByStandardCityCells(pieces, cell, cell, kModelOccupantTypeNetwork, 0xffffffffu)) return true;
+    for (cISC4Occupant* piece : pieces)
+        if (cSC4NetworkOccupant* network = piece->AsNetworkOccupant()) circle = circle || network->IsTrafficCircle();
+    occupantManager_->ReleaseOccupantList(pieces);
+    return !circle;
+}
+
+// The piece became a traffic circle or is none any longer (or looks different in another way, which changes nothing here).
+void cSC4ModelMaker::SignalsChanged(cISC4Occupant* piece) {
+    if (!occupantManager_ || !g_host) return;
+    float position[3] = {};
+    piece->GetPosition(position);
+    int cell[2] = {};
+    g_host->PositionToCityCell(position[0], position[2], cell[0], cell[1]);
+    OccupantList props;
+    if (!occupantManager_->GetOccupantsByStandardCityCells(props, cell, cell, kModelOccupantTypeProp, 0xffffffffu)) return;
+    for (cISC4Occupant* prop : props)
+        if (IsSignal(prop) && Shown(prop) != prop->IsFlagSet(2)) OccupantFilterIterationFunction(prop);   // others hide for reasons of their own
+    occupantManager_->ReleaseOccupantList(props);
+}
+
 bool cSC4ModelMaker::OccupantFilterIterationFunction(cISC4Occupant* occupant) {
     if (!occupant) return true;
-    const bool included = viewFilter_ && viewFilter_->IsOccupantIncluded(occupant);
+    const bool included = Shown(occupant);
     // port: an occupant that was hidden and stays hidden has nothing to take back below (0x20: it animates)
     bool changes = included || occupant->IsFlagSet(2) || occupant->IsFlagSet(0x20);
     if (included) {
@@ -1397,8 +1441,7 @@ bool cSC4ModelMaker::AddModels(cISC4Occupant* occupant, int zoom, int rotation, 
         default:
             break;
     }
-    if (visible && (occupant->GetFlags() & kOccupantFlagVisible) != 0 && viewFilter_ &&
-        viewFilter_->IsOccupantIncluded(occupant)) {
+    if (visible && (occupant->GetFlags() & kOccupantFlagVisible) != 0 && Shown(occupant)) {
         if (!inViewIteration_ && terrainHidingFilter_ && terrainHidingFilter_->IsOccupantTypeIncluded(type)) {
             DoTerrainHidingForOccupantCells(occupant, type, true);
         }

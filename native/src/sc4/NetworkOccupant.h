@@ -44,6 +44,10 @@ constexpr std::uint32_t kNetworkPropPathOverride = 0x4835c6a9;    // u32
 constexpr std::uint32_t kNetworkPropOneWay = 0x4835c6aa;          // u8
 constexpr std::uint32_t kNetworkPropComplexOrigin = 0x4835c6ab;   // u32: x | z << 16
 constexpr std::uint32_t kNetworkPropRetrofit = 0x4835c6ac;        // presence
+constexpr std::uint32_t kNetworkPropTrafficCircle = 0x0cbc4f20;   // port (mod "realistic"): presence, only on traffic circles
+constexpr std::uint32_t kNetworkPropRoadVariant = 0x0cbc4f21;     // port (mod "roadstyles"): u8, only on road variants, see SetRoadVariantMark
+constexpr std::uint8_t kRoadVariantTurningLane = 1;
+constexpr std::uint32_t kTrafficCircleTypes = 1u << 0 | 1u << 3 | 1u << 10 | 1u << 11;   // road, street, one-way, dirt road
 
 // cSC4EdgeConnectionStore: the edge configuration (4 edges x 8 bits) of the tile for its primary network
 // type plus up to a few other network types (type byte -> config).
@@ -82,6 +86,7 @@ struct SC4AddOnPart {
     SC4TileCorner corner[3];
 };
 
+class cSC4NetworkOccupant;
 class INetworkOccupantHost {
 public:
     virtual ~INetworkOccupantHost() = default;
@@ -90,6 +95,9 @@ public:
     virtual bool IntersectionPieceId(std::uint32_t pieceId) = 0;               // sAvenueIntersectionPieceIds
     virtual void ReadPersistRef(cIGZIStream& stream, std::uint32_t clsid, cIGZUnknown*& out) = 0;
     virtual void WritePersistRef(cIGZOStream& stream, cIGZUnknown* object) = 0;
+    virtual bool TrafficCircles() { return false; }   // port: the mod "realistic", asked for marked pieces only
+    virtual bool RoadVariants() { return false; }     // port: the mod "roadstyles", off with the Network Addon Mod
+    virtual void TrafficCircleChanged(cSC4NetworkOccupant& /*piece*/) {}   // port: a placed piece became one or is none now: its lights and signs
 };
 INetworkOccupantHost* NetworkOccupantHost();
 void SetNetworkOccupantHost(INetworkOccupantHost* host);
@@ -236,6 +244,24 @@ public:
     void SetPassageCeiling(float ceiling);
     std::uint8_t GetOneWayDirections();
     void SetOneWayDirections(std::uint8_t directions);
+    // port (mod "realistic"): a traffic circle on one cell. The mark is a property of its own, so that another road mark can stand
+    // beside it; saves keep it, the original game too. Drawing, lights, capacity and query all ask IsTrafficCircle, each time
+    // afresh: a mark on a piece that cannot be one, or with the mod off, has no effect. Nor has it while the cell is part of a ring of
+    // one-way roads, which is the junction then: the simulator says so, with the capacities, after a load too. The mark stays.
+    bool HasTrafficCircleMark() const { return cSC4Occupant::HasProperty(kNetworkPropTrafficCircle); }
+    void SetTrafficCircleMark(bool on);
+    bool CanBeTrafficCircle() const;   // a plain piece of road, street, one-way or dirt road with three or four arms
+    bool IsTrafficCircle() const { return !onRing_ && IsTrafficCircleOffRing(); }
+    bool IsTrafficCircleOffRing() const;   // one, but for a ring
+    void SetOnRing(bool on);
+    static bool TrafficCirclesOn();    // the mod
+    // port (mod "roadstyles"): a road of another kind, by a mark as the circle's; one piece can have both. The low four bits are the
+    // variant (0: none, the property goes), the high four the sides (bit 4 + side) where the next cell's picture has not its lines:
+    // they close into the ordinary centre line there. Capacity, picture and query ask IsRoadVariant.
+    std::uint8_t RoadVariantMark() const;
+    void SetRoadVariantMark(std::uint8_t mark);
+    bool IsRoadVariant() const;        // a piece with road that is no bridge, tunnel or highway intersection, with the mod on
+    static bool RoadVariantsOn();
     bool GetComplexPieceOrigin(int& x, int& z);
     void SetComplexPieceOrigin(int x, int z);
     std::uint32_t GetSortValue() const;
@@ -275,6 +301,7 @@ public:
 
 protected:
     void PostChanged();
+    void TrafficCircleChanged();
     void TakeAlpha(bool on, std::uint8_t alpha);
     // +0x190 also holds the path info the pre-built-model occupant resolves; its Write persists it.
     cIGZUnknown* PathInfoRef() const { return persistRef_; }
@@ -301,6 +328,7 @@ protected:
     std::int64_t costOfDemolition_ = 0;          // +0x1c8
     std::uint32_t modelStateFlags_ = 0;          // +0x84 (inside the +0x68 cS3DModelInstanceBasic)
     std::uint8_t modelFlags_ = 0;                // +0x88 model instance word
+    bool onRing_ = false;                        // port: a traffic circle's cell is part of a ring (not saved)
     std::uint32_t litTurn_ = 0;                  // port: the light's Turns() when the corners were lit (not saved)
     s3d::SC4DrawAttributes drawAttributes_;      // the model instance's draw attributes (flag 2 = translucent)
 };

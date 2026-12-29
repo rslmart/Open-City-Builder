@@ -22,6 +22,9 @@ class INetworkModelHost {
 public:
     virtual ~INetworkModelHost() = default;
     virtual std::uint32_t NetworkTexture(std::uint32_t instance) = 0;
+    // port (mod "roadstyles"): that picture with a turning lane, whose lines close into the ordinary one at `closes`, the picture's
+    // sides (bits 0 left, 1 top, 2 right, 3 bottom); 0: it has none, a crossing's or the farthest zoom's
+    virtual std::uint32_t TurningLaneTexture(std::uint32_t instance, unsigned closes) { (void)instance; (void)closes; return 0; }
     virtual INetworkOccupantLighting* Lighting() { return nullptr; }   // SL::spLightingManager; null: the colours stay
     // SL::spTerrain vslot 0x14c GetWaterSurfaceDisplayState / vslot 0x7c GetWaterLevel(x, z): the add-on parts' water test
     virtual bool WaterShown() { return false; }

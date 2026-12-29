@@ -175,6 +175,7 @@ public:
     void GetOccupiedCell(std::uint32_t& x, std::uint32_t& z) const override { occupant_->GetOccupiedCell(x, z); }
     bool IsOfType(std::uint32_t type) const override { return occupant_->IsOfType(type); }
     bool IsUsable() const override { return occupant_->IsUsable(); }
+    bool IsTrafficCircle() const override { return occupant_->IsTrafficCircle(); }
     cISC4PathInfo* GetPathInfoObject() override { return occupant_->GetPathInfo(); }
 private:
     cSC4NetworkOccupant* occupant_;
