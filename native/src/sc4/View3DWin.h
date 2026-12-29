@@ -587,7 +587,7 @@ struct Picked {
     bool enabled = true;         // a lot: its menu item's; false with the item's name and its text, which ends in the reason
     int cellX = -1, cellZ = -1;        // what was read: the cell, its zone and its lot's configuration (0: none)
     std::uint32_t zone = 0, lot = 0;
-    std::string name, text;
+    std::string name{}, text{};
 };
 // A network piece gives its first type; a building of the menus its lot, whatever zone its cells have; else a zoned cell (what grew on it too)
 // its zone. networks: one bit for each type the piece has; zone: the cell's; lot: the menu item of the building that stands there, 0 without one.
