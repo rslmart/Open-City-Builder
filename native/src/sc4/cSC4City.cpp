@@ -237,7 +237,7 @@ void cSC4City::SetCityName(const cIGZString& name) {
 void cSC4City::SetMayorName(const cIGZString& name) {
     if (originalMayorName_.Strlen() == 0) originalMayorName_.AssignFromChars(mayorName_.Data(), mayorName_.Strlen());
     mayorName_.AssignFromIGZString(name);
-    if (mayorName_.Strlen() > 0x80) mayorName_.Resize(0x80);
+    SC4LimitStringLength(mayorName_, 0x80);   // port: whole letters, as the city's name
     // heap-allocated like the original (operator new + AddRef, released after the call): the queue keeps posted messages
     auto* message = new cRZMessage2Standard;
     message->AddRef();

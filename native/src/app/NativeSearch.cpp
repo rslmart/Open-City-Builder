@@ -81,6 +81,7 @@ public:
         const bool onList = window->GetID() == kSearchList;
         switch (m.type) {
             case gz::kWinMgrMsgKeyPreview:
+                if (UnderDialog()) return false;   // a dialog that is a child of the city view: its keys are its own
                 return Key(reinterpret_cast<cIGZWin*>(m.param1), *reinterpret_cast<cGZMessage*>(m.param3));
             case gz::kWinMgrMsgKeyUnhandled: return true;   // a key that the line did not want starts nothing above
             case gz::kTextEditMsgChanged: Typed(); return true;
@@ -121,6 +122,10 @@ private:
         cIGZWin* const line = Child(kSearchLine);
         return line ? std::string(line->GetCaption().ToChar()) : std::string();
     }
+    bool UnderDialog() const {
+        const auto* const mgr = dynamic_cast<gz::cGZWinMgrBase*>(window_.GetWindowManager());
+        return mgr && mgr->ModalWindow();
+    }
     int Count() const { return static_cast<int>(shown_.size()); }
     int RowAt(int y) const {
         const int at = top_ + y / kSearchRowHeight;
@@ -158,6 +163,8 @@ private:
             if (std::exchange(eat_, 0) < 0 && (m.param1 >= 0x80 || (m.param1 | 0x20) == 'o'))
                 return eat_ = UTF8GetFollowByteCount(static_cast<unsigned char>(m.param1)), true;
             if (m.param1 < 0x20) return true;                                          // Return, Escape
+        } else if (m.type == kGZMsgKeyUp) {
+            eat_ = 0;   // that key gave no letter: the next is typed (an input method's)
         }
         if (stray) line->DoMessage(m);
         return stray;
@@ -267,8 +274,7 @@ private:
         }
         item->row = std::move(answer.rows.front());
         // Grey now, with its reason; or a dialog came up before the answer: it keeps the keys, and the window stays for after it.
-        const auto* const mgr = dynamic_cast<gz::cGZWinMgrBase*>(window_.GetWindowManager());
-        if (!item->row.enabled || (mgr && mgr->ModalWindow())) return Render();
+        if (!item->row.enabled || UnderDialog()) return Render();
         sc4::cSC4View3DWin& view = view_;
         const std::uint32_t lot = item->row.id;
         Close();

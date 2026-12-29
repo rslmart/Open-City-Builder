@@ -4662,6 +4662,11 @@ void TestSearch(FakeHost& host) {
     CHECK(window() && line().empty());
     mgr.ProcessInputText("\xc3\xad");
     CHECK(line() == "\xc3\xad" && names() == "Cl\xc3\xadnica|");
+    key(0x1b);
+    mgr.Pump();
+    key('O');   // an input method's: the key gave no letter
+    mgr.ProcessInputText("\xc3\xad");
+    CHECK(line() == "\xc3\xad");
     clear();
     mgr.ProcessInputText("\xd0\x9f\xd0\x9e\xd0\x96");   // capitals
     CHECK(line() == "\xd0\x9f\xd0\x9e\xd0\x96" && names() == "\xd0\x9f\xd0\xbe\xd0\xb6\xd0\xb0\xd1\x80\xd0\xbd\xd0\xb0\xd1\x8f|");
@@ -4681,11 +4686,17 @@ void TestSearch(FakeHost& host) {
         const int placed = host.placeLots;
         auto* const dialog = new BoxWindow(&mgr);
         dialog->AddRef();
+        view->AsIGZWin()->ChildAdd(dialog);   // as a sign's
         key('O');
         key(0x0d);   // waits for the whole list, which comes under the dialog
         int frames = 0;
         mgr.modalPump = [&] {
             mgr.Pump();
+            if (frames == 0) {   // the dialog's keys are not the search's
+                mgr.GZSetFocus(dialog);
+                key(0x1b);
+                CHECK(window() && mgr.GZGetFocus() == dialog);
+            }
             if (++frames == 20) mgr.EndModal(dialog, 1);
         };
         mgr.DoModalWin(dialog);
