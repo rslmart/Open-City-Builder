@@ -18,7 +18,7 @@
 // The port adds one pointer past the end (+0xf0) for the seam.
 //
 // Quirks kept (all asserted in the test):
-// * SetBltSource derives its destination rectangle from the *target's* area (not the source's), rounds a scaled one
+// * SetBltSource derives its destination rectangle from the source's area, rounds a scaled one
 //   through the original's magic-number sequence (round to nearest, ties toward -infinity) and shifts it by the
 //   *truncated* blt origin.
 // * SetClipRect accepts an inverted rectangle (right < left or bottom < top) whose edges still straddle the target
