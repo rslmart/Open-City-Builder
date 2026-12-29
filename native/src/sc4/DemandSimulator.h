@@ -292,6 +292,8 @@ public:
     // for), and a building's (id, value) pairs of a property without those mods (false: they do not change them).
     virtual void CountedBuildings(std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) { out.clear(); }
     virtual bool PairsWithoutMods(const cGZPersistResourceKey&, std::uint32_t, std::vector<std::uint32_t>&) { return false; }
+    // native: a built-in mod's packed file patches this record and only the counted mods (PairsWithoutMods) do
+    virtual bool OnlyCountedModsPatch(const cGZPersistResourceKey&) { return false; }
     // native (mod "realistic", its slider above 0): the city's size and its caps count people and jobs as the game ships them
     virtual bool CountAtShippedNumbers() { return false; }
     virtual std::int32_t DayOfLastSuccessfulBuild(std::uint32_t developerType) = 0;         // +0x1a0

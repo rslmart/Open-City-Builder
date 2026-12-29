@@ -454,6 +454,16 @@ int main() {
         CHECK(Values(linked, workers, 0x47bb3f30) == (std::vector<double>{0x23110, 14, 0x23120, 10, 0x23320, 44, 0x23330, 14, 0x24300, 14}));   // 148 -> 96
         CHECK(Values(linked, jobsOf, 0x47bb3f32) == (std::vector<double>{0x21010, 230}) && !linked.count(census));
         CHECK(PairChanges(choices, zoned.Source(), linked).size() == 6);
+        {   // the records only the slider patches: not the census the High-Tech Jobs Fix patches too
+            const Key highTech{kExemplarType, 0xc7bb4816, 0x4401};
+            zoned.records[highTech] = MakeRecord("EQZB1###", {{0x47bb3f30, kUint32, true, {0x2010, 10, 0x2020, 80, 0x2030, 10}}});
+            Choices both = choices;
+            both.on.insert("ihjobs");
+            std::map<Key, Record> mixed = BuildRecords(both, zoned.Source());
+            std::set<Key> countedOnly;
+            PairChanges(both, zoned.Source(), mixed, &countedOnly);
+            CHECK(countedOnly.count(workers) && countedOnly.count(jobsOf) && mixed.count(highTech) && !countedOnly.count(highTech));
+        }
         choices.amounts["realistic"] = 50;
         linked = BuildRecords(choices, zoned.Source());
         CHECK(Values(linked, workers, 0x47bb3f30)[5] == 55 && Values(linked, jobsOf, 0x47bb3f32)[1] == 215);

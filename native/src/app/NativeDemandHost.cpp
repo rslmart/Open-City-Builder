@@ -216,6 +216,7 @@ public:
         for (std::uint32_t i = 0; i < list->Size(); ++i) out.push_back(*list->GetKey(i));
         list->Release();
     }
+    bool OnlyCountedModsPatch(const cGZPersistResourceKey& key) override { return NativeOnlyCountedModsPatch(key); }
     sc4::cISCPropertyHolder* LoadExemplar(const cGZPersistResourceKey& key) override {
         if (!SL::spRM) return nullptr;
         void* raw = nullptr;

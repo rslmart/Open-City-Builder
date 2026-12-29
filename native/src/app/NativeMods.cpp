@@ -97,6 +97,7 @@ void WritePackedFile(const std::map<mods::Key, std::vector<std::uint8_t>>& recor
 }
 
 std::map<std::pair<mods::Key, std::uint32_t>, mods::PairChange> gPairChanges;   // of the mods that are on in this run
+std::set<mods::Key> gCountedOnly;                     // records in it that only the counted mods patch
 const cIGZPersistDBSegment* gModsSegment = nullptr;   // our packed file, compared only
 
 const cIGZPersistDBSegment* SegmentOf(const cGZPersistResourceKey& key) {
@@ -131,7 +132,7 @@ void RegisterChosenMods() {
     };
     std::vector<std::string> log;
     std::map<mods::Key, mods::Record> records = mods::BuildRecords(choices, source, &log);
-    gPairChanges = mods::PairChanges(choices, source, records);
+    gPairChanges = mods::PairChanges(choices, source, records, &gCountedOnly);
     for (const std::string& line : log) std::fprintf(stderr, "mods: %s\n", line.c_str());
     if (std::getenv("SC4_DEBUG"))
         for (const BuiltinMod& mod : BuiltinMods())
@@ -871,6 +872,7 @@ const BuildingCheats& ChosenBuildingCheats() {
 }
 
 bool NativeModsChangePairs() { return !gPairChanges.empty(); }
+bool NativeOnlyCountedModsPatch(const cGZPersistResourceKey& key) { return gCountedOnly.count({key.type, key.group, key.instance}) != 0; }
 bool NativeModsChangeCapacities() {
     return std::any_of(gPairChanges.begin(), gPairChanges.end(), [](const auto& change) { return change.first.second == 0x27812834; });
 }

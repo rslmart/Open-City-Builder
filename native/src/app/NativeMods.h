@@ -38,6 +38,7 @@ const BuildingCheats& ChosenBuildingCheats();
 // False: none changes this building (a player's plugin may supply its numbers). Known limit: a player's plugin for a building that is
 // added, exchanged or removed between two loads leaves the building's old contribution in the totals.
 bool NativeModsChangePairs();
+bool NativeOnlyCountedModsPatch(const cGZPersistResourceKey& key);   // our packed file's record is one only the counted mods patch
 bool NativeModsChangeCapacities();   // of zoned buildings (0x27812834) among them
 bool NativePairsWithoutMods(const cGZPersistResourceKey& key, std::uint32_t property, std::vector<std::uint32_t>& pairs);
 
