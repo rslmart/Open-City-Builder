@@ -149,9 +149,6 @@ private:
                     if (!repeat) read_ ? Take() : void(enter_ = true);   // before the whole list is there, the first may not be in it yet
                     return true;
                 case 0x1b: Close(); return true;
-                case 0x4f:   // O: with nothing typed it closes what it opened
-                    if (!repeat && (m.param2 & 7) == 0 && Line().empty()) return Close(), true;
-                    break;
                 default: break;
             }
         } else if (m.type == kGZMsgCharacter) {

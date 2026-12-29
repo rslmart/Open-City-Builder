@@ -250,8 +250,8 @@ bool cSC4View3DWin::Init() {
     if (host_) {
         keyAccelerator_ = host_->CreateKeyAccelerator();                     // exemplar 0x42e3ea4b + GZCOM
         cIGZWinKeyAccelerator* const keys = keyAccelerator_;
-        if (keys && !keys->IsAcceleratorPresent(kPickKey, false, false)) keys->RegisterAccelerator(kPickKey, kPickCommand);   // ours
-        if (keys && !keys->IsAcceleratorPresent(kSearchKey, false, false)) keys->RegisterAccelerator(kSearchKey, kSearchCommand);
+        if (keys && !keys->IsAcceleratorPresent(kPickKey, true, false)) keys->RegisterAccelerator(kPickKey, kPickCommand);   // ours
+        if (keys && !keys->IsAcceleratorPresent(kSearchKey, true, false)) keys->RegisterAccelerator(kSearchKey, kSearchCommand);
         CreateProgressScreen(host_->CityBeingObliterated());                 // @ 0x100780910
     }
     return initialized_;

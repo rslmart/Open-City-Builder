@@ -284,10 +284,10 @@ struct FakeAccelerator final : cIGZWinKeyAccelerator {
     bool Shutdown() override { return true; }
     bool RegisterAccelerator(std::uint32_t key, std::uint32_t command) override { registered.emplace_back(key, command); return true; }
     std::vector<std::pair<std::uint32_t, std::uint32_t>> registered;
-    std::uint32_t withModifier = 0;   // a key that a key pack binds with Shift, Control or Alt alone
+    std::uint32_t taken = 0;   // a key of the game's table or a key pack's, its modifiers in bits 16-18
     bool RegisterAccelerator(std::uint32_t, const cGZMessage&) override { return true; }
     bool UnregisterAccelerator(std::uint32_t) override { return true; }
-    bool IsAcceleratorPresent(std::uint32_t key, bool withModifiers, bool) override { return !withModifiers && key == withModifier; }
+    bool IsAcceleratorPresent(std::uint32_t key, bool withModifiers, bool) override { return taken && key == (withModifiers ? taken : taken & 0xfff8ffffu); }
     bool TestForAccelerator(const cGZMessage&, std::uint32_t&) override { return false; }
     bool TestForAccelerator(const cGZMessage&, cGZMessage&) override { return false; }
     // The overload the view's key path (0x100784ed5) uses: key, modifiers, key-down flag, out command.
@@ -3095,14 +3095,14 @@ void TestPick(cSC4View3DWin& view, FakeMgr& mgr, FakeHost& host) {
     CHECK(of(0, 1, 0) == std::tuple(Picked::kZone, 1u, 0) && of(0, 5, 0) == std::tuple(Picked::kZone, 5u, 0) && of(0, 7, 0) == std::tuple(Picked::kZone, 7u, 0));
     CHECK(of(0, 0xe, 0) == std::tuple(Picked::kZone, 0xeu, 0) && of(0, 0xf, 9) == std::tuple(Picked::kLot, 9u, 2));
     CHECK(of(0, 6, 9) == std::tuple(Picked::kLot, 9u, 2));   // a clinic placed on cells that were zoned
-    for (const std::uint32_t withModifier : {0x4au, 0x4fu, 0u}) {   // a key pack that has J or O with a modifier keeps it: no "Pick" or "Search" key then
-        host.accelerator.withModifier = withModifier;
+    for (const std::uint32_t taken : {0x4au, 0x4fu, 0x0003004fu, 0u}) {   // a key pack's J or O stays its own; with modifiers (the game has one on O) it is another key
+        host.accelerator.taken = taken;
         host.accelerator.registered.clear();
         auto* const other = new cSC4View3DWin(&mgr);
         other->AddRef();
         View3DWinTestAccess::Coverage(*other) = &host.coverage;
         std::vector<std::pair<std::uint32_t, std::uint32_t>> ours = {{0x4au, kPick}, {0x4fu, 0x0cbc4f08u}};
-        std::erase_if(ours, [&](const auto& bound) { return bound.first == withModifier; });
+        std::erase_if(ours, [&](const auto& bound) { return bound.first == taken; });
         CHECK(other->Init() && host.accelerator.registered == ours);
         CHECK(other->Shutdown());
         other->Release();
@@ -4582,18 +4582,12 @@ void TestSearch(FakeHost& host) {
     type("b");
     CHECK(log.characters == 1);   // ... as the tool hears now what it did not before
 
-    // O with nothing typed closes, with words it is a letter; Esc closes
+    // while it is open O is a letter, the first one too ("Opera"); Esc closes
     key('O');
     CHECK(window());
-    type("b");
     key('O');
     type("o");
-    CHECK(window() && line() == "bo");
-    clear();
-    key('O');
-    CHECK(!window());
-    mgr.Pump();
-    key('O');
+    CHECK(window() && line() == "o");
     key(0x1b);
     CHECK(!window());
     mgr.Pump();
