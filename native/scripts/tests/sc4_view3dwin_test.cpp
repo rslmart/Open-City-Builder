@@ -1307,9 +1307,11 @@ struct FakeHost final : IView3DWinHost {
     std::vector<BuildingRow> searchable;
     std::size_t searchPart = SIZE_MAX;
     int searchReads = 0;
+    bool unlocked = false, searchedUnlocked = false;   // the reward cheat, and what the last read was asked with
+    bool RewardsUnlocked() override { return unlocked; }
     std::function<void(cSC4View3DWin&)> openSearch;
-    void SearchRows(SearchRead& read, bool) override {
-        ++searchReads;
+    void SearchRows(SearchRead& read, bool rewards) override {
+        ++searchReads, searchedUnlocked = rewards;
         if (read.types.empty())
             for (const BuildingRow& row : searchable) read.types.push_back(row.type);
         read.rows.clear();
@@ -4530,7 +4532,10 @@ void TestSearch(FakeHost& host) {
         return std::string("-");
     };
     const auto line = [&] { return shows(native::kSearchLine); };
-    const auto clear = [&] { while (!line().empty()) key(0x08); };
+    const auto clear = [&] {
+        for (int i = 0; i < 100 && !line().empty(); ++i) key(0x08);
+        CHECK(line().empty());
+    };
 
     // O opens it, and neither the key nor its letter reaches a tool or the line; every building once, by name
     log.heard.clear();
@@ -4631,6 +4636,71 @@ void TestSearch(FakeHost& host) {
     CHECK(!window() && host.placeLots == lots + 3 && host.lastPlaceLot == 100);
     mgr.Pump();
 
+    // a marked building that is gone when it is chosen leaves the list, the last one read too; the reward cheat is read anew then
+    host.searchPart = SIZE_MAX;
+    host.searchable.clear();
+    building(31, "Ash", 1);
+    building(32, "Birch", 1);
+    key('O');
+    key(0x28);
+    CHECK(marked() == "Birch");
+    host.searchable[1].id = 0, host.unlocked = true;
+    key(0x0d);
+    CHECK(window() && names() == "Ash|" && marked() == "Ash" && shows(native::kSearchNote) == "Birch is no longer offered." && host.searchedUnlocked);
+    host.unlocked = false;
+    key(0x1b);
+    mgr.Pump();
+
+    // letters outside ASCII arrive as the window system sends them, all their bytes: a text event's, from mgr.ProcessInputText on
+    host.searchable.clear();
+    building(41, "\xd0\x9f\xd0\xbe\xd0\xb6\xd0\xb0\xd1\x80\xd0\xbd\xd0\xb0\xd1\x8f", 1);   // "Pozharnaya", Cyrillic
+    building(42, "Cl\xc3\xadnica", 1);
+    building(43, "\xd0\x81\xd0\xbb\xd0\xba\xd0\xb0", 1);                                             // "Yolka", with the two dots
+    mgr.ProcessInputKeyboard(kGZMsgKeyDown, 'O', 0);
+    mgr.ProcessInputText("\xd1\x89");   // the O key's letter on a Russian keyboard is not typed
+    mgr.ProcessInputKeyboard(kGZMsgKeyUp, 'O', 0);
+    CHECK(window() && line().empty());
+    mgr.ProcessInputText("\xc3\xad");
+    CHECK(line() == "\xc3\xad" && names() == "Cl\xc3\xadnica|");
+    clear();
+    mgr.ProcessInputText("\xd0\x9f\xd0\x9e\xd0\x96");   // capitals
+    CHECK(line() == "\xd0\x9f\xd0\x9e\xd0\x96" && names() == "\xd0\x9f\xd0\xbe\xd0\xb6\xd0\xb0\xd1\x80\xd0\xbd\xd0\xb0\xd1\x8f|");
+    clear();
+    mgr.ProcessInputText("\xd0\xb5\xd0\xbb");
+    CHECK(names() == "\xd0\x81\xd0\xbb\xd0\xba\xd0\xb0|");
+    CHECK(native::SearchFold("\xd0\x90\xd0\xaf\xd0\x84\xd2\x90") == "\xd0\xb0\xd1\x8f\xd1\x94\xd2\x91");
+    key(0x1b);
+    mgr.Pump();
+
+    // an answer that comes while a dialog is open is not taken: the window stays, and has the keys again when the dialog ends
+    {
+        host.searchable.clear();
+        building(51, "Ash", 1);
+        building(52, "Birch", 1);
+        host.searchPart = 1;
+        const int placed = host.placeLots;
+        auto* const dialog = new BoxWindow(&mgr);
+        dialog->AddRef();
+        key('O');
+        key(0x0d);   // waits for the whole list, which comes under the dialog
+        int frames = 0;
+        mgr.modalPump = [&] {
+            mgr.Pump();
+            if (++frames == 20) mgr.EndModal(dialog, 1);
+        };
+        mgr.DoModalWin(dialog);
+        mgr.modalPump = nullptr;
+        CHECK(window() && host.placeLots == placed && mgr.GZGetFocus() == child(native::kSearchLine));
+        key(0x0d);
+        CHECK(!window() && host.placeLots == placed + 1 && mgr.GZGetFocus() == view->AsIGZWin());
+        mgr.Pump();
+        key('O');
+        CHECK(window());   // the keys still reach the city
+        key(0x1b);
+        mgr.Pump();
+        dialog->Release();
+    }
+
     // 5,000 buildings of plug-ins: no key and no frame's part takes long
     host.searchable.clear();
     for (int i = 0; i < 5000; ++i) building(1000 + i, ("Plug-in building " + std::to_string(i * 7919 % 5000) + " of the made-up set").c_str(), 100);
@@ -4645,7 +4715,8 @@ void TestSearch(FakeHost& host) {
     for (int i = 0; i < 20; ++i) timed(part, [&] { mgr.Pump(); });
     for (const char* letter : {"b", "u", "i", "l", "d", " ", "4", "2"}) timed(stroke, [&] { type(letter); });
     for (int i = 0; i < 8; ++i) timed(stroke, [&] { key(0x28); });
-    while (!line().empty()) timed(stroke, [&] { key(0x08); });
+    for (int i = 0; i < 100 && !line().empty(); ++i) timed(stroke, [&] { key(0x08); });
+    CHECK(line().empty());
     std::printf("search window with 5000 rows: longest frame's part %.1f ms, longest key %.1f ms\n", part, stroke);
 #if !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
     CHECK(part < 50 && stroke < 50);

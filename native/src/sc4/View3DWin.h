@@ -610,9 +610,6 @@ struct Picked {
 };
 // A network piece gives its first type; a building of the menus its lot, whatever zone its cells have; else a zoned cell (what grew on it too)
 // its zone. networks: one bit for each type the piece has; zone: the cell's; lot: the menu item of the building that stands there, 0 without one.
-// The occupant groups that the building menus list (DoTransportMenu, DoUtilitiesMenu, kCivicCatalogs): a building with none of them is in no menu.
-inline constexpr std::uint32_t kMenuBuildingGroups[] = {0x1006, 0x150b, 0x1500, 0x1501, 0x1502, 0x1503, 0x1504, 0x1505, 0x1506, 0x1507, 0x150a,
-                                                        0x1300, 0x130a, 0x1519, 0x1508, 0x1400, 0x1401, 0x1402};
 Picked PickedOf(std::uint32_t networks, std::uint32_t zone, std::uint32_t lot, int facing);
 
 // ---------------------------------------------------------------------------------------------------------------

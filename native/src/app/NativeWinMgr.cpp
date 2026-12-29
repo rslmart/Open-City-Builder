@@ -80,6 +80,11 @@ bool WinMgr::ProcessInputKeyboard(std::uint32_t type, std::uint32_t key, std::ui
     return ProcessKeyboardMessage(message);
 }
 
+void WinMgr::ProcessInputText(const char* text) {
+    for (auto* c = reinterpret_cast<const unsigned char*>(text); *c; ++c)
+        if (*c >= 0x20) ProcessInputKeyboard(kGZMsgCharacter, *c, 0);
+}
+
 void WinMgr::DispatchPostedMouse() {
     // Messages posted while these are processed join the end and are seen in the same pump; the cap stops a handler that
     // posts on every message from spinning the frame.

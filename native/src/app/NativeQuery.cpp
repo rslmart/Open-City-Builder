@@ -1456,7 +1456,7 @@ bool NativeSetBuildingFunding(sc4::cISCPropertyHolder* holder, std::uint32_t kin
 
 // Ours, the "Pick" key. The query tool's look-up (cSC4ViewInputControlQuery::OnMouseMove): the occupant its hover filter picks, else the cell of the
 // ground; then what PickedOf makes of the piece's networks, the cell's zone and its lot, and for a lot the row of its building as the menus list it.
-sc4::Picked PickedAt(int x, int y, bool rewardsUnlocked) {
+sc4::Picked PickedAt(int x, int y, bool rewardsUnlocked, const std::function<bool(std::uint32_t)>& ordinanceOn) {
     IQueryHost* host = sc4::QueryHost();
     IQueryRenderer* renderer = host ? host->Renderer() : nullptr;
     if (!renderer || !host->QueryView()) return {};
@@ -1480,11 +1480,10 @@ sc4::Picked PickedAt(int x, int y, bool rewardsUnlocked) {
     if (result) result->Release();
     if (filter) filter->Release();
     if (cellX < 0) return {};
-    // A building of the menus (its row: one of their groups, a lot, and shown) wins over the zone that its cells may still have.
+    // A building of the menus (its row, as the search has it) wins over the zone that its cells may still have.
     cSC4Lot* lot = NativeLotAtCell(cellX, cellZ, false);
     const std::uint32_t building = lot ? lot->GetBuildingType(false) : 0;
-    const std::set<std::uint32_t> groups(std::begin(sc4::kMenuBuildingGroups), std::end(sc4::kMenuBuildingGroups));
-    const std::vector<sc4::BuildingRow> rows = building ? BuildingRows(groups, {}, rewardsUnlocked, {}, building) : std::vector<sc4::BuildingRow>();
+    const std::vector<sc4::BuildingRow> rows = RowOfBuilding(building, rewardsUnlocked, ordinanceOn);
     const std::uint32_t zone = host->ZoneTypeAt(cellX, cellZ);
     sc4::Picked seen = sc4::PickedOf(networks, zone, rows.empty() ? 0 : rows[0].id, lot ? lot->GetFacing() : 0);
     if (seen.kind == sc4::Picked::kLot) seen.enabled = rows[0].enabled, seen.name = rows[0].name, seen.text = rows[0].description;

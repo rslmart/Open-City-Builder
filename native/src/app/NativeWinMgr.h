@@ -37,6 +37,8 @@ public:
     // The window system's own input (the original's window procedure path): processed now.
     bool ProcessInputMouse(std::uint32_t type, int x, int y, std::uint32_t flags);
     bool ProcessInputKeyboard(std::uint32_t type, std::uint32_t key, std::uint32_t modifiers);
+    // The text of an SDL text event (UTF-8, as the game's strings are: code page 8): a character for each byte, which the text lines join.
+    void ProcessInputText(const char* text);
     static cGZMessage InputMouse(std::uint32_t type, int x, int y, std::uint32_t flags);
     // The one gate of input (built-in mod "simthread", platform/ToolEvents.h), the window system's and the posted: whether what is before it is
     // finished. Under an open dialog all is its input, for the event that opened it is still running.

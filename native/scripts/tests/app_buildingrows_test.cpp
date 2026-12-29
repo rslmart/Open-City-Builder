@@ -86,7 +86,8 @@ static bool g_inSubmenu = false;
 static cISCPropertyHolder* g_ruleListed = nullptr;   // one that a submenu's own rules list
 bool submenus::InAnyMenu(cISCPropertyHolder* building, bool) { return g_inSubmenu || building == g_ruleListed; }
 std::uint32_t submenus::IconOrMissing(std::uint32_t icon) { return icon; }
-bool submenus::UnhideInSubmenu(cISCPropertyHolder*, const Request&) { return false; }
+static bool g_unhide = false;   // a locked reward that a submenu shows all the same: to its own list alone, as the real one
+bool submenus::UnhideInSubmenu(cISCPropertyHolder*, const Request& request) { return g_unhide && request.nested; }
 namespace native {
 cSC4City* HostCity() { return g_city; }
 bool g_available = false;   // a mission for the vehicle's group
@@ -139,16 +140,6 @@ int main() {
     {
         const std::vector<BuildingRow> found = rows();
         CHECK(found.size() == 1 && !found[0].enabled && found[0].id == 0x77 && found[0].description == "Teaches.\n\nOne in Oakville only.");
-    }
-    {   // ours, the "Pick" key: the one building alone, if one of its groups is in a menu at all (a hidden one of a plug-in is in none), with the same reason
-        const std::vector<BuildingRow> none = native::BuildingRows({0x1400, 0x1502}, {}, false, {}, kSchool.instance);
-        const std::vector<BuildingRow> one = native::BuildingRows({0x1400, 0x1500}, {}, false, {}, kSchool.instance);
-        CHECK(none.empty() && one.size() == 1 && !one[0].enabled && one[0].id == 0x77 && one[0].description == "Teaches.\n\nOne in Oakville only.");
-        static native::DllMods mods;   // ... or a submenu of the mod has it, whatever its groups
-        mods.submenus = g_inSubmenu = true;
-        native::g_dllModsHook = +[] { return static_cast<const native::DllMods*>(&mods); };
-        CHECK(native::BuildingRows({0x1400}, {}, false, {}, kSchool.instance).size() == 1);
-        native::g_dllModsHook = nullptr;
     }
     // a vehicle: its exemplar is the item; the picture says whether there is a mission, a standing building enables it and takes its text
     cSCPropertyHelp::SetPropertyValue(holder, 0x8bbd735e, std::uint32_t{1});
@@ -246,6 +237,30 @@ int main() {
         std::printf("search read of %zu buildings: %zu parts, longest %.1f ms, all %.0f ms\n", native::g_types.size(), parts, longest, all);
         CHECK(rows == 5005 && parts > 3 && longest < 50);
         g_ui.reads = {};
+    }
+    {   // ours, the "Pick" key: one building's row is the search's, with what an ordinance and a submenu do to it
+        const auto off = [](std::uint32_t) { return false; };
+        const auto on = [](std::uint32_t id) { return id == 0xe0d0722e; };
+        const std::vector<BuildingRow> school1 = native::RowOfBuilding(kSchool.instance, false, off);
+        CHECK(school1.size() == 1 && !school1[0].enabled && school1[0].id == 0x77 && school1[0].description == "Teaches.\n\nOne in Oakville only.");
+        CHECK(native::RowOfBuilding(0x202, false, off).size() == 1 && native::RowOfBuilding(0x202, false, on).empty());
+        CHECK(native::RowOfBuilding(0x205, false, off).empty() && native::RowOfBuilding(0, false, off).empty());
+        add(0x206, {0x9999}, 7);   // a reward, locked and hidden, that only a submenu lists and shows grey
+        cSCPropertyHelp::SetPropertyValue(more.back()->AsISCPropertyHolder(), 0xea3209f8, true);
+        const unsigned char locked[] = {static_cast<unsigned char>(kCivicSaveVersion), 0, 0, 0, 0, 0, 1, 0, 0, 0, 0x06, 0x02, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+                                        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        PortMemoryIStream status(locked, sizeof locked);
+        CHECK(civic->Read(status) && civic->GetConditionalBuildingStatus(0x206));
+        static native::DllMods mods;
+        mods.submenus = true;
+        native::g_dllModsHook = +[] { return static_cast<const native::DllMods*>(&mods); };
+        g_ruleListed = more.back()->AsISCPropertyHolder();
+        CHECK(native::RowOfBuilding(0x206, false, off).empty());
+        g_unhide = true;
+        const std::vector<BuildingRow> grey = native::RowOfBuilding(0x206, false, off);
+        CHECK(grey.size() == 1 && !grey[0].enabled);
+        g_unhide = false, g_ruleListed = nullptr;
+        native::g_dllModsHook = nullptr;
     }
 
     g_city->SetComponent(CityComponent::CivicBuildingSimulator, nullptr);

@@ -27,6 +27,7 @@
 #include "platform/ToolEvents.h"
 #include "rz/cRZAutoRefCount.h"
 #include "rz/cRZString.h"
+#include "rz/TextEncoding.h"
 #include "sc4/DialogWinProcs.h"
 #include "sc4/SC4Utilities.h"
 #include "sc4/SLBuffer.h"
@@ -141,7 +142,7 @@ private:
         }
         if (m.type == kGZMsgKeyDown) {
             const bool repeat = (m.param2 & 0x40000000u) != 0;
-            if (!repeat) eat_ = false;
+            if (!repeat) eat_ = 0;
             switch (m.param1) {
                 case 0x26: Move(-1); return true;
                 case 0x28: Move(1); return true;
@@ -152,7 +153,10 @@ private:
                 default: break;
             }
         } else if (m.type == kGZMsgCharacter) {
-            if (std::exchange(eat_, false) && (m.param1 | 0x20) == 'o') return true;   // the letter of the key that opened it
+            // The letter of the key that opened it is not typed: an O, or what a keyboard of other letters has there, all its bytes.
+            if (eat_ > 0) return --eat_, true;
+            if (std::exchange(eat_, 0) < 0 && (m.param1 >= 0x80 || (m.param1 | 0x20) == 'o'))
+                return eat_ = UTF8GetFollowByteCount(static_cast<unsigned char>(m.param1)), true;
             if (m.param1 < 0x20) return true;                                          // Return, Escape
         }
         if (stray) line->DoMessage(m);
@@ -240,13 +244,14 @@ private:
     }
 
     // The marked row is chosen: its state is asked again, and then its tool is taken if it can still be built.
+    // (With the city beside, a step may come before the tool is made: known limit, as in the menus, whose open palette is not asked again.)
     void Take() {
         if (mark_ >= Count() || !view_.Host()) return;
         const sc4::BuildingRow& row = items_[shown_[mark_].second].row;
         auto ask = std::make_shared<sc4::SearchRead>();
         ask->types = {row.type};
         choice_.Cancel();
-        platform::CityCall(choice_, [host = view_.Host(), ask, rewards = rewards_] {
+        platform::CityCall(choice_, [host = view_.Host(), ask, rewards = view_.Host()->RewardsUnlocked()] {   // the cheat as it is now
             host->SearchRows(*ask, rewards);
             return ask;
         }, [this, id = row.id](const std::shared_ptr<sc4::SearchRead>& answer) { Chosen(id, *answer); }, true);
@@ -257,10 +262,13 @@ private:
         if (answer.rows.empty()) {
             note_ = item->row.name + " is no longer offered.";
             items_.erase(item);
+            shown_.clear();   // its places in the list are stale
             return Filter();
         }
         item->row = std::move(answer.rows.front());
-        if (!item->row.enabled) return Render();   // grey now, with its reason
+        // Grey now, with its reason; or a dialog came up before the answer: it keeps the keys, and the window stays for after it.
+        const auto* const mgr = dynamic_cast<gz::cGZWinMgrBase*>(window_.GetWindowManager());
+        if (!item->row.enabled || (mgr && mgr->ModalWindow())) return Render();
         sc4::cSC4View3DWin& view = view_;
         const std::uint32_t lot = item->row.id;
         Close();
@@ -350,7 +358,7 @@ private:
     std::string words_, note_;                            // what is typed, folded
     int mark_ = 0, top_ = 0, pressed_ = -1;               // rows of shown_
     bool moved_ = false, enter_ = false, read_ = false, closed_ = false;
-    bool eat_ = true;                                     // the O's own letter may still come
+    int eat_ = -1;                                        // -1: the O's own letter may still come; else its bytes still to come
     std::shared_ptr<sc4::SearchRead> reading_ = std::make_shared<sc4::SearchRead>();
     std::map<std::uint32_t, cRZAutoRefCount<cIGZBuffer>> icons_;
     platform::CityToken list_, choice_;
@@ -368,6 +376,15 @@ std::string SearchFold(std::string_view text) {
             continue;
         }
         const auto next = i + 1 < text.size() ? static_cast<unsigned char>(text[i + 1]) : 0;
+        if (c >= 0xd0 && c <= 0xd3 && (next & 0xc0) == 0x80) {   // Cyrillic, U+0400..U+04FF: lower case
+            unsigned point = (c & 0x1fu) << 6 | (next & 0x3fu);
+            if (point < 0x410) point += 0x50;
+            else if (point < 0x430) point += 0x20;
+            else if (((point >= 0x460 && point < 0x4c0) || point >= 0x4d0) && !(point & 1)) ++point;   // in pairs
+            if (point == 0x451) point = 0x435;   // e with two dots, as the other accents
+            out += static_cast<char>(0xc0 | point >> 6), out += static_cast<char>(0x80 | (point & 0x3f)), ++i;
+            continue;
+        }
         if (c < 0xc3 || c > 0xcd || (next & 0xc0) != 0x80) {   // outside U+00C0..U+036F: as it is
             out += static_cast<char>(c);
             continue;

@@ -183,16 +183,16 @@ bool InGroups(cISCPropertyHolder* holder, const std::set<std::uint32_t>& include
 }  // namespace
 
 std::vector<BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude, bool rewardsUnlocked,
-                                      const sc4::submenus::Request& request, std::uint32_t only) {
+                                      const sc4::submenus::Request& request) {
     const double began = platform::PerfNowMs();   // the city's owner makes no step meanwhile
     std::vector<std::uint32_t> types;
-    only ? types.push_back(only) : NativeAllBuildingTypes(types);
+    NativeAllBuildingTypes(types);
     std::size_t next = 0;
     // Shown when one occupant group is included and none is excluded. memo.submenus.dll (Windows 007f0073) decides first
     // where its submenus and rules place the building, the occupant groups only when they leave it open.
     const Choice choice{
         .listed = [&](cISCPropertyHolder* holder) {
-            const int inMenu = !sc4::submenus::On() ? 2 : !only ? sc4::submenus::BuildingInMenu(holder, request) : sc4::submenus::InAnyMenu(holder) ? 1 : 2;
+            const int inMenu = !sc4::submenus::On() ? 2 : sc4::submenus::BuildingInMenu(holder, request);
             return inMenu == 1 || (inMenu == 2 && InGroups(holder, include, exclude));
         },
         .unhidden = [&](cISCPropertyHolder* holder) { return sc4::submenus::On() && sc4::submenus::UnhideInSubmenu(holder, request); }};
@@ -225,6 +225,12 @@ void SearchRows(sc4::SearchRead& read, bool rewardsUnlocked, const std::function
         }};
     read.rows = RowsOf(read.types, read.next, began + 10, rewardsUnlocked, choice);
     platform::PerfNote("search: %.1f ms, %zu of %zu types, %zu rows", platform::PerfNowMs() - began, read.next, read.types.size(), read.rows.size());
+}
+
+std::vector<BuildingRow> RowOfBuilding(std::uint32_t type, bool rewardsUnlocked, const std::function<bool(std::uint32_t)>& ordinanceOn) {
+    sc4::SearchRead read;
+    if (type) read.types = {type}, SearchRows(read, rewardsUnlocked, ordinanceOn);   // (no types: it would read all)
+    return read.rows;
 }
 
 // i386 0x0052108e. Per record of the manager's GetExemplarData (vslot 0x70, 100-byte i386 records: +0x28 the exemplar, +0x60 the

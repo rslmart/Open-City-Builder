@@ -749,7 +749,9 @@ struct StubView3DWin final : native::MenuFlagsHost<IView3DWinHost> {   // the ve
         tool->SetFacing(facing);
         return tool;
     }
-    sc4::Picked PickedAt(int x, int y) override { return native::PickedAt(x, y, RewardsUnlocked()); }
+    sc4::Picked PickedAt(int x, int y) override {
+        return native::PickedAt(x, y, RewardsUnlocked(), [this](std::uint32_t ordinance) { return OrdinanceOn(ordinance); });
+    }
     cSC4ViewInputControl* CreatePlopTool(int toolKind) override { return new cSC4ViewInputControlPlaceLot(toolKind, 0, 0, false); }
     cSC4ViewInputControl* CreateDemolishTool() override { return native::CreateDemolishTool(); }
     cSC4ViewInputControl* CreateLabelTool() override { return native::CreateLabelTool(); }   // NativeSignLabel.cpp

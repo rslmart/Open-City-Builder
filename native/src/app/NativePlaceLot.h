@@ -16,13 +16,15 @@ namespace native {
 
 // cSC4View3DWin::AddBuildingsToItemList (Mac i386 0x5228aa): one catalog item per plopped building type whose occupant groups
 // meet `include` and miss `exclude`, here as its values (the view makes the items). `rewardsUnlocked` is the view's +0x456 byte (the reward
-// cheat). With the city. Ours: `only`, the one building type to look at, whatever its groups and menus (the "Pick" key).
+// cheat). With the city.
 std::vector<sc4::BuildingRow> BuildingRows(const std::set<std::uint32_t>& include, const std::set<std::uint32_t>& exclude, bool rewardsUnlocked,
-                                           const sc4::submenus::Request& request, std::uint32_t only = 0);
+                                           const sc4::submenus::Request& request);
 
 // Ours, "Search": the next part, about 10 ms' worth, of what the building menus together list (sc4::kBuildingMenus, and every submenu of
 // memo.submenus), each building once. `ordinanceOn`: whether an ordinance that leaves buildings out of a menu is on. With the city.
 void SearchRows(sc4::SearchRead& read, bool rewardsUnlocked, const std::function<bool(std::uint32_t)>& ordinanceOn);
+// ... and of one building type: its row as they have it now, none when they leave it out (the "Pick" key; type 0: none).
+std::vector<sc4::BuildingRow> RowOfBuilding(std::uint32_t type, bool rewardsUnlocked, const std::function<bool(std::uint32_t)>& ordinanceOn);
 
 // cSC4View3DWin::AddAutomataToItemList (Mac i386 0x0052108e): one catalog item (id = exemplar instance), here as its values, per
 // exemplar record of `manager` (a city's vehicle / aircraft / watercraft manager component) that carries property 0x8bbd735e
@@ -30,7 +32,7 @@ void SearchRows(sc4::SearchRead& read, bool rewardsUnlocked, const std::function
 // building of the group stands (enabled items have no description). Nothing without a city situation manager. With the city.
 std::vector<sc4::BuildingRow> VehicleRows(cIGZUnknown* manager);
 // Ours, the "Pick" key (NativeQuery.cpp): the query tool's look-up at this place of the city view, and a lot's row of the menus. The city's owner.
-sc4::Picked PickedAt(int x, int y, bool rewardsUnlocked);
+sc4::Picked PickedAt(int x, int y, bool rewardsUnlocked, const std::function<bool(std::uint32_t)>& ordinanceOn);
 
 // The exemplar records of an automata manager component (cSC4AutomataManager vslot 0x70 GetExemplarData), each with its default
 // group and the manager's GetSourceBuildingCountForAutomataGroup (vslot 0x94) for it; false when `manager` is not one
