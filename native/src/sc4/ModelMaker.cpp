@@ -1252,17 +1252,19 @@ void cSC4ModelMaker::RemoveModelsInappropriateForRotation(int rotation) {
 // What the view's filter takes, but for the traffic lights (the stoplight filter's groups) and the stop sign, which has no group,
 // among the street props (usage 4) of a traffic circle's cell (port, mod "realistic"). They stay in the city and its saves, for the
 // original game and for the mod off; lamps, name signs and lot props are shown as ever.
-bool cSC4ModelMaker::Shown(cISC4Occupant* occupant) {
+static bool IsSignal(cISC4Occupant* occupant) {   // a light or a stop sign of a crossing
     constexpr std::uint32_t kStopSign = 0x1dd60000;
-    if (!viewFilter_ || !viewFilter_->IsOccupantIncluded(occupant)) return false;
     void* raw = nullptr;
-    if (occupant->GetType() != kModelOccupantTypeProp || !cSC4NetworkOccupant::TrafficCirclesOn() || !occupantManager_ || !g_host ||
-        !occupant->QueryInterface(kGZIID_cISC4PropOccupant, &raw) || !raw)
-        return true;
+    if (occupant->GetType() != kModelOccupantTypeProp || !occupant->QueryInterface(kGZIID_cISC4PropOccupant, &raw) || !raw) return false;
     auto* prop = static_cast<cISC4PropOccupant*>(raw);
     const bool sign = prop->GetPropUsage() == 4 && (occupant->IsOccupantGroup(0x5002) || occupant->IsOccupantGroup(0x5003) || prop->GetPropType() == kStopSign);
     prop->Release();
-    if (!sign) return true;
+    return sign;
+}
+
+bool cSC4ModelMaker::Shown(cISC4Occupant* occupant) {
+    if (!viewFilter_ || !viewFilter_->IsOccupantIncluded(occupant)) return false;
+    if (!cSC4NetworkOccupant::TrafficCirclesOn() || !occupantManager_ || !g_host || !IsSignal(occupant)) return true;
     float position[3] = {};
     occupant->GetPosition(position);
     int cell[2] = {};
@@ -1286,7 +1288,7 @@ void cSC4ModelMaker::SignalsChanged(cISC4Occupant* piece) {
     OccupantList props;
     if (!occupantManager_->GetOccupantsByStandardCityCells(props, cell, cell, kModelOccupantTypeProp, 0xffffffffu)) return;
     for (cISC4Occupant* prop : props)
-        if (Shown(prop) != prop->IsFlagSet(2)) OccupantFilterIterationFunction(prop);
+        if (IsSignal(prop) && Shown(prop) != prop->IsFlagSet(2)) OccupantFilterIterationFunction(prop);   // others hide for reasons of their own
     occupantManager_->ReleaseOccupantList(props);
 }
 

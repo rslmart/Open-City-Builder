@@ -3518,6 +3518,10 @@ int main() {
             piece->SetTrafficCircleMark(circle);
             CHECK(standing[0]->IsFlagSet(2) == !circle && standing[1]->IsFlagSet(2));
         }
+        standing[1]->ClearFlag(2);                                // hidden for a reason of its own: a change of the road leaves it so
+        piece->SetTrafficCircleMark(true);
+        CHECK(!standing[0]->IsFlagSet(2) && !standing[1]->IsFlagSet(2));
+        piece->SetTrafficCircleMark(false);
         viewFilter->included = false;                             // and the view's filter decides as before
         CHECK(!shown(2, 0, 0x1234));
         occupants.occupants.clear();
