@@ -2400,6 +2400,10 @@ void EndDragWith(sc4::cSC4View3DWin* view, int step, int dragX, int dragY) {
         mouse(B::Up, x, y);
     }
     if (action == "click") mouse(B::Move, dragX, dragY);
+    // Only a pumped frame takes them from the window system (the verbs' own do not): the first at once, while the tilt is still ahead.
+    const double end = ScriptNowMs() + 10000;
+    do PlayedFrame(); while (PlayedWaits() && ScriptNowMs() < end);
+    std::printf("indrag: the input %s\n", PlayedWaits() ? "still waits" : "is through");
 }
 
 // "token:frames,..." city view input (the SC4_INPUT variable and the scenario `input` command).
