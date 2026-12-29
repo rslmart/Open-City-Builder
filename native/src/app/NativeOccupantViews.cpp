@@ -33,6 +33,8 @@ void FreeViews(std::uint32_t slot) {
     pool.free.push_back(slot);
     OCB_LIVE_DEC("occupantViews");
 }
+// Set once, before any thread starts: an occupant can go away on one thread while another makes a view.
+[[maybe_unused]] const bool gFreesViews = (sc4::cSC4Occupant::freeViews = &FreeViews, true);
 
 }  // namespace
 
@@ -45,7 +47,6 @@ void* OccupantViewStorage(sc4::cISC4Occupant* occupant, OccupantViewKind kind, b
     Pool& pool = ThePool();
     if (*slot == 0) {
         if (!create) return nullptr;
-        sc4::cSC4Occupant::freeViews = &FreeViews;
         if (pool.free.empty()) {
             pool.slots.emplace_back();
             *slot = static_cast<std::uint32_t>(pool.slots.size());   // 0 is "no slot"

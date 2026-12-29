@@ -1,5 +1,7 @@
+#include <atomic>
 #include <cstdio>
 #include <set>
+#include <thread>
 
 #include "app/NativeOccupantViews.h"
 #include "rz/PortMemoryStreams.h"
@@ -54,10 +56,31 @@ void TestViews() {
     native::OccupantViewCounts(live, slots);
     CHECK(live == 0 && slots == 2);
 }
+
+// Port: with the simulation on its own thread, one thread's buildings go away while another's first views are made (SAN=thread).
+void TestViewsOnTwoThreads() {
+    std::atomic<int> wrong{0};
+    const auto work = [&wrong] {
+        for (int i = 0; i < 2000; ++i) {
+            auto* o = new cSC4Occupant();
+            o->AddRef();
+            View* view = native::OccupantViewOf<View>(o, native::OccupantViewKind::Fire, o);
+            if (view->occupant != o || native::FindOccupantView<View>(o, native::OccupantViewKind::Fire) != view) ++wrong;
+            o->Release();
+        }
+    };
+    std::thread other(work);
+    work();
+    other.join();
+    std::size_t live = 1, slots = 0;
+    native::OccupantViewCounts(live, slots);
+    CHECK(wrong == 0 && live == 0 && slots == 2);
+}
 }  // namespace
 
 int main() {
     TestViews();
+    TestViewsOnTwoThreads();
     auto* o = new cSC4Occupant();
     o->AddRef();
     CHECK(o->GetType() == kOccupantDefaultType);
