@@ -111,7 +111,7 @@ public:
 private:
     int Room(bool across) const {   // the furthest it may stand
         cIGZWin* const view = view_.AsIGZWin();
-        return std::max(0, across ? view->GetW() - width_ : view->GetH() - gz::g_lowBar - height_);
+        return std::max(0, across ? view->GetW() - width_ : view->GetH() - gz::g_lowBarShown - height_);
     }
     // Where the player put it, or as near to there as the view has room for.
     void Place() {

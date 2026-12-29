@@ -57,7 +57,7 @@ struct Part {
     std::uint32_t id = 0, script = 0;
     int depth = 0;   // 0: a window
     Box at;          // in its window's coordinates
-    bool shown = true;
+    bool shown = true, inside = true;   // in its parent
     std::string line;
     bool Is(const char* cls) const { return Key(line, "clsid") == cls; }
 };
@@ -71,10 +71,13 @@ std::vector<Window> Read(std::uint32_t script, const std::string& text) {
     for (const std::string& line : native::uiscript::Lines(text)) {
         const std::size_t indent = line.find('<');
         if (indent == std::string::npos || line.compare(indent, 8, "<LEGACY ") != 0) continue;
-        Part p{static_cast<std::uint32_t>(std::strtoul(Key(line, "id").c_str(), nullptr, 16)), script, int(indent) / 3, {}, Key(line, "winflag_visible") != "no", line};
+        Part p{static_cast<std::uint32_t>(std::strtoul(Key(line, "id").c_str(), nullptr, 16)), script, int(indent) / 3, {}, Key(line, "winflag_visible") != "no", true, line};
         CHECK(std::sscanf(Key(line, "area").c_str(), "(%d,%d,%d,%d)", &p.at.l, &p.at.t, &p.at.r, &p.at.b) == 4);
         open.resize(std::min(open.size(), std::size_t(p.depth)));
-        if (p.depth > 1) p.at = p.at.On(open.back().at.l, open.back().at.t), p.shown &= open.back().shown;
+        if (p.depth > 1) {
+            p.inside = p.at.In({0, 0, open.back().at.W(), open.back().at.H()});
+            p.at = p.at.On(open.back().at.l, open.back().at.t), p.shown &= open.back().shown;
+        }
         if (const auto size = g_pictures.find(Key(line, "image")); p.Is("GZWinBMP") && size != g_pictures.end())
             p.at.r = std::min(p.at.r, p.at.l + size->second.first), p.at.b = std::min(p.at.b, p.at.t + size->second.second);
         open.push_back(p);
@@ -150,6 +153,8 @@ void CheckParts(const Screen& screen, const Window& w, const std::vector<Window>
     const auto old = std::find_if(shipped.begin(), shipped.end(), [&](const Window& s) { return s.id == w.id; });
     std::vector<const Part*> seen;
     for (const Part& p : w.parts) {
+        const auto same = [&](const Part& o) { return o.id == p.id && !o.inside; };   // the text of the people sticks out as shipped
+        if (!p.inside && (old == shipped.end() || std::none_of(old->parts.begin(), old->parts.end(), same))) { std::printf("%08x: %08x is higher or wider than its parent\n", w.id, p.id); CHECK(false); }
         if (p.id == 0xaaaa || p.depth != 1) continue;
         const bool ground = p.at.W() == all.r;
         if (ground || p.at.W() <= 1) continue;
@@ -185,6 +190,7 @@ void CheckScreen(const Screen& screen) {
             const Box at = screen.Place(w);
             CHECK(at.l == x && at.b == bar.b && (root == kPanel ? at.t == bar.t - native::lowbar::kRise : at.t == bar.t));
             CHECK(root == kPanel || w.Is("GZWinGen"));   // takes the mouse everywhere
+            CHECK(Key(w.line, "winflag_pbuff") == "no");  // draws on the screen: a buffer of its own is cut at scale 2
             x = at.r;
             CheckParts(screen, w, screen.shipped.at(w.script));
         }

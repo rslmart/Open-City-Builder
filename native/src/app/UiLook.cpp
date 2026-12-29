@@ -451,7 +451,7 @@ const std::vector<Recipe>& UiLookRecipes() {
         {lowbar::kPictures, lowbar::kAsk, 44, 36, 4, 1, false, [](Canvas& c, int s, int) { Lesser(c, s, native::kAsk); }},
         {lowbar::kPictures, lowbar::kTrips, 44, 36, 4, 1, false, [](Canvas& c, int s, int) { Lesser(c, s, native::kTrips); }},
         {lowbar::kPictures, lowbar::kMore, 44, 36, 4, 1, false, [](Canvas& c, int s, int) { Lesser(c, s, native::kMore); }},
-        {lowbar::kPictures, lowbar::kDemand, 42, lowbar::kHeight, 4, 1, false, Demand<25, 56, lowbar::kHeight>},
+        {lowbar::kPictures, lowbar::kDemand, 42, lowbar::kHeight, 4, 1, false, Demand<lowbar::kBarsTop, lowbar::kBarsHeight, lowbar::kHeight>},
         {lowbar::kPictures, lowbar::kBox, 48, 48, 1, 1, false, BarBox},
     };
     return recipes;

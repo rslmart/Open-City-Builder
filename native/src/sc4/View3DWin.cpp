@@ -1893,7 +1893,7 @@ void cSC4View3DWin::ToolsMove(int x, int y, std::uint32_t modifiers) {
 // own, so it looks here.
 bool cSC4View3DWin::ProcessCursorMessage(cGZMessage& message) {
     const int x = static_cast<int>(message.param1), y = static_cast<int>(message.param2);
-    const bool bar = message.type == kGZMsgMouseMove && gz::g_lowBar && y >= GetH() - gz::g_lowBar && CursorTarget(true, x, y) != this;
+    const bool bar = message.type == kGZMsgMouseMove && gz::g_lowBarShown && y >= GetH() - gz::g_lowBarShown && CursorTarget(true, x, y) != this;
     const bool handled = cGZWin::ProcessCursorMessage(message);
     if (bar) EdgeScrollMove(x, y, true, false);
     return handled;
@@ -3692,6 +3692,7 @@ void cSC4View3DWin::MinimizeUI(bool minimize) {
     if (minimize) {
         if (!visible) return;
         panelWindow_->HideWindow();                                     // vslot 0x230
+        gz::g_lowBarShown = 0;                                          // port
         if (currentPanel_ != -1) HidePanel(static_cast<std::uint32_t>(currentPanel_));
         if (newsTickerWinProc_) newsTickerWinProc_->HideTicker();
         CloseSecondaryMenu();                                           // vslot 0x1d8
@@ -3701,6 +3702,7 @@ void cSC4View3DWin::MinimizeUI(bool minimize) {
     } else {
         if (visible) return;
         panelWindow_->ShowWindow();
+        gz::g_lowBarShown = gz::g_lowBar.load();                        // port
         if (currentPanel_ != -1) ShowPanel(static_cast<std::uint32_t>(currentPanel_));
         if (window470_) window470_->ShowWindow();
         if (panelShown_[1] || panelShown_[0] || panelShown_[2]) {
@@ -3897,7 +3899,7 @@ void cSC4View3DWin::RemoveGUI() {
         if (*it) (*it)->Release();                                          // the vector's own references
     }
     guiWindows_.clear();
-    gz::g_lowBar = 0;   // port: the region has none
+    gz::g_lowBar = gz::g_lowBarShown = 0;   // port: the region has none
     for (gz::cIGZWinGen*& attach : panelAttach_) {                           // +0x328..+0x350
         if (attach) { attach->Release(); attach = nullptr; }
     }

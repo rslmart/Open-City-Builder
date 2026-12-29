@@ -117,9 +117,12 @@ std::vector<Part> FigureParts(const Figures& f) {
             {kRoot, "area=(110,112,238,130)", f.peopleX, f.peopleY, 0, 0, f.ground},
             {kRoot, "area=(255,28,295,52)", f.demandX + 1, 1, 0, 0, f.ground},
             {kRoot, "id=0xaa9211b3", f.demandX, 0, 42, kHeight, kDemand},
-            {kRoot, "id=0x09d27eb0", bars, 25, 8, 56},
-            {kRoot, "id=0x29d27ec0", bars + 10, 25, 8, 56},
-            {kRoot, "id=0x49d27ed0", bars + 20, 25, 8, 56},
+            {kRoot, "id=0x09d27eb0", bars, kBarsTop, 8, kBarsHeight},
+            {kRoot, "id=0xea5650c7", 0, 0, 8, kBarsHeight},   // in each bar a button without a picture, for its tip
+            {kRoot, "id=0x29d27ec0", bars + 10, kBarsTop, 8, kBarsHeight},
+            {kRoot, "id=0xea5650ca", 0, 0, 8, kBarsHeight},
+            {kRoot, "id=0x49d27ed0", bars + 20, kBarsTop, 8, kBarsHeight},
+            {kRoot, "id=0xea5650cd", 0, 0, 8, kBarsHeight},
             {kRoot, "id=0x2bc8b116", 0, 0, -1},
             {kRoot, "id=0xabc54125", x, 6},
             {kRoot, "id=0x49edf9b7", x + 36, 6},
@@ -197,7 +200,7 @@ int StartLowBar(int width, int height, bool tutorial) {
     const bool own = SessionUiLook() == UiLook::Modern && width >= kMinWidth && height >= kMinHeight && !tutorial &&
                      std::all_of(std::begin(kWindows), std::end(kWindows), [](const BarWindow& w) { return UiLookShipped(0, kGroup, w.script); });
     g_width = width;
-    gz::g_lowBar = own ? kHeight : 0;
+    gz::g_lowBar = gz::g_lowBarShown = own ? kHeight : 0;
     return gz::g_lowBar;
 }
 
@@ -225,7 +228,7 @@ bool UiPlaces(std::uint32_t group, std::uint32_t script, std::string& text) {
             window = it == std::end(kWindows) ? nullptr : it;
             if (window && window->span == Span::Panel) line = At(line, 0, 0, kPanelWidth, kRise + kHeight);   // V3D puts it into the corner
             else if (window) line = At(line, 0, 0, window->span == Span::Tools ? middle : window->span == Span::Rest ? middle + figures.width : figures.width, kHeight);
-            if (window && window->span != Span::Panel && root != parts.front().root) line = Grounded(line, kGround);
+            if (window && window->span != Span::Panel && root != parts.front().root) line = SetKey(Grounded(line, kGround), "winflag_pbuff", "no");   // its own buffer (the options have one) is cut at half the screen at scale 2
             if (ours) line = Grounded(line, kBox);
             if (script == kBudget && root == kTaxes) line = At(line, 3, 165, 500, 353);   // has no anchor: above the map
         } else if (Has(line, kAnchor)) {

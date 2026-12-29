@@ -24,9 +24,12 @@ constexpr int kMinWidth = 1280, kMinHeight = 720, kWideFrom = 1440;
 constexpr std::uint32_t kPictures = 0x0cb0ba84;
 enum Picture : std::uint32_t { kGround = 1, kPanel, kNarrow, kWide, kGod, kMayor, kSims, kAsk, kTrips, kMore, kDemand, kBox };
 
+// The demand bars: their windows (UiPlaces.cpp) and the tracks behind them (UiLook.cpp). Clear of the pause frame along the edge.
+constexpr int kBarsTop = 25, kBarsHeight = 52;
+
 // The mayor's figures at the bar's right end: in one column, or in two where there is room.
 struct Figures { int width, fundsX, fundsY, peopleX, peopleY, ratingX, ratingY, meterY, demandX, buttonsX; Picture ground; };
-constexpr Figures kNarrowFigures{340, 16, 41, 30, 63, 4, 2, 28, 178, 226, kNarrow}, kWideFigures{506, 14, 16, 28, 48, 168, 12, 42, 342, 392, kWide};
+constexpr Figures kNarrowFigures{340, 16, 40, 30, 61, 4, 2, 27, 178, 226, kNarrow}, kWideFigures{506, 14, 16, 28, 48, 168, 12, 42, 342, 392, kWide};
 constexpr const Figures& FiguresFor(int width) { return width < kWideFrom ? kNarrowFigures : kWideFigures; }
 }  // namespace lowbar
 

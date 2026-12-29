@@ -21,6 +21,7 @@
 
 #include <thread>
 
+#include "gz/LowBar.h"
 #include "gz/cGZMessageServer2.h"
 #include "gz/GZFramework.h"
 #include "input_pump_fake.h"
@@ -7001,12 +7002,14 @@ int main() {
         View3DWinTestAccess::CurrentPanel(*view) = 0;
         // ---- MinimizeUI: hides the toolbar / panel / ticker / menu and records the compass visibility.
         host.newsProc->hides = host.newsProc->shows = 0;
+        gz::g_lowBar = gz::g_lowBarShown = 84;                   // port: what stands on the low bar has its room while it is hidden
         view->MinimizeUI(true);
-        CHECK(!panel->IsVisible());
+        CHECK(!panel->IsVisible() && gz::g_lowBarShown == 0);
         CHECK(host.newsProc->hides >= 1);
         view->MinimizeUI(true);                                  // already minimised: no-op
         view->MinimizeUI(false);
-        CHECK(panel->IsVisible());
+        CHECK(panel->IsVisible() && gz::g_lowBarShown == 84);
+        gz::g_lowBar = gz::g_lowBarShown = 0;
         // ---- UpdateSpeedButtons: the pressed speed button follows the simulator's speed and pause flag.
         host.speedSimulator.speed = 1;
         host.speedSimulator.paused = false;
