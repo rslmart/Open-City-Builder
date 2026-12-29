@@ -2371,7 +2371,8 @@ SDL_Event BurstSdlEvent(const native::BurstEvent& step) {
 
 // The verb indrag STEP ACTION: the next mdrag@ ends at its first picture from STEP on that shows a tilt ahead of the simulation thread's, and does this
 // there, as every other verb waits until the view is the city's: shot FILE; click X Y; after X Y (the same, the drag let go before it); release X Y (after press@);
-// zoom (a key's step in); save.
+// zoom (a key's step in); save. The mouse goes the way of a player's, whose press waits for the city's view: what a verb posts comes behind that line, and a
+// press that is posted while another view is shown is heard by no tool.
 std::string gInDrag;
 void EndDragWith(sc4::cSC4View3DWin* view, int step, int dragX, int dragY) {
     std::istringstream words(std::exchange(gInDrag, {}));
@@ -2385,12 +2386,20 @@ void EndDragWith(sc4::cSC4View3DWin* view, int step, int dragX, int dragY) {
         native::SavePlayersCity(false, false);
         for (const double end = ScriptNowMs() + 120000; native::PlayersSaveWaits() && ScriptNowMs() < end;) PlayedFrame();
         std::printf("indrag: %s\n", !native::PlayersSaveWaits() && native::PlayersSaveWorked() ? "saved" : "not saved");
-    } else if (words >> x >> y) {
-        if (action == "after") gMgr->GZWinMsgPost_Mouse(kGZMsgMouseMove, dragX, dragY, 0);
-        if (action != "click") gMgr->GZWinMsgPost_Mouse(kGZMsgMouseMove, x, y, action == "release" ? 0x10 : 0);   // (a move of the drag would tilt on)
-        if (action != "release") gMgr->GZWinMsgPost_Mouse(kGZMsgMouseDownL, x, y, 0);
-        gMgr->GZWinMsgPost_Mouse(kGZMsgMouseUpL, x, y, 0);
     }
+    using B = native::BurstEvent;
+    const auto mouse = [](B::Type type, int atX, int atY) {
+        SDL_Event e = BurstSdlEvent({type, native::BurstKey::Tool, static_cast<float>(atX), static_cast<float>(atY)});
+        SDL_PushEvent(&e);
+    };
+    const bool acts = static_cast<bool>(words >> x >> y);
+    if (action != "click" && action != "release") mouse(B::Move, dragX, dragY);   // the middle button is let go
+    if (acts) {
+        if (action != "click") mouse(action == "release" ? B::Drag : B::Move, x, y);
+        if (action != "release") mouse(B::Down, x, y);
+        mouse(B::Up, x, y);
+    }
+    if (action == "click") mouse(B::Move, dragX, dragY);
 }
 
 // "token:frames,..." city view input (the SC4_INPUT variable and the scenario `input` command).
@@ -2456,19 +2465,20 @@ void RunInputScript(const std::string& all) {
             int a = 0, b = 0, c = 0, d = 0, asked = 0;
             std::sscanf(name.c_str() + 6, "%dx%dx%dx%dx%d", &a, &b, &c, &d, &asked);
             const int steps = asked > 0 ? asked : 8;
+            bool ended = false;
             gMgr->GZWinMsgPost_Mouse(kGZMsgMouseMove, a, b, 0x40);
             for (int step = 1; step <= steps; ++step) {
                 gMgr->GZWinMsgPost_Mouse(kGZMsgMouseMove, a + (c - a) * step / steps, b + (d - b) * step / steps, 0x40);
                 Frame();
                 if (asked > 0) Nap();
-                if (const sc4::cSC43DRender* render = native::CityRenderer(); v && render && !gInDrag.empty() && step >= std::atoi(gInDrag.c_str()) && !render->ShowsCityView()) {
-                    c = a + (c - a) * step / steps, d = b + (d - b) * step / steps;
-                    EndDragWith(v, step, c, d);
+                if (const sc4::cSC43DRender* render = native::CityRenderer(); v && render && !gInDrag.empty() && step >= std::atoi(gInDrag.c_str()) && render->ShowsTiltAhead()) {
+                    EndDragWith(v, step, a + (c - a) * step / steps, b + (d - b) * step / steps);
+                    ended = true;
                     break;
                 }
             }
             if (!std::exchange(gInDrag, {}).empty()) std::printf("indrag: no tilt was shown ahead\n");
-            gMgr->GZWinMsgPost_Mouse(kGZMsgMouseMove, c, d, 0);
+            if (!ended) gMgr->GZWinMsgPost_Mouse(kGZMsgMouseMove, c, d, 0);
         } else if (name.rfind("press@", 0) == 0 || name.rfind("hold@", 0) == 0 || name.rfind("release@", 0) == 0) {
             // press@XxY (move there, left button down), hold@XxY (move with the button held), release@XxY (button up):
             // a drag that can be photographed half way.

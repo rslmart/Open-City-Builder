@@ -121,6 +121,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
+#include <initializer_list>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -742,7 +743,7 @@ public:
     // The end of a load, with the city: the next step makes the first picture, whole, as it does one of a view that was asked for, and until the
     // drawing takes that there is nothing to draw (AwaitsStep). False: no step can (a debugging switch, no lighting yet).
     bool AwaitStep(scene::GroundDrawing& ground);
-    int PictureReach() const;   // how far from the view's middle its next picture may look, in cells, wherever it has scrolled to when it is shown
+    int PictureReach() const;   // how far from the view's middle its next picture may look, in cells, wherever it has scrolled to when it is shown (not what StepReach adds for a tilt)
     bool RestWaits() const;     // the city's side: a part of the static view that the first picture of a view does not look at is not sent yet
     void SendRest(double ms, std::size_t most = ~std::size_t{0});   // a piece of it: so long, and so many things and lists, at most
     bool AwaitsStep() const { return awaitsStep_ && stepsStatics_ && turnView_; }   // (a picture with the city, or the city's end, ends it)
@@ -756,7 +757,8 @@ public:
     // Where the caller's view is on the screen (cSC4CameraControl::LevelOffset), and which one it is.
     // A zoom that is shown before it is made is none that the city has ever had: what is noted on it is on no place there.
     std::pair<cS3DVector2, std::uint32_t> ViewPlace() const { return {ViewAt(), !Drawing() ? cityView_.load() : preview_ || storeStale_ || ShowsOldView() || farShown_ ? ~0u : shownView_.load()}; }
-    // For SC4_PERFLOG: the pitch of the picture that was drawn last; 0 while a new view's parts are drawn and the old one's stays.
+    bool ShowsTiltAhead() const { return preview_ && !farShown_ && !ShowsOldView() && preview_->from.OnlyTilts(preview_->look); }   // (the verb indrag)
+    // The pitch of the picture that was drawn last; 0 while a new view's parts are drawn and the old one's stays.
     float ShownPitch() const {
         const cSC4CameraControl* const drawn = drawnControl_ ? drawnControl_.get() : cameraControl_;
         return farShown_ ? far_[farShown_].look.pitch : ShowsOldView() || !drawn ? 0.0f : drawn->PitchAngle();
@@ -1046,11 +1048,13 @@ private:
     };
     std::optional<Preview> preview_;
     bool hurries_ = false;                          // one was shown since a zoom was asked for: the next is shown at once
-    bool tilting_ = false;                          // the last one was a tilt, and none has been taken back or left out since
     bool storeStale_ = false;                       // the store, or the screen, has another camera's picture of the same scene
     std::optional<CameraLook> leftOut_;             // the zoom that waits and is not shown ahead for its cost
     bool drewWhole_ = false;                        // DrawStaticPart drew all of the view
     double ExpectedMs(const CameraLook& look) const;
+    CameraLook AskedLook(const CameraLook& from, double& first, double& last);
+    static float TiltAhead(float from, float asked);
+    bool ShowAhead(const CameraLook& from, const CameraLook& look, double now, double afterMs);
     // What takes too long for one picture is drawn in parts, one or more by each kept picture, into a second store; then the two change places.
     // Light: the daylight changes every 2 to 3 seconds at dusk and dawn. The kept pictures go on with the shown store and its light, and what is drawn
     // into that one is drawn into the other too. Places: the same, for what has changed. View: a zoom, a turn or a far jump. The picture that is shown
@@ -1125,6 +1129,7 @@ private:
     void LeavePreview(const char* by);
     bool InReach() const;
     void SeeScene(const SC4ViewUtilities& view, SC4RectFloat& rect) const;
+    void SeeTilted(const SC4ViewUtilities& view, float middle, std::initializer_list<float> pitches, float low, float high, SC4RectFloat& rect) const;
     void AskStep(CameraMail& mail, double now, bool made);
     void NoteAsk();
     // The views that were asked for, counted: the city's camera has the first of these, the drawing shows the second.
@@ -1144,9 +1149,11 @@ private:
     void TakeCityMove();
     void Glide();
     bool ReachesScroll();
+    bool KeepsTilt();
+    SC4RectFloat StepRect() const;
     std::optional<cS3DVector3> StaysInReach();
     scene::StaticReach StepReach(bool asked);
-    bool tilts_ = false;                            // the city's: the view that a step sends is the last one, tilted
+    bool tilts_ = false;                            // the city's: the view that a step sends has another pitch than the last one, the player's
     cS3DVector3 shownAt_{};                         // the drawing's: where a picture was last that was shown in its place
     std::atomic<bool> held_{false};                 // ... and the view has gone further than this one may, or shows a zoom that is not made yet
     void ShowStepView();

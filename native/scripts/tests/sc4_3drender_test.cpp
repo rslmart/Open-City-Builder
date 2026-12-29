@@ -1759,12 +1759,14 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(render->GetCameraControl()->PitchAngle() == control->PitchAngle() && render->PictureKept() && frame(false) == pictures.back());
             if (!on) break;
             // the player tilts and zooms on without the city: what was asked for by the next step adds up, across a zoom stage too
+            cSC43DRender::zoomAheadCostMs = 0.0;
             render->AskCamera({.tilt = -0.1f, .notches = 11.0f});
             render->AskCamera({.tilt = -0.2f, .notches = 13.0f});
             CHECK(render->ViewWaits(false) && render->AsksFreely() && frame(false) == pictures.back());
             step([&] { render->TakeViewMail(); publish(); CHECK(render->AsksFreely()); });
             CHECK(control->Zoom() == 2 && control->GetCustomMagnification() > 1.2f && control->GetCustomMagnification() < 1.4f && render->PictureKept());
             CHECK(frame(false) == pictures.back() && takes());
+            cSC43DRender::zoomAheadCostMs = any;
             pictures.push_back(frame(false));
             CHECK(!render->ViewWaits(false) && render->AskedView().zoom == control->GetVirtualZoom());
             // The wheel and the keys keep their order: a step that takes several asks ends where steps that take one each do. A key has the
@@ -1800,7 +1802,9 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             }
             CHECK(control->GetCustomMagnification() < 1.0f && control->Rotation() == render->AskedView().rotation);
             // The first picture of a view looks no further than PictureReach says: its quadrants laid on the ground, at a shipped level and where the
-            // wheel has just come to a stage, which shows more of it.
+            // wheel has just come to a stage, which shows more of it. (One that is tilted has more, for the angles to come: first a step with the last tilt.)
+            step(publish);
+            CHECK(takes() && !frame(false).empty());
             for (const sc4::moderncamera::Ask& ask : Asks{{.level = 3}, {.notches = 9.5f}}) {
                 render->AskCamera(ask);
                 step([&] { render->TakeViewMail(); publish(); });
@@ -1901,7 +1905,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 };
                 tilts(0.125f);
                 const Picture ahead = frame(false);
-                CHECK(shows(at + 0.125f) && things(ahead) != things(kept) && control->PitchAngle() == at);
+                CHECK(shows(at + 0.125f) && things(ahead) != things(kept) && control->PitchAngle() == at && render->ShowsTiltAhead());
                 CHECK(!render->ShowsCityView() && render->ViewWaits(false) && render->ViewPlace().second == ~0u);   // no tool hears of the pointer
                 CHECK(frame(false) == ahead);
                 tilts(-0.125f);   // back at the angle there is
@@ -1952,28 +1956,58 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 CHECK(!frame(false).empty() && shows(at + 0.125f));
                 render->AskCamera({.turnBy = -1});
                 returns();
-                {   // None is begun whose picture takes too long. Once the player tilts on, it may take half as long again.
+                // One that is asked for in mid-drag, while a step with an older angle is on its way: that angle is not seen.
+                for (const sc4::moderncamera::Ask& other : {sc4::moderncamera::Ask{.level = 4}, sc4::moderncamera::Ask{.turnBy = 1}}) {
+                    tilts(0.0625f);
+                    frame(false);
+                    made();
+                    tilts(0.0625f);
+                    render->AskCamera(other);
+                    CHECK(!frame(false).empty() && shows(at + 0.125f));
+                    CHECK(takes() && !frame(false).empty() && shows(at + 0.125f) && render->ShowsTiltAhead());
+                    made();
+                    CHECK(!comes().empty() && shows(at + 0.125f, other.level == 4 ? 4 : 1) && render->ShowsCityView() && !render->ShowsTiltAhead());
+                    render->AskCamera({.level = 1});
+                    if (other.turnBy) render->AskCamera({.turnBy = -1});
+                    returns();
+                }
+                {   // None is shown whose picture takes too long: the last one stays, also where a step comes with an older angle.
                     const double any = std::exchange(cSC43DRender::zoomAheadCostMs, 50.0);
                     const auto costs = [&](double ms) {   // (a picture that draws all of the view notes its own time)
                         std::ranges::fill(render->wholeMs, ms);
                         return frame(false);
                     };
                     tilts(0.03125f);
-                    CHECK(costs(60.0) == kept && shows(at));
+                    CHECK(costs(51.0) == kept && shows(at));
                     tilts(0.03125f);
-                    CHECK(!costs(40.0).empty() && shows(at + 0.0625f));
+                    CHECK(!costs(49.0).empty() && shows(at + 0.0625f));
+                    tilts(0.03125f);
+                    CHECK(!costs(51.0).empty() && shows(at + 0.0625f));
                     made();
                     tilts(0.03125f);
-                    CHECK(takes() && !costs(70.0).empty() && shows(at + 0.09375f));
+                    CHECK(!costs(49.0).empty() && shows(at + 0.125f));
+                    std::ranges::fill(render->wholeMs, 51.0);
+                    CHECK(!takes() && !costs(51.0).empty() && shows(at + 0.125f));   // the step's is left out, for the next one
+                    tilts(0.03125f);
+                    CHECK(!costs(49.0).empty() && shows(at + 0.125f));   // that would be older again
                     made();
-                    tilts(0.03125f);
-                    CHECK(takes() && !costs(80.0).empty() && shows(at + 0.09375f) && render->ShowsCityView());
-                    tilts(0.03125f);
-                    CHECK(!costs(40.0).empty() && shows(at + 0.15625f));
+                    std::ranges::fill(render->wholeMs, 51.0);
+                    CHECK(takes() && !costs(51.0).empty() && shows(at + 0.15625f) && render->ShowsCityView());
+                    tilts(-0.03125f);
+                    CHECK(!costs(49.0).empty() && shows(at + 0.125f));
                     cSC43DRender::zoomAheadMs = 0.0;   // a dear zoom after it is left out, and the tilt stays
                     render->AskCamera({.level = 4});
-                    render->wholeMs[4] = 80.0;
-                    CHECK(!frame(false).empty() && shows(at + 0.15625f));
+                    render->wholeMs[1] = 60.0, render->wholeMs[4] = 55.0;   // (nor is the way back dearer: the picture is of that zoom)
+                    CHECK(!frame(false).empty() && shows(at + 0.125f));
+                    render->AskCamera({.level = 1});
+                    returns();
+                    std::ranges::fill(render->wholeMs, 49.0);   // the zoom that is shown ahead is tilted on in the same way
+                    render->AskCamera({.level = 4});
+                    CHECK(!frame(false).empty() && shows(at, 4) && !render->ShowsTiltAhead());
+                    tilts(0.03125f);
+                    CHECK(!costs(49.0).empty() && shows(at + 0.03125f, 4));
+                    tilts(0.03125f);
+                    CHECK(!costs(51.0).empty() && shows(at + 0.03125f, 4));
                     render->AskCamera({.level = 1});
                     cSC43DRender::zoomAheadMs = 1.0e9;
                     cSC43DRender::zoomAheadCostMs = any;
@@ -1996,6 +2030,19 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                         CHECK(shows(at + 0.125f, 4) && render->ShowsCityView());
                         tilts(2.0f * by);
                         CHECK(!frame(false).empty() && shows(at + 0.125f + by, 4));
+                        returns(4);
+                    }
+                    for (const bool with : {true, false}) {   // a zoom's step, with a part of the tilt or before it: that one looks no further, and the next one is shown
+                        if (with) tilts(0.0625f);
+                        render->AskCamera({.level = 3});
+                        made();
+                        const float shown = at + 0.125f;
+                        tilts(with ? 0.0625f : 0.125f);
+                        CHECK(!frame(false).empty() && shows(shown, 4));
+                        CHECK(takes() == with && !frame(false).empty() && shows(shown, with ? 3 : 4));
+                        made();
+                        CHECK(takes() && !frame(false).empty() && shows(shown, 3) && render->ShowsCityView());
+                        render->AskCamera({.level = 4});
                         returns(4);
                     }
                     host.low = host.high = 0.0f;
