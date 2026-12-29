@@ -5,6 +5,7 @@
 
 #include "fake_winmgr.h"
 #include "gz/Win.h"
+#include "gz/WinBtn.h"
 #include "sc4/BuildingSelectWinProc.h"
 #include "city_owner.h"
 
@@ -79,6 +80,39 @@ void TestWithoutCity(Styles& styles) {
     window->Release();
     years->Release();
 }
+
+// The shipped script (6bc61f19) nests the years' field and its label below a panel of the field's own number: Init leaves them alone.
+void TestLayout() {
+    FakeMgr mgr;
+    std::vector<cGZWin*> made;
+    const auto add = [&](cGZWin* parent, cGZWin* child, std::uint32_t id, const cRZRect& area) {
+        child->AddRef();
+        child->SetID(id);
+        child->SetArea(area);
+        if (parent) parent->ChildAdd(child);
+        made.push_back(child);
+        return child;
+    };
+    cGZWin* window = add(nullptr, new cGZWin(&mgr), 0xabc619d2, {0, 0, 531, 406});
+    add(window, new cGZWin(&mgr), 0x8bca20c3, {-7, 3, 553, 406});
+    add(window, new cGZWin(&mgr), 0x2bc619af, {-282, 242, 556, 388});
+    cGZWin* panel = add(window, new cGZWin(&mgr), 0xcbc3c2b9, {-282, 265, 556, 410});
+    cGZWin* frame = add(panel, new cGZWin(&mgr), 0xcbc619ba, {314, 39, 771, 117});
+    add(frame, new gz::cGZWinBtn(&mgr), 0xcbc61559, {32, 45, 228, 61});
+    cGZWin* years = add(frame, new cGZWin(&mgr), 0xcbc3c2b9, {224, 41, 293, 68});
+    cGZWin* label = add(frame, new cGZWin(&mgr), 0xcbc61581, {296, 42, 343, 66});
+    {
+        cSC4BuildingSelectWinProc proc(window);
+        CHECK(proc.Init());
+        CHECK(panel->GetL() == -282 && panel->GetT() == 265);
+        CHECK(years->GetL() == 224 && years->GetT() == 41);
+        CHECK(label->GetL() == 296 && label->GetT() == 42);
+    }
+    for (auto it = made.rbegin(); it != made.rend(); ++it) {
+        if (cIGZWin* parent = (*it)->GetParentWin()) parent->ChildRemove(*it);
+        (*it)->Release();
+    }
+}
 }  // namespace
 
 int main() {
@@ -94,6 +128,7 @@ int main() {
     CHECK(styles.active.size() == 1);
     void* iface = nullptr;
     CHECK(!proc.QueryInterface(1, &iface));                // answers only the window procedure interface
+    TestLayout();
     TestWithoutCity(styles);
     if (failures == 0) std::puts("sc4_buildingselectwinproc: all passed");
     return failures ? 1 : 0;
