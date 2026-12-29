@@ -64,6 +64,9 @@ struct CameraLook {
     float magnification = 1.0f, pitch = 0.0f;
     bool tilted = false;   // the pitch is the player's, for every zoom (the mod "moderncamera")
     int VirtualZoom() const { return int(1.5f < magnification) + zoom; }
+    bool OnlyTilts(const CameraLook& to) const {   // to is this view at another pitch, the player's
+        return to.tilted && to.pitch != pitch && to.zoom == zoom && to.rotation == rotation && to.magnification == magnification;
+    }
     friend bool operator==(const CameraLook&, const CameraLook&) = default;
 };
 // ... after what cSC43DRender::TakeViewMail does for these. It reads nothing of the city's.

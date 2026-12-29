@@ -1728,6 +1728,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         });
         CHECK(takes() && !frame(false).empty());
         for (const bool on : {true, false}) {   // another pitch is another view: the old picture until the step's whole one of it
+            const double any = std::exchange(cSC43DRender::zoomAheadCostMs, 0.0);   // (none is shown ahead: the next block)
             const std::vector<std::string> old = frame(false);
             const float offset = render->FixedViewToContainerY(0);
             // The step makes the grid of what stands still anew while the main thread draws the picture before it (for SAN=thread).
@@ -1753,6 +1754,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             render->GetCameraControl()->UpdateCameraPosition(sc4::kCameraUpdateTweak);   // worked out again meanwhile, it keeps its own pitch
             CHECK(render->GetCameraControl()->PitchAngle() != control->PitchAngle() && render->PictureKept());
             CHECK(frame(false) == old && takes());
+            cSC43DRender::zoomAheadCostMs = any;
             pictures.push_back(frame(false));
             CHECK(render->GetCameraControl()->PitchAngle() == control->PitchAngle() && render->PictureKept() && frame(false) == pictures.back());
             if (!on) break;
@@ -1867,6 +1869,142 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 step([&] { render->TakeViewMail(); publish(); });
                 CHECK(takes() && !frame(false).empty() && !sc4::moderncamera::g_state.synced);
                 sc4::moderncamera::g_state = state;
+            }
+            {   // A tilt is shown at once, ahead of its step, and the picture never goes back to an older angle (cSC43DRender::ShowAskedZoom).
+                using Picture = std::vector<std::string>;
+                const sc4::moderncamera::State state = sc4::moderncamera::g_state;
+                const auto things = [&](const Picture& picture) {   // the two models' last draws, with their camera: in parts or not
+                    Picture found;
+                    for (const FakeModel* m : {&fixed, &moving}) {
+                        const auto last = std::find_if(picture.rbegin(), picture.rend(), [&](const std::string& call) { return call.starts_with("texture " + std::to_string(10000 + m->id * 20) + " "); });
+                        CHECK(last != picture.rend());
+                        if (last != picture.rend()) found.push_back(*last);
+                    }
+                    return found;
+                };
+                const auto tilts = [&](float by) { render->AskCamera({.tilt = by}); };
+                const auto takesMail = [&] { step([&] { render->TakeViewMail(); }); };
+                const auto made = [&] { step([&] { render->TakeViewMail(); publish(); }); };
+                const auto comes = [&] { CHECK(takes()); return frame(false); };
+                const auto settles = [&] { made(), comes(), step(publish); return comes(); };   // all of the static view is sent
+                const auto shows = [&](float pitch, int zoom = 1) { return render->ShownPitch() == pitch && render->GetCameraControl()->Zoom() == zoom; };
+                render->AskCamera({.level = 1});
+                tilts(-9.0f);
+                tilts(0.25f);
+                const Picture kept = settles();
+                const float at = control->PitchAngle();   // the sums of it are exact
+                const auto returns = [&](int zoom = 1) {
+                    tilts(-9.0f);
+                    tilts(0.25f);
+                    settles();
+                    CHECK(shows(at, zoom) && render->ShowsCityView() && !render->ViewWaits(false));
+                };
+                tilts(0.125f);
+                const Picture ahead = frame(false);
+                CHECK(shows(at + 0.125f) && things(ahead) != things(kept) && control->PitchAngle() == at);
+                CHECK(!render->ShowsCityView() && render->ViewWaits(false) && render->ViewPlace().second == ~0u);   // no tool hears of the pointer
+                CHECK(frame(false) == ahead);
+                tilts(-0.125f);   // back at the angle there is
+                CHECK(frame(false) == kept && render->ShowsCityView());
+                tilts(0.125f);   // and so when a step has taken the other one and it was not shown yet
+                takesMail();
+                tilts(-0.125f);
+                CHECK(frame(false) == kept);
+                // The drag goes on while a step is late: its picture has an older angle than the one shown, which is not seen, not even while the
+                // simulation thread has the mail.
+                tilts(0.0625f);
+                made();
+                tilts(0.0625f);
+                CHECK(frame(false) == ahead);
+                CHECK(takes());
+                HoldsMail::While(*render, [&] { CHECK(things(frame(false)) == things(ahead) && shows(at + 0.125f) && !render->ShowsCityView()); });
+                made();
+                CHECK(things(comes()) == things(ahead) && shows(at + 0.125f) && render->ShowsCityView());   // the step's own is the same
+                returns();
+                // A zoom that is asked for after it waits for its time as any does, and the tilt stays meanwhile; so with a turn.
+                cSC43DRender::zoomAheadMs = 150.0;
+                double clicked = platform::PerfNowMs();
+                const auto waits = [&](float pitch) {
+                    frame(false);
+                    CHECK(shows(pitch) || platform::PerfNowMs() - clicked >= 150.0);
+                };
+                tilts(0.125f);
+                frame(false);
+                render->AskCamera({.level = 4});
+                waits(at + 0.125f);
+                render->AskCamera({.level = 1});
+                returns();
+                tilts(0.125f);
+                frame(false);
+                made();
+                clicked = platform::PerfNowMs();
+                render->AskCamera({.level = 4});
+                CHECK(takes());
+                waits(at + 0.125f);
+                std::this_thread::sleep_for(std::chrono::milliseconds(160));
+                CHECK(!frame(false).empty() && shows(at + 0.125f, 4));
+                cSC43DRender::zoomAheadMs = 1.0e9;
+                render->AskCamera({.level = 1});
+                returns();
+                tilts(0.125f);
+                frame(false);
+                render->AskCamera({.turnBy = 1});
+                CHECK(!frame(false).empty() && shows(at + 0.125f));
+                render->AskCamera({.turnBy = -1});
+                returns();
+                {   // None is begun whose picture takes too long. Once the player tilts on, it may take half as long again.
+                    const double any = std::exchange(cSC43DRender::zoomAheadCostMs, 50.0);
+                    const auto costs = [&](double ms) {   // (a picture that draws all of the view notes its own time)
+                        std::ranges::fill(render->wholeMs, ms);
+                        return frame(false);
+                    };
+                    tilts(0.03125f);
+                    CHECK(costs(60.0) == kept && shows(at));
+                    tilts(0.03125f);
+                    CHECK(!costs(40.0).empty() && shows(at + 0.0625f));
+                    made();
+                    tilts(0.03125f);
+                    CHECK(takes() && !costs(70.0).empty() && shows(at + 0.09375f));
+                    made();
+                    tilts(0.03125f);
+                    CHECK(takes() && !costs(80.0).empty() && shows(at + 0.09375f) && render->ShowsCityView());
+                    tilts(0.03125f);
+                    CHECK(!costs(40.0).empty() && shows(at + 0.15625f));
+                    cSC43DRender::zoomAheadMs = 0.0;   // a dear zoom after it is left out, and the tilt stays
+                    render->AskCamera({.level = 4});
+                    render->wholeMs[4] = 80.0;
+                    CHECK(!frame(false).empty() && shows(at + 0.15625f));
+                    render->AskCamera({.level = 1});
+                    cSC43DRender::zoomAheadMs = 1.0e9;
+                    cSC43DRender::zoomAheadCostMs = any;
+                    std::ranges::fill(render->wholeMs, 0.0);
+                    returns();
+                }
+                {   // The first picture of a tilted view reaches as far as the next tilt shows of it, over hills too, and that goes no further.
+                    host.low = 100.0f, host.high = 600.0f;
+                    render->AskCamera({.level = 4});
+                    settles();
+                    for (const float by : {0.15f, -0.15f}) {
+                        tilts(0.125f);
+                        made();
+                        comes();
+                        CHECK(shows(at + 0.125f, 4) && render->ShowsCityView());
+                        tilts(2.0f * by);
+                        CHECK(!frame(false).empty() && shows(at + 0.125f + by, 4));
+                        returns(4);
+                    }
+                    host.low = host.high = 0.0f;
+                    render->AskCamera({.level = 1});
+                    returns();
+                }
+                render->AskCamera({.on = false});   // the mod goes off: no tilt
+                takesMail();
+                CHECK(!sc4::moderncamera::On() && frame(false) == kept && control->PitchAngle() != at);
+                render->AskCamera({.on = true});
+                takesMail();
+                sc4::moderncamera::g_state = state;
+                render->AskCamera({.level = 2});   // (tilted again)
+                takesMail();
             }
             render->AskView({1, 0});
             step([&] { render->TakeViewMail(); publish(); });

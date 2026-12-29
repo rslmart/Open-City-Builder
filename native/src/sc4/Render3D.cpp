@@ -1046,8 +1046,10 @@ double cSC43DRender::ExpectedMs(const CameraLook& look) const {
 // tools nothing of the pointer (held_, ViewPlace). A newer one takes its place at once. The old picture stays while a turn is asked for too, while
 // the mod "moderncamera" goes on or off, where the static view was not sent as far as this one would look, and where its picture would take too long:
 // the main thread would stand still for it, and then for the real one. (Unless the way back from the one shown takes longer.)
+// A tilt alone does not wait, and one that is shown stays while something else is asked for: the picture never goes back to an older angle. So its
+// pictures may also become somewhat dearer while the player tilts on.
 void cSC43DRender::ShowAskedZoom(double now) {
-    if (!mail_.Try([](const CameraMail&) {})) return;   // a step is just taking what was asked
+    if (!mail_.Try([](const CameraMail&) {}) && made_ == taken_) return;   // a step is just taking what was asked (none does while a picture waits)
     const CameraLook from = preview_ ? preview_->from : drawnControl_->Look();
     CameraLook asked = from;
     double first = 0.0, last = 0.0;   // the clicks: of all that is not shown, and of what waits yet
@@ -1060,19 +1062,25 @@ void cSC43DRender::ShowAskedZoom(double now) {
     if (first == 0.0) hurries_ = false;
     ShowFar(asked, last);
     if (ShowsFar(asked) && asked != from) return;   // until the step's picture is there
-    if (first == 0.0 || asked == from || asked.rotation != from.rotation || !ScrollsFreely()) {
-        if (preview_) LeavePreview(asked.rotation != from.rotation ? "turn" : "given up");
+    const bool tilts = from.OnlyTilts(asked), tilted = preview_ && from.OnlyTilts(preview_->look), turns = asked.rotation != from.rotation;
+    if ((first == 0.0 && !tilts) || asked == from || turns || !ScrollsFreely()) {
+        if (preview_ && !(turns && tilted)) LeavePreview(turns ? "turn" : "given up");
+        tilting_ = tilting_ && turns;
         leftOut_.reset();
         return;
     }
+    if (tilts) asked.pitch = std::clamp(asked.pitch, from.pitch - kTiltAhead, from.pitch + kTiltAhead);
     if (leftOut_ == asked) return;   // for good: the way back to the kept scene may have noted another cost since
-    const bool more = preview_ || hurries_;
-    if (preview_ ? preview_->look == asked : !more && now - first < zoomAheadMs) return;
-    if (const double expected = ExpectedMs(asked); expected > std::max(zoomAheadCostMs, preview_ ? ExpectedMs(from) : 0.0)) {
-        if (platform::PerfLogOn())
+    const bool more = (preview_ && !tilted) || hurries_;
+    if (preview_ && preview_->look == asked) return;
+    if (!tilts && !more && now - first < zoomAheadMs) return;
+    const double most = tilts && tilting_ ? 1.5 * zoomAheadCostMs : zoomAheadCostMs;
+    if (const double expected = ExpectedMs(asked); expected > std::max(most, preview_ ? ExpectedMs(from) : 0.0)) {
+        if (platform::PerfLogOn() && !tilts)
             platform::PerfNote("zoom not shown ahead: from zoom %d to zoom %d x%.2f, expected %.0f ms", from.zoom, asked.zoom, static_cast<double>(asked.magnification), expected);
         leftOut_ = asked;
-        if (preview_) LeavePreview("given up");
+        tilting_ = false;
+        if (preview_ && !tilted) LeavePreview("given up");
         return;
     }
     leftOut_.reset();
@@ -1081,7 +1089,7 @@ void cSC43DRender::ShowAskedZoom(double now) {
     const cS3DVector3 was = drawnControl_->ViewTarget();
     const CameraLook shown = drawnControl_->Look();
     const cS3DVector3 at = preview_ && !Differ(was, preview_->target) ? preview_->at : was;
-    const std::optional<Preview> before = std::exchange(preview_, Preview{from, asked, at, at, low, high, now, now - (more ? last : first), 0.0});
+    const std::optional<Preview> before = std::exchange(preview_, Preview{from, asked, at, at, low, high, now, first == 0.0 ? 0.0 : now - (more ? last : first), 0.0});
     drawnControl_->SetViewTargetPosition(at);
     drawnControl_->ShowLook(asked, low, high);
     preview_->target = drawnControl_->ViewTarget();
@@ -1089,9 +1097,10 @@ void cSC43DRender::ShowAskedZoom(double now) {
         preview_ = before;
         drawnControl_->ShowLook(shown, low, high);
         drawnControl_->SetViewTargetPosition(was);
-        if (preview_) LeavePreview("given up");   // (it shows a zoom that is no longer asked for)
+        if (preview_ && !tilted) LeavePreview("given up");   // (it shows a zoom that is no longer asked for)
         return;
     }
+    tilting_ = tilts;
     if (before) NotePreview(*before, "new zoom");
     else KeepFar(from);
     farShown_ = 0;
@@ -1100,7 +1109,11 @@ void cSC43DRender::ShowAskedZoom(double now) {
 }
 
 void cSC43DRender::NotePreview(const Preview& p, const char* by) {
-    if (platform::PerfLogOn())
+    if (!platform::PerfLogOn()) return;
+    if (p.from.OnlyTilts(p.look))
+        platform::PerfNote("tilt shown ahead: zoom %d, pitch %.6f to %.6f, first picture %.1f ms, shown for %.0f ms, ended by %s", p.look.zoom, static_cast<double>(p.from.pitch),
+                           static_cast<double>(p.look.pitch), p.firstMs, platform::PerfNowMs() - p.begun, by);
+    else
         platform::PerfNote("zoom shown ahead: from zoom %d x%.2f to zoom %d x%.2f, begun %.0f ms after the click, first picture %.1f ms, shown for %.0f ms, ended by %s", p.from.zoom,
                            static_cast<double>(p.from.magnification), p.look.zoom, static_cast<double>(p.look.magnification), p.afterMs, p.firstMs, platform::PerfNowMs() - p.begun, by);
 }
@@ -1108,8 +1121,9 @@ void cSC43DRender::NotePreview(const Preview& p, const char* by) {
 void cSC43DRender::EndPreview(const char* by) {
     if (!preview_) return;
     NotePreview(*preview_, by);
+    hurries_ = hurries_ || !preview_->from.OnlyTilts(preview_->look);
     preview_.reset();
-    hurries_ = storeStale_ = true;
+    storeStale_ = true;
 }
 void cSC43DRender::LeavePreview(const char* by) {
     const Preview p = *preview_;
@@ -3411,11 +3425,15 @@ void cSC43DRender::ContainerRectOf(const SC4ViewUtilities& view, const float* co
 
 // Port: the grid is laid out for the scene's own pitch. A preview with another one sees a row of it higher or lower by the height of what stands
 // there: this widens its rectangle to all that a row may show, from the lowest ground to a tall building on the highest.
+static constexpr float kTallest = 400.0f;
+static std::pair<float, float> SceneRows(float scene, float own) {   // the scene's rows to one of its own, and to a metre of height
+    const float ratio = std::sin(scene) / std::sin(own);
+    return {ratio, std::cos(scene) - ratio * std::cos(own)};
+}
 void cSC43DRender::SeeScene(const SC4ViewUtilities& view, SC4RectFloat& rect) const {
     if (&view != &drawnView_ || !preview_ || preview_->from.pitch == preview_->look.pitch) return;
-    constexpr float kTallest = 400.0f;
-    const float scene = preview_->from.pitch, own = preview_->look.pitch, edge = drawnContainerY_[view.Rotation()];
-    const float ratio = std::sin(scene) / std::sin(own), rise = std::cos(scene) - ratio * std::cos(own);
+    const float edge = drawnContainerY_[view.Rotation()];
+    const auto [ratio, rise] = SceneRows(preview_->from.pitch, preview_->look.pitch);
     const float a = rise * preview_->low, b = rise * (preview_->high + kTallest);
     rect.z0 = edge - ((edge - rect.z0) * ratio + std::max(a, b));
     rect.z1 = edge - ((edge - rect.z1) * ratio + std::min(a, b));
@@ -4010,7 +4028,7 @@ void cSC43DRender::EndMoverEpoch() {
     glide_.reset();
     along_ = false;
     preview_.reset();
-    hurries_ = storeStale_ = storeLit_ = false;
+    hurries_ = tilting_ = storeStale_ = storeLit_ = false;
     keepsPicture_ = pictured_ = false;
     DropParts("the city's end");
     if (second_ && platform::OnMainThread()) mpBackingStoreExtension->DropSecond(), second_ = false;
@@ -4389,6 +4407,7 @@ bool cSC43DRender::PublishStatics() {
     platform::PerfParts<PublishPart>::Lap(PublishPart::Queue);
     const bool another = sentView_ != cityView_;
     if (another) {   // all of it is drawn: a texture that is not there would leave a hole
+        tilts_ = stepView_->control.Look().OnlyTilts(cameraControl_->Look());   // (that one is the last such step's yet)
         redrawAll_ = true;
         SC4RectFloat visible;
         GetVisibleContainerRect(visible, kFrustumView);
@@ -4428,13 +4447,24 @@ void cSC43DRender::SendRest(double ms, std::size_t most) {
 }
 
 // The quadrants that a step's picture looks at. The drawing's view goes on before the picture is shown: more than the fastest scroll does in
-// 100 ms (the first picture of a view that was asked for takes longest, and is shown where the view has scrolled to: ReachesScroll).
+// 100 ms (the first picture of a view that was asked for takes longest, and is shown where the view has scrolled to: ReachesScroll). One that is
+// tilted goes on tilting: what ShowAskedZoom may show of it before the next step's picture, by the rows that SeeScene will look at.
 scene::StaticReach cSC43DRender::StepReach(bool asked) {
     SC4RectFloat visible;
     GetVisibleContainerRect(visible, kFrustumView);
     if (!platform::OnMainThread()) {
         const float part = stepMoves_ || asked ? kScrollMargin : 0.03125f, x = (visible.x1 - visible.x0) * part, z = (visible.z1 - visible.z0) * part;
         visible = {visible.x0 - x, visible.z0 - z, visible.x1 + x, visible.z1 + z};
+    }
+    if (float low = 0.0f, high = 0.0f; asked && tilts_ && Render3DHost()->TerrainHeights(low, high)) {
+        const float pitch = viewUtilities_->PitchAngle(), half = 0.5f * static_cast<float>(viewportHeight_) * viewUtilities_->WorldPerViewportUnit(), middle = cameraControl_->ViewTarget().y;
+        float up = 0.0f, down = 0.0f;
+        for (const float own : {pitch - kTiltAhead, pitch + kTiltAhead}) {
+            const auto [ratio, rise] = SceneRows(pitch, moderncamera::SanitizePitch(own));
+            const float a = rise * (low - middle), b = rise * (high + kTallest - middle), wider = (ratio - 1.0f) * half;
+            up = std::max(up, wider + std::max(a, b)), down = std::max(down, wider - std::min(a, b));
+        }
+        visible.z0 -= up, visible.z1 += down;
     }
     scene::StaticReach reach;
     quadGrid_->GetQuadrantsOfScreenRect(visible, reach.x0, reach.z0, reach.x1, reach.z1);

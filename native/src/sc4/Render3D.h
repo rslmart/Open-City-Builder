@@ -763,6 +763,7 @@ public:
     }
     static inline double zoomAheadMs = 150.0;           // how long a zoom that was asked for may take before it is shown so (ShowAskedZoom)
     static inline double zoomAheadCostMs = 50.0;        // ... and what its picture may cost at most: the main thread draws all of the view for it
+    static constexpr float kTiltAhead = 0.15f;          // a tilt is shown at once, so far from the kept scene's pitch at most: a step sends that much (StepReach)
     void RedrawForLight();                              // the city's side: ForceFullRedraw for the daylight alone, which the drawing may take in parts
     bool RedrawSwept();                                 // the drawing's: the next picture draws all of the view, if parts of it were drawn for a new light
     bool DrawsInParts() const { return sweep_ || keepsPicture_ || pictured_ || farShown_; }   // some of the view is still to come; a picture with the city ends it
@@ -1035,7 +1036,7 @@ private:
     std::uint32_t movesSeen_ = 0;                   // ... and the last of the city's moves that the drawing knows of
     std::uint32_t heardScroll_ = 0;                 // the city's: the last that it knows of
     std::uint32_t moves_ = 0, jump_ = 0;            // the city's: counts its moves; the newest, if it was a jump
-    // A zoom whose step takes long is shown ahead of it: the kept scene, seen as the zoom will see it. That is the main thread's alone.
+    // A zoom whose step takes long, and any tilt, is shown ahead of it: the kept scene, seen as the zoom will see it. That is the main thread's alone.
     // The simulation thread sees it in held_, and nothing of the city's goes by it.
     struct Preview {
         CameraLook from, look;                      // the kept scene's own, and the one shown
@@ -1045,6 +1046,7 @@ private:
     };
     std::optional<Preview> preview_;
     bool hurries_ = false;                          // one was shown since a zoom was asked for: the next is shown at once
+    bool tilting_ = false;                          // the last one was a tilt, and none has been taken back or left out since
     bool storeStale_ = false;                       // the store, or the screen, has another camera's picture of the same scene
     std::optional<CameraLook> leftOut_;             // the zoom that waits and is not shown ahead for its cost
     bool drewWhole_ = false;                        // DrawStaticPart drew all of the view
@@ -1144,6 +1146,7 @@ private:
     bool ReachesScroll();
     std::optional<cS3DVector3> StaysInReach();
     scene::StaticReach StepReach(bool asked);
+    bool tilts_ = false;                            // the city's: the view that a step sends is the last one, tilted
     cS3DVector3 shownAt_{};                         // the drawing's: where a picture was last that was shown in its place
     std::atomic<bool> held_{false};                 // ... and the view has gone further than this one may, or shows a zoom that is not made yet
     void ShowStepView();
