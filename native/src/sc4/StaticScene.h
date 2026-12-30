@@ -234,6 +234,8 @@ public:
     std::vector<scene::StaticDrawing::Entry> order, again;   // the redraw's things as they are drawn, and those with a further pass
     std::vector<cS3DBoundingBox> late;   // places of ground textures that were not there yet: they are drawn anew with a next step
     scene::StaticDrawing drawing;
+    // The mod "modernbase" without "simthread": the models draw themselves, no record of them is sent, and this one hears who draws something else now.
+    scene::IStaticListener* tells = nullptr;
 
     enum Hold { kTerrain, kLight, kHolds };
     unsigned free = 0, held[kHolds] = {};   // turns whose static redraws were made without the city, and with it: why
@@ -267,6 +269,7 @@ private:
         things_.clear();
         changed_.clear();
         bare_.clear();
+        states_.clear();
         free_.clear();
         left_.clear();
         pages_.clear();
@@ -418,6 +421,10 @@ private:
             thing.marked = false;
             if (!model) continue;
             const bool again = std::exchange(thing.told, true);
+            if (tells) {
+                if (DrawsAnother(at, *model, again, *recorder)) tells->ThingChanged(at);
+                continue;
+            }
             if (models_.IsCell(model)) {
                 scene::GroundCell cell;
                 if (models_.ReadCell(model, again, thing.cellChanges, liveToo, cell)) {
@@ -442,6 +449,22 @@ private:
         }
         work_.clear();
         if (cells) SendCells(std::move(cells));
+    }
+    // The same question where no record is kept (tells).
+    bool DrawsAnother(std::uint32_t at, s3d::cIS3DModelInstance& model, bool again, SC4DrawContext& recorder) {
+        if (scene::GroundCell cell; models_.IsCell(&model)) return models_.ReadCell(&model, again, things_[at].cellChanges, true, cell);
+        if (!models_.IsAnimated(&model) && models_.PlainRecords(&model)) return true;
+        auto* const keeps = dynamic_cast<IKeptDraw*>(&model);
+        std::uint64_t state = 0;
+        if (!keeps || !StateOf(model, *keeps, recorder, state)) {   // nobody can tell: by its calls
+            std::vector<scene::DrawTape<SC4DrawContext>::Range> passes;
+            Record(model, recorder, true, passes);
+            state = scratch_.sum;
+            if (Model(at) != &model) return true;   // its draw took it out
+            if (!std::exchange(things_[at].bare, true)) bare_.push_back(at);
+        }
+        const auto [known, first] = states_.try_emplace(at, state);
+        return std::exchange(known->second, state) != state || first || !again;
     }
     void SendCells(std::unique_ptr<scene::StaticCells> cells) {
         sent.cells += static_cast<std::uint32_t>(cells->cells.size());
@@ -518,6 +541,7 @@ private:
     IMoverModels& models_;
     scene::PagedTable<Thing> things_;              // by number
     std::vector<std::uint32_t> changed_, work_, bare_;
+    std::unordered_map<std::uint32_t, std::uint64_t> states_;   // DrawsAnother's, by number
     float keptView_[5] = {-1.0f};                  // the view the kept draws are written down for (MarkKept)
     scene::DrawTape<SC4DrawContext> scratch_;
     std::unordered_multimap<const void*, std::unique_ptr<scene::StaticShape>> shapes_;   // by model resource

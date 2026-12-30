@@ -1,0 +1,311 @@
+// The static view that stays on the card (render/scene/CityBase.h, built-in mod "modernbase") over a real quad grid and its scene (sc4/StaticScene.h), with
+// and without the records of the mod "simthread": things come, go, move and change, and what the base draws is always what a whole new walk of the grid
+// draws, in its order. Then each reason by itself: what it makes stale, and that no more than that is written down again.
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <memory>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "render/scene/CityBase.h"
+#include "sc4/StaticScene.h"
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
+
+namespace {
+constexpr int kSide = 40, kPoints = kSide * 2 + 1;   // quadrants, each two cells wide; the ground's points
+float gGround[kPoints][kPoints];                     // [x][z]
+std::uint32_t gSeed = 1;
+std::uint32_t Random(std::uint32_t n) {
+    gSeed = gSeed * 1664525u + 1013904223u;
+    return (gSeed >> 8) % n;
+}
+
+enum Kind { kCell, kPlain, kSilent, kKinds };   // a ground texture, a plain model, one that nobody can tell anything of
+struct Look final : s3d::cS3DModelInstanceBasic {
+    Kind kind = kPlain;
+    float height = 0.0f;
+    std::uint32_t changes = 0, picture = 0;
+    int passes = 1;
+    bool old = false, late = false;   // it has no corners in its last pass; its picture is not there yet
+    void GetWorldBounds(cS3DBoundingBox& out) override { out = {}; }
+    void GetTransform(cS3DTransform& out) override { out = {}; out.translation[1] = height; }
+    void GetSortValue(std::uint32_t& out) const override { out = picture; }
+    int Draw(SC4DrawContext* context, bool) override { return context->SetShade({height, 0.0f, 0.0f}), 1; }   // written down where nobody can tell
+};
+struct Models final : IMoverModels {
+    s3d::cS3DMeshAndMaterial records;
+    const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance* model) override { return dynamic_cast<Look*>(model)->kind == kPlain ? &records : nullptr; }
+    scene::MoverResource* Take(s3d::cIS3DModelInstance*, const s3d::cS3DMeshAndMaterial&) override { return new scene::MoverResource; }
+    void Free(scene::MoverResource* r) override { delete r; }
+    bool IsSprite(s3d::cIS3DModelInstance*) override { return false; }
+    bool ReadSprite(s3d::cIS3DModelInstance*, SC4DrawContext&, bool, scene::Sprite&) override { return false; }
+    bool IsCell(s3d::cIS3DModelInstance* model) override { return dynamic_cast<Look*>(model)->kind == kCell; }
+    bool ReadCell(s3d::cIS3DModelInstance* model, bool again, std::uint32_t& told, bool, scene::GroundCell& out) override {
+        const Look& look = *dynamic_cast<Look*>(model);
+        if (again && told == look.changes) return false;
+        told = look.changes;
+        out.present = true;
+        out.altitude = look.height;
+        out.sortValue = look.picture;
+        return true;
+    }
+} models;
+
+using Drawn = std::tuple<int, std::uint32_t, float>;   // pass, thing, what it looks like
+
+// The driver's side: what is on the card, and what the draws of a picture show of it.
+struct Cards final : gd::ICityCards {
+    gd::CardTape* tape = nullptr;
+    std::vector<gd::CardCorner> corners;
+    std::vector<std::uint32_t> list;
+    std::vector<Drawn> drawn;
+    int begun = 0;
+    bool full = false;
+    std::uint64_t Serial() const override { return 1; }
+    void Record(gd::CardTape* to) override { tape = to; }
+    bool Full() const override { return full; }
+    void BeginPictures() override { ++begun, full = false; }
+    bool Put(std::size_t at, const gd::CardCorner* from, std::size_t count) override {
+        if (corners.size() < at + count) corners.resize(at + count);
+        std::copy_n(from, count, corners.begin() + static_cast<std::ptrdiff_t>(at));
+        return true;
+    }
+    bool List(const std::vector<std::uint32_t>& indices) override { return list = indices, true; }
+    void Look(const float (&)[3], const float (&)[3]) override {}
+    void Draw(const gd::CardRun* runs, std::size_t count, const std::vector<gd::CardState>&) override {
+        for (std::size_t i = 0; i < count; ++i)
+            for (std::uint32_t at = runs[i].first; at < runs[i].first + runs[i].count; at += 3) {
+                const gd::CardCorner& c = corners[list[at]];
+                CHECK(runs[i].state == (c.pictures & 1));
+                drawn.push_back({static_cast<int>(c.place[2]), static_cast<std::uint32_t>(c.place[0]), c.place[1]});
+            }
+    }
+    void Drop() override {}
+    gd::CardBytes Bytes() const override { return {}; }
+};
+
+struct City {
+    explicit City(bool records) : base(cards) {
+        for (auto& row : gGround)
+            for (float& point : row) point = 0.0f;
+        scene.drawing.listener = &base;
+        if (!records) scene.tells = &base;
+    }
+    ~City() {
+        scene.BeginEpoch();
+        for (SC43DGridElement* e : elements) delete dynamic_cast<Look*>(e->model);
+    }
+    cStaticScene scene{models};
+    SC4QuadGrid grid{static_cast<float>(kSide), 1.0f};
+    Cards cards;
+    scene::CityBase base;
+    SC4DrawContext recorder;
+    std::vector<SC43DGridElement*> elements;
+    float projection[4] = {0.003f, 0.0001f, 0.005f, 1.2f};
+
+    static Look& LookOf(SC43DGridElement& e) { return *dynamic_cast<Look*>(e.model); }
+    static void Place(SC43DGridElement& e, int x, int z, int wide) {
+        e.x0 = x, e.z0 = z, e.x1 = x + wide, e.z1 = z + wide;
+        e.boundsMinX = static_cast<float>(x), e.boundsMinZ = static_cast<float>(z);
+        e.boundsMaxX = static_cast<float>(x + wide), e.boundsMaxZ = static_cast<float>(z + wide);
+    }
+    SC43DGridElement& Add(int x, int z, int wide, Kind kind) {
+        auto* e = new SC43DGridElement;
+        e->flags = 0x8;
+        Place(*e, x, z, wide);
+        grid.AddElement(e, 0);
+        elements.push_back(e);
+        auto* look = new Look;
+        look->kind = kind;
+        look->picture = 1 + Random(5);
+        look->height = static_cast<float>(1 + Random(1000));
+        look->passes = 1 + static_cast<int>(Random(3));
+        look->old = Random(20) == 0;
+        e->model = look;
+        scene.Moved(*e);
+        return *e;
+    }
+    void Change(SC43DGridElement& e) {
+        Look& look = LookOf(e);
+        ++look.changes;
+        look.height += 1.0f;
+        if (look.kind != kSilent) scene.Changed(e);
+    }
+    void Move(SC43DGridElement& e, int x, int z, int wide) {
+        ++e.refCount;
+        grid.RemoveElement(&e);
+        Place(e, x, z, wide);
+        grid.AddElement(&e, 0);
+        --e.refCount;
+        scene.Moved(e);
+    }
+    void Remove(std::size_t i) {
+        delete dynamic_cast<Look*>(std::exchange(elements[i]->model, nullptr));
+        scene.Gone(std::exchange(elements[i]->thing, 0u));
+        grid.RemoveElement(elements[i]);
+        elements[i] = elements.back();
+        elements.pop_back();
+    }
+    void Ground(int x, int z) {
+        gGround[x][z] += 1.0f;
+        base.GroundChanged(x, z);
+    }
+    void Step() {
+        const std::uint32_t kind = elements.size() < 600 ? 0 : Random(12);
+        const auto place = [] { return static_cast<int>(Random(kSide - 3)); };
+        if (kind < 3) return void(Add(place(), place(), static_cast<int>(Random(3)), static_cast<Kind>(Random(kKinds))));
+        const std::size_t i = Random(static_cast<std::uint32_t>(elements.size()));
+        SC43DGridElement& e = *elements[i];
+        if (kind < 6) Remove(i);
+        else if (kind < 7) e.flags ^= 0x8, grid.SetQuadrantFlagsForElement(&e, 0), scene.Changed(e);   // in the static view or not
+        else if (kind < 8) Ground(static_cast<int>(Random(kPoints)), static_cast<int>(Random(kPoints)));
+        else if (kind < 10) Move(e, place(), place(), static_cast<int>(Random(3)));
+        else Change(e);
+    }
+
+    // What the thing shows: from its record if it has one, as the renderer (cSC43DRender::DrawStaticThing).
+    float Height(std::uint32_t thing) {
+        const Look& look = *dynamic_cast<Look*>(scene.Model(thing));
+        const scene::GroundCell* cell = scene.drawing.Cell(thing);
+        const scene::StaticModel* model = scene.drawing.Model(thing);
+        CHECK(scene.tells ? !cell && !model : look.kind == kCell ? cell != nullptr : (model != nullptr) == (look.kind == kPlain));
+        float height = cell ? cell->altitude : model ? model->transform.translation[1] : look.height;
+        if (look.kind == kCell) {   // it lies on the ground's cell under its first corner
+            const cS3DBoundingBox& box = scene.drawing.Box(thing);
+            height += 1000.0f * gGround[static_cast<int>(box.min[0]) * 2][static_cast<int>(box.min[2]) * 2];
+        }
+        return height;
+    }
+    unsigned Record(std::uint32_t thing, int pass) {
+        const Look& look = *dynamic_cast<Look*>(scene.Model(thing));
+        const cS3DBoundingBox& box = scene.drawing.Box(thing);
+        if (look.kind == kCell) cards.tape->Ground(static_cast<std::uint32_t>(box.min[0]) * 2, static_cast<std::uint32_t>(box.min[2]) * 2);
+        const std::uint32_t state = thing % 2;
+        if (cards.tape->states.empty()) cards.tape->states.resize(2);
+        const auto first = static_cast<std::uint32_t>(cards.tape->corners.size()), index = static_cast<std::uint32_t>(cards.tape->indices.size());
+        for (std::uint32_t i = 0; i < 3; ++i) {
+            gd::CardCorner c{};
+            c.place[0] = static_cast<float>(thing), c.place[1] = Height(thing), c.place[2] = static_cast<float>(pass), c.pictures = state;
+            cards.tape->corners.push_back(c);
+            cards.tape->indices.push_back(first + i);
+        }
+        cards.tape->runs.push_back({state, index, 3});
+        const bool last = pass + 1 == look.passes;
+        if (last && look.old) ++cards.tape->refused;
+        return (last ? 0u : scene::CityBase::kAgain) | (look.late ? scene::CityBase::kLate : 0u);
+    }
+    std::uint32_t SortValue(std::uint32_t thing) const {
+        std::uint32_t value = 0;
+        scene.Model(thing)->GetSortValue(value);
+        return value;
+    }
+    // Brings the base up to date for these quadrants, draws it, and compares: today's draws of the same quadrants, each thing in its place.
+    bool Same(int x0 = 0, int z0 = 0, int x1 = kSide - 1, int z1 = kSide - 1, const scene::StaticReach& reach = {}) {
+        scene.Extract(grid, nullptr, false, &recorder, false, nullptr, reach);
+        scene.drawing.Acquire();
+        const auto sortValue = [this](std::uint32_t thing) { return SortValue(thing); };
+        if (!base.Update(scene.drawing, x0, z0, x1, z1, projection, [this](std::uint32_t thing, int pass) { return Record(thing, pass); }, sortValue)) return false;
+        cards.drawn.clear();
+        base.Draw({0, 0, 0}, {1, 1, 1}, [this](std::uint32_t thing, int pass) { cards.drawn.push_back({pass, thing, Height(thing)}); });
+        std::vector<std::tuple<int, std::uint32_t, std::uint32_t>> order;   // pass, the key's opposite, thing
+        std::vector<bool> seen;
+        scene.drawing.Walk(x0, z0, x1, z1, [&](std::uint32_t thing, const cS3DBoundingBox& box) {
+            for (int pass = 0; pass < dynamic_cast<Look*>(scene.Model(thing))->passes; ++pass) order.push_back({pass, ~scene::DepthKey(box, projection, SortValue(thing)), thing});
+            if (seen.size() <= thing) seen.resize(thing + 1);
+            seen[thing] = true;
+        });
+        std::ranges::sort(order);
+        std::vector<Drawn> wanted, shown;
+        for (const auto& [pass, key, thing] : order) wanted.push_back({pass, thing, Height(thing)});
+        for (const Drawn& one : cards.drawn)   // the base draws whole blocks: what is out of these quadrants is clipped
+            if (const std::uint32_t thing = std::get<1>(one); thing < seen.size() && seen[thing]) shown.push_back(one);
+        return shown == wanted;
+    }
+};
+
+void Lives(bool records) {
+    City city(records);
+    std::size_t written = 0, pictures = 0, olds = 0;
+    for (int i = 0; i < 700; ++i) city.Step();
+    CHECK(city.Same() && city.base.AllWritten());
+    for (; pictures < 1500 && failures == 0; ++pictures) {
+        for (std::uint32_t n = Random(4); n > 0; --n) city.Step();
+        const int x = static_cast<int>(Random(kSide - 12)), z = static_cast<int>(Random(kSide - 12));
+        CHECK(pictures % 3 == 0 ? city.Same() : city.Same(x, z, x + 11, z + 11));
+        written += city.base.written;
+        olds = std::max(olds, city.base.Count().olds);
+    }
+    std::printf("citybase: %s: %zu pictures, %.2f of 25 blocks written down for each, %zu draws as ever\n", records ? "records" : "models", pictures, static_cast<double>(written) / static_cast<double>(pictures), olds);
+    CHECK(written > pictures && written < pictures * 8 && olds > 10);
+}
+
+// Each reason alone. A block is 8 quadrants wide; the things are in the middle of theirs.
+void Reasons(bool records) {
+    City city(records);
+    for (int x = 4; x < kSide; x += 8)
+        for (int z = 4; z < kSide; z += 8)
+            for (const Kind kind : {kCell, kPlain}) city.Add(x, z, 1, kind);
+    const auto written = [&city](std::size_t blocks) { return city.Same() && city.base.written == blocks; };
+    CHECK(written(25) && written(0));
+    SC43DGridElement& cell = *city.elements[0];
+    city.Change(cell);                          // its record is another
+    CHECK(written(1) && written(0));
+    city.Change(*city.elements[1]);
+    CHECK(written(1) && written(0));
+    city.Add(12, 12, 0, kPlain);                // one comes
+    CHECK(written(1) && written(0));
+    city.Move(*city.elements.back(), 13, 12, 0);   // moves in its block
+    CHECK(written(1) && written(0));
+    city.Move(*city.elements.back(), 28, 12, 0);   // to another
+    CHECK(written(2) && written(0));
+    city.Remove(city.elements.size() - 1);      // goes
+    CHECK(written(1) && written(0));
+    city.Ground(24, 24);                        // the ground changes under one: the point is a corner of four cells
+    CHECK(written(1) && written(0));
+    city.LookOf(cell).late = true;              // its picture is on its way: again until it is there
+    city.Change(cell);
+    CHECK(written(1) && written(1));
+    city.LookOf(cell).late = false;
+    CHECK(written(1) && written(0));
+    city.base.AllStale();                       // another view
+    CHECK(written(25) && written(0));
+    city.Change(cell);                          // one that is not looked at waits, and the rest is drawn without it
+    CHECK(city.Same(20, 20, 30, 30) && city.base.written == 0 && city.base.Count().blocks == 24);
+    CHECK(written(1));
+    city.Add(31, 12, 2, kPlain);                // it reaches into a view that does not show its own block
+    CHECK(city.Same(32, 8, 39, 15) && city.base.written == 2);
+    CHECK(written(0));
+    city.base.AllStale();                       // the pictures have no room any more: all of them anew, once
+    CHECK(written(25));
+    city.Change(cell), city.cards.full = true, city.cards.begun = 0;
+    CHECK(written(25) && city.cards.begun == 1);
+    city.base.Forget();
+    CHECK(city.base.Count().processBytes == 0 && city.base.Count().blocks == 0);
+}
+
+// What is out of the packet's reach is not sent: it is not taken for empty once it is there. The lists that are as they were before come without a word.
+void NotSent() {
+    City city(true);
+    for (int i = 0; i < 900; ++i) city.Step();
+    CHECK(city.Same());
+    city.scene.AllLists(), city.base.AllStale();   // a turn
+    const scene::StaticReach near{0, 0, 19, 21};
+    CHECK(city.Same(0, 0, 19, 21, near));
+    const std::size_t blocks = city.base.Count().blocks;
+    CHECK(blocks == 9);
+    CHECK(city.Same(4, 4, 30, 30));             // the next packet has the rest
+    CHECK(city.base.written >= 16 - 4 && city.base.written < 16);
+    CHECK(city.Same());
+}
+}  // namespace
+
+int main() {
+    for (const bool records : {true, false}) Lives(records), Reasons(records);
+    NotSent();
+    if (failures == 0) std::puts("sc4_citybase: all passed");
+    return failures != 0;
+}

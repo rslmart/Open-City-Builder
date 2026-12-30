@@ -51,7 +51,7 @@ inline std::uint32_t SortValueWithout(std::uint32_t sortValue, std::uint32_t id)
 // sort value: key = round(value * 65535) + (sortValue & 0xffff0000) + sortValue * 0x10000. projection: the gradient of the viewport
 // Z along world x / y / z, and the Z of the world origin plus one. The half extent is of the products' absolute values, as in
 // Windows (0x007c2eb0).
-inline std::uint32_t DepthKey(const cS3DBoundingBox& box, const float projection[4], std::uint32_t sortValue) {
+inline std::uint32_t DepthOf(const cS3DBoundingBox& box, const float projection[4]) {   // round(value * 65535)
     const float extentX = std::fabs((box.max[0] - box.min[0]) * projection[0]);
     const float extentY = std::fabs((box.max[1] - box.min[1]) * projection[1]);
     const float extentZ = std::fabs((box.max[2] - box.min[2]) * projection[2]);
@@ -60,10 +60,13 @@ inline std::uint32_t DepthKey(const cS3DBoundingBox& box, const float projection
     const float centreZ = (box.min[2] + box.max[2]) * 0.5f * projection[2];
     const float value = (extentX + extentY + extentZ) * 0.5f + (centreX + centreY) + centreZ + projection[3];
     const float added = value * 65535.0f + 12582912.0f;   // 1.5 * 2^23: the original's float to int
-    if (contentNumbers) sortValue = ContentSortValue(sortValue);
     std::uint32_t bits = 0;
     std::memcpy(&bits, &added, sizeof bits);
-    return bits - 0x4b400000u + (sortValue & 0xffff0000u) + (sortValue << 16);
+    return bits - 0x4b400000u;
+}
+inline std::uint32_t DepthKey(const cS3DBoundingBox& box, const float projection[4], std::uint32_t sortValue) {
+    if (contentNumbers) sortValue = ContentSortValue(sortValue);
+    return DepthOf(box, projection) + (sortValue & 0xffff0000u) + (sortValue << 16);
 }
 
 // cModelSort<cSortModelsFrontToBack>::sort (GOG 0x007c56d0, partition 0x007c3950) and cModelSort<cSortModelsBackToFront>::sort
