@@ -22,6 +22,7 @@ void RunModsDialog();
 // Whether the player turned a built-in mod on (and the mod it needs, if any), for the mods that change the game's code
 // rather than its exemplars. Read from mods.conf once, again after the Mods window saves.
 bool BuiltinModOn(const char* key);
+bool ModernBaseOn();   // "modernbase=1" in mods.conf, as it was at the start: not in the Mods window yet, whose save drops it
 
 // The two cheats the simulation asks about for every lot and cell, kept as flags like the original's own cheat flags. Read again
 // after the Mods window saves.

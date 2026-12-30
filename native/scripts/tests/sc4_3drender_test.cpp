@@ -45,6 +45,8 @@
 #include "sc4/ModernCamera.h"
 #include "sc4/OccupantManager.h"
 #include "platform/PictureCount.h"
+#include "render/gd/CityCards.h"
+#include "render/scene/CityBase.h"
 #include "render/gd/TextureTable.h"
 #include "render/scene/GroundDrawing.h"
 #include "sc4/MotionLog.h"
@@ -545,6 +547,38 @@ struct LogDriver final : sc4test::FakeGDriver {
         for (int i = 0; textures && i < count; ++i) textures->FreeTexture(ids[i], !platform::OnMainThread());
     }
 };
+// A driver whose card keeps corners (gd::ICityCards), and how often it was asked for that, and what it was given.
+struct CardDriver final : sc4test::FakeGDriver, gd::ICityCards {
+    bool offers = true;
+    int asked = 0, plain = 0, cardDraws = 0, drops = 0;   // plain: draws that are not written down
+    std::size_t put = 0;
+    float moved[2] = {}, day[3] = {};
+    bool Punt(std::uint32_t iid, void* data) override {
+        if (iid != gd::kCityCardsExtension) return FakeGDriver::Punt(iid, data);
+        ++asked;
+        *static_cast<gd::ICityCards**>(data) = this;
+        return offers;
+    }
+    int VertexFormatStride(gd::eGDVertexFormat) const override { return 16; }
+    void DrawArrays(gd::eGDPrimType, int, int count) override {
+        gd::CardTape* const tape = gd::cardTape;
+        if (!tape) return void(++plain);
+        if (tape->states.empty()) tape->states.push_back({});
+        const auto first = static_cast<std::uint32_t>(tape->indices.size());
+        for (int i = 0; i < count; ++i) tape->indices.push_back(static_cast<std::uint32_t>(tape->corners.size())), tape->corners.push_back({});
+        tape->runs.push_back({0, first, static_cast<std::uint32_t>(count)});
+    }
+    std::uint64_t Serial() const override { return 1; }
+    void Record(gd::CardTape* tape) override { gd::cardTape = tape; }
+    bool Full() const override { return false; }
+    void BeginPictures() override {}
+    bool Put(std::size_t, const gd::CardCorner*, std::size_t count) override { put += count; return true; }
+    bool List(const std::vector<std::uint32_t>&) override { return true; }
+    void Look(const gd::CardMove& m, const float (&d)[3]) override { moved[0] = m.add[0][3], moved[1] = m.add[1][3], std::copy_n(d, 3, day); }
+    void Draw(const gd::CardRun*, std::size_t, const std::vector<gd::CardState>&) override { ++cardDraws; }
+    void Drop() override { ++drops; }
+    gd::CardBytes Bytes() const override { return {}; }
+};
 struct NoSurfaces final : gd::ITextureBackend {
     bool CreateSurface(std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) override { return true; }
     void DestroySurface(std::uint32_t) override {}
@@ -552,6 +586,8 @@ struct NoSurfaces final : gd::ITextureBackend {
 };
 
 struct FakeLighting final : IS4LightingManager {
+    bool hills = false;
+    bool HillShadows() const override { return hills; }
     int globals = 0, asked = 0;
     std::uint64_t revision = 0;
     const scene::GroundDrawing* scene = nullptr;   // the light the drawing has a copy of: this one gives the same
@@ -4975,6 +5011,153 @@ int main() {
         }
         CHECK(render->Shutdown());
         CHECK(render->Release() == 0);
+    }
+
+    // ---- built-in mod "modernbase": a corner that was written down before the view scrolled lies where one of now does, to a thousandth of a point, in a
+    // window whose points are no whole ones of the view, at the largest city's other end. (Without the turn it is up to two of them off) ------
+    {
+        const float scale = sc4::cSC4CameraControl::DevicePixelScale(), size = 8192.0f, half[2] = {1850.0f, 1161.0f};
+        sc4::cSC4CameraControl::SetDevicePixelScale(1.935f);
+        auto* camera = new s3d::cS3DCamera();
+        auto* control = new sc4::cSC4CameraControl();
+        control->AddRef();
+        control->Init(cS3DVector3{4096.0f, 270.0f, 4096.0f}, camera);
+        control->SetViewportSize(1912, 1200);
+        control->SetCitySize(size, size);
+        control->SetZoomAndRotation(0, 0);
+        control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+        const s3d::cS3DCamera before = *camera;
+        const auto place = [](const s3d::cS3DCamera& by, const float (&at)[3], int axis) {   // as the card works it out
+            const cS3DTransform& v = by.ViewXform();
+            const float* const p = by.ProjectionMatrix() + axis * 4;
+            float out = p[3];
+            for (int k = 0; k < 3; ++k) out += p[k] * (v.rotation[k][0] * at[0] + v.rotation[k][1] * at[1] + v.rotation[k][2] * at[2] + v.translation[k]);
+            return out;
+        };
+        for (const cS3DVector3 target : {cS3DVector3{5814.0f, 270.0f, 8243.0f}, cS3DVector3{2048.0f, 270.0f, 2560.0f}, cS3DVector3{3840.0f, 270.0f, 4352.0f}}) {
+            control->SetViewTargetPosition(target);
+            gd::CardMove move;
+            CHECK(scene::MoveOf(before, *camera, move));
+            CHECK(std::fabs(move.add[0][3]) + std::fabs(move.add[1][3]) > 0.01f);
+            float most = 0.0f;
+            for (int i = 0; i < 81 * 81; ++i) {
+                const float at[3] = {static_cast<float>(i % 81) * size / 80.0f + 0.3f, 250.0f + static_cast<float>(i % 7) * 20.0f, static_cast<float>(i / 81) * size / 80.0f + 0.7f};
+                const float was[2] = {place(before, at, 0), place(before, at, 1)}, now[2] = {place(*camera, at, 0), place(*camera, at, 1)}, deep = place(before, at, 2);
+                if (std::fabs(now[0]) > 1.0f || std::fabs(now[1]) > 1.0f) continue;
+                for (int a = 0; a < 2; ++a)
+                    most = std::max(most, half[a] * std::fabs(was[a] + (move.add[a][0] * was[0] + move.add[a][1] * was[1] + move.add[a][2] * deep + move.add[a][3]) - now[a]));
+            }
+            std::printf("a corner of before the scroll is up to %.5f points off\n", most);
+            CHECK(most < 0.001f);
+        }
+        control->Release();
+        sc4::cSC4CameraControl::SetDevicePixelScale(scale);
+    }
+
+    // ---- built-in mod "modernbase": the static view of the two farthest zooms comes from the card, and a block of it is written down again only
+    // when it is stale; every other view is drawn as ever. Off: the driver is not even asked. Without and beside the simulation thread ------
+    for (const int way : {0, 1, 2}) {   // off, on, on with the thread's scene
+        platform::MarkMainThread();
+        CardDriver driver;
+        driver.store = &store;
+        store.exists = false;
+        cSC43DRender::StaticSetGDriver(&driver);
+        FakeHost host;
+        host.citySize = 1024.0f;
+        host.settings.dirtyMaxAge = 1;
+        host.settings.maxZoomAll = host.settings.maxZoomTerrain = host.settings.maxZoomBuildings = host.settings.maxZoomFlora = 6;
+        SetRender3DHost(&host);
+        auto* render = new cSC43DRender();
+        render->AddRef();
+        render->SetViewportSize(640, 480);
+        CHECK(render->Init());
+        auto* camera = new s3d::cS3DCamera();
+        auto* control = new sc4::cSC4CameraControl();
+        control->AddRef();
+        control->Init(cS3DVector3{512.0f, 0.0f, 512.0f}, camera);
+        control->SetViewportSize(640, 480);
+        control->SetCitySize(1024.0f, 1024.0f);
+        render->SetCamera(camera);
+        render->SetCameraControl(control);
+        render->SetBackingStoreEnabled(true);
+        FakeMovers movers;
+        if (way == 2) render->EnableMovers(movers);
+        if (way != 0) render->EnableBase(movers);
+        FakeModel models[4];   // each in a block of its own
+        const auto put = [&](int i, float shift) {
+            const float x = (i % 2 ? 700.0f : 200.0f) + shift, z = i / 2 ? 700.0f : 200.0f;
+            const float box[2][3] = {{x - 4.0f, 0.0f, z - 4.0f}, {x + 4.0f, 8.0f, z + 4.0f}};
+            std::copy_n(box[0], 3, models[i].worldBox.min), std::copy_n(box[1], 3, models[i].worldBox.max);
+        };
+        for (int i = 0; i < 4; ++i) {
+            models[i].id = i + 1, models[i].properties = 2;
+            models[i].SetLook(FakeModel::kCalls);
+            put(i, 0.0f);
+            CHECK(render->InsertModel(&models[i]));
+        }
+        struct Seen { unsigned draws; std::size_t corners; bool card, plain; };
+        const auto look = [&](bool whole) {
+            render->baseWork = {}, driver.put = 0, driver.plain = driver.cardDraws = 0;
+            if (whole) render->ForceFullRedraw();
+            render->Draw();
+            return Seen{render->baseWork.draws, driver.put, driver.cardDraws != 0, driver.plain != 0};
+        };
+        const auto view = [&](int zoom, int rotation) {
+            const int before[2] = {control->Zoom(), control->Rotation()};
+            control->SetZoomAndRotation(zoom, rotation);
+            control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+            render->SetCameraControl(nullptr);
+            render->SetCameraControl(control);
+            if (rotation != before[1]) render->DoViewRotationChange2(before[0], before[1], zoom, rotation);
+            if (zoom != before[0]) render->DoViewZoomChange3(before[0], before[1], zoom, rotation);
+        };
+        view(0, 0);
+        if (way == 0) {
+            const Seen seen = look(true);
+            CHECK(driver.asked == 0 && !render->Base() && !render->Statics() && seen.plain && !seen.card && seen.draws == 0);
+        } else {
+            const auto fromCard = [](const Seen& seen, std::size_t corners) { return seen.card && !seen.plain && seen.corners == corners; };
+            CHECK(render->Base() && fromCard(look(true), 12));
+            CHECK(fromCard(look(true), 0));                             // nothing is stale
+            put(1, 9.0f);
+            CHECK(render->MoveModel(&models[1]) && fromCard(look(true), 3));
+            CHECK(render->RemoveModel(&models[1]) && look(true).corners == 0 && render->Base()->Count().things == 3);
+            CHECK(render->InsertModel(&models[1]) && fromCard(look(true), 3));
+            control->SetViewTargetPosition({532.0f, 0.0f, 512.0f});     // the view moves, and what is on the card with it
+            render->GetViewUtilities()->UpdateCameraPosition(control);
+            CHECK(fromCard(look(true), 0) && (driver.moved[0] != 0.0f || driver.moved[1] != 0.0f));
+            put(0, 5.0f), put(3, 5.0f);                                 // two places wait: one draw has both
+            CHECK(render->MoveModel(&models[0]) && render->MoveModel(&models[3]));
+            Seen places = look(false);
+            for (int i = 0; i < 5 && places.draws == 0; ++i) places = look(false);
+            CHECK(places.draws == 1 && places.card && places.corners == 6);
+            view(0, 1);
+            CHECK(fromCard(look(true), 12) && driver.moved[0] == 0.0f && driver.moved[1] == 0.0f);   // by the camera of this view
+            view(1, 1);
+            CHECK(fromCard(look(true), 12));
+            view(2, 1);
+            CHECK(look(true).draws == 0 && driver.cardDraws == 0);      // not this zoom
+            view(1, 1);
+            CHECK(look(true).card);
+            host.lighting->global = {0.5f, 0.5f, 0.75f};
+            CHECK(fromCard(look(true), 0) && driver.day[0] == 0.5f && driver.day[2] == 0.75f);   // the light changes: nothing is written down
+            put(2, 5.0f);
+            CHECK(render->MoveModel(&models[2]) && fromCard(look(true), 3));
+            host.lighting->global = {1.0f, 1.0f, 1.0f};
+            CHECK(fromCard(look(true), 0) && driver.day[0] == 1.0f);
+            host.lighting->global.y = 0.0f;
+            CHECK(look(true).draws == 0 && driver.plain != 0);          // no light to tell it from
+            host.lighting->global.y = 1.0f;
+            host.lighting->hills = true;                                // the models have another shade of their own
+            CHECK(fromCard(look(true), 12) && fromCard(look(true), 0));
+            driver.offers = false;
+            CHECK(look(true).draws == 0 && driver.plain != 0);          // another driver
+            driver.offers = true;
+        }
+        CHECK(render->Shutdown());
+        CHECK(render->Release() == 0);
+        CHECK(way == 0 ? driver.asked == 0 : driver.drops != 0);
+        cSC43DRender::StaticSetGDriver(nullptr);
     }
 
     // ---- built-in mods "simthread" and "moderncamera": at a zoom, a turn or a tilt the grid is refilled in place (ReorderQuadGrid), and is as

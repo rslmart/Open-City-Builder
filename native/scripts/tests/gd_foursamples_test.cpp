@@ -29,6 +29,8 @@ N(glGenFramebuffers) N(glGenRenderbuffers) N(glGenSamplers) N(glGenTextures) N(g
 N(glGetProgramInfoLog) N(glGetProgramiv) N(glGetShaderInfoLog) N(glGetShaderiv) N(glGetString) N(glGetUniformBlockIndex) N(glGetUniformLocation)
 N(glLinkProgram) N(glMapBufferRange) N(glMinSampleShading) N(glPixelStorei) N(glReadPixels) N(glRenderbufferStorageMultisample) N(glSamplerParameteri)
 N(glScissor) N(glShaderSource) N(glTexImage2D) N(glTexParameteri) N(glTexStorage2D) N(glTexSubImage2D) N(glUniform1i) N(glUniform4f) N(glUniform4fv)
+N(glGetBufferSubData) N(glDeleteVertexArrays) N(glDrawElements) N(glFramebufferTextureLayer) N(glTexImage3D) N(glUniform1ui) N(glUniform2i)
+N(glUniform3fv) N(glUniformMatrix4x3fv) N(glVertexAttribIPointer)
 N(glUniformBlockBinding) N(glUnmapBuffer) N(glUseProgram) N(glVertexAttrib2f) N(glVertexAttrib4f) N(glVertexAttribPointer) N(glViewport)
 int epoxy_gl_version() { return 41; }
 bool epoxy_has_gl_extension(const char*) { return false; }

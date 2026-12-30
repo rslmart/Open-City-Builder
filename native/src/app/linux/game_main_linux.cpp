@@ -215,6 +215,8 @@ namespace native { sc4::cSC4ViewInputControl* NativeViewCurrentControl(); }   //
 #include "sc4/RenderProperties.h"
 #include "sc4/ServiceLocator.h"
 #include "sc4/StaticScene.h"
+#include "render/gd/CardDifference.h"
+#include "render/scene/CityBase.h"
 #include "sc4/WinLocationSaver.h"
 #include "rz/cRZMessage2Standard.h"
 #include "app/NativeEffects.h"
@@ -2668,13 +2670,244 @@ bool MoveViewAsAPlayer(std::function<void()> move, std::function<void()> held, i
     return native::MoveScriptView({[] { Frame(true); Nap(); }, free, std::move(move), fetched, waits}, times);
 }
 
+// ---- the lab's words for the built-in mod "modernbase" (OCB-G2 slice A2), behind SC4_G2PROOF ----
+// One picture with all of the static view drawn anew, by the base or as ever.
+double G2Draw(sc4::cSC43DRender& render, bool rests) {
+    sc4::cSC43DRender::baseRests = rests;
+    render.baseWork = {};
+    render.ForceFullRedraw();
+    InvalidateTree(gMgr->GetMainWindow());
+    const double begin = platform::PerfNowMs();
+    gMgr->Plot();
+    const double took = platform::PerfNowMs() - begin;
+    sc4::cSC43DRender::baseRests = false;
+    return took;
+}
+// The backing store after such a picture. It is filled with one colour first, so that a picture that never got there is seen: no fault may be left.
+std::vector<std::uint8_t> G2Picture(sc4::cSC43DRender& render, const char* name, bool rests, bool writes) {
+    const std::uint32_t w = gDriver->PixelWidth(), h = gDriver->PixelHeight();
+    const auto read = [&](std::vector<std::uint8_t>& picture) {
+        std::uint32_t wide = 0, high = 0;
+        gDriver->BackingStore()->RestoreMovedByFramePixels(0, 0);
+        return gDriver->ReadBack(picture, wide, high) && wide == w && high == h && picture.size() == std::size_t(w) * h * 4;
+    };
+    const auto poisoned = [](const std::vector<std::uint8_t>& picture) {
+        std::size_t points = 0;
+        for (std::size_t i = 0; i < picture.size(); i += 4) points += picture[i] == 255 && picture[i + 1] == 0 && picture[i + 2] == 255;
+        return points;
+    };
+    float clear[4];
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, clear);
+    const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(1.0f, 0.0f, 1.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glClearColor(clear[0], clear[1], clear[2], clear[3]);
+    if (scissor) glEnable(GL_SCISSOR_TEST);
+    gDriver->BackingStore()->SaveFromFrame(0, 0, int(w), int(h), 0, 0);
+    std::vector<std::uint8_t> picture;
+    const bool filled = read(picture) && poisoned(picture) == std::size_t(w) * h;
+    G2Draw(render, rests);
+    const auto work = render.baseWork;
+    const bool got = read(picture);
+    const std::size_t left = poisoned(picture);
+    const char* const fault = !filled ? "the store was not filled" : !got ? "not read" : left != 0 ? "not all of it was drawn" : (work.draws != 0) == rests ? "by the other way" : writes && work.written == 0 ? "nothing was written down" : nullptr;
+    std::printf("g2base: proof %s draws %u written %zu left %zu %s%s\n", name, work.draws, work.written, left, fault ? "FAILED: " : "ok", fault ? fault : "");
+    if (fault) picture.clear();
+    return picture;
+}
+// What a picture is made of: the processor's and the card's time of each part, which ends at its mark. The card is through with one before the next begins.
+struct G2Parts {
+    GLuint query = 0;
+    double begun = 0.0;
+    std::vector<std::pair<std::string, std::array<std::vector<double>, 2>>> of;
+    void Begin() { glBeginQuery(GL_TIME_ELAPSED, query), begun = platform::PerfNowMs(); }
+    void End(const char* part) {
+        const double took = platform::PerfNowMs() - begun;
+        glEndQuery(GL_TIME_ELAPSED);
+        glFinish();
+        GLuint64 card = 0;
+        glGetQueryObjectui64v(query, GL_QUERY_RESULT, &card);
+        auto at = std::ranges::find(of, part, [](const auto& one) { return one.first; });
+        if (at == of.end()) at = of.insert(at, {part, {}});
+        at->second[0].push_back(took), at->second[1].push_back(double(card) / 1e6);
+    }
+} g2Parts;
+double G2Median(std::vector<double>& of) { return std::ranges::sort(of), (of[(of.size() - 1) / 2] + of[of.size() / 2]) / 2; }
+
+// With the city. same NAME: the settled view as the base has it, as ever twice, and by a base written down anew; point by point. time N: N pictures of
+// each kind, by turns. uses yes|no: who draws the static view now. mem: what the base holds.
+void G2Base(std::istream& words) {
+    std::string what, name;
+    words >> what >> name;
+    sc4::cSC43DRender* const render = native::CityRenderer();
+    if (!std::getenv("SC4_G2PROOF") || !render || !gDriver) return void(std::printf("g2base: FAILED: no city, or SC4_G2PROOF is not set\n"));
+    if (render->DrawsInParts() || (render->Movers() && render->ViewWaits())) return void(std::printf("g2base: FAILED: the view is still being drawn in parts or waits for its picture\n"));
+    const std::uint32_t w = gDriver->PixelWidth(), h = gDriver->PixelHeight();
+    const cS3DVector3 light = render->GetDrawContext()->Daylight();
+    std::printf("g2base: view %s %s zoom %d turn %d thread %s base %s light %.3f green %.3f blue %.3f day %u frame %ux%u\n", what.c_str(), name.empty() ? "-" : name.c_str(), render->GetCameraControl()->Zoom(), render->GetCameraControl()->Rotation(),
+                render->Movers() ? "on" : "off", render->Base() ? "on" : "off", light.x, light.y, light.z, native::NativeSimDayNumber(), w, h);
+    if (what == "uses") {
+        G2Draw(*render, false);
+        const bool uses = render->baseWork.draws != 0;
+        return void(std::printf("g2base: uses %s wanted %s %s\n", uses ? "yes" : "no", name.c_str(), uses == (name == "yes") ? "ok" : "FAILED"));
+    }
+    scene::CityBase* const base = render->Base();
+    if (!base) return void(std::printf("g2base: FAILED: the base is off\n"));
+    const auto held = [&] {
+        const scene::CityBase::Counts c = base->Count();
+        std::printf("g2base: held blocks %zu things %zu olds %zu corners %zu indices %zu runs %zu cardcorners %zu cardindices %zu cardpictures %zu process %zu\n", c.blocks, c.things, c.olds, c.corners, c.indices, c.runs,
+                    c.card.corners, c.card.indices, c.card.pictures, c.processBytes);
+    };
+    if (what == "same") {
+        const std::vector<std::uint8_t> kept = G2Picture(*render, "kept", false, false), first = G2Picture(*render, "first", true, false), today = G2Picture(*render, "today", true, false);
+        base->AllStale();
+        const std::vector<std::uint8_t> anew = G2Picture(*render, "anew", false, true);
+        struct Way { const char* name; const std::vector<std::uint8_t>&from, &now; };
+        for (const auto& [way, from, now] : {Way{"today", first, today}, {"kept", first, kept}, {"anew", first, anew}, {"renewed", kept, anew}}) {   // renewed: the base against itself, nothing may be out of date
+            if (from.empty() || now.empty()) continue;
+            const gd::CardDifference d = gd::CompareCards(from, now, int(w), int(h));
+            std::printf("g2base: compared %s points %u any %zu more %zu largest %d at %d,%d patches %zu rule %s\n", way, w * h, d.any, d.more, d.largest, d.x, d.y, d.patches.size(), d.Holds(std::size_t(w) * h) ? "holds" : "missed");
+            for (std::size_t i = 0; i < std::min<std::size_t>(d.patches.size(), 5); ++i) std::printf("g2base: patch %d,%d-%d,%d points %zu\n", d.patches[i].x0, d.patches[i].y0, d.patches[i].x1, d.patches[i].y1, d.patches[i].points);
+            if (const char* folder = std::getenv("SC4_G2PICTURES"); folder && d.more != 0) {   // where they differ, to look at
+                const std::string path = std::string(folder) + "/" + name + "_" + way + ".ppm";
+                if (std::FILE* file = std::fopen(path.c_str(), "wb")) {
+                    std::fprintf(file, "P6 %u %u 255\n", w * 2, h);
+                    for (std::uint32_t y = 0; y < h; ++y)
+                        for (const std::vector<std::uint8_t>* picture : {&from, &now})
+                            for (std::uint32_t x = 0; x < w; ++x)
+                                for (const int c : {2, 1, 0}) std::fputc((*picture)[(std::size_t(y) * w + x) * 4 + std::size_t(c)], file);
+                    std::fclose(file);
+                }
+            }
+        }
+    } else if (what == "time") {
+        const int times = std::max(30, std::atoi(name.c_str()));
+        // update, draw: the base's own part; plot: the whole picture, processor; card: the same by the card's clock; whole: until the card is through.
+        static const char* const kNames[] = {"update", "draw", "plot", "card", "whole"};
+        struct Way { const char* name; bool rests; int stale; int pictures; std::vector<double> of[std::size(kNames)]; int faults = 0; };   // stale: 0 nothing, 1 one block, 2 one with a new list, 3 all
+        Way ways[] = {{"today", true, 0, times, {}}, {"base", false, 0, times, {}}, {"one", false, 1, times, {}}, {"edit", false, 2, times, {}}, {"all", false, 3, 10, {}}};
+        const scene::StaticPicture& sent = render->Statics()->drawing.link.Current().body;
+        GLuint query = 0;
+        glGenQueries(1, &query);
+        std::uint32_t seed = 1;
+        base->AllStale();   // what is written after the next picture is what it shows
+        G2Draw(*render, false);
+        for (Way& way : ways)
+            for (int turn = -3; turn < way.pictures; ++turn) {
+                if (way.stale == 3) base->AllStale();
+                if (way.stale == 1 || way.stale == 2) {   // one that the view shows, with things
+                    const std::uint32_t quadrants = std::uint32_t(sent.dimension) * std::uint32_t(sent.dimension);
+                    std::uint32_t at = 0;
+                    for (int tries = 0; tries < 100000 && (tries == 0 || !base->Holds(at)); ++tries) seed = seed * 1664525u + 1013904223u, at = (seed >> 8) % quadrants;
+                    base->ListChanged(at);
+                    if (way.stale == 2) base->ListAnew();
+                }
+                glFinish();
+                glBeginQuery(GL_TIME_ELAPSED, query);
+                const double begin = platform::PerfNowMs(), plot = G2Draw(*render, way.rests);
+                glEndQuery(GL_TIME_ELAPSED);
+                glFinish();
+                const double whole = platform::PerfNowMs() - begin;
+                GLuint64 card = 0;
+                glGetQueryObjectui64v(query, GL_QUERY_RESULT, &card);
+                const auto& work = render->baseWork;
+                if (turn < 0) continue;
+                way.faults += (work.draws == 0) != way.rests || (way.stale != 0 && work.written == 0) || (way.stale == 0 && work.written != 0) || ((way.stale == 1 || way.stale == 2) && work.written != 1) || glGetError() != GL_NO_ERROR;
+                const double values[] = {work.updateMs, work.drawMs, plot, double(card) / 1e6, whole};
+                for (std::size_t v = 0; v < std::size(kNames); ++v) way.of[v].push_back(values[v]);
+            }
+        g2Parts.query = query;
+        for (const bool rests : {true, false}) {
+            for (int turn = -3; turn < times; ++turn) {
+                if (turn == 0) g2Parts.of.clear();
+                glFinish();
+                sc4::cSC43DRender::pictureMark = [](const char* part) { g2Parts.End(part), g2Parts.Begin(); };
+                g2Parts.Begin();
+                G2Draw(*render, rests);
+                g2Parts.End("windows");
+                sc4::cSC43DRender::pictureMark = nullptr;
+            }
+            std::printf("g2base: parts %s pictures %d", rests ? "today" : "base", times);
+            for (auto& [part, of] : g2Parts.of) std::printf(" %s %zu %.2f %.2f", part.c_str(), of[0].size(), G2Median(of[0]), G2Median(of[1]));   // how often, the processor, the card
+            std::printf("\n");
+        }
+        g2Parts.of.clear();
+        glDeleteQueries(1, &query);
+        for (Way& way : ways) {
+            std::printf("g2base: timed %s pictures %d faults %d", way.name, way.pictures, way.faults);
+            for (std::size_t v = 0; v < std::size(kNames); ++v) {
+                std::vector<double>& of = way.of[v];
+                const double median = G2Median(of);
+                std::printf(" %s %.2f %.2f %.2f", kNames[v], median, of[(of.size() * 95 + 99) / 100 - 1], of.back());   // the median, the 95th percentile, the longest
+            }
+            std::printf("\n");
+        }
+    } else if (what != "mem") return void(std::printf("g2base: FAILED: no word %s\n", what.c_str()));
+    held();
+    render->ForceFullRedraw();
+}
+// Frames of the game, by itself. mark: an edit begins now. until MS: that many, and when the base wrote down something of the edit first and last. days N
+// [rest]: until N days are over, and how long the pictures took; rest: the static view drawn as ever meanwhile. light MS [rest]: the same while the
+// daylight changes, for that long. False: the days did not pass.
+bool G2Wait(std::istream& words) {
+    if (!std::getenv("SC4_G2PROOF")) return std::printf("g2base: FAILED: SC4_G2PROOF is not set\n"), false;
+    static double marked = 0.0;
+    std::string what, how;
+    int amount = 0;
+    words >> what;
+    sc4::cSC43DRender* const render = native::CityRenderer();
+    if (what == "mark" || !render) { marked = platform::PerfNowMs(); if (render) render->baseWork = {}; return render != nullptr; }
+    words >> amount >> how;
+    const native::ScriptFrames free;
+    const auto day = [] { return !platform::OwnsCityLock() ? native::g_shownCity.Now().dateNumber : native::NativeSimDayNumber(); };
+    const std::uint32_t start = day();
+    const double begin = platform::PerfNowMs(), end = begin + (what == "days" ? 240000 : amount);
+    double first = -1.0, last = -1.0, came = -1.0, firstTook = 0.0;   // came: the first packet of the static view
+    std::size_t written = 0, updates = 0;
+    std::vector<double> pictures, blockMs, drawMs, redrawn, lit;   // lit: another light than the picture before, and nothing written down
+    std::set<std::array<float, 3>> lights;
+    const auto daylight = [render] { const cS3DVector3 light = render->GetDrawContext()->Daylight(); return std::array{light.x, light.y, light.z}; };
+    std::array<float, 3> shown = daylight();
+    const float litFrom = shown[0];
+    const auto sent = [render] { return render->Statics() ? render->Statics()->drawing.link.Current().body.sentBytes : 0; };
+    const std::uint64_t had = sent();
+    sc4::cSC43DRender::baseRests = how == "rest";
+    if (what != "until") render->baseWork = {};
+    while (platform::PerfNowMs() < end && (what != "days" || day() - start < std::uint32_t(amount))) {
+        const double before = platform::PerfNowMs();
+        Frame(true);
+        const double now = platform::PerfNowMs();
+        pictures.push_back(now - before);
+        const auto work = std::exchange(render->baseWork, {});
+        if (came < 0.0 && sent() != had) came = now - marked;
+        if (const std::array<float, 3> light = daylight(); lights.insert(light), std::exchange(shown, light) != light && work.draws != 0 && work.written == 0) lit.push_back(now - before);
+        if (work.written != 0 && first < 0.0) first = now - marked, firstTook = now - before;
+        if (work.written != 0) written += work.written, ++updates, last = now - marked, blockMs.push_back(work.updateMs), drawMs.push_back(work.drawMs), redrawn.push_back(now - before);
+        Nap();
+    }
+    sc4::cSC43DRender::baseRests = false;
+    const std::uint32_t passed = day() - start;
+    for (auto* of : {&pictures, &blockMs, &drawMs, &redrawn, &lit}) std::ranges::sort(*of);
+    const auto at = [](const std::vector<double>& of, int percent) { return of.empty() ? 0.0 : of[(of.size() * std::size_t(percent) + 99) / 100 - 1]; };
+    if (what == "light")
+        std::printf("g2base: light %d %s pictures %zu median %.2f p95 %.2f p99 %.2f longest %.2f late %td seconds %.1f lights %zu from %.3f to %.3f still %zu stillmedian %.2f stilllongest %.2f blocks %zu updates %zu updatemedian %.2f updatelongest %.2f withmedian %.2f\n", amount,
+                    how == "rest" ? "today" : "base", pictures.size(), at(pictures, 50), at(pictures, 95), at(pictures, 99), at(pictures, 100), std::ranges::count_if(pictures, [](double ms) { return ms > 1000.0 / 60.0; }),
+                    (platform::PerfNowMs() - begin) / 1000.0, lights.size(), litFrom, shown[0], lit.size(), at(lit, 50), at(lit, 100), written, updates, at(blockMs, 50), at(blockMs, 100), at(redrawn, 50));
+    else if (what == "days")
+        std::printf("g2base: days %u of %d %s pictures %zu median %.2f p95 %.2f p99 %.2f longest %.2f seconds %.1f blocks %zu updates %zu updatemedian %.2f updatelongest %.2f drawmedian %.2f withmedian %.2f\n", passed, amount, how == "rest" ? "today" : "base", pictures.size(),
+                    at(pictures, 50), at(pictures, 95), at(pictures, 99), at(pictures, 100), (platform::PerfNowMs() - begin) / 1000.0, written, updates, at(blockMs, 50), at(blockMs, 100), at(drawMs, 50), at(redrawn, 50));
+    else std::printf("g2base: edit blocks %zu updates %zu first %.1f last %.1f ms came %.1f picture %.1f\n", written, updates, first, last, came, firstTook);
+    return what != "days" || passed >= std::uint32_t(amount);
+}
+
 // The script's verbs that change the city and run no frame of their own: each is one exclusive use of it (excl=script). A verb that
 // runs frames takes no such use: the simulation would stand still under it.
 bool ScriptCityVerb(const std::string& command) {
     static const std::set<std::string> kVerbs = {
         "accidentcheck", "adlink", "advisorpopups", "alua", "bridgechoose", "brushtool", "cheat", "citydetail", "cmdtext", "command",
         "daynight", "defaultbrush", "demolish", "disaster", "disasterat", "dispatch", "dispatchat", "dispatchfigure", "establish", "floratool", "follow",
-        "funding", "globaleffect", "growtract", "hour", "hover", "hovered", "ignite", "levelcells", "lotfill", "lua", "mysimchangehouse", "mysimmovein", "mysimpanel",
+        "funding", "g2base", "globaleffect", "growtract", "hour", "hover", "hovered", "ignite", "levelcells", "lotdev", "lotfill", "lua", "mysimchangehouse", "mysimmovein", "mysimpanel",
         "mysimtool", "netline", "netlotpothole", "netlotsverify", "netpreview", "open-city", "open-region", "outofwork", "pipeburst", "placelot",
         "plantwear", "polestyle", "powerfunding", "powerline", "puzzle", "querydump", "querymysim", "queryui", "redraw", "redrawcheck",
         "region-click", "regionview", "renderprop", "riot", "simpause", "simresume", "simspeed", "situations", "slua", "snow",
@@ -3846,6 +4079,10 @@ int RunScenario(const std::string& path) {
             while (!known() && ScriptNowMs() < end) { const native::ScriptFrames free; Frame(); Nap(); ++frames; }
             std::printf("plugincopy: %s -> %s copied %d class %08x before %d after %d frames %d\n", file.c_str(), target.c_str(), int(copied), clsid,
                         int(before), int(known()), frames);
+        } else if (command == "g2base") {   // g2base same NAME | time N | uses yes|no | mem (for the lab): G2Base
+            G2Base(words);
+        } else if (command == "g2wait") {   // g2wait mark | until MS | days N [rest] | light MS [rest]: G2Wait
+            if (!G2Wait(words)) { std::printf("scenario %d: g2wait gave up\n", number); return 5; }
         } else if (command == "wait") {   // run frames until MS milliseconds of real time passed (the game's eases and timers run on time)
             int ms = 0; words >> ms;
             const double end = ScriptNowMs() + ms;

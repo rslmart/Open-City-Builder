@@ -21,6 +21,7 @@
 #include "sc4/cSC4City.h"
 #include "sc4/cSTETerrain.h"
 #include "sc4/cSTETerrainView3D.h"
+#include "render/scene/CityBase.h"
 
 namespace native {
 // ReadProperties (Windows 0x007c5f40), for the city and the region renderer alike: SL::spRM GetResource({0x6534284a,
@@ -63,6 +64,9 @@ struct StubRender3D final : IRender3DHost {
     void DrawnViewChanged() override {
         sc4::cSC4CompassWinProc::RefreshShown();
         sc4::cSC4WinMiniMap::RefreshShown();
+    }
+    void GroundChanges(scene::CityBase& base) override {
+        if (g_terrainView && g_terrainView->Terrain()) g_terrainView->CompareGround(base.ground, [&base](int x, int z) { base.GroundChanged(x, z); });
     }
     void FinishViewModels() override { NativeModelLoaderFinishView(); }
     void FinishModelWalks() override { native::FinishModelWalks(); }

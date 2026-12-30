@@ -1,0 +1,114 @@
+// The city's static view in the card's own memory (built-in mod "modernbase", port): corners that are written down once and drawn again as long as
+// what they were made from stands. This is the driver's side, which the renderer asks for (Punt); what is written down when, and in which order it is
+// drawn, is render/scene/CityBase.h's. A driver without it answers no, and the city is drawn as ever.
+#pragma once
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace gd {
+
+// ---- a corner ----
+struct CardCorner {
+    float place[3];           // in the whole frame, -1 to 1, by the camera it was written down with; that has no perspective
+    float uv[2][2];           // of the picture and of the one laid over it, in pictures
+    std::uint16_t colour[4];  // 0 to 2, without the daylight; signed formula: the factor's red, green and blue and the corner's own alpha
+    std::uint32_t pictures;   // CardPictures
+};
+static_assert(sizeof(CardCorner) == 40);
+
+enum : std::uint32_t { kCardClampU = 1, kCardClampV = 2, kCardSmooth = 4 };   // else repeated, nearest
+constexpr std::uint32_t kCardSelfLit = 1u << 30;                              // the daylight is not laid over this one
+constexpr std::uint32_t kCardMostPictures = 4095;                             // number 0: none
+// Each number has 12 bits and its way of reading 3.
+constexpr std::uint32_t CardPictures(std::uint32_t first, std::uint32_t how, std::uint32_t over, std::uint32_t howOver) {
+    return first | how << 12 | over << 15 | howOver << 27;
+}
+
+// ---- the pictures' places on the layers ----
+constexpr std::uint32_t kCardLayer = 256;   // a layer's width and height
+struct CardPlace {
+    std::uint32_t x = 0, y = 0, layer = 0;
+};
+// Rows of boxes of powers of two, one row of each height open at a time. What has a place keeps it until all begins anew.
+class CardLayers {
+public:
+    CardPlace Put(std::uint32_t width, std::uint32_t height) {
+        const std::uint32_t wide = std::bit_ceil(width), high = std::bit_ceil(height);
+        Row& row = rows_[std::countr_zero(high)];
+        if (row.end == 0 || row.at.x + wide > kCardLayer) {
+            if (layers_ == 0 || used_ + high > kCardLayer) used_ = 0, ++layers_;
+            row = {{0, used_, layers_ - 1}, 1};
+            used_ += high;
+        }
+        const CardPlace place = row.at;
+        row.at.x += wide;
+        return place;
+    }
+    std::uint32_t Layers() const { return layers_; }
+
+private:
+    struct Row {
+        CardPlace at;
+        int end = 0;   // 0: none was begun
+    } rows_[std::countr_zero(kCardLayer) + 1];
+    std::uint32_t layers_ = 0, used_ = 0;
+};
+
+// ---- what is written down ----
+struct CardState {   // what a draw reads of the driver's state besides its corners, nothing that it does not read
+    std::uint8_t isSigned = 0, blend = 0, blendSource = 0, blendTarget = 0, alphaTest = 0, alphaFunction = 0, alphaReference = 0, depthTest = 0, depthFunction = 0, depthWrite = 0;
+    friend bool operator==(const CardState&, const CardState&) = default;
+};
+struct CardRun {
+    std::uint32_t state = 0, first = 0, count = 0;   // CardTape::states, indices
+};
+// While the driver has one (cardTape) its draws go there and nowhere else.
+struct CardTape {
+    std::vector<CardCorner> corners;
+    std::vector<std::uint32_t> indices;   // into corners
+    std::vector<CardRun> runs;
+    std::vector<CardState> states;        // each once; they stay when the rest is cleared
+    unsigned refused = 0;                 // draws that no corner can carry: whoever made them draws them as ever
+    bool selfLit = false;                 // SC4DrawContext: the colour multiplier has no daylight in it
+    float day[3] = {1.0f, 1.0f, 1.0f};    // the daylight that it has in it else
+    std::vector<std::uint32_t> squares;   // of the ground, whose corners were drawn: CitySquare
+    void Ground(std::uint32_t cellX, std::uint32_t cellZ);
+    void Clear() { corners.clear(), indices.clear(), runs.clear(), squares.clear(), refused = 0; }
+};
+inline CardTape* cardTape = nullptr;
+constexpr std::uint32_t CitySquare(std::uint32_t cellX, std::uint32_t cellZ) { return cellZ / 16 << 16 | cellX / 16; }
+inline void CardTape::Ground(std::uint32_t cellX, std::uint32_t cellZ) {
+    const std::uint32_t square = CitySquare(cellX, cellZ);
+    for (std::size_t i = squares.size(); i-- > 0;)
+        if (squares[i] == square) return;
+    squares.push_back(square);
+}
+
+// ---- the driver's side ----
+struct CardBytes {
+    std::size_t corners = 0, indices = 0, pictures = 0;
+};
+// From a corner's place, as it was written down, to where it is now: what is added to it, by row, of its x, y, z and 1. The numbers are small, so that
+// the sum is as exact as the place. All zero: it has not moved.
+struct CardMove {
+    float add[3][4] = {};
+};
+class ICityCards {
+public:
+    virtual ~ICityCards() = default;
+    virtual std::uint64_t Serial() const = 0;           // another one: all that was put into the last is gone
+    virtual void Record(CardTape* tape) = 0;            // the draws from here on, in the whole frame whatever is clipped; null: no more
+    virtual bool Full() const = 0;                      // pictures were refused for want of room: BeginPictures helps if others left since
+    virtual void BeginPictures() = 0;                   // no picture is there any more, nor what names one
+    virtual bool Put(std::size_t at, const CardCorner* corners, std::size_t count) = 0;   // false: no memory
+    virtual bool List(const std::vector<std::uint32_t>& indices) = 0;
+    virtual void Look(const CardMove& moved, const float (&day)[3]) = 0;   // and the daylight now
+    virtual void Draw(const CardRun* runs, std::size_t count, const std::vector<CardState>& states) = 0;   // within the driver's clip
+    virtual void Drop() = 0;                            // all of it goes back
+    virtual CardBytes Bytes() const = 0;
+};
+constexpr std::uint32_t kCityCardsExtension = 0x0cb2f0e2;   // a port code (not the original's)
+
+}  // namespace gd

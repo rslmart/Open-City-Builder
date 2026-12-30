@@ -14,6 +14,7 @@
 
 #include "gz/GZCOMInterface.h"
 #include "platform/CityLock.h"
+#include "render/gd/CityCards.h"
 #include "render/scene/GroundDrawing.h"
 #include "render/scene/MoverDrawing.h"
 #include "s3d/S3DMath.h"
@@ -590,14 +591,20 @@ void SC4DrawContext::SetLighting(bool enable) {
     lighting_ = enable;
 }
 
+// Port: whether the daylight is in it is for the built-in mod "modernbase", which writes down the rest (render/gd/CityCards.h).
+void SC4DrawContext::Multiply(float r, float g, float b, bool daylight) {
+    driver_->ColorMultiplier(r, g, b);
+    if (gd::cardTape) gd::cardTape->selfLit = !daylight;
+}
+
 void SC4DrawContext::ApplyLighting(bool enable, const cS3DVector3& ambient) {
     if (enable) {
         ambientLight_[0] = ambient.x;
         ambientLight_[1] = ambient.y;
         ambientLight_[2] = ambient.z;
-        driver_->ColorMultiplier(ambient.x, ambient.y, ambient.z);
+        Multiply(ambient.x, ambient.y, ambient.z, true);
     } else {
-        driver_->ColorMultiplier(1.0f, 1.0f, 1.0f);
+        Multiply(1.0f, 1.0f, 1.0f, false);
     }
     lighting_ = enable;
 }
@@ -606,13 +613,13 @@ bool SC4DrawContext::GetLighting() const { return lighting_; }
 
 void SC4DrawContext::SetShade(const cS3DVector3& shade) {
     if (tape_) return tape_->Put([=](SC4DrawContext& c, Tape::Data) { c.SetShade(shade); }, shade);
-    driver_->ColorMultiplier(shade.x * ambientLight_[0], shade.y * ambientLight_[1], shade.z * ambientLight_[2]);
+    Multiply(shade.x * ambientLight_[0], shade.y * ambientLight_[1], shade.z * ambientLight_[2], true);
     shadeOverride_ = true;
 }
 
 void SC4DrawContext::SetSelfLitShade(const cS3DVector3& shade) {
     if (tape_) return tape_->Put([=](SC4DrawContext& c, Tape::Data) { c.SetSelfLitShade(shade); }, shade);
-    driver_->ColorMultiplier(shade.x, shade.y, shade.z);
+    Multiply(shade.x, shade.y, shade.z, false);
     shadeOverride_ = true;
 }
 
@@ -683,14 +690,14 @@ void SC4DrawContext::SetModelShade(const scene::TakenLight& own, const cS3DVecto
     light.x *= shade.x;
     light.y *= shade.y;
     light.z *= shade.z;
-    driver_->ColorMultiplier(light.x, light.y, light.z);
+    Multiply(light.x, light.y, light.z, true);
     shadeOverride_ = true;
 }
 
 void SC4DrawContext::ResetShade() {
     if (tape_) return tape_->Put([](SC4DrawContext& c, Tape::Data) { c.ResetShade(); });
     if (!shadeOverride_) return;
-    driver_->ColorMultiplier(ambientLight_[0], ambientLight_[1], ambientLight_[2]);
+    Multiply(ambientLight_[0], ambientLight_[1], ambientLight_[2], true);
     shadeOverride_ = false;
 }
 
@@ -830,7 +837,7 @@ void SC4DrawContext::ApplyMaterial(const s3d::cS3DMaterial& material, const s3d:
             driver_->AlphaMultiplier(shadeAlpha);
         }
     } else {
-        driver_->ColorMultiplier(shadeAlpha, shadeAlpha, shadeAlpha);
+        Multiply(shadeAlpha, shadeAlpha, shadeAlpha, false);
     }
 
     bool depthWrite = false;
@@ -1116,7 +1123,7 @@ void SC4DrawContext::SubmitModel(const scene::PreparedModel& prepared, const cS3
         const cS3DVector3 shade{attributes->shade[0], attributes->shade[1], attributes->shade[2]};
         SetModelShade(light ? *light : LightOf(instance), shade);
     } else {
-        driver_->ColorMultiplier(attributes->shade[0], attributes->shade[1], attributes->shade[2]);
+        Multiply(attributes->shade[0], attributes->shade[1], attributes->shade[2], false);
         shadeOverride_ = true;
     }
 
@@ -1133,7 +1140,7 @@ void SC4DrawContext::SubmitModel(const scene::PreparedModel& prepared, const cS3
         }
     }
     if (shadeOverride_) {
-        driver_->ColorMultiplier(ambientLight_[0], ambientLight_[1], ambientLight_[2]);
+        Multiply(ambientLight_[0], ambientLight_[1], ambientLight_[2], true);
         shadeOverride_ = false;
     }
     driver_->AlphaMultiplier(1.0f);
@@ -1181,13 +1188,15 @@ bool SC4DrawContext::ShadeAhead(const cS3DVector3& normal, const cS3DVector3* po
 }
 
 bool SC4DrawContext::ProjectAhead(const float* point, float scale) {
-    if (!tape_) return false;
     const cS3DVector3 at{point[0], point[1], point[2]};
-    tape_->Put([=](SC4DrawContext& c, Tape::Data) {
+    const auto project = [=](SC4DrawContext& c) {
         float view[3] = {at.x, at.y, at.z};
         scene::ProjectToView(c.viewProjection_, view);
         c.SetTexTransform4(scene::ProjectedTexture(view, scale), 0);
-    }, at, scale);
+    };
+    if (tape_) tape_->Put([=](SC4DrawContext& c, Tape::Data) { project(c); }, at, scale);
+    else if (gd::cardTape) project(*this);   // by the view that the corners are written down for, which is not the renderer's
+    else return false;
     return true;
 }
 

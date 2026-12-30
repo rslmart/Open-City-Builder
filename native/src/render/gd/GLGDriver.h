@@ -38,6 +38,7 @@ public:
     void DetachContext() override;
     const char* ApiName() const override { return "OpenGL"; }
     IViewEffects* ViewEffects() override;
+    ICityCards* CityCards() override;
     bool BeginFourSamples(float (&places)[4][2]) override;
     bool ResolveFourSamples() override;
     void EndFourSamples() override;

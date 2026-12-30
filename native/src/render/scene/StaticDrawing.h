@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -126,6 +127,14 @@ struct StaticPicture {
 };
 using StaticLink = SceneLink<StaticResource, StaticPicture>;
 
+// Hears what a packet brings that is another than before (CityBase.h).
+class IStaticListener {
+public:
+    virtual ~IStaticListener() = default;
+    virtual void ThingChanged(std::uint32_t thing) = 0;   // its box or what it draws
+    virtual void ListChanged(std::uint32_t quadrant) = 0;
+};
+
 class StaticDrawing {
 public:
     struct Entry {
@@ -159,6 +168,7 @@ public:
             }
     }
     const cS3DBoundingBox& Box(std::uint32_t thing) const { return pages_[thing / kThingsPerPage]->boxes[thing % kThingsPerPage]; }
+    const StaticQuadrant* Quadrant(std::size_t at) const { return at < quadrants_.size() ? quadrants_[at] : nullptr; }
     // The thing's record, if it has one.
     const StaticModel* Model(std::uint32_t thing) const { return thing < models_.size() ? models_[thing] : nullptr; }
     const StaticCalls* Calls(std::uint32_t thing) const { return thing < calls_.size() ? calls_[thing] : nullptr; }
@@ -218,10 +228,30 @@ public:
     std::vector<StaticRedraw> redraws;
     bool redrawAll = false, redrawLight = false;
     std::vector<std::uint32_t> gone;   // since the renderer last looked
+    IStaticListener* listener = nullptr;   // the built-in mod "modernbase"
 
 private:
+    void Tell(const StaticResource* before, const StaticResource* now) {
+        const StaticResource& any = now ? *now : *before;
+        switch (any.kind) {
+            case StaticResource::Kind::Page:
+                for (std::uint32_t i = 0; i < kThingsPerPage; ++i)
+                    if (!before || !now || std::memcmp(&static_cast<const StaticPage*>(before)->boxes[i], &static_cast<const StaticPage*>(now)->boxes[i], sizeof(cS3DBoundingBox)) != 0)
+                        listener->ThingChanged(any.at * kThingsPerPage + i);
+                return;
+            case StaticResource::Kind::Quadrant: return listener->ListChanged(any.at);
+            case StaticResource::Kind::Model:
+            case StaticResource::Kind::Calls: return listener->ThingChanged(any.at);
+            case StaticResource::Kind::Cells:
+                if (now)
+                    for (const auto& [thing, cell] : static_cast<const StaticCells*>(now)->cells) listener->ThingChanged(thing);
+                return;
+            case StaticResource::Kind::Redraws: return;
+        }
+    }
     void Apply(const StaticResource* before, const StaticResource* now) {
         const StaticResource& any = now ? *now : *before;
+        if (listener) Tell(before, now);
         switch (any.kind) {
             case StaticResource::Kind::Page: return Put(pages_, any.at, static_cast<const StaticPage*>(now));
             case StaticResource::Kind::Quadrant: return Put(quadrants_, any.at, static_cast<const StaticQuadrant*>(now));

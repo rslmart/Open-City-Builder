@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "render/gd/CityCards.h"
 #include "render/gd/GDriverBase.h"
 #include "render/gd/IBackingStore.h"
 #include "render/gd/ViewEffects.h"
@@ -72,6 +73,11 @@ public:
             *static_cast<IViewEffects**>(data) = effects;
             return effects != nullptr;
         }
+        if (code == kCityCardsExtension && data) {   // the built-in mod "modernbase"
+            ICityCards* cards = CityCards();
+            *static_cast<ICityCards**>(data) = cards;
+            return cards != nullptr;
+        }
         if (code == 0xe69bfe2a && data && colorBufferExtension_) {
             *static_cast<void**>(data) = colorBufferExtension_;
             return true;
@@ -80,6 +86,8 @@ public:
     }
     // The built-in visual effects' pass over the city view (ViewEffects.h); null: the driver has none.
     virtual IViewEffects* ViewEffects() { return nullptr; }
+    // The static view in the card's memory (CityCards.h); null: the driver has none.
+    virtual ICityCards* CityCards() { return nullptr; }
     // The region's pictures (built-in mod "simthread", sc4/RegionViewThumbnail.h): a cleared target of four samples, each shaded by itself, takes the
     // frame's place until EndFourSamples. `places`: where the samples lie in a pixel, 0 to 1 from its bottom left. False: the driver or the card has
     // no such target, and all is as before. ReadBack then reads what ResolveFourSamples last put into the frame: the colours, a pixel's four made one;

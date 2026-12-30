@@ -158,7 +158,7 @@ class cISC4ViewObject3D;
 class cIGZBuffer;
 class SC43DGridElement;
 class cStaticScene;
-namespace scene { struct GroundCell; struct StaticReach; }
+namespace scene { struct GroundCell; struct StaticReach; class CityBase; }
 namespace sc4 { class cSC4CameraControl; class cSC4RenderProperties; }
 namespace s3d { class cIS3DModelInstance; }
 
@@ -255,6 +255,8 @@ public:
     virtual void BuildDrawnGround() {}
     // Without the city: the drawing has taken another zoom or rotation from a step, or shows a zoom ahead of it. What shows the view reads it again now.
     virtual void DrawnViewChanged() {}
+    // Mod "modernbase", with a terrain view that is ready to be drawn: tells the base the points of the ground that are others than it has.
+    virtual void GroundChanges(scene::CityBase&) {}
 };
 namespace sc4 {
 IRender3DHost* Render3DHost();
@@ -725,6 +727,14 @@ public:
     void EnableMovers(IMoverModels& models);
     cMoverScene* Movers() const { return movers_.get(); }
     cStaticScene* Statics() const { return statics_.get(); }   // the static view's, with it
+    // Port (built-in mod "modernbase", render/scene/CityBase.h): the two farthest zooms' static view stays on the card. After EnableMovers, if
+    // that is called at all. It stays off where the driver has nothing of the kind.
+    void EnableBase(IMoverModels& models);
+    scene::CityBase* Base();
+    static inline bool baseRests = false;               // dev, the script's word g2base: the static view is drawn as ever, while the base hears all changes
+    struct BaseWork { unsigned draws = 0; std::size_t written = 0; double updateMs = 0.0, drawMs = 0.0; } baseWork;   // for it: since it was last emptied
+    static inline void (*pictureMark)(const char* part) = nullptr;   // for it: up to here a picture has been drawn
+    static void MarkPicture(const char* part) { if (pictureMark) pictureMark(part); }
     static inline bool sceneCheck = std::getenv("SC4_SCENECHECK") != nullptr;   // =1: the scenes' lists against the original walks'
     void SetSceneLight(scene::GroundDrawing* ground) {   // null: the manager is asked, and no picture that needs that light is drawn again
         if (drawContext_) drawContext_->SetSceneLight(ground);
@@ -964,7 +974,13 @@ private:
 
     std::unique_ptr<cMoverScene> movers_;         // port: null while the mod "simthread" is off
     IMoverModels* moverModels_ = nullptr;         // port: with movers_
-    std::unique_ptr<cStaticScene> statics_;       // port: with movers_
+    std::unique_ptr<cStaticScene> statics_;       // port: with movers_ or base_
+    struct BaseView;
+    std::unique_ptr<BaseView> base_;              // port: null while the mod "modernbase" is off
+    bool BaseDraws() const;                       // the static view, as things are now
+    bool DrawBase(int x0, int z0, int x1, int z1);
+    void EndBase(const char* by);                 // what it holds goes back
+    std::uint32_t StaticSortValue(std::uint32_t thing) const;
     // Port (built-in mod "simthread"): what is reported between two pictures while the simulation has a thread of its own, with the
     // city lock: places in the world, or everything. Draw makes rectangles of them with its own camera (TakeRedraws), so the queue
     // and the view that the rectangles are for belong to the drawing alone. The model is counted, not numbered: it stays the one

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -16,6 +17,7 @@
 #include "render/GDIndexOps.h"
 #include "render/SimGL.h"
 #include "render/TextureStageData.h"
+#include "render/gd/CityCards.h"
 #include "render/gd/TextureTable.h"
 #include "platform/LiveCount.h"
 #include "platform/CityLock.h"
@@ -134,6 +136,82 @@ void main() {
 }
 )";
 
+// ---- the static view in the card's memory (CityCards.h) ----
+const char* const kCardVertexShader = R"(
+layout(location = 0) in vec3 aPlace;
+layout(location = 1) in vec4 aUv;
+layout(location = 2) in vec4 aColour;
+layout(location = 3) in uint aPictures;
+uniform usampler2D uTable;   // x + y * 256, layer, width, height
+uniform mat4x3 uMoved;
+uniform vec3 uDay;
+out vec4 vUv, vColour;
+flat out uvec4 vFirst, vOver;
+flat out uint vPictures;
+void main() {
+    gl_Position = vec4(aPlace + uMoved * vec4(aPlace, 1.0), 1.0);
+    vUv = aUv;
+    vColour = aColour * 2.0;
+#if SIGNED
+    vColour.rgb *= uDay.r;   // the lot textures' combiner takes no more of the light
+#else
+    if ((aPictures >> 30 & 1u) == 0u) vColour.rgb *= uDay;
+#endif
+    vPictures = aPictures;
+    vFirst = texelFetch(uTable, ivec2(int(aPictures & 4095u), 0), 0);
+    vOver = texelFetch(uTable, ivec2(int(aPictures >> 15 & 4095u), 0), 0);
+}
+)";
+// A picture is read point by point inside its own rectangle: each point that is read is repeated or clamped by itself and on each axis, so nothing of
+// a neighbour on the layer is.
+const char* const kCardFragmentShader = R"(
+in vec4 vUv, vColour;
+flat in uvec4 vFirst, vOver;
+flat in uint vPictures;
+out vec4 fragColor;
+uniform sampler2DArray uLayers;
+uniform uint uAlphaReference;
+int Inside(int at, int size, bool clamped) {
+    if (clamped) return clamp(at, 0, size - 1);
+    return at < 0 ? at + size : (at >= size ? at - size : at);
+}
+vec4 Point(uvec4 picture, uint how, ivec2 at) {
+    ivec2 inside = ivec2(Inside(at.x, int(picture.z), (how & 1u) != 0u), Inside(at.y, int(picture.w), (how & 2u) != 0u));
+    return texelFetch(uLayers, ivec3(ivec2(picture.x & 255u, picture.x >> 8) + inside, picture.y), 0);
+}
+vec4 Read(uvec4 picture, uint how, vec2 uv) {
+    vec2 size = vec2(picture.zw);
+    if ((how & 1u) == 0u) uv.x -= floor(uv.x); else uv.x = clamp(uv.x, -1.0, 2.0);
+    if ((how & 2u) == 0u) uv.y -= floor(uv.y); else uv.y = clamp(uv.y, -1.0, 2.0);
+    if ((how & 4u) == 0u) return Point(picture, how, ivec2(floor(uv * size)));
+    vec2 place = uv * size - 0.5, low = floor(place), part = place - low;
+    part = floor(part * 256.0 + 0.5) / 256.0;   // the steps an Apple card's own filter goes by
+    ivec2 at = ivec2(low);
+    return mix(mix(Point(picture, how, at), Point(picture, how, at + ivec2(1, 0)), part.x),
+               mix(Point(picture, how, at + ivec2(0, 1)), Point(picture, how, at + ivec2(1, 1)), part.x), part.y);
+}
+void main() {
+    vec4 picture = Read(vFirst, vPictures >> 12 & 7u, vUv.xy);
+#if SIGNED
+    vec4 color = clamp(vec4(picture.rgb + vColour.rgb - 0.5, picture.a * vColour.a), 0.0, 1.0);
+#else
+    vec4 color = clamp(picture * vColour, 0.0, 1.0);
+#endif
+    if ((vPictures >> 15 & 4095u) != 0u) {
+        vec4 over = Read(vOver, vPictures >> 27 & 7u, vUv.zw);
+        color.rgb = clamp(over.rgb * over.a + color.rgb * (1.0 - over.a), 0.0, 1.0);
+    }
+#if ALPHA_TEST
+    uint a = uint(round(color.a * 255.0));
+    if (!(a ALPHA_IS uAlphaReference)) discard;
+#endif
+    fragColor = color;
+}
+)";
+// The card copies a picture itself, so its points and their alpha are what the draws read, whatever the format.
+const char* const kCardCopyVertex = "#version 330 core\nvoid main() { gl_Position = vec4(float((gl_VertexID << 1) & 2) * 2.0 - 1.0, float(gl_VertexID & 2) * 2.0 - 1.0, 0.0, 1.0); }\n";
+const char* const kCardCopyFragment = "#version 330 core\nuniform sampler2D uFrom;\nuniform ivec2 uAt;\nout vec4 color;\nvoid main() { color = texelFetch(uFrom, ivec2(gl_FragCoord.xy) - uAt, 0); }\n";
+
 GLenum Factor(eGDBlend b) {
     static const GLenum table[11] = {GL_ZERO, GL_ONE, GL_SRC_COLOR, GL_ONE_MINUS_SRC_COLOR, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
                                      GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA, GL_DST_COLOR, GL_ONE_MINUS_DST_COLOR, GL_SRC_ALPHA_SATURATE};
@@ -179,6 +257,7 @@ struct Texture {
     GLuint name = 0;
     std::uint32_t format = 0, levels = 1;
     long kb = 0;   // all levels, for the `live` row's gltex_kb
+    std::uint32_t width = 0, height = 0;
 };
 
 // The game's textures alive in GL and their size, on the scenario verb `live` row (gltex, gltex_kb): with the software
@@ -338,6 +417,9 @@ struct cGLGDriver::Impl {
     const std::uint8_t* base = nullptr;
     int error = 0;
 
+    struct Cards;
+    std::unique_ptr<Cards> cards;   // CityCards: null until it is asked for
+
     std::map<ProgramKey, GLuint> programs;
     std::unordered_map<std::uint64_t, GLuint> samplers;
     std::uint32_t draws = 0;
@@ -359,6 +441,8 @@ struct cGLGDriver::Impl {
             Texture t;
             t.format = format;
             t.levels = levels;
+            t.width = w;
+            t.height = h;
             m->Dirty();
             glGenTextures(1, &t.name);
             glBindTexture(GL_TEXTURE_2D, t.name);
@@ -375,6 +459,7 @@ struct cGLGDriver::Impl {
         void DestroySurface(std::uint32_t texId) override {
             auto it = m->textures.find(texId);
             if (it == m->textures.end()) return;
+            if (m->cards) m->cards->Gone(texId);
             m->Dirty();
             if (!m->contextGone) glDeleteTextures(1, &it->second.name);
             --LiveTextures();
@@ -385,6 +470,7 @@ struct cGLGDriver::Impl {
         bool UploadLevel(std::uint32_t texId, std::uint32_t level, std::uint32_t x, std::uint32_t y, std::uint32_t w, std::uint32_t h, const std::uint8_t* data, bool compressed) override {
             auto it = m->textures.find(texId);
             if (m->contextGone || it == m->textures.end() || level >= it->second.levels) return false;
+            if (m->cards && level == 0) m->cards->Changed(texId);
             m->Dirty();
             glBindTexture(GL_TEXTURE_2D, it->second.name);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -890,6 +976,377 @@ struct cGLGDriver::Impl {
         out[2] = float(2.0 * vx + vw) / float(width) - 1.0f;
         out[3] = float(2.0 * vy + vh) / float(height) - 1.0f;
     }
+
+    // ---- the static view in the card's memory (CityCards.h) ----
+    struct Cards final : ICityCards {
+        struct Picture : CardPlace {
+            std::uint32_t width = 1, height = 1;
+            GLuint from = 0;   // it is to be copied; 0: it is there
+        };
+        struct Program {
+            GLuint name = 0;
+            GLint alphaReference = -1, moved = -1, day = -1;
+        };
+        Impl* m;
+        const std::uint64_t serial;
+        std::vector<Picture> pictures{1};   // number 0 is none
+        std::unordered_map<std::uint32_t, std::uint32_t> numbers;   // by the game's texture
+        std::vector<std::uint32_t> todo;    // numbers that are to be copied
+        CardLayers places;
+        bool full = false;
+        std::map<int, Program> programs;
+        GLuint copy = 0, vao = 0, corners = 0, indices = 0, layers = 0, table = 0;
+        std::uint32_t layerRoom = 0, mostLayers = 0;
+        std::size_t cornerRoom = 0, indexBytes = 0;
+        std::uint32_t clip[4] = {};         // the driver's, while Record has the whole frame
+        bool clipped = false;
+        CardMove moved;
+        float day[3] = {1.0f, 1.0f, 1.0f};
+
+        explicit Cards(Impl* impl) : m(impl), serial(Next()) {}
+        static std::uint64_t Next() { static std::uint64_t made = 0; return ++made; }
+        std::uint64_t Serial() const override { return serial; }
+
+        void Record(CardTape* tape) override {
+            if (tape && !cardTape) {
+                const std::uint32_t was[4] = {m->vx, m->vy, m->vw, m->vh};
+                std::copy_n(was, 4, clip);
+                clipped = std::exchange(m->scissor, false);
+                m->vx = m->vy = 0, m->vw = m->width, m->vh = m->height;
+            } else if (!tape && cardTape) {
+                m->vx = clip[0], m->vy = clip[1], m->vw = clip[2], m->vh = clip[3], m->scissor = clipped;
+            }
+            cardTape = tape;
+        }
+        // A call of Encode, written down.
+        void Take(CardTape& tape, const StateMirror& mirror, const ProgramKey& key, unsigned primitive, const std::uint8_t* vertices, int vertexCount, const std::uint16_t* list, int listCount) {
+            const dx7::MetalRenderState dc = m->recorder.Snapshot();
+            std::uint32_t named = 0;
+            if (Refused(key, dc, primitive) || !Pictures(key.on[1], named)) return void(++tape.refused);
+            CardState state;
+            const auto small = [](auto value) { return static_cast<std::uint8_t>(value); };
+            if (mirror.blend) state.blend = 1, state.blendSource = small(mirror.blendSrc), state.blendTarget = small(mirror.blendDst);
+            if (mirror.alphaTest) state.alphaTest = 1, state.alphaFunction = small(mirror.alphaFunc & 7), state.alphaReference = small(AlphaRefByte(mirror.alphaRef));
+            if (mirror.depthTest) state.depthTest = 1, state.depthFunction = small(mirror.depthFunc), state.depthWrite = mirror.depthWrite;
+            state.isSigned = key.ops[0][0] == 8;
+            const bool lit = state.isSigned || !tape.selfLit;
+            float shade[4];   // of all the corners
+            for (int c = 0; c < 4; ++c) shade[c] = (state.isSigned && c < 3 ? dc.textureFactor[c] : dc.colorMul[c]) / (lit && c < 3 ? tape.day[state.isSigned ? 0 : c] : 1.0f);
+            for (const float value : shade)
+                if (!(value >= 0.0f && value <= 2.0f)) return void(++tape.refused);
+            if (!lit) named |= kCardSelfLit;
+            const bool decal = key.on[1], camera = decal && (dc.texMode & 8u) != 0, white = m->format == vf::V3F_T2F;
+            const std::size_t firstCorner = tape.corners.size(), firstIndex = tape.indices.size();
+            float frame[4];
+            m->ViewportTransform(frame);
+            const float *v = dc.view, *p = dc.projection;
+            tape.corners.resize(firstCorner + std::size_t(vertexCount));
+            for (int i = 0; i < vertexCount; ++i) {
+                const std::uint8_t* const vertex = vertices + std::size_t(i) * std::size_t(m->stride);
+                float at[3], uv[2][2] = {};
+                std::memcpy(at, vertex, 12);
+                const float eye[3] = {v[0] * at[0] + v[4] * at[1] + v[8] * at[2] + v[12], v[1] * at[0] + v[5] * at[1] + v[9] * at[2] + v[13],
+                                      v[2] * at[0] + v[6] * at[1] + v[10] * at[2] + v[14]};
+                CardCorner& corner = tape.corners[firstCorner + std::size_t(i)];
+                for (int a = 0; a < 3; ++a) corner.place[a] = p[a] * eye[0] + p[4 + a] * eye[1] + p[8 + a] * eye[2] + p[12 + a];
+                for (int a = 0; a < 2; ++a) corner.place[a] = corner.place[a] * frame[a] + frame[2 + a];
+                if (white || m->stride >= 24) std::memcpy(uv[0], vertex + (white ? 12 : 16), 8);
+                std::memcpy(uv[1], m->stride >= 32 ? vertex + 24 : reinterpret_cast<const std::uint8_t*>(uv[0]), 8);
+                if (camera)   // the pattern of a material: it starts at the thing, so its place is the same for this zoom and turn (SC4DrawContext::ApplyMaterial)
+                    for (int a = 0; a < 2; ++a) uv[1][a] = dc.texMat1[a] * eye[0] + dc.texMat1[4 + a] * eye[1] + dc.texMat1[8 + a] * eye[2] + dc.texMat1[12 + a];
+                std::memcpy(corner.uv, uv, sizeof uv);
+                for (int c = 0; c < 4; ++c) {
+                    const float own = white || (state.isSigned && c < 3) ? 1.0f : float(vertex[12 + c]) / 255.0f;
+                    corner.colour[c] = std::uint16_t(std::lround(own * shade[c] * 32767.5f));
+                }
+                corner.pictures = named;
+            }
+            const int count = list ? listCount : vertexCount;
+            // With culling a back side is not written: the place is the frame's own (y up, as the card winds it), so the sign of the area is what the card
+            // goes by, before it rounds the place to a part of a point. One without any area goes too: it has no point.
+            const auto put = [&](int a, int b, int c) {
+                std::uint32_t at[3] = {std::uint32_t(a), std::uint32_t(b), std::uint32_t(c)};
+                for (std::uint32_t& i : at) i = std::uint32_t(firstCorner) + (list ? list[i] : i);
+                const float *o = tape.corners[at[0]].place, *q = tape.corners[at[1]].place, *r = tape.corners[at[2]].place;
+                if (mirror.cull && (double(q[0]) - o[0]) * (double(r[1]) - o[1]) - (double(q[1]) - o[1]) * (double(r[0]) - o[0]) <= 0) return;
+                tape.indices.insert(tape.indices.end(), at, at + 3);
+            };
+            if (primitive == GL_TRIANGLES)
+                for (int i = 0; i + 2 < count; i += 3) put(i, i + 1, i + 2);
+            else
+                for (int i = 0; i + 2 < count; ++i) put(i + i % 2, i + 1 - i % 2, i + 2);   // a strip's every second one is wound the other way
+            const std::size_t written = tape.indices.size() - firstIndex;
+            if (written == 0) return tape.corners.resize(firstCorner);
+            const auto known = std::find(tape.states.begin(), tape.states.end(), state);
+            const auto number = std::uint32_t(known - tape.states.begin());
+            if (known == tape.states.end()) tape.states.push_back(state);
+            tape.runs.push_back({number, std::uint32_t(firstIndex), std::uint32_t(written)});
+        }
+        // What the shader does not draw as Encode does.
+        bool Refused(const ProgramKey& key, const dx7::MetalRenderState& dc, unsigned primitive) const {
+            static constexpr std::uint8_t kModulate[6] = {4, 2, 1, 4, 2, 1}, kSigned[6] = {8, 2, 3, 4, 2, 0}, kDecal[5] = {13, 2, 1, 2, 1};   // operation and arguments, the alpha's behind
+            if (primitive != GL_TRIANGLES && primitive != GL_TRIANGLE_STRIP) return true;
+            if (dc.projection[3] != 0.0f || dc.projection[7] != 0.0f || dc.projection[11] != 0.0f || dc.projection[15] != 1.0f) return true;
+            if (!key.on[0] || (std::memcmp(key.ops[0], kModulate, 6) != 0 && std::memcmp(key.ops[0], kSigned, 6) != 0)) return true;
+            if (key.on[1] && std::memcmp(key.ops[1], kDecal, 5) != 0) return true;
+            if ((dc.texMode & 5u) != 0) return true;   // the first picture's coordinates by the camera or a matrix
+            if (!key.on[1] || (dc.texMode & 10u) == 0) return false;
+            const float* const t = dc.texMat1;   // only a material's own: one scale, no turn
+            return (dc.texMode & 8u) == 0 || !(t[0] > 0.0f) || t[5] != -t[0] || t[1] != 0.0f || t[4] != 0.0f || t[8] != 0.0f || t[9] != 0.0f;
+        }
+        bool Pictures(bool decal, std::uint32_t& named) {
+            std::uint32_t number[2] = {}, how[2] = {};
+            for (int st = 0; st < 1 + int(decal); ++st) {
+                const StageCfg& c = m->cfg[st];
+                const Texture& t = m->textures.find(c.texture)->second;
+                if (t.width > kCardLayer || t.height > kCardLayer || (c.magFilter == 2) != (c.minFilter == 2) || (t.levels > 1 && c.mipFilter >= 2)) return false;
+                how[st] = (c.addressU == 3 ? kCardClampU : 0u) | (c.addressV == 3 ? kCardClampV : 0u) | (c.magFilter == 2 ? kCardSmooth : 0u);
+                const auto [at, isNew] = numbers.try_emplace(c.texture, std::uint32_t(pictures.size()));
+                if (isNew && !Add(t)) return numbers.erase(at), false;
+                number[st] = at->second;
+            }
+            named = CardPictures(number[0], how[0], number[1], how[1]);
+            return true;
+        }
+        bool Add(const Texture& t) {
+            if (mostLayers == 0) {
+                GLint most = 0;
+                glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &most);
+                mostLayers = std::uint32_t(std::clamp(most, 16, 1024));
+            }
+            if (full || pictures.size() > kCardMostPictures) return full = true, false;
+            CardLayers before = places;
+            const CardPlace place = places.Put(t.width, t.height);
+            if (places.Layers() > mostLayers || (places.Layers() > layerRoom && !MakeLayers())) return places = before, full = true, false;
+            todo.push_back(std::uint32_t(pictures.size()));
+            pictures.push_back({place, t.width, t.height, t.name});
+            return true;
+        }
+        // The game's texture goes: its picture stays for what names it. Another one may get the number that the game had for it.
+        void Gone(std::uint32_t texture) {
+            const auto at = numbers.find(texture);
+            if (at == numbers.end()) return;
+            pictures[at->second].from = 0;
+            numbers.erase(at);
+        }
+        void Changed(std::uint32_t texture) {
+            const auto at = numbers.find(texture);
+            if (at == numbers.end() || pictures[at->second].from != 0) return;
+            pictures[at->second].from = m->textures.find(texture)->second.name;
+            todo.push_back(at->second);
+        }
+        bool Full() const override { return full; }
+        void BeginPictures() override {
+            pictures.assign(1, {});
+            numbers.clear();
+            todo.clear();
+            places = {};
+            full = false;
+        }
+
+        static void NoErrors() { for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; ++i) {} }
+        bool Put(std::size_t at, const CardCorner* from, std::size_t count) override {
+            if (m->contextGone) return false;
+            m->Dirty();
+            NoErrors();
+            if (at + count > cornerRoom) {
+                // What is there goes by the process, once in a while: Apple's OpenGL says that it has no copy from buffer to buffer.
+                std::vector<CardCorner> there(std::min(at, cornerRoom));   // the rest is written over
+                if (!corners) glGenBuffers(1, &corners);
+                glBindBuffer(GL_ARRAY_BUFFER, corners);
+                if (!there.empty()) glGetBufferSubData(GL_ARRAY_BUFFER, 0, GLsizeiptr(there.size() * sizeof(CardCorner)), there.data());
+                const std::size_t room = at + count + (at + count) / 4;   // what an edit adds finds its place
+                glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(room * sizeof(CardCorner)), nullptr, GL_STATIC_DRAW);
+                if (glGetError() != GL_NO_ERROR) return false;
+                if (!there.empty()) glBufferSubData(GL_ARRAY_BUFFER, 0, GLsizeiptr(there.size() * sizeof(CardCorner)), there.data());
+                cornerRoom = room;
+                if (!vao) glGenVertexArrays(1, &vao);
+                glBindVertexArray(vao);
+                const auto place = [](std::size_t offset) { return reinterpret_cast<const void*>(offset); };
+                for (GLuint i = 0; i < 4; ++i) glEnableVertexAttribArray(i);
+                glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(CardCorner), place(offsetof(CardCorner, place)));
+                glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(CardCorner), place(offsetof(CardCorner, uv)));
+                glVertexAttribPointer(2, 4, GL_UNSIGNED_SHORT, GL_TRUE, sizeof(CardCorner), place(offsetof(CardCorner, colour)));
+                glVertexAttribIPointer(3, 1, GL_UNSIGNED_INT, sizeof(CardCorner), place(offsetof(CardCorner, pictures)));
+                glBindVertexArray(m->vao);
+            }
+            glBindBuffer(GL_ARRAY_BUFFER, corners);
+            glBufferSubData(GL_ARRAY_BUFFER, GLintptr(at * sizeof(CardCorner)), GLsizeiptr(count * sizeof(CardCorner)), from);
+            return true;
+        }
+        bool List(const std::vector<std::uint32_t>& list) override {
+            if (m->contextGone || !vao) return false;
+            m->Dirty();
+            NoErrors();
+            if (!indices) glGenBuffers(1, &indices);
+            glBindVertexArray(vao);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
+            indexBytes = list.size() * sizeof list[0];
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(indexBytes), list.data(), GL_DYNAMIC_DRAW);
+            glBindVertexArray(m->vao);
+            return glGetError() == GL_NO_ERROR;
+        }
+        void Look(const CardMove& by, const float (&light)[3]) override {
+            moved = by;
+            std::copy_n(light, 3, day);
+        }
+
+        static GLuint Link(const std::string& vertex, const std::string& fragment) {
+            const GLuint vs = Compile(GL_VERTEX_SHADER, vertex), fs = Compile(GL_FRAGMENT_SHADER, fragment), p = glCreateProgram();
+            glAttachShader(p, vs);
+            glAttachShader(p, fs);
+            glLinkProgram(p);
+            glDeleteShader(vs);
+            glDeleteShader(fs);
+            return p;
+        }
+        // Layers for all the pictures there are, those that are there kept. False: the card has no memory for more, and all is as it was; no more is asked for until Drop.
+        bool MakeLayers() {
+            const std::uint32_t room = std::min(std::bit_ceil(std::max(places.Layers(), 16u)), mostLayers);
+            m->Dirty();
+            NoErrors();
+            glActiveTexture(GL_TEXTURE0);
+            if (!layers) {   // the table of their places comes with the first ones
+                glGenTextures(1, &table);
+                glBindTexture(GL_TEXTURE_2D, table);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16UI, kCardMostPictures + 1, 1, 0, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, nullptr);
+            }
+            GLuint larger = 0;
+            glGenTextures(1, &larger);
+            glBindTexture(GL_TEXTURE_2D_ARRAY, larger);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, 0);
+            glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, kCardLayer, kCardLayer, GLsizei(room), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            if (layers) {
+                GLuint fbo[2] = {};
+                glGenFramebuffers(2, fbo);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo[0]);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo[1]);
+                glDisable(GL_SCISSOR_TEST);
+                for (std::uint32_t i = 0; i < std::min(layerRoom, room); ++i) {
+                    glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, layers, 0, GLint(i));
+                    glFramebufferTextureLayer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, larger, 0, GLint(i));
+                    glBlitFramebuffer(0, 0, kCardLayer, kCardLayer, 0, 0, kCardLayer, kCardLayer, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                }
+                glDeleteFramebuffers(2, fbo);
+                glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
+            }
+            if (glGetError() != GL_NO_ERROR) {
+                NoErrors();
+                glDeleteTextures(1, &larger);
+                if (!layers) glDeleteTextures(1, &table), table = 0;
+                mostLayers = layerRoom;
+                return false;
+            }
+            if (layers) glDeleteTextures(1, &layers);
+            layers = larger;
+            layerRoom = room;
+            return true;
+        }
+        void CopyPictures() {
+            if (todo.empty()) return;
+            m->Dirty();
+            glActiveTexture(GL_TEXTURE0);
+            if (!copy) copy = Link(kCardCopyVertex, kCardCopyFragment);
+            glUseProgram(copy);
+            glUniform1i(glGetUniformLocation(copy, "uFrom"), 0);
+            const GLint uAt = glGetUniformLocation(copy, "uAt");
+            GLuint fbo = 0;
+            glGenFramebuffers(1, &fbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+            for (const GLenum off : {GL_BLEND, GL_DEPTH_TEST, GL_CULL_FACE, GL_SCISSOR_TEST}) glDisable(off);
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glBindVertexArray(vao);   // no corner is read
+            glBindSampler(0, m->DefaultSampler());
+            for (const std::uint32_t number : todo) {
+                Picture& p = pictures[number];
+                if (p.from == 0) continue;
+                glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, layers, 0, GLint(p.layer));
+                glViewport(GLint(p.x), GLint(p.y), GLsizei(p.width), GLsizei(p.height));
+                glBindTexture(GL_TEXTURE_2D, std::exchange(p.from, 0));
+                glUniform2i(uAt, GLint(p.x), GLint(p.y));
+                glDrawArrays(GL_TRIANGLES, 0, 3);
+            }
+            todo.clear();
+            glDeleteFramebuffers(1, &fbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
+            std::vector<std::uint16_t> rows((kCardMostPictures + 1) * 4);
+            for (std::size_t i = 1; i < pictures.size(); ++i) {
+                const Picture& p = pictures[i];
+                const std::uint32_t row[4] = {p.x | p.y << 8, p.layer, p.width, p.height};
+                std::copy_n(row, 4, rows.begin() + std::ptrdiff_t(i * 4));
+            }
+            glBindTexture(GL_TEXTURE_2D, table);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kCardMostPictures + 1, 1, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, rows.data());
+        }
+        const Program& ProgramOf(const CardState& state) {
+            Program& p = programs[int(state.isSigned) | (state.alphaTest ? int(state.alphaFunction) + 1 : 0) << 1];
+            if (p.name) return p;
+            static const char* const kIs[8] = {"!= a && a ==", "<", "==", "<=", ">", "!=", ">=", "== a || a =="};   // never and always
+            const std::string defines = std::string("#version 330 core\n#define SIGNED ") + (state.isSigned ? "1" : "0") + "\n#define ALPHA_TEST " + (state.alphaTest ? "1" : "0") +
+                                        "\n#define ALPHA_IS " + kIs[state.alphaFunction] + "\n";
+            p.name = Link(defines + kCardVertexShader, defines + kCardFragmentShader);
+            glUseProgram(p.name);
+            glUniform1i(glGetUniformLocation(p.name, "uLayers"), 0);
+            glUniform1i(glGetUniformLocation(p.name, "uTable"), 1);
+            p.alphaReference = glGetUniformLocation(p.name, "uAlphaReference");
+            p.moved = glGetUniformLocation(p.name, "uMoved");
+            p.day = glGetUniformLocation(p.name, "uDay");
+            return p;
+        }
+        void Draw(const CardRun* runs, std::size_t count, const std::vector<CardState>& states) override {
+            if (m->contextGone || !vao || count == 0) return;
+            CopyPictures();
+            for (const CardState& state : states) ProgramOf(state);
+            m->Dirty();
+            GLuint looks = 0;
+            for (std::size_t i = 0; i < count; ++i) {
+                const CardState& from = states[runs[i].state];
+                const Program& program = ProgramOf(from);
+                StateMirror state;
+                state.blend = from.blend != 0, state.blendSrc = from.blendSource, state.blendDst = from.blendTarget;
+                state.depthTest = from.depthTest != 0, state.depthFunc = from.depthFunction, state.depthWrite = from.depthWrite != 0;
+                state.cull = false;
+                m->SyncState(state, program.name);
+                if (i == 0) {
+                    glBindVertexArray(vao);
+                    glActiveTexture(GL_TEXTURE1);
+                    glBindTexture(GL_TEXTURE_2D, table);
+                    glBindSampler(1, 0);
+                    glActiveTexture(GL_TEXTURE0);
+                    glBindTexture(GL_TEXTURE_2D_ARRAY, layers);
+                    glBindSampler(0, 0);
+                }
+                if (looks != program.name) looks = program.name, glUniformMatrix4x3fv(program.moved, 1, GL_TRUE, moved.add[0]), glUniform3fv(program.day, 1, day);
+                if (from.alphaTest) glUniform1ui(program.alphaReference, from.alphaReference);
+                glDrawElements(GL_TRIANGLES, GLsizei(runs[i].count), GL_UNSIGNED_INT, reinterpret_cast<const void*>(std::size_t(runs[i].first) * 4));
+                ++m->draws;
+            }
+            m->Dirty();
+        }
+        void Drop() override {
+            BeginPictures();
+            if (!m->contextGone) {
+                m->Dirty();
+                for (const auto& [key, program] : programs) glDeleteProgram(program.name);
+                if (copy) glDeleteProgram(copy);
+                if (vao) glDeleteVertexArrays(1, &vao);
+                for (const GLuint buffer : {corners, indices}) if (buffer) glDeleteBuffers(1, &buffer);
+                for (const GLuint texture : {layers, table}) if (texture) glDeleteTextures(1, &texture);
+            }
+            programs.clear();
+            copy = vao = corners = indices = layers = table = 0;
+            layerRoom = mostLayers = 0;
+            cornerRoom = indexBytes = 0;
+        }
+        CardBytes Bytes() const override { return {cornerRoom * sizeof(CardCorner), indexBytes, std::size_t(layerRoom) * kCardLayer * kCardLayer * 4}; }
+    };
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -956,6 +1413,11 @@ IBackingStore* cGLGDriver::BackingStore() { GL_ON_MAIN(); return &impl_->store; 
 IViewEffects* cGLGDriver::ViewEffects() { GL_ON_MAIN(); return &impl_->effects; }
 
 std::uint32_t cGLGDriver::DrawCalls() const { GL_ON_MAIN(); return impl_->draws; }
+ICityCards* cGLGDriver::CityCards() { GL_ON_MAIN();
+    if (impl_->contextGone) return nullptr;
+    if (!impl_->cards) impl_->cards = std::make_unique<Impl::Cards>(impl_.get());
+    return impl_->cards.get();
+}
 void cGLGDriver::DetachContext() { GL_ON_MAIN(); impl_->contextGone = true; }
 std::uint32_t cGLGDriver::PipelineCount() const { GL_ON_MAIN(); return static_cast<std::uint32_t>(impl_->programs.size()); }
 
@@ -1288,6 +1750,7 @@ void cGLGDriver::Encode(unsigned primitive, const std::uint8_t* vertices, int ve
                                      std::uint8_t(c.alphaOp), std::uint8_t(c.alphaArg1), std::uint8_t(c.alphaArg2)};
         std::memcpy(key.ops[st], ops, 6);
     }
+    if (cardTape) return s.cards->Take(*cardTape, mirror_, key, primitive, vertices, vertexCount, indices, indexCount);
     if (s.lastProgram == 0 || std::memcmp(&key, &s.lastKey, sizeof key) != 0) {
         s.lastProgram = s.Program(key);
         s.lastInfo = &s.programInfo[s.lastProgram];
