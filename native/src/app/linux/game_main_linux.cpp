@@ -2708,6 +2708,25 @@ std::vector<std::uint8_t> G2Picture(sc4::cSC43DRender& render, const char* name,
     if (fault) picture.clear();
     return picture;
 }
+// What a picture is made of: the processor's and the card's time of each part, which ends at its mark. The card is through with one before the next begins.
+struct G2Parts {
+    GLuint query = 0;
+    double begun = 0.0;
+    std::vector<std::pair<std::string, std::array<std::vector<double>, 2>>> of;
+    void Begin() { glBeginQuery(GL_TIME_ELAPSED, query), begun = platform::PerfNowMs(); }
+    void End(const char* part) {
+        const double took = platform::PerfNowMs() - begun;
+        glEndQuery(GL_TIME_ELAPSED);
+        glFinish();
+        GLuint64 card = 0;
+        glGetQueryObjectui64v(query, GL_QUERY_RESULT, &card);
+        auto at = std::ranges::find(of, part, [](const auto& one) { return one.first; });
+        if (at == of.end()) at = of.insert(at, {part, {}});
+        at->second[0].push_back(took), at->second[1].push_back(double(card) / 1e6);
+    }
+} g2Parts;
+double G2Median(std::vector<double>& of) { return std::ranges::sort(of), (of[(of.size() - 1) / 2] + of[of.size() / 2]) / 2; }
+
 // With the city. same NAME: the settled view as the base has it, as ever twice, and by a base written down anew; point by point. time N: N pictures of
 // each kind, by turns. uses yes|no: who draws the static view now. mem: what the base holds.
 void G2Base(std::istream& words) {
@@ -2769,7 +2788,8 @@ void G2Base(std::istream& words) {
                 if (way.stale == 2) base->AllStale();
                 if (way.stale == 1) {   // of the middle half of what is sent
                     const auto within = [&seed](int from, int to) { seed = seed * 1103515245u + 12345u; return from + (to - from) / 4 + int((seed >> 16) % std::uint32_t(std::max(1, (to - from) / 2))); };
-                    const int x = within(sent.reach.x0, sent.reach.x1), z = within(sent.reach.z0, sent.reach.z1);
+                    const int last = static_cast<int>(sent.dimension) - 1;   // (the reach has no end once all of the city is sent)
+                    const int x = within(sent.reach.x0, std::min(sent.reach.x1, last)), z = within(sent.reach.z0, std::min(sent.reach.z1, last));
                     base->ListChanged(std::uint32_t(x) * std::uint32_t(sent.dimension) + std::uint32_t(z));
                 }
                 glFinish();
@@ -2786,13 +2806,29 @@ void G2Base(std::istream& words) {
                 const double values[] = {work.updateMs, work.drawMs, plot, double(card) / 1e6, whole};
                 for (std::size_t v = 0; v < std::size(kNames); ++v) way.of[v].push_back(values[v]);
             }
+        g2Parts.query = query;
+        for (const bool rests : {true, false}) {
+            for (int turn = -3; turn < times; ++turn) {
+                if (turn == 0) g2Parts.of.clear();
+                glFinish();
+                sc4::cSC43DRender::pictureMark = [](const char* part) { g2Parts.End(part), g2Parts.Begin(); };
+                g2Parts.Begin();
+                G2Draw(*render, rests);
+                g2Parts.End("windows");
+                sc4::cSC43DRender::pictureMark = nullptr;
+            }
+            std::printf("g2base: parts %s pictures %d", rests ? "today" : "base", times);
+            for (auto& [part, of] : g2Parts.of) std::printf(" %s %zu %.2f %.2f", part.c_str(), of[0].size(), G2Median(of[0]), G2Median(of[1]));   // how often, the processor, the card
+            std::printf("\n");
+        }
+        g2Parts.of.clear();
         glDeleteQueries(1, &query);
         for (Way& way : ways) {
             std::printf("g2base: timed %s pictures %d faults %d", way.name, way.pictures, way.faults);
             for (std::size_t v = 0; v < std::size(kNames); ++v) {
                 std::vector<double>& of = way.of[v];
-                std::ranges::sort(of);
-                std::printf(" %s %.2f %.2f %.2f", kNames[v], (of[(of.size() - 1) / 2] + of[of.size() / 2]) / 2, of[(of.size() * 95 + 99) / 100 - 1], of.back());   // the median, the 95th percentile, the longest
+                const double median = G2Median(of);
+                std::printf(" %s %.2f %.2f %.2f", kNames[v], median, of[(of.size() * 95 + 99) / 100 - 1], of.back());   // the median, the 95th percentile, the longest
             }
             std::printf("\n");
         }
@@ -2814,9 +2850,11 @@ bool G2Wait(std::istream& words) {
     const auto day = [] { return !platform::OwnsCityLock() ? native::g_shownCity.Now().dateNumber : native::NativeSimDayNumber(); };
     const std::uint32_t start = day();
     const double begin = platform::PerfNowMs(), end = begin + (what == "days" ? 240000 : amount);
-    double first = -1.0, last = -1.0;
+    double first = -1.0, last = -1.0, came = -1.0, firstTook = 0.0;   // came: the first packet of the static view
     std::size_t written = 0, updates = 0;
-    std::vector<double> pictures, blockMs;
+    std::vector<double> pictures, blockMs, drawMs, redrawn;
+    const auto sent = [render] { return render->Statics() ? render->Statics()->drawing.link.Current().body.sentBytes : 0; };
+    const std::uint64_t had = sent();
     sc4::cSC43DRender::baseRests = how == "rest";
     if (what == "days") render->baseWork = {};
     while (platform::PerfNowMs() < end && (what != "days" || day() - start < std::uint32_t(amount))) {
@@ -2825,17 +2863,19 @@ bool G2Wait(std::istream& words) {
         const double now = platform::PerfNowMs();
         pictures.push_back(now - before);
         const auto work = std::exchange(render->baseWork, {});
-        if (work.written != 0) written += work.written, ++updates, first = first < 0.0 ? now - marked : first, last = now - marked, blockMs.push_back(work.updateMs);
+        if (came < 0.0 && sent() != had) came = now - marked;
+        if (work.written != 0 && first < 0.0) first = now - marked, firstTook = now - before;
+        if (work.written != 0) written += work.written, ++updates, last = now - marked, blockMs.push_back(work.updateMs), drawMs.push_back(work.drawMs), redrawn.push_back(now - before);
         Nap();
     }
     sc4::cSC43DRender::baseRests = false;
     const std::uint32_t passed = day() - start;
-    std::ranges::sort(pictures), std::ranges::sort(blockMs);
+    for (auto* of : {&pictures, &blockMs, &drawMs, &redrawn}) std::ranges::sort(*of);
     const auto at = [](const std::vector<double>& of, int percent) { return of.empty() ? 0.0 : of[(of.size() * std::size_t(percent) + 99) / 100 - 1]; };
     if (what == "days")
-        std::printf("g2base: days %u of %d %s pictures %zu median %.2f p95 %.2f p99 %.2f longest %.2f seconds %.1f blocks %zu updates %zu updatemedian %.2f updatelongest %.2f\n", passed, amount, how == "rest" ? "today" : "base", pictures.size(),
-                    at(pictures, 50), at(pictures, 95), at(pictures, 99), at(pictures, 100), (platform::PerfNowMs() - begin) / 1000.0, written, updates, at(blockMs, 50), at(blockMs, 100));
-    else std::printf("g2base: edit blocks %zu updates %zu first %.1f last %.1f ms\n", written, updates, first, last);
+        std::printf("g2base: days %u of %d %s pictures %zu median %.2f p95 %.2f p99 %.2f longest %.2f seconds %.1f blocks %zu updates %zu updatemedian %.2f updatelongest %.2f drawmedian %.2f withmedian %.2f\n", passed, amount, how == "rest" ? "today" : "base", pictures.size(),
+                    at(pictures, 50), at(pictures, 95), at(pictures, 99), at(pictures, 100), (platform::PerfNowMs() - begin) / 1000.0, written, updates, at(blockMs, 50), at(blockMs, 100), at(drawMs, 50), at(redrawn, 50));
+    else std::printf("g2base: edit blocks %zu updates %zu first %.1f last %.1f ms came %.1f picture %.1f\n", written, updates, first, last, came, firstTook);
     return what != "days" || passed >= std::uint32_t(amount);
 }
 

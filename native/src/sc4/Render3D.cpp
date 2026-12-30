@@ -4511,6 +4511,7 @@ bool cSC43DRender::DrawKept() {
                                clickedAt_ > 0.0 ? platform::PerfNowMs() - clickedAt_ : 0.0, FarNote(drawnControl_->Look().zoom).c_str());
         clickedAt_ = -1.0;
     }
+    MarkPicture("moving");
     ApplyViewEffects();
     if (further) drawnControl_->SetViewTargetPosition(*further);
     return true;
@@ -5561,6 +5562,7 @@ void cSC43DRender::Draw() {
     if (!turnOver) SettleShake();
     drawContext_->SetViewUpdateReason(kViewUpdateNone);
     if (!turnOver) inDraw_ = false;
+    MarkPicture("moving");
     ApplyViewEffects();
 }
 
@@ -5643,18 +5645,23 @@ void cSC43DRender::DrawStaticPart(bool cleanup, bool dirty, bool inParts) {
             staticViewDrawn = true;
         }
     } else {
+        MarkPicture("clear");
         if (settings.StaticViewRedrawOnViewportChange() && !inParts) {
             drawContext_->SetViewPass(0);
             for (const ViewObjectInfo& info : viewObjectLists_[3]) {
                 if (info.object) info.object->DrawViewObject(*drawContext_);
             }
+            MarkPicture("terrain");
             DrawStaticView();
+            MarkPicture("static");
             drawContext_->SetViewPass(2);
             for (const ViewObjectInfo& info : viewObjectLists_[2]) {
                 if (info.object) info.object->DrawViewObject(*drawContext_);
             }
+            MarkPicture("water");
         }
         backingStoreValid_ = SaveBackingStore();
+        MarkPicture("store");
         if ((storeLit_ = drawContext_->SceneLight() != nullptr)) storeLight_ = ground_->Day();   // port: the sweep's
     }
     if (!staticViewDrawn) {
