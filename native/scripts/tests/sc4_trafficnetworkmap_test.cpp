@@ -305,6 +305,10 @@ void InitStreet(FakeOccupant& occupant, std::uint32_t x, std::uint32_t z) {
 }  // namespace
 
 int main() {
+    {   // a position that is not a number (a damaged save) counts as 0, or the sort of a save's entries would break
+        struct Broken { void GetPosition(float (&at)[3]) { at[0] = __builtin_nanf(""); at[1] = 2.0f; at[2] = 3.0f; } } broken;
+        CHECK(platform::PositionKey(&broken) == (std::array<float, 3>{3.0f, 0.0f, 2.0f}));
+    }
     Host host;
     TrafficNetworkMapTuning tuning;
     tuning.stoplightPeriodA = 10.0f;

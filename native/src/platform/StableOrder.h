@@ -62,6 +62,8 @@ template <class Occupant>
 std::array<float, 3> PositionKey(Occupant* occupant) {
     float xyz[3] = {0.0f, 0.0f, 0.0f};
     if (occupant) occupant->GetPosition(xyz);
+    for (float& value : xyz)
+        if (value != value) value = 0.0f;   // not a number, from a damaged save: it would break the sort
     return {xyz[2], xyz[0], xyz[1]};
 }
 
