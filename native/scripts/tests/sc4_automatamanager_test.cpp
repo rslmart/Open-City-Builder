@@ -101,6 +101,7 @@ struct FakeAutomaton final : IAutomataAutomaton {
     bool hasState = true;
     std::uint32_t foundState = 0, pushedState = 0;
     bool pushOk = true;
+    std::vector<FakeAutomaton*>* pushLog = nullptr;
     bool tickResult = true;
     int ticks = 0;
     int placedOccupantCalls = 0;
@@ -143,6 +144,7 @@ struct FakeAutomaton final : IAutomataAutomaton {
     void* FindState(std::uint32_t state) override { return foundState == state ? this : nullptr; }
     bool PushState(std::uint32_t state, void*, float, bool, std::uint32_t, std::uint32_t, const void*) override {
         pushedState = state;
+        if (pushLog) pushLog->push_back(this);
         return pushOk;
     }
     std::uint8_t GetPriority() override { return priority; }
@@ -1185,6 +1187,23 @@ int main() {
         CHECK(manager->ChaseAutomaton(0x1402, 30.0f, &target, true));
         CHECK(manager->ChaseAutomaton(0x1402, 5.0f, &target, true) == false);   // outside the radius
         CHECK(manager->ChaseAutomaton(0x9999, 30.0f, &target, false) == false);
+        manager->DestroyAutomata();
+    }
+    {   // a group chase takes the automata in the order they were added, not the address order of the candidate set
+        FakeAutomaton police[8], target;
+        std::vector<FakeAutomaton*> added, chased;
+        for (int i : {3, 0, 6, 1, 7, 4, 2, 5}) {
+            police[i].occupant.groups = {0x1402};
+            police[i].position[0] = 10.0f;   // all equally near
+            police[i].pushLog = &chased;
+            manager->AddAutomaton(&police[i]);
+            added.push_back(&police[i]);
+        }
+        CHECK(manager->ChaseAutomaton(0x1402, 30.0f, &target, true));
+        CHECK(chased == added);
+        chased.clear();
+        CHECK(manager->ChaseAutomaton(0x1402, 30.0f, &target, false));
+        CHECK(chased.size() == 1 && chased[0] == added[0]);   // a tie goes to the first added
         manager->DestroyAutomata();
     }
 

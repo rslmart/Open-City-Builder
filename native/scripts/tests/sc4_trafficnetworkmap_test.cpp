@@ -236,6 +236,7 @@ struct Host : ITrafficNetworkMapHost {
     void MakeTunnelPaths(ITrafficNetworkMapPathInfo*, ITrafficNetworkMapOccupant*, ITrafficNetworkMapOccupant*) override {}
     // every cISC4Occupant of this test is a FakeBase; a piece read back from a file is found by its tag
     std::vector<FakeOccupant*> pieces;
+    std::vector<ITrafficNetworkMapOccupant*> asked;   // the pieces in the order a read asks for them
     ITrafficNetworkMapOccupant* AsMapOccupant(cISC4Occupant* occupant) override;
 };
 
@@ -273,7 +274,10 @@ ITrafficNetworkMapOccupant* Host::AsMapOccupant(cISC4Occupant* occupant) {
     auto* base = static_cast<FakeBase*>(occupant);
     FakeOccupant* found = base->owner;
     if (!found && base->tag < pieces.size()) found = pieces[base->tag];
-    if (found) found->AddRef();
+    if (found) {
+        found->AddRef();
+        asked.push_back(found);
+    }
     return found;
 }
 
@@ -937,6 +941,51 @@ int main() {
             seg->Release();
         }
         CHECK(!first.empty() && second == first);
+
+        // the record lists the intersections by position, whatever order the map (keyed by address) walks them in
+        {
+            FakeOccupant junctions[6];
+            host.pieces.clear();
+            cSC4TrafficNetworkMap lights(&host, &tuning);
+            CHECK(lights.Init());
+            for (std::uint32_t i = 0; i < 6; ++i) {
+                junctions[i].base.tag = i;
+                host.pieces.push_back(&junctions[i]);
+                InitStreet(junctions[i], 1 + 2 * (i % 3), 1 + 2 * (i / 3));
+                junctions[i].pathInfo.intersections[kPathTypeCar] = true;
+                CHECK(lights.HandleNetworkOccupantUsable(&junctions[i], false));
+            }
+            CHECK(lights.GetIntersectionMap().size() == 6);
+            // positions against the map's walk: z first (falling along it), x only between equal z
+            std::vector<ITrafficNetworkMapOccupant*> expectedOrder;
+            float z = 6.0f;
+            for (const auto& entry : lights.GetIntersectionMap()) {
+                float* position = static_cast<FakeBase*>(entry.first->AsOccupant())->position;
+                position[0] = 100.0f - z;
+                position[2] = z;
+                z -= 1.0f;
+                expectedOrder.insert(expectedOrder.begin(), entry.first);
+            }
+            CHECK(save(lights, path, key));
+            cSC4TrafficNetworkMap loaded(&host, &tuning);
+            host.asked.clear();
+            if (sc4::cSC4DBSegment* seg = open(path, false)) {
+                CHECK(seg->LoadClassObjects(0x41));
+                sc4::cISC4DBSegmentIStream* is = nullptr;
+                CHECK(seg->OpenIStream(key, &is));
+                if (is) {
+                    CHECK(loaded.Read(*is));
+                    seg->CloseIStream(is);
+                    is->Release();
+                }
+                seg->Close();
+                seg->Release();
+            }
+            CHECK(host.asked.size() == 12);   // the six tiles, then the six intersections
+            if (host.asked.size() == 12) CHECK(std::equal(expectedOrder.begin(), expectedOrder.end(), host.asked.begin() + 6));
+            loaded.Shutdown();
+            lights.Shutdown();
+        }
         unlink(path.c_str());
         unlink(again.c_str());
         sc4::SetSerializableFactory(nullptr);
