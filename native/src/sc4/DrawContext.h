@@ -152,6 +152,7 @@ public:
     // Port (built-in mod "simthread"): what GetModelLight asks the model's owner, and a number that moves whenever a model's light may.
     virtual scene::ModelShadow ShadowOf(cIGZUnknown*) { return scene::ModelShadow::Model; }
     virtual std::uint64_t ModelLightRevision() const { return 0; }
+    virtual bool HillShadows() const { return false; }   // built-in mod "modernbase": the hills shade the models, else the slope they stand on does
 };
 
 // cS3DMeshBuilder (unrecovered; the debug box mesh DrawBoundingBox builds, 0x1001c5c4c..0x1001c6139).

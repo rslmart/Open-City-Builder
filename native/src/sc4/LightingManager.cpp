@@ -194,6 +194,7 @@ public:
     }
     scene::ModelShadow ShadowOf(cIGZUnknown* owner) override { return manager_->ShadowOf(owner); }
     std::uint64_t ModelLightRevision() const override { return manager_->ModelLightRevision(); }
+    bool HillShadows() const override { return manager_->HillShadowsEnabled(); }
 
 private:
     sc4::cSC4LightingManager* manager_;

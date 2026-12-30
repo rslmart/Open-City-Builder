@@ -586,6 +586,8 @@ struct NoSurfaces final : gd::ITextureBackend {
 };
 
 struct FakeLighting final : IS4LightingManager {
+    bool hills = false;
+    bool HillShadows() const override { return hills; }
     int globals = 0, asked = 0;
     std::uint64_t revision = 0;
     const scene::GroundDrawing* scene = nullptr;   // the light the drawing has a copy of: this one gives the same
@@ -5025,7 +5027,7 @@ int main() {
         sc4::cSC4CameraControl::SetDevicePixelScale(scale);
     }
 
-    // ---- built-in mod "modernbase": the static view of the two farthest zooms by day comes from the card, and a block of it is written down again only
+    // ---- built-in mod "modernbase": the static view of the two farthest zooms comes from the card, and a block of it is written down again only
     // when it is stale; every other view is drawn as ever. Off: the driver is not even asked. Without and beside the simulation thread ------
     for (const int way : {0, 1, 2}) {   // off, on, on with the thread's scene
         platform::MarkMainThread();
@@ -5109,10 +5111,18 @@ int main() {
             view(2, 1);
             CHECK(look(true).draws == 0 && driver.cardDraws == 0);      // not this zoom
             view(1, 1);
-            host.lighting->global = {0.5f, 0.5f, 0.6f};
-            CHECK(look(true).draws == 0 && driver.plain != 0);          // no day
-            host.lighting->global = {1.0f, 1.0f, 1.0f};
             CHECK(look(true).card);
+            host.lighting->global = {0.5f, 0.5f, 0.75f};
+            CHECK(fromCard(look(true), 0) && driver.day[0] == 0.5f && driver.day[2] == 0.75f);   // the light changes: nothing is written down
+            put(2, 5.0f);
+            CHECK(render->MoveModel(&models[2]) && fromCard(look(true), 3));
+            host.lighting->global = {1.0f, 1.0f, 1.0f};
+            CHECK(fromCard(look(true), 0) && driver.day[0] == 1.0f);
+            host.lighting->global.y = 0.0f;
+            CHECK(look(true).draws == 0 && driver.plain != 0);          // no light to tell it from
+            host.lighting->global.y = 1.0f;
+            host.lighting->hills = true;                                // the models have another shade of their own
+            CHECK(fromCard(look(true), 12) && fromCard(look(true), 0));
             driver.offers = false;
             CHECK(look(true).draws == 0 && driver.plain != 0);          // another driver
             driver.offers = true;

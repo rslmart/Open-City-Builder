@@ -180,7 +180,7 @@ int main() {
     });
     CHECK(lab.tape.refused == 1 && lab.tape.runs.size() == 1 && lab.tape.corners.size() == 4);
 
-    // The view scrolls and the daylight changes: the corners stay as they were written down, at another light. One lights itself.
+    // The view scrolls and the daylight changes: the corners stay as they were written down, at night. One lights itself; one takes the light's red only.
     const auto lit = [&](float light) {
         return [&, light] {
             lab.Stage(0, pictures[0], true, false, false);
@@ -188,6 +188,9 @@ int main() {
             lab.Quad(40, 40, 100, 0, 1);
             driver.ColorMultiplier(0.7f, 0.6f, 0.5f), lab.tape.selfLit = true;
             lab.Quad(150, 60, 100, 0, 1);
+            const float factor[4] = {0.7f * light, 0.4f * light, 0.55f * light, 1.0f};
+            driver.TexEnv(0, 0, factor), driver.SetCombiner(gd::cGDCombiner{{3, 0, 2, 0, 1, 0, 3, 0}}, 0);
+            lab.Quad(50, 120, 60, 0, 1);
             driver.ColorMultiplier(1, 1, 1);
         };
     };
@@ -197,8 +200,8 @@ int main() {
         moved[12] += x * 2.0f / kWide, moved[13] -= y * 2.0f / kHigh;
         driver.MatrixMode(1), driver.LoadMatrix(moved);
     };
-    lab.tape.day[0] = 1.0f, lab.tape.day[1] = 0.9f, lab.tape.day[2] = 0.8f;
-    lab.Write(lit(1.0f));
+    lab.tape.day[0] = 0.3f, lab.tape.day[1] = 0.3f * 0.9f, lab.tape.day[2] = 0.3f * 0.8f;
+    lab.Write(lit(0.3f));
     const float day[3] = {0.8f, 0.8f * 0.9f, 0.8f * 0.8f};
     at(24, -10), lab.Clear(), lit(0.8f)(), lab.Read(lab.frames[0]);
     at(0, 0), lab.Clear();

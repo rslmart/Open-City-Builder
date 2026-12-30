@@ -725,7 +725,7 @@ public:
     void EnableMovers(IMoverModels& models);
     cMoverScene* Movers() const { return movers_.get(); }
     cStaticScene* Statics() const { return statics_.get(); }   // the static view's, with it
-    // Port (built-in mod "modernbase", render/scene/CityBase.h): the two farthest zooms' static view stays on the card, by day. After EnableMovers, if
+    // Port (built-in mod "modernbase", render/scene/CityBase.h): the two farthest zooms' static view stays on the card. After EnableMovers, if
     // that is called at all. It stays off where the driver has nothing of the kind.
     void EnableBase(IMoverModels& models);
     scene::CityBase* Base();

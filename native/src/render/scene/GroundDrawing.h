@@ -221,6 +221,7 @@ public:
     std::uint64_t LightRevision() const { return lightRevision_; }
     void TakeLight(std::uint64_t revision) { lightRevision_ = light_ ? revision : 0; }   // read on to this one
     cS3DVector3 GlobalLight() const { return Shown().global; }
+    bool HillShadows() const { return Shown().hillShadows; }
     Daylight Day() const {
         if (holds_) return heldDay_;
         Daylight day = light_ ? light_->day : Daylight{};

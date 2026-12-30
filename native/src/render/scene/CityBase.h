@@ -1,10 +1,13 @@
-// The static view that stays on the card (built-in mod "modernbase", port), as the two farthest zooms draw it by day. The quadrants of the renderer's
+// The static view that stays on the card (built-in mod "modernbase", port), as the two farthest zooms draw it. The quadrants of the renderer's
 // grid are taken together in blocks; what a block's things draw is written down as corners (render/gd/CityCards.h) and stays until one of them is
 // another, comes, goes or moves, its picture arrives late, or the ground under it changes. All blocks together have one list, in today's order: by
 // render pass, texture and depth. A block that is written down anew takes its things out of the list and puts the new ones in at their places.
 //
 // Everything is written down by one camera, that of the picture that began it all, so that what lies on each other in two blocks has the same depth
 // to the last bit. A view that scrolls moves it as a whole. Another zoom, turn or tilt makes every block stale.
+//
+// The daylight is not in the corners (CardTape::day): another hour or month draws them again as they are. A house that lights its windows is a thing
+// that changes: at nightfall the city switches a few of them every fifth of a second, for minutes in a big one.
 //
 // What no corner can carry has a place in the list too: there it is drawn as ever, by whoever drew it before.
 #pragma once

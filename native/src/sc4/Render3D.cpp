@@ -3855,6 +3855,7 @@ struct cSC43DRender::BaseView {
     // What they were written down with: the camera of the first picture since all of them were stale,
     s3d::cS3DCamera camera;
     int zoom = -1, rotation = -1;
+    bool hills = false;           // ... whether the hills shade the models (a setting),
     scene::ViewProjection view;   // ... its view, as the patterns of materials ask for it,
     float projection[4] = {};     // ... and its depth
     bool missed = false;          // a thing without a record was told
@@ -4090,10 +4091,11 @@ void cSC43DRender::EnableBase(IMoverModels& models) {
     statics_->drawing.listener = &base_->blocks;
 }
 
-// Day: the light is the full one or nearly. (What the corners have in them is without it, so it could be any at which no model has its night look.)
+// At any daylight: what the corners have in them is without it. Only where one of its colours is as good as none (a tint) nothing could be told from them.
 bool cSC43DRender::BaseDraws() const {
-    constexpr float kDay = 0.98f;
-    return base_ && !base_->off && !baseRests && drawContext_->Zoom() <= 1 && lightingEnabled_ && drawContext_->Daylight().x >= kDay && mbBackingStoreEnabled && !preview_ && !DrawsRegionPicture() &&
+    constexpr float kLeast = 1.0f / 64.0f;
+    const cS3DVector3 day = drawContext_->Daylight();
+    return base_ && !base_->off && !baseRests && drawContext_->Zoom() <= 1 && lightingEnabled_ && std::min({day.x, day.y, day.z}) >= kLeast && mbBackingStoreEnabled && !preview_ && !DrawsRegionPicture() &&
            !drawContext_->ShowsBoundingBoxes();
 }
 
@@ -4113,11 +4115,13 @@ bool cSC43DRender::DrawBase(int x0, int z0, int x1, int z1) {
     now.ClearSubview();
     gd::CardMove moved;
     const int zoom = drawContext_->Zoom(), rotation = drawContext_->ViewRotation();
-    if (zoom != base.zoom || rotation != base.rotation || !scene::MoveOf(base.camera, now, moved)) {
+    const scene::GroundDrawing* const light = drawContext_->SceneLight();
+    const bool hills = light ? light->HillShadows() : lightingManager_ && lightingManager_->HillShadows();
+    if (zoom != base.zoom || rotation != base.rotation || hills != base.hills || !scene::MoveOf(base.camera, now, moved)) {
         if (now.ViewportWidth() != base.camera.ViewportWidth() || now.ViewportHeight() != base.camera.ViewportHeight()) EndBase("another window");
         base.blocks.AllStale();
         base.camera = now;
-        base.zoom = zoom, base.rotation = rotation;
+        base.zoom = zoom, base.rotation = rotation, base.hills = hills;
         base.view = DrawnView()->Projection();
         ComputeViewportZProjection(base.projection, *DrawnView());
         moved = {};
