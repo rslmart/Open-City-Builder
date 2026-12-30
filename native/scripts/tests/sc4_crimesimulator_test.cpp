@@ -132,7 +132,12 @@ struct Host : ICrimeHost {
     std::map<std::uint32_t, int> propCrime;
     std::vector<ICrimeOccupant*> box;
 
-    ICrimeLot* RandomLot() override { return lot; }
+    unsigned lotDraws = 0, gateDraws = 0, policeDraws = 0, typeDraws = 0;
+    bool hotspots = false;
+    FakeLot* otherLot = nullptr;
+    ICrimeLot* RandomLot() override { ++lotDraws; return lot; }
+    bool HotspotsOn() override { return hotspots; }
+    ICrimeLot* RandomHotspotLot(ICrimeLot*) override { return lotDraws++ % 2 == 0 ? otherLot : lot; }
     ICrimeLot* LotAt(int, int) override { return lot; }
     int ZoneTypeAt(int x, int z) override { auto it = zones.find({x, z}); return it == zones.end() ? 0 : it->second; }
     int PropCrimeTypeId(std::uint32_t id) override { return propCrime[id]; }
@@ -163,9 +168,10 @@ struct Host : ICrimeHost {
     void LotPositionToIncidentXZ(float x, float z, float& ox, float& oz) override { ox = x + 1; oz = z + 2; }
     std::vector<ICrimeOccupant*> OccupantsInBox(const float*, const float*) override { return box; }
     void ReleaseOccupants(std::vector<ICrimeOccupant*>&) override {}
-    double RandomDouble() override { return nextRoll; }
-    double RandomDoubleRange(double, double) override { return nextRange; }
+    double RandomDouble() override { ++policeDraws; return nextRoll; }
+    double RandomDoubleRange(double, double) override { ++typeDraws; return nextRange; }
     std::uint32_t RandomUint32(std::uint32_t bound) override {
+        if (bound == 10) ++gateDraws;
         std::uint32_t v = randomUint.empty() ? 0 : randomUint.front();
         if (!randomUint.empty()) randomUint.erase(randomUint.begin());
         return v % bound;
@@ -301,6 +307,25 @@ int main() {
     CHECK(sim.GetCrimeGrid()->GetGridData()[0][0] == 0);
     CHECK(sim.CurrentStep() == cSC4CrimeSimulator::kIdle);
 
+    // Clip the ring at the lower edge and upper corner, retaining the in-city diagonals.
+    {
+        FakeLot boundary;
+        auto* grid = const_cast<cSC4SimGrid<std::uint8_t>*>(sim.GetCrimeGrid());
+        auto& cells = grid->GetGridData();
+        boundary.x0 = boundary.x1 = 0;
+        boundary.z0 = boundary.z1 = 6;
+        cells[0][3] = 4;
+        cells[1][2] = 7;
+        cells[2][3] = 11;   // beyond the ring
+        CHECK(sim.HotspotScore(&boundary) == 2 * 4 + 7);
+        boundary.x0 = boundary.x1 = boundary.z0 = boundary.z1 = 15;
+        cells[7][7] = 5;
+        cells[6][6] = 8;
+        cells[5][7] = 13;   // beyond the ring
+        CHECK(sim.HotspotScore(&boundary) == 2 * 5 + 8);
+        grid->SetTractValues(0);
+    }
+
     // lot bits: zone 1/2 -> bits, wealth table, building class/subclass
     lot.cx = lot.cz = 4;
     host.zones[{4, 4}] = 5;   // 1-based zone type 5 -> bit 2
@@ -389,7 +414,9 @@ int main() {
     host.police->SetTractSize(2);
     host.police->SetTractValues(0);
     // chance curve: (0,0)->(255,1): police 0 - effect 0 = 0 -> chance 0, roll 1.0 -> crime happens
+    host.lotDraws = host.gateDraws = host.policeDraws = host.typeDraws = 0;
     int added = sim.AddCrimes(3);
+    CHECK(host.lotDraws == 3 && host.gateDraws == 0 && host.policeDraws == 3 && host.typeDraws == 3);
     CHECK(added == 3);
     CHECK(host.events.size() == 3 && host.events[0].first == 0xA1 && host.events[0].second == "Pickpocket");
     CHECK(lot.refs == 3 && sim.Events().size() == 3);
@@ -410,6 +437,27 @@ int main() {
     // a lot that no type accepts gives no event
     host.zones[{4, 4}] = 9;
     CHECK(sim.AddCrimes(4) == 0);
+
+    // Seven best-of-16 attempts pick the known hot lot. The other three keep their first draw.
+    {
+        FakeLot quiet;
+        quiet.x0 = quiet.x1 = quiet.cx = 12;
+        quiet.z0 = quiet.z1 = quiet.cz = 12;
+        host.zones[{4, 4}] = host.zones[{12, 12}] = 1;
+        host.otherLot = &quiet;
+        host.hotspots = true;
+        host.lotDraws = host.gateDraws = 0;
+        host.randomUint = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+        sim.ClearCrimeEvents();
+        CHECK(sim.AddCrimes(10) == 10 && host.lotDraws == 115 && host.gateDraws == 10);
+        int hot = 0;
+        for (const auto* event : sim.Events()) if (event->lot == &lot) ++hot;
+        CHECK(hot == 8);   // the unrestricted draws alternate quiet, hot, quiet
+        sim.ClearCrimeEvents();
+        host.zones.erase({12, 12});
+        host.hotspots = false;
+        host.otherLot = nullptr;
+    }
 
     // type B (arson, severity 90) on a zone-2 lot with a building; weighted pick over {A?} only B qualifies
     host.zones[{4, 4}] = 4;   // zone table[3] = 2

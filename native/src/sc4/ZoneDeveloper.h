@@ -50,6 +50,8 @@
 // the surface water).
 #pragma once
 
+class cRZRandom;
+
 #include <cstdint>
 #include <list>
 #include <map>
@@ -537,6 +539,7 @@ public:
     void GetVerticesAtEdgeOfLot(const SC4Rect<int>& rect, int edge, SC4Rect<int>& out) const override;
     bool GetNeighborCellsAtEdgeOfLot(const SC4Rect<int>& rect, int edge, SC4Rect<int>& out) const override;
     cSC4Lot* GetRandomLot() override;
+    cSC4Lot* GetRandomLot(cRZRandom* random);
     cSC4Lot* GetOccupantLot(cISC4Occupant* occupant) override;
     IZoneDeveloperLotIterator* GetSafeLotIterator() override;
     int GetLotCount() override { return lotCount_; }

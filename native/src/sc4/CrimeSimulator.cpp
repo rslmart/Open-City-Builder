@@ -410,14 +410,46 @@ void cSC4CrimeSimulator::DecayCrimeGrid() {
     if (hotspotX_ >= 0 && hotspotX_ < countX && hotspotZ_ >= 0 && hotspotZ_ < countZ) hotspotValue_ = data[hotspotX_][hotspotZ_];
 }
 
+int cSC4CrimeSimulator::HotspotScore(ICrimeLot* lot) {
+    int x0, z0, x1, z1;
+    lot->GetBounds(x0, z0, x1, z1);
+    const int size = crimeGrid_->GetTractSize();
+    const int cx = (x0 + x1) / 2 / size, cz = (z0 + z1) / 2 / size;
+    const auto& grid = crimeGrid_->GetGridData();
+    int score = host_->UnemploymentScore(lot);
+    for (int x = std::max(0, cx - 1); x <= std::min(crimeGrid_->GetTractCountX() - 1, cx + 1); ++x) {
+        for (int z = std::max(0, cz - 1); z <= std::min(crimeGrid_->GetTractCountZ() - 1, cz + 1); ++z) {
+            score += grid[x][z] * (x == cx && z == cz ? 2 : 1);
+            if (host_->AbandonedAt(x * size + size / 2, z * size + size / 2)) score += 4;
+        }
+    }
+    return score;
+}
+
 int cSC4CrimeSimulator::AddCrimes(int count) {
     int added = 0;
     if (!crimeGrid_ || !effectGrid_) return 0;
     auto& data = crimeGrid_->GetGridData();
     const cSC4SimGrid<std::uint8_t>* police = host_->PoliceCoverageGrid();
+    const bool hotspots = host_->HotspotsOn();
+    const bool lab = host_->CrimeLabOn();
+    int noLot = 0, stopped = 0, noType = 0, marks = 0;
     for (int n = 0; n < count; ++n) {
-        ICrimeLot* lot = host_->RandomLot();
-        if (!lot) continue;
+        const bool concentrate = hotspots && host_->RandomUint32(10) < 7;
+        ICrimeLot* lot = hotspots ? host_->RandomHotspotLot(nullptr) : host_->RandomLot();
+        if (concentrate) {
+            int best = lot ? HotspotScore(lot) : -1;
+            for (int draw = 1; draw < 16; ++draw) {
+                ICrimeLot* candidate = host_->RandomHotspotLot(lot);
+                if (!candidate) continue;
+                const int score = HotspotScore(candidate);
+                if (score > best) {
+                    best = score;
+                    lot = candidate;
+                }
+            }
+        }
+        if (!lot) { if (lab) ++noLot; continue; }
         const int shift = crimeGrid_->GetTractShift();
         int x0, z0, x1, z1;
         lot->GetBounds(x0, z0, x1, z1);
@@ -427,7 +459,9 @@ int cSC4CrimeSimulator::AddCrimes(int count) {
         const float chance = chanceCurve_.GetOutputValue(static_cast<float>(policing - effect));
         const double roll = host_->RandomDouble();
         if (static_cast<double>(chance) <= roll) {
-            const std::uint8_t severity = AddCrimeEvent(lot);
+            const auto before = lab ? events_.size() : 0;
+            const std::uint8_t severity = AddCrimeEvent(hotspots ? host_->KeepHotspotLot(lot) : lot);
+            if (lab && events_.size() == before) ++noType;
             if (severity != 0) {
                 x0 >>= (shift & 0x1f);
                 z0 >>= (shift & 0x1f);
@@ -437,6 +471,7 @@ int cSC4CrimeSimulator::AddCrimes(int count) {
                     for (int z = z0; z <= z1; ++z) {
                         unsigned v = static_cast<unsigned>(data[x][z]) + severity;
                         if (v > 0xfe) v = 0xff;
+                        if (lab && v != data[x][z]) ++marks;
                         data[x][z] = static_cast<std::uint8_t>(v);
                         if (hotspotValue_ < static_cast<int>(v)) {
                             hotspotValue_ = static_cast<int>(v);
@@ -447,8 +482,11 @@ int cSC4CrimeSimulator::AddCrimes(int count) {
                 }
                 ++added;
             }
+        } else if (lab) {
+            ++stopped;
         }
     }
+    if (lab) host_->CrimeLabMonth(criminalBase_, std::max(0, count), noLot, stopped, noType, marks);
     return added;
 }
 

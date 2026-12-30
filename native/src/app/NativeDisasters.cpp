@@ -689,15 +689,16 @@ int NativeFireCount() {
 }
 
 // A crime of the arson kind (crime simulator, Mac i386 0x00172cea): the fire manager's IgniteOccupant, then SetCause(2).
-void NativeStartArson(sc4::cISC4Occupant* building) {
+bool NativeStartArson(sc4::cISC4Occupant* building) {
     sc4::cISC4DisasterLayer* layer = Layer();
     sc4::cISC4DisasterManager* manager = layer ? layer->GetDisasterManager(sc4::kDisasterManagerIdFire) : nullptr;
     sc4::cISC4DisasterManagerFire* fire = nullptr;
-    if (!building || !manager || !manager->QueryInterface(sc4::kGZIID_cISC4DisasterManagerFire, reinterpret_cast<void**>(&fire)) || !fire) return;
+    if (!building || !manager || !manager->QueryInterface(sc4::kGZIID_cISC4DisasterManagerFire, reinterpret_cast<void**>(&fire)) || !fire) return false;
     const bool lit = fire->IgniteOccupant(building);
     fire->SetCause(2);
     fire->Release();
     if (Trace()) std::fprintf(stderr, "fire: arson -> %s\n", lit ? "lit" : "nothing lit");
+    return lit;
 }
 
 // The view's "go to the next disaster" button and key.

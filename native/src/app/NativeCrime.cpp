@@ -2,16 +2,19 @@
 // crimes, no crime map. Here is its real host (ICrimeHost: lots, buildings, the police and residential simulators, the job
 // demands, the crime type exemplars, arson) and its place in the city's lifecycle: the three simulator agents and the four
 // notifications of the original's Init (Mac i386 0x00173b20), delivered to its DoMessage.
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "app/NativeCity.h"
 #include "app/NativeLotSerial.h"
+#include "app/NativeMods.h"
 #include "app/NativeUi.h"
 #include "gz/cGZPersistResourceManager.h"
 #include "gz/cIGZPersistResourceKeyList.h"
@@ -30,7 +33,9 @@
 #include "sc4/PropOccupant.h"
 #include "sc4/ResidentialSimulator.h"
 #include "sc4/ServiceLocator.h"
+#include "sc4/Simulator.h"
 #include "sc4/TrafficAutomataManager.h"
+#include "sc4/TrafficSimulator.h"
 #include "sc4/ZoneDeveloper.h"
 #include "sc4/cSC4City.h"
 #include "sc4/cSC4ZoneManager.h"
@@ -39,7 +44,7 @@
 
 
 namespace native {
-void NativeStartArson(sc4::cISC4Occupant* building);   // app/NativeDisasters.cpp
+bool NativeStartArson(sc4::cISC4Occupant* building);   // app/NativeDisasters.cpp
 
 namespace {
 using namespace sc4;
@@ -169,6 +174,13 @@ private:
     std::uint32_t type_, group_;
 };
 
+constexpr int kBlockSize = 8;  // 64 city cells per reported block
+std::pair<int, int> CrimeBlock(cSC4Lot& lot) {
+    std::int32_t r[4];
+    lot.GetBoundingRect(r);
+    return {(r[0] + r[2]) / (2 * kBlockSize), (r[1] + r[3]) / (2 * kBlockSize)};
+}
+
 class CrimeHost final : public ICrimeHost {
 public:
     // The requester view is on the crime simulator's adapter (the city component), not on the plain simulator.
@@ -183,6 +195,47 @@ public:
     ICrimeLot* LotAt(int x, int z) override {
         auto* lots = CityAs<cSC4ZoneDeveloper>(CityComponent::ZoneDeveloper);
         return LotView(lots ? lots->GetLot(x, z, false) : nullptr);
+    }
+    bool HotspotsOn() override { return BuiltinModOn("realistic"); }
+    ICrimeLot* RandomHotspotLot(ICrimeLot* best) override {
+        auto* lots = CityAs<cSC4ZoneDeveloper>(CityComponent::ZoneDeveloper);
+        auto* lot = lots ? lots->GetRandomLot(&random_) : nullptr;
+        if (!lot) return nullptr;
+        auto& sample = draws_[best == &draws_[0] ? 1 : 0];
+        sample = CrimeLot(lot);
+        return &sample;
+    }
+    ICrimeLot* KeepHotspotLot(ICrimeLot* lot) override { return LotView(static_cast<CrimeLot*>(lot)->Lot()); }
+    bool AbandonedAt(int x, int z) override {
+        auto* lots = CityAs<cSC4ZoneDeveloper>(CityComponent::ZoneDeveloper);
+        auto* lot = lots ? lots->GetLot(x, z, false) : nullptr;
+        return lot && lot->GetState() == kLotStateAbandoned;
+    }
+    int UnemploymentScore(ICrimeLot* view) override {
+        auto* traffic = CityAs<cSC4TrafficSimulator>(CityComponent::TrafficSimulator);
+        if (!traffic) return 0;
+        int x, z;
+        view->GetCell(x, z);
+        std::uint32_t searched, failed;
+        traffic->OutOfWorkCounts(x, z, searched, failed);
+        return searched ? static_cast<int>(16ull * failed / searched) : 0;
+    }
+    bool CrimeLabOn() override {
+        static const bool on = std::getenv("SC4_CRIME_LAB") != nullptr;
+        return on;
+    }
+    void CrimeLabMonth(int base, int attempts, int noLot, int stopped, int noType, int marks) override {
+        auto* sim = CitySimulatorObject();
+        std::printf("crimelab: month %u %d %d %d %d %d %d\n", sim ? sim->GetSimDateNumber() : 0, base, attempts, noLot, stopped, noType, marks);
+        if (auto* lots = CityAs<cSC4ZoneDeveloper>(CityComponent::ZoneDeveloper)) {
+            std::vector<cRZAutoRefCount<cSC4Lot>> cityLots;
+            lots->GetLotsAtOwnCells(cityLots, 0, 0, INT_MAX, INT_MAX);
+            std::set<std::pair<int, int>> blocks;
+            for (const auto& lot : cityLots) blocks.insert(CrimeBlock(*lot.get()));
+            std::printf("crimelab: blocks %d", kBlockSize);
+            for (const auto& [x, z] : blocks) std::printf(" %d,%d", x, z);
+            std::puts("");
+        }
     }
     int ZoneTypeAt(int x, int z) override {
         auto* zones = CityAs<cSC4ZoneManager>(CityComponent::ZoneManager);
@@ -205,7 +258,9 @@ public:
         return police ? police->ResetUnjailedCriminals() : 0;
     }
     void PoliceProcessMonthlyCrimeStats() override {
-        if (auto* police = CityAs<cSC4PoliceSimulator>(CityComponent::PoliceSimulator)) police->ProcessMonthlyCrimeStats();
+        auto* police = CityAs<cSC4PoliceSimulator>(CityComponent::PoliceSimulator);
+        if (police) police->ProcessMonthlyCrimeStats();
+        if (CrimeLabOn()) std::printf("crimelab: arrests %d\n", police ? police->GetArrestCount() : 0);
     }
     const cSC4SimGrid<std::uint8_t>* PoliceCoverageGrid() override {
         auto* police = CityAs<cSC4PoliceSimulator>(CityComponent::PoliceSimulator);
@@ -273,6 +328,10 @@ public:
     }
     // message 0x0a159d95: data1 = the crime type, the lot, the description (Mac i386 0x00172cea)
     void PostCrimeEvent(std::uint32_t typeId, ICrimeLot* lot, const std::string& description) override {
+        if (CrimeLabOn() && lot) {
+            const auto [x, z] = CrimeBlock(*static_cast<CrimeLot*>(lot)->Lot());
+            std::printf("crimelab: event %08x %d,%d\n", typeId, x, z);
+        }
         if (Trace()) {
             int x = 0, z = 0;
             if (lot) lot->GetCell(x, z);
@@ -306,7 +365,7 @@ public:
     void StartArson(ICrimeLot*, ICrimeBuilding* building) override {
         auto* view = static_cast<CrimeBuilding*>(building);
         cISC4BuildingOccupant* occupant = view ? view->Building() : nullptr;
-        if (occupant) NativeStartArson(occupant->AsOccupant());
+        if (occupant && NativeStartArson(occupant->AsOccupant()) && CrimeLabOn()) std::puts("crimelab: fire");
     }
     bool WriteLot(cIGZOStream& stream, ICrimeLot* lot) override {
         auto* view = static_cast<CrimeLot*>(lot);
@@ -366,6 +425,7 @@ private:
         if (!slot) slot = std::make_unique<CrimeLot>(lot);
         return slot.get();
     }
+    CrimeLot draws_[2] = {CrimeLot(nullptr), CrimeLot(nullptr)};
     std::map<cSC4Lot*, std::unique_ptr<CrimeLot>> lots_;
     std::multimap<cISCPropertyHolder*, cISCResExemplar*> loaded_;   // one entry per load: the same exemplar may be held twice
     CensusGrid<std::uint16_t> populations_[3];

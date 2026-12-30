@@ -6,6 +6,7 @@
 // original vtable slot of every such call.
 
 #include "sc4/ZoneDeveloper.h"
+#include "rz/cRZRandom.h"
 #include "sc4/NamSettings.h"
 #include <string>
 #include "sc4/CommonIIDs.h"
@@ -585,10 +586,17 @@ bool cSC4ZoneDeveloper::DoesCellHaveLot(int x, int z) {
 
 // @ 0x100131040. Pulls up to 0x3e6 random cells; returns null when none holds a lot.
 cSC4Lot* cSC4ZoneDeveloper::GetRandomLot() {
-    if (!g_host) return nullptr;
+    return GetRandomLot(nullptr);
+}
+
+cSC4Lot* cSC4ZoneDeveloper::GetRandomLot(cRZRandom* random) {
+    if (!g_host || cellsX_ <= 0 || cellsZ_ <= 0) return nullptr;
+    const auto draw = [random](std::uint32_t bound) {
+        return random ? random->RandomUint32Uniform(bound) : g_host->RandomBelow(bound);
+    };
     for (int attempt = 0; attempt < 0x3e6; ++attempt) {
-        const int x = static_cast<int>(g_host->RandomBelow(static_cast<std::uint32_t>(cellsX_)));
-        const int z = static_cast<int>(g_host->RandomBelow(static_cast<std::uint32_t>(cellsZ_)));
+        const int x = static_cast<int>(draw(static_cast<std::uint32_t>(cellsX_)));
+        const int z = static_cast<int>(draw(static_cast<std::uint32_t>(cellsZ_)));
         if (cSC4Lot* lot = LotAt(lotMap_, x, z)) return lot;
     }
     return nullptr;
