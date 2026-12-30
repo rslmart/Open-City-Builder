@@ -417,7 +417,7 @@ public:
     int FrameRate() const override { return frameRate_; }
     // Loads frame `frame` into an instance of this model (the instance's mesh / material records are frame 0's layout).
     bool SelectFrame(s3d::cIS3DModelInstance* instance, int frame) override {
-        auto* concrete = dynamic_cast<s3d::cS3DModelInstance*>(instance);
+        auto* concrete = instance ? instance->AsMeshInstance() : nullptr;
         if (!concrete || frame < 0 || frame >= static_cast<int>(frameMeshes_.size())) return false;
         const std::vector<SC4Mesh>& meshes = frameMeshes_[static_cast<std::size_t>(frame)];
         if (concrete->Meshes().size() != meshes.size()) return false;

@@ -51,9 +51,11 @@ int main() {
         CHECK(!models.PlainRecords(&own));
     }
     CHECK(!models.IsSprite(model));
+    CHECK(static_cast<s3d::cIS3DModelInstance*>(model)->AsMeshInstance() == model);
     {
         s3d::cS3DModelInstanceAnimatedSprite sprite;
         CHECK(models.IsSprite(&sprite) && !models.PlainRecords(&sprite));
+        CHECK(!static_cast<s3d::cIS3DModelInstance&>(sprite).AsMeshInstance());
         cS3DTransform moved;   // its corners, which a click is tried on, stay behind until it is looked at
         for (int i = 0; i < 3; ++i) moved.translation[i] = static_cast<float>(5 + i);
         moved.flags = nS3D::kTransformTranslation;

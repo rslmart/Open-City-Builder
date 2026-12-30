@@ -376,8 +376,9 @@ public:
         tuning_.passengerCarsMax = t.f21a45;
         tuning_.trainSpeedMin = t.f21a48;
         tuning_.trainSpeedMax = t.f21a4c;
+        static const bool show = std::getenv("SC4_TRAFFICSPEED") != nullptr;   // asked once: this is several times a car and step
         static bool printed = false;
-        if (!printed && tuning_.defaultSpeedMax > 0 && std::getenv("SC4_TRAFFICSPEED")) {   // the tuning the vehicles drive by, once
+        if (show && !printed && tuning_.defaultSpeedMax > 0) {   // the tuning the vehicles drive by, once
             printed = true;
             std::fprintf(stderr, "traffic tuning: speed %d..%d, curve factor %.3f, turn %.3f / %.3f, sim speed x%.2f x%.2f x%.2f (drive x%.2f), network:",
                          tuning_.defaultSpeedMin, tuning_.defaultSpeedMax, tuning_.pathCurveFactor, tuning_.turnDivisor, tuning_.turnMax, t.f21a54,

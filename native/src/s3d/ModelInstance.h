@@ -29,6 +29,7 @@ constexpr std::uint32_t kGZIID_cIS3DModelInstance = 0x26a68449;
 
 class cIS3DModelInstance;
 class cIS3DModelInstanceAnimated;
+class cS3DModelInstance;
 
 // The model resource as the instance uses it: slot 4 creates a model instance from it, slot 7 computes its bounding
 // box. (cSC4ModelMaker::AddModel 0x100314328 calls slot 7 then slot 4 with a zero flag word.)
@@ -88,6 +89,9 @@ public:
     // threads may ask at once while the city stands still (cSC43DRender::ReorderQuadGrid). A getter that keeps what it works out (a power
     // pole's) or reads what a draw writes (a sprite's) leaves it false.
     virtual bool OnlyReads() const { return false; }
+    // Port: the instance as the class with mesh records, null where it is none. A cast from this virtual base searches the types, and an
+    // animated car needs it at every frame change.
+    virtual cS3DModelInstance* AsMeshInstance() { return nullptr; }
 };
 
 // Port (built-in mod "simthread", else null): told by whoever changes what a model draws, with the city held, because the drawing keeps
@@ -167,6 +171,7 @@ public:
     void GetSortValue(std::uint32_t& out) const override;          // @ 0x1000d8d16
     cIS3DResModel* GetResModel() const override { return resModel_; }   // @ 0x1001a6fdc
     bool OnlyReads() const override { return true; }               // port: the box is worked out at the first ask, the renderer's InsertModel
+    cS3DModelInstance* AsMeshInstance() override { return this; }   // port
 
     void RecalculateBounds();                                      // @ 0x1000d8ee0
     void SetModelResource(cIS3DResModel* resource);                // @ 0x1000d91ea
