@@ -502,7 +502,7 @@ struct FakeTrafficOccupant final : ITrafficNetworkOccupant {
     std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
     std::uint32_t Release() override { ++releases; return static_cast<std::uint32_t>(--refs); }
     cISC4Occupant* AsOccupant() override { return &city; }
-    bool HasNetworkFlag(std::uint32_t flags) const override { return (networkFlags & flags) != 0; }
+    bool HasNetworkFlag(std::uint32_t flags) const override { return (networkFlags & flags) == flags; }
     bool HasAnyNetworkFlag(std::uint32_t flags) const override { return (networkFlags & flags) != 0; }
     void SetNetworkFlag(std::uint32_t flags) override { networkFlags |= flags; }
     void ClearNetworkFlag(std::uint32_t flags) override { networkFlags &= ~flags; }
@@ -1117,10 +1117,10 @@ int main() {
         CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 2) == 2);
         CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 3) == 1);
         CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 4) == 7);
-        networkOccupant.networkFlags = 0x8;   // no flag 2 / 6 / 0 -> no network
-        CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 1) == -1);
+        networkOccupant.networkFlags = 0x8;   // flag 0 always matches
+        CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 1) == 0);
         networkOccupant.networkFlags = 0x0;
-        CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 1) == -1);
+        CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 1) == 0);
         CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 9) == -1);
 
         // ---- RecallAutomatonFromNetwork (0x100114c6e) removes one matching automaton of the tile list
