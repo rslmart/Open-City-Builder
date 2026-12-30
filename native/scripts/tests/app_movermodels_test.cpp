@@ -45,10 +45,12 @@ int main() {
     model->SetCountedVertexArrays(true);
     model->SetModelResource(resource);
     CHECK(models.PlainRecords(model) == model);
+    const s3d::cS3DModelInstance* instance = nullptr;
+    CHECK(models.PlainClass(model, instance) && instance == model);
     {
         OwnDraw own;
         own.SetModelResource(resource);
-        CHECK(!models.PlainRecords(&own));
+        CHECK(!models.PlainRecords(&own) && !models.PlainClass(&own, instance) && !instance);
     }
     CHECK(!models.IsSprite(model));
     CHECK(static_cast<s3d::cIS3DModelInstance*>(model)->AsMeshInstance() == model);

@@ -77,6 +77,8 @@ public:
     std::uint32_t Meet(std::uint32_t& mover, s3d::cIS3DModelInstance* model, bool inView, scene::MoverPicture& picture, bool& first) {
         if (mover == 0) {
             entries_.push_back({&mover, model, nullptr, {}, nullptr, models_.IsSprite(model), dynamic_cast<IKeptDraw*>(model)});
+            Entry& made = entries_.back();
+            made.mayBePlain = !made.sprite && models_.PlainClass(model, made.instance);
             mover = static_cast<std::uint32_t>(entries_.size());
         }
         Entry& entry = entries_[mover - 1];
@@ -109,7 +111,8 @@ public:
                     const cIGZUnknown* owner = entry.model->GetOwner();
                     ask.placed = owner && owner != entry.noAutomaton;
                 }
-                ask.records = allRecorded_ || entry.sprite ? nullptr : models_.PlainRecords(entry.model);
+                ask.records = allRecorded_ || !entry.mayBePlain ? nullptr
+                              : entry.instance ? IMoverModels::InstanceRecords(*entry.instance) : models_.PlainRecords(entry.model);
                 if (!ask.records) continue;
                 ask.same = entry.records && !lost && SameRecords(*ask.records, *entry.sent);
                 entry.model->GetSortValue(picture.moving[entry.place].sortValue);
@@ -274,6 +277,9 @@ private:
         const cIGZUnknown* noAutomaton = nullptr;  // an owner that was found to be none; only compared
         bool automaton = false;                    // it has had a row
         std::uint32_t row = 0;                     // the number of its automaton, which has one in the last picture; 0: none
+        // PlainClass, asked when the mover was met for the first time: with the city, as ReadMet reads it. No picture holds either.
+        const s3d::cS3DModelInstance* instance = nullptr;
+        bool mayBePlain = false;
     };
 
     struct Ask {   // a model met in this picture, and what the threads saw of it

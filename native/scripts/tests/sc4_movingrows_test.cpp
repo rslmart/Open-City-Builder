@@ -103,6 +103,15 @@ T* Make(float x) {
     automaton->SetPosition(at);
     return automaton;
 }
+struct Resource final : s3d::cIS3DResModel {   // the test's own: an instance only counts it
+    std::uint32_t refs = 1;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return ++refs; }
+    std::uint32_t Release() override { return --refs; }
+    bool CreateModelInstance(std::uint32_t, s3d::cIS3DModelInstance**) override { return false; }
+    void ComputeBounds(cS3DBoundingBox&) override {}
+};
+struct OwnDraw final : s3d::cS3DModelInstance {};   // a model with more than the plain draw
 std::vector<unsigned char> Saved(const cSC4Automaton& automaton) {
     PortMemoryOStream stream;
     CHECK(automaton.Write(stream));
@@ -300,6 +309,28 @@ int main() {
         CHECK(scene.Picture().places[0].number > last);
     }
     mode = platform::SimThreadMode::Off;
+    // A model's class is asked once, when it is met first; whether it has records then is asked of the instance in every picture.
+    {
+        Resource resource;
+        {
+            Scene scene;
+            s3d::cS3DModelInstance* plain = scene.Add(nullptr).model;
+            auto* own = new OwnDraw;
+            own->AddRef();
+            scene.things.emplace_back(std::make_unique<Scene::Thing>(Scene::Thing{own, 0}));
+            plain->SetModelResource(&resource);
+            own->SetModelResource(&resource);
+            own->SetCountedVertexArrays(true);
+            using Kind = scene::Moving::Kind;
+            const scene::MoverPicture* picture = &scene.Picture();   // its vertex arrays are not counted yet
+            CHECK(picture->moving[0].kind != Kind::Plain && picture->moving[1].kind != Kind::Plain);
+            plain->SetCountedVertexArrays(true);
+            picture = &scene.Picture();
+            CHECK(picture->moving[0].kind == Kind::Plain && picture->moving[1].kind != Kind::Plain);
+            plain->SetCountedVertexArrays(false);
+            CHECK(scene.Picture().moving[0].kind != Kind::Plain);
+        }
+    }
     for (cSC4Automaton* automaton : {car, other, static_cast<cSC4Automaton*>(wagon)}) CHECK(automaton->Release() == 0);
     std::printf("%s\n", failures ? "FAILED" : "moving rows: all checks passed");
     return failures ? 1 : 0;
