@@ -160,7 +160,10 @@ void cSC4ControllerGrid::MoveController(cSC4AutomataController* controller, cons
 
 // ---- tControllerQInfo ---------------------------------------------------------------------------------------------------------
 void tControllerQInfo::Clear() {
-    for (IControllerAutomaton* automaton : queue) automaton->Release();
+    for (IControllerAutomaton* automaton : queue) {
+        automaton->LetGo();
+        automaton->Release();
+    }
     queue.clear();
     savedCount = 0;
 }
@@ -169,6 +172,7 @@ void tControllerQInfo::AddToQueue(IControllerAutomaton* automaton) {
     if (std::find(queue.begin(), queue.end(), automaton) != queue.end()) return;
     IControllerAutomaton* ahead = queue.empty() ? nullptr : queue.back();
     queue.push_back(automaton);
+    automaton->Held(nullptr);
     automaton->AddRef();
     automaton->SetLeader(ahead);
 }
@@ -183,6 +187,7 @@ void tControllerQInfo::RemoveFromQueue(IControllerAutomaton* automaton) {
         (*next)->SetLeader(ahead);
     }
     queue.erase(it);
+    automaton->LetGo();
     automaton->Release();
 }
 

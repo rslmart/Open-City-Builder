@@ -150,8 +150,8 @@ int main() {
     a->HandleEnterState(&m1, kBehaviorTypeQueue);   // already tracked: no second reference
     CHECK(a->AutomataCount() == 1 && m1.refs == 1);
     a->HandleEnterState(&m2, 9);
-    CHECK(a->AutomataCount() == 2 && m2.refs == 1);
-    CHECK(!a->HandleExitState(&m1, kBehaviorTypeQueue) && a->AutomataCount() == 1 && m1.released == 1);
+    CHECK(a->AutomataCount() == 2 && m2.refs == 1 && m2.Holder() == a);   // its list alone has it
+    CHECK(!a->HandleExitState(&m1, kBehaviorTypeQueue) && a->AutomataCount() == 1 && m1.released == 1 && m1.Holdings() == 0);
     a->HandleExitState(&m1, 9);
     CHECK(m1.released == 1 && a->Automata().size() == 1);
     tmpl->maxAutomata = 0;

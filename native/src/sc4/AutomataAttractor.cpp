@@ -40,7 +40,7 @@ bool cSC4AutomataAttractor::Read(cIGZIStream& stream) {
 bool cSC4AutomataAttractor::HandleEnterState(IControllerAutomaton* automaton, std::uint32_t state) {
     if (template_ && template_->maxAutomata != 0) {
         if (std::find(automata_.begin(), automata_.end(), automaton) == automata_.end()) {
-            automata_.push_back(automaton);
+            Keep(automaton);
             ++automataCount_;
             automaton->AddRef();
         }
@@ -54,6 +54,7 @@ bool cSC4AutomataAttractor::HandleExitState(IControllerAutomaton* automaton, std
         auto it = std::find(automata_.begin(), automata_.end(), automaton);
         if (it != automata_.end()) {
             automata_.erase(it);
+            automaton->LetGo();
             --automataCount_;
             automaton->Release();
         }
