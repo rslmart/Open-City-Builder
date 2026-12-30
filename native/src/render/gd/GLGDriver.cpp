@@ -1117,7 +1117,7 @@ struct cGLGDriver::Impl {
             if (full || pictures.size() > kCardMostPictures) return full = true, false;
             CardLayers before = places;
             const CardPlace place = places.Put(t.width, t.height);
-            if (places.Layers() > mostLayers) return places = before, full = true, false;
+            if (places.Layers() > mostLayers || (places.Layers() > layerRoom && !MakeLayers())) return places = before, full = true, false;
             todo.push_back(std::uint32_t(pictures.size()));
             pictures.push_back({place, t.width, t.height, t.name});
             return true;
@@ -1200,9 +1200,20 @@ struct cGLGDriver::Impl {
             glDeleteShader(fs);
             return p;
         }
-        // Layers for all the pictures there are, those that are there kept.
-        void MakeLayers() {
+        // Layers for all the pictures there are, those that are there kept. False: the card has no memory for more, and all is as it was; no more is asked for until Drop.
+        bool MakeLayers() {
             const std::uint32_t room = std::min(std::bit_ceil(std::max(places.Layers(), 16u)), mostLayers);
+            m->Dirty();
+            NoErrors();
+            glActiveTexture(GL_TEXTURE0);
+            if (!layers) {   // the table of their places comes with the first ones
+                glGenTextures(1, &table);
+                glBindTexture(GL_TEXTURE_2D, table);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16UI, kCardMostPictures + 1, 1, 0, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, nullptr);
+            }
             GLuint larger = 0;
             glGenTextures(1, &larger);
             glBindTexture(GL_TEXTURE_2D_ARRAY, larger);
@@ -1222,16 +1233,24 @@ struct cGLGDriver::Impl {
                     glBlitFramebuffer(0, 0, kCardLayer, kCardLayer, 0, 0, kCardLayer, kCardLayer, GL_COLOR_BUFFER_BIT, GL_NEAREST);
                 }
                 glDeleteFramebuffers(2, fbo);
-                glDeleteTextures(1, &layers);
+                glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
             }
+            if (glGetError() != GL_NO_ERROR) {
+                NoErrors();
+                glDeleteTextures(1, &larger);
+                if (!layers) glDeleteTextures(1, &table), table = 0;
+                mostLayers = layerRoom;
+                return false;
+            }
+            if (layers) glDeleteTextures(1, &layers);
             layers = larger;
             layerRoom = room;
+            return true;
         }
         void CopyPictures() {
             if (todo.empty()) return;
             m->Dirty();
             glActiveTexture(GL_TEXTURE0);
-            if (places.Layers() > layerRoom) MakeLayers();
             if (!copy) copy = Link(kCardCopyVertex, kCardCopyFragment);
             glUseProgram(copy);
             glUniform1i(glGetUniformLocation(copy, "uFrom"), 0);
@@ -1261,14 +1280,10 @@ struct cGLGDriver::Impl {
                 const std::uint32_t row[4] = {p.x | p.y << 8, p.layer, p.width, p.height};
                 std::copy_n(row, 4, rows.begin() + std::ptrdiff_t(i * 4));
             }
-            if (!table) glGenTextures(1, &table);
             glBindTexture(GL_TEXTURE_2D, table);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
             glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16UI, kCardMostPictures + 1, 1, 0, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, rows.data());
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kCardMostPictures + 1, 1, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, rows.data());
         }
         const Program& ProgramOf(const CardState& state) {
             Program& p = programs[int(state.isSigned) | (state.alphaTest ? int(state.alphaFunction) + 1 : 0) << 1];
@@ -1327,7 +1342,7 @@ struct cGLGDriver::Impl {
             }
             programs.clear();
             copy = vao = corners = indices = layers = table = 0;
-            layerRoom = 0;
+            layerRoom = mostLayers = 0;
             cornerRoom = indexBytes = 0;
         }
         CardBytes Bytes() const override { return {cornerRoom * sizeof(CardCorner), indexBytes, std::size_t(layerRoom) * kCardLayer * kCardLayer * 4}; }

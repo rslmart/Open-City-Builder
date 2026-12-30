@@ -102,7 +102,7 @@ void WritePackedFile(const std::map<mods::Key, std::vector<std::uint8_t>>& recor
 }
 
 std::map<std::pair<mods::Key, std::uint32_t>, mods::PairChange> gPairChanges;   // of the mods that are on in this run
-bool gSliderOn = false, gGameCapacities = false;
+bool gSliderOn = false, gGameCapacities = false, gModernBaseOn = false;
 std::set<mods::Key> gReadOnce;                        // records in it the demand simulator reads once (mods::ReadOnce)
 const cIGZPersistDBSegment* gModsSegment = nullptr;   // our packed file, compared only
 
@@ -138,6 +138,7 @@ void RegisterChosenMods() {
     };
     std::vector<std::string> log;
     std::map<mods::Key, mods::Record> records = mods::BuildRecords(choices, source, &log);
+    gModernBaseOn = choices.on.count("modernbase") != 0;
     gSliderOn = choices.on.count("realistic") && choices.AmountOf(*mods::FindBuiltinMod("realistic")) > 0.0;
     gPairChanges = mods::PairChanges(choices, source, records);
     gReadOnce = mods::ReadOnce(choices, source, records);
@@ -820,10 +821,7 @@ void RunModsDialog() {
     proc->Release();
 }
 
-bool ModernBaseOn() {
-    static const bool on = LoadChoices().on.count("modernbase") != 0;
-    return on;
-}
+bool ModernBaseOn() { return gModernBaseOn; }
 
 bool BuiltinModOn(const char* key) {
     if (!gChoicesCached) {

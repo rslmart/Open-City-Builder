@@ -276,6 +276,25 @@ int main() {
     CHECK(lab.cards.List(lab.tape.indices) && lab.cards.Bytes().corners >= all.size() * sizeof(gd::CardCorner));
     lab.Clear(), lab.cards.Draw(lab.tape.runs.data(), lab.tape.runs.size(), lab.tape.states), lab.Read(lab.frames[1]);
     lab.Equal("in pieces");
+
+    // The card has no memory for more layers: the pictures that are there stay, what needs another one is drawn as ever, and nothing is asked again.
+    lab.cards.Drop();
+    lab.Same("few", 0, shown(2));
+    static int asked = 0;
+    const auto real = epoxy_glTexImage3D;
+    epoxy_glTexImage3D = [](GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*) { ++asked, glEnable(GL_NONE); };   // an error of the card's own
+    lab.Write(shown(large.size()));
+    epoxy_glTexImage3D = real;
+    CHECK(asked == 1 && lab.cards.Full() && lab.tape.refused == 5 && lab.cards.Bytes().pictures == 16u * 256 * 256 * 4 && glGetError() == GL_NO_ERROR);
+    lab.Clear(), shown(large.size())(), lab.Read(lab.frames[0]);
+    lab.Clear(), lab.cards.Draw(lab.tape.runs.data(), lab.tape.runs.size(), lab.tape.states);
+    for (std::size_t i = large.size() - lab.tape.refused; i < large.size(); ++i) lab.Stage(0, large[i], false, false, false), lab.Quad(float(i % 7) * 40.0f, 60.0f + float(i / 7) * 40.0f, 40, 0, 1);
+    lab.Read(lab.frames[1]);
+    lab.Equal("no memory");
+    lab.cards.Drop();
+    glEnable(GL_NONE);   // somebody else's error is not taken for one of ours
+    lab.Write(shown(large.size()));
+    CHECK(lab.tape.refused == 0 && !lab.cards.Full());
     if (failures == 0) std::puts("gd_citycards: all passed");
     return failures != 0;
 }

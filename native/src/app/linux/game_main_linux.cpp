@@ -2843,6 +2843,7 @@ void G2Base(std::istream& words) {
 // [rest]: until N days are over, and how long the pictures took; rest: the static view drawn as ever meanwhile. light MS [rest]: the same while the
 // daylight changes, for that long. False: the days did not pass.
 bool G2Wait(std::istream& words) {
+    if (!std::getenv("SC4_G2PROOF")) return std::printf("g2base: FAILED: SC4_G2PROOF is not set\n"), false;
     static double marked = 0.0;
     std::string what, how;
     int amount = 0;

@@ -4093,9 +4093,10 @@ void cSC43DRender::EnableBase(IMoverModels& models) {
 
 // At any daylight: what the corners have in them is without it. Only where one of its colours is as good as none (a tint) nothing could be told from them.
 bool cSC43DRender::BaseDraws() const {
+    if (!base_) return false;
     constexpr float kLeast = 1.0f / 64.0f;
     const cS3DVector3 day = drawContext_->Daylight();
-    return base_ && !base_->off && !baseRests && drawContext_->Zoom() <= 1 && lightingEnabled_ && std::min({day.x, day.y, day.z}) >= kLeast && mbBackingStoreEnabled && !preview_ && !DrawsRegionPicture() &&
+    return !base_->off && !baseRests && drawContext_->Zoom() <= 1 && lightingEnabled_ && std::min({day.x, day.y, day.z}) >= kLeast && mbBackingStoreEnabled && !preview_ && !DrawsRegionPicture() &&
            !drawContext_->ShowsBoundingBoxes();
 }
 
