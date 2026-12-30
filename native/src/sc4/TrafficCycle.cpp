@@ -19,12 +19,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <set>
 
 #include "jobs/ParallelFor.h"
 #include "sc4/Lot.h"
 #include "sc4/NetworkOccupant.h"
 #include "sc4/NetworkTunnelOccupant.h"
 #include "sc4/PathFinder.h"
+#include "sc4/ParkCount.h"
 #include "sc4/PathInfo.h"
 #include "sc4/SCProperty.h"
 #include "sc4/cSC4SimGrid.h"
@@ -2837,40 +2839,127 @@ void cSC4TrafficSimulator::DumpTrips(const char* path) {
     std::fclose(f);
 }
 
+namespace {
+constexpr unsigned kCommuteTransitMask = 0x1cc;   // bus, passenger train, subway, el-train, monorail
+constexpr unsigned kCommuteModeMask = 0x1ff;
+
+bool HasCommuteRoute(const cSC4TripData& trip) {
+    // A trip waiting for a search (0, 1) can still hold its last route.
+    return trip.kind != 4 && trip.kind != 5 && !trip.route.empty();
+}
+
+template <class Visitor>
+void VisitReportedTrips(ITrafficHost& host, Visitor visit) {
+    std::vector<std::unique_ptr<ITrafficLot>> lots;
+    host.AllLots(lots);
+    for (auto& lot : lots) {
+        const auto* trips = lot->TripList(lot->TrafficSource());
+        if (!trips) continue;
+        for (const cSC4TripData& trip : *trips)
+            if (!(trip.flags & 2)) visit(trip);   // reachability probes carry no commuters
+    }
+}
+}  // namespace
+
 cSC4TrafficSimulator::ModeSplit cSC4TrafficSimulator::CommuteModeSplit() const {
     ModeSplit out;
     if (!host_) return out;
-    std::vector<std::unique_ptr<ITrafficLot>> lots;
-    host_->AllLots(lots);
-    for (auto& lot : lots) {
-        std::list<cSC4TripData>* trips = lot->TripList(lot->TrafficSource());
-        if (!trips) continue;
-        for (const cSC4TripData& t : *trips) {
-            if (t.flags & 2) continue;   // reachability probes carry no commuters
-            if (t.type == 3) {
-                out.freight += t.count;
-                continue;
-            }
-            out.commuters += t.count;
-            if (t.kind == 4 || t.kind == 5 || t.route.empty()) {   // a trip waiting for a search (0, 1) still holds its last route
-                out.unrouted += t.count;
-                continue;
-            }
-            out.routed += t.count;
-            out.minutes += double(t.count) * double(t.distance);
-            for (int k = 0; k < 9; ++k)
-                if ((t.extra >> k) & 1) out.byType[std::size_t(k)] += t.count;
-            const bool transit = (t.extra & 0x1cc) != 0;   // bus, passenger train, subway, el-train, monorail
-            if ((t.extra & 0x1ff) == 1) out.walkOnly += t.count;
-            if (transit) out.transit += t.count;
-            if (t.index < 3) {
-                out.byStrategy[t.index][0] += t.count;
-                if (transit) out.byStrategy[t.index][1] += t.count;
-                if (t.extra & 2) out.byStrategy[t.index][2] += t.count;
-            }
+    VisitReportedTrips(*host_, [&](const cSC4TripData& t) {
+        if (t.type == 3) {
+            out.freight += t.count;
+            return;
         }
-    }
+        out.commuters += t.count;
+        if (!HasCommuteRoute(t)) {
+            out.unrouted += t.count;
+            return;
+        }
+        out.routed += t.count;
+        out.minutes += double(t.count) * double(t.distance);
+        for (int k = 0; k < 9; ++k)
+            if ((t.extra >> k) & 1) out.byType[std::size_t(k)] += t.count;
+        const bool transit = (t.extra & kCommuteTransitMask) != 0;
+        if ((t.extra & kCommuteModeMask) == 1) out.walkOnly += t.count;
+        if (transit) out.transit += t.count;
+        if (t.index < 3) {
+            out.byStrategy[t.index][0] += t.count;
+            if (transit) out.byStrategy[t.index][1] += t.count;
+            if (t.extra & 2) out.byStrategy[t.index][2] += t.count;
+        }
+    });
     return out;
+}
+
+void cSC4TrafficSimulator::ReportParkCount(std::FILE* out, const char* label) const {
+    std::array<ParkCounts, kParkBandLabels.size()> bands{};
+    ParkCounts outsideOrNoBuilding;
+    std::uint64_t unrouted = 0;
+    std::set<std::pair<int, int>> seenLots;
+    std::vector<RouteRecord> route;
+
+    if (host_) VisitReportedTrips(*host_, [&](const cSC4TripData& trip) {
+        if (trip.type == 3) return;
+        if (!HasCommuteRoute(trip)) {
+            unrouted += trip.count;
+            return;
+        }
+
+        ParkCounts counts;
+        counts.commuters = trip.count;
+        if (trip.extra & 2) counts.anycar = trip.count;
+        if (trip.extra & kCommuteTransitMask) counts.transit = trip.count;
+        if ((trip.extra & kCommuteModeMask) == 1) counts.walk = trip.count;
+        if (ReadRoute(trip.route, route)) {
+            if (route.back().type == 1) counts.car = trip.count;
+            if (route.back().type == 0 &&
+                std::any_of(route.begin(), route.end(), [](const RouteRecord& cell) { return cell.type == 1; }))
+                counts.carwalk = trip.count;
+        }
+
+        ITrafficLot* lot = nullptr;
+        if (unsigned(trip.sourceX) < unsigned(cellsX_) && unsigned(trip.sourceZ) < unsigned(cellsZ_))
+            lot = host_->LotAt(trip.sourceX, trip.sourceZ, 0);
+        if (!lot || !lot->Building()) {
+            outsideOrNoBuilding += counts;
+            return;
+        }
+
+        SC4RectInt32 rect;
+        lot->OccupiedRect(rect);
+        const auto width = std::max(0, rect.x1 - rect.x0 + 1);
+        const auto depth = std::max(0, rect.z1 - rect.z0 + 1);
+        const auto* holder = lot->Properties();
+        std::uint64_t jobs = 0;
+        // Capacity lanes 0–2 are jobs by wealth; lane 3 is freight.
+        if (holder)
+            for (unsigned wealth = 0; wealth < 3; ++wealth) jobs += GetMaxTripCapacity(holder, wealth);
+        if (seenLots.emplace(rect.x0, rect.z0).second) {
+            counts.lots = 1;
+            counts.jobs = jobs;
+        }
+        bands[ParkBand(jobs, std::uint64_t(width) * std::uint64_t(depth))] += counts;
+    });
+
+    const auto print = [&](const char* band, const ParkCounts& counts) {
+        std::fprintf(out, "parkcount %s band=%s lots=%llu jobs=%llu commuters=%llu car=%llu carwalk=%llu transit=%llu walk=%llu anycar=%llu",
+                     label, band, (unsigned long long)counts.lots, (unsigned long long)counts.jobs,
+                     (unsigned long long)counts.commuters, (unsigned long long)counts.car, (unsigned long long)counts.carwalk,
+                     (unsigned long long)counts.transit, (unsigned long long)counts.walk, (unsigned long long)counts.anycar);
+    };
+    ParkCounts total = outsideOrNoBuilding;
+    for (std::size_t i = 0; i < bands.size(); ++i) {
+        print(kParkBandLabels[i], bands[i]);
+        std::fputc('\n', out);
+        total += bands[i];
+    }
+    print("outside-or-no-building", outsideOrNoBuilding);
+    std::fputc('\n', out);
+    print("total", total);
+    std::fprintf(out, " unrouted=%llu allcommuters=%llu\n", (unsigned long long)unrouted,
+                 (unsigned long long)(total.commuters + unrouted));
+    std::fprintf(out, "parkcount %s note=car ends in car mode; carwalk uses a car and ends on foot. The outbound route shows modes, "
+                      "but does not identify a parking facility. Transit, walk and anycar use the modesplit round-trip mask. "
+                      "Transit and anycar can overlap arrival counts.\n", label);
 }
 
 // ---- port (mod "realistic"): who has no job -----------------------------------------------------------------------------------

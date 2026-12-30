@@ -3845,6 +3845,10 @@ int RunScenario(const std::string& path) {
             std::string label;
             words >> label;
             native::NativeModeSplitReport(label.c_str());
+        } else if (command == "parkcount") {   // parkcount [LABEL]: routed commuters by job density and arrival mode (read-only)
+            std::string label = "-";
+            words >> label;
+            native::NativeParkCountReport(label.c_str());
         } else if (command == "outofwork") {   // outofwork [X0 Z0 X1 Z1]: Realistic City's workers without a job (read-only)
             int homes[4] = {};
             const bool rect = static_cast<bool>(words >> homes[0] >> homes[1] >> homes[2] >> homes[3]);

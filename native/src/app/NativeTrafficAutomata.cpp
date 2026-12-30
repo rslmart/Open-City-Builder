@@ -902,6 +902,12 @@ void NativeModeSplitReport(const char* label) {
 
 namespace native {
 
+void NativeParkCountReport(const char* label) {
+    auto* simulator = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator);
+    if (simulator) simulator->ReportParkCount(stdout, label);
+    else std::printf("parkcount %s: no traffic simulator\n", label);
+}
+
 // Kit command `outofwork [X0 Z0 X1 Z1]` (cSC4TrafficSimulator::ReportOutOfWork). Read-only.
 void NativeOutOfWorkReport(int year, const int* homes) {
     auto* simulator = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator);
