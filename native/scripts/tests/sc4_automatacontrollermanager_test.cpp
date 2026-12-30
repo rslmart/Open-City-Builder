@@ -129,7 +129,8 @@ struct Saved final : cIGZSerializable {
     std::uint32_t refs = 1;
     explicit Saved(Automaton* a) : who(a) {}
     bool QueryInterface(std::uint32_t iid, void** out) override {
-        if (iid != kAutomatonIid) { ++refs; *out = static_cast<cIGZSerializable*>(this); return true; }
+        if (iid == kGZIID_cIGZSerializable) { ++refs; *out = static_cast<cIGZSerializable*>(this); return true; }
+        if (iid != kAutomatonIid) return false;
         who->AddRef();
         *out = static_cast<IControllerAutomaton*>(who);
         return true;
