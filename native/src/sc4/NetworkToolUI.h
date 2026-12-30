@@ -153,6 +153,7 @@ public:
     bool UpdatePreview();                                                 // @ 0x004cfdd2
     void UpdateIndicators(bool affordable);                               // @ 0x004cf496
     void FinishPlacement(bool paid, bool connect);       // DoPlacement once the player has answered about the neighbour
+    void PlaceTunnel();                                  // port (mod "roadtunnels"): DoPlacement of a tunnel drag
     void ShowBridgeChooser(std::vector<int> possible);   // the rest of OnMouseUpL
     void OnButtonActivated(std::uint32_t id);                             // @ 0x004cff88
     bool ScreenToCell(int x, int y, SC4PointU& cell, float* altitude, bool usePlane, float planeAltitude,
@@ -204,6 +205,7 @@ private:
     std::vector<BridgeEntry> bridges_;          // +0x6c
     std::uint32_t networkType_ = 0;             // +0x78
     cSC4NetworkPlacementParams params_{};       // +0x7c
+    tTunnelQuote shownTunnel_;                  // port: the tunnel the player was shown last
     cIGZWin* bridgeChooser_ = nullptr;          // +0x128 (counted; the main thread's)
     std::uint32_t shownChooser_ = 0;            // port: the same: which one it is
     std::uint32_t choosing_ = 0, choosers_ = 0;   // port: the one that the player is asked with (0: none), and the last one's number

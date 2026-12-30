@@ -475,6 +475,11 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "Press Tab with the road tool for a road with a turning lane, which carries a quarter more cars at the same price; drag it "
          "along an old road to change that. Takes effect when a city is opened.",
          kCity, {}, {}, nullptr, true},
+        {"roadtunnels", "Road Tunnels Anywhere",
+         "Press Tab with the road tool until the pointer says Tunnel, then drag straight from start to end: the road goes into a "
+         "small hill at each end and passes under whatever lies between, water too. Both ends need open, dry ground. It costs "
+         "100 a step under land and 200 under water. Takes effect when a city is opened.",
+         kCity, {}, {}, nullptr, true},
         {"industryjobs", "Industry Jobs Multiplier",
          "Industrial buildings offer more jobs, and use power and water and pay taxes in proportion, so an industrial city "
          "balances as before (Jobs Doubler by Bones1, x2). Bulldoze and rebuild existing industry to use it. Realistic City's "
@@ -580,7 +585,7 @@ int ModSlot(const std::string& key) {
                                         "camdemand", "cambudget", "campolice", "camresidential", "camutilities", "camplaystyle",
                                         "fastcheetah", "giantcities", "smoothframes", "moderncamera", "hugegrowth",
                                         "keptshadows", "simthread", "realistic", "busierstreets", "routebatches",
-                                        "lotfill", "mapcolours", "roadstyles"};
+                                        "lotfill", "mapcolours", "roadstyles", "roadtunnels"};
     for (int i = 0; i < static_cast<int>(std::size(slots)); ++i)
         if (key == slots[i]) return i;
     return -1;

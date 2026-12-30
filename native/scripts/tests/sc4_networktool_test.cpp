@@ -24,6 +24,7 @@
 #include "sc4/ResourceAsFile.h"
 #include "sc4/NetworkOccupant.h"
 #include "sc4/NetworkBridgeOccupant.h"
+#include "sc4/NetworkTunnelOccupant.h"
 #include "sc4/TileRules.h"
 #include "sc4/SCProperty.h"
 #include "rz/cRZVariant.h"
@@ -1901,6 +1902,185 @@ int main() {
         delete city.worldCache;
         delete city.preview;
         SetNetworkOccupantHost(nullptr);
+    }
+
+    // ---- a tunnel chosen with Tab (mod "roadtunnels"): the pair forced under flat land and water, in a small city ------------
+    {
+        SetTileRuleResourceLoader([](const cGZPersistResourceKey& key, std::string& out) {
+            if (key.instance != 7) return false;   // the roads' simple rules: an end, a straight piece, a corner, three arms, four
+            out = "#Transmogrify\n1,0,0,2,0\n3,0,0x7100,0,0\n1,2,0,2,0\n3,0,0x7200,0,0\n1,0,2,2,0\n3,0,0x7300,0,0\n"
+                  "1,2,0,2,2\n3,0,0x7400,0,0\n1,2,2,2,2\n3,0,0x7500,0,0\n";
+            return true;
+        });
+        CHECK(LoadNetworkTileEvaluators() == 1);
+        struct City final : FakeHost {
+            cSC4NetworkWorldCache cache;
+            bool mod = true;
+            std::set<std::uint32_t> lots, zones;
+            INetworkWorldCache* CreateWorldCache() override { return &cache; }
+            int NetworkTypeKind(std::uint32_t) override { return 1; }
+            bool TunnelsAnywhere() override { return mod; }
+            int ZoneTypeAt(std::uint32_t x, std::uint32_t z) override { return zones.count(x | (z << 16)) ? 1 : 0; }
+            bool LotBoundingRectAt(std::uint32_t x, std::uint32_t z, std::int32_t (&)[4]) override { return lots.count(x | (z << 16)) != 0; }
+            void SetTerrainVertexHeight(std::int32_t vertex, float height) override { vertexHeights[vertex] = height; }
+            cSC4NetworkOccupant* TunnelOtherEnd(cSC4NetworkOccupant* portal) override {
+                auto* tunnel = dynamic_cast<cSC4NetworkTunnelOccupant*>(portal);
+                cSC4NetworkOccupant* other = tunnel ? tunnel->GetOtherEndOccupant() : nullptr;
+                if (other) other->AddRef();
+                return other;
+            }
+            std::map<std::int32_t, float> flood;   // the water surface where it is not far below
+            float WaterSurfaceAtVertex(std::int32_t x, std::int32_t z) override { auto it = flood.find(z * 41 + x); return it == flood.end() ? -1000.0f : it->second; }
+            // a height solve that moves the corners the test names
+            struct Moves final : FakeConstraintSatisfier {
+                std::map<int, float> moved;
+                std::map<int, float>::const_iterator next;
+                float tall = 0.0f;   // a network height no ground can carry
+                bool GetHeight(int, float& out) override { out = tall; return tall != 0.0f; }
+                void RewindSolvedVertexList() override { next = moved.begin(); }
+                bool GetNextSolvedVertexAndItsHeight(int& vertex, float& height) override {
+                    if (next == moved.end()) return false;
+                    vertex = next->first, height = next->second;
+                    ++next;
+                    return true;
+                }
+            } moves;
+            INetworkConstraintSatisfier* CreateConstraintSatisfier() override { return &moves; }
+            int InsertNetworkOccupant(cSC4NetworkOccupant* piece, std::uint32_t) override {
+                std::uint32_t x = 0, z = 0;
+                piece->GetOccupiedCell(x, z);
+                piece->AddRef();
+                piece->SetFlag(1);
+                pieces[x | (z << 16)] = piece;
+                return 1;
+            }
+            void ClearCellForNetwork(std::uint32_t x, std::uint32_t z, std::uint32_t, std::uint32_t) override {
+                if (auto it = pieces.find(x | (z << 16)); it != pieces.end()) RemoveNetworkOccupant(it->second);
+            }
+            cSC4NetworkOccupant* PlacedNetworkOccupantAt(std::uint32_t x, std::uint32_t z, std::uint32_t types) override { return NetworkOccupantAt(x, z, types); }
+            ~City() override { for (auto& entry : pieces) entry.second->Release(); }
+        } city;
+        city.typeInfo.penX = 1;
+        city.typeInfo.placement = {};
+        city.typeInfo.placement.list60 = {0x0ad00000};
+        city.typeInfo.placement.list78 = {0};
+        city.typeInfo.placement.list90 = {13.8f};
+        const float endSlope = 0.7f;
+        std::memcpy(&city.typeInfo.placement.unknown1c, &endSlope, sizeof endSlope);
+        city.terrainAllows = false;   // no water
+        SetNetworkToolHost(&city);
+        auto* tool = new cSC4NetworkTool(kNetworkRoad);
+        tool->AddRef();
+        CHECK(tool->Init());
+        const auto key = [](std::uint32_t x, std::uint32_t z) { return x | (z << 16); };
+        const auto at = [&](std::uint32_t x, std::uint32_t z) { auto it = city.pieces.find(key(x, z)); return it == city.pieces.end() ? nullptr : it->second; };
+        const auto height = [&](int x, int z) { return city.TerrainVertexHeight(z * 41 + x); };
+        const auto drag = [&](SC4PointU from, SC4PointU to, bool place) {
+            tool->Reset();
+            tool->SetAnchorPoints({from, to});
+            tool->EnablePreviewUpdate(true);
+            tool->PlaceAllSegments(place, true, false, kNetworkRoad);
+            return tool->FailureReason();
+        };
+        const auto paired = [&](std::uint32_t ax, std::uint32_t bx, std::uint32_t z) {
+            auto* a = dynamic_cast<cSC4NetworkTunnelOccupant*>(at(ax, z));
+            auto* b = dynamic_cast<cSC4NetworkTunnelOccupant*>(at(bx, z));
+            return a && b && a->GetOtherEndOccupant() == static_cast<cSC4NetworkOccupant*>(b);
+        };
+        // a road above, then the drag under it: entrances on the second and the second-to-last cell, road outside, nothing between
+        drag({9, 5}, {9, 11}, true);
+        cSC4NetworkOccupant* above = at(9, 8);
+        CHECK(above != nullptr);
+        const std::uint32_t abovePiece = above ? above->PieceId() : 0, aboveEdges = above ? above->GetEdgeTypesFlag(kNetworkRoad) : 0;
+        CHECK(tool->ChooseTunnel(true));
+        CHECK(drag({4, 8}, {14, 8}, false) == 0 && !at(5, 8) && height(6, 8) == 100.0f);   // the preview changes no ground
+        tTunnelQuote quote;
+        CHECK(tool->TunnelQuote(quote) && quote.cost == 8 * 100);   // dry: eight steps past the first entrance
+        CHECK(drag({4, 8}, {14, 8}, true) == 0 && tool->Tunnels().size() == 1 && paired(5, 13, 8));
+        CHECK(at(4, 8) && at(14, 8) && !at(6, 8) && !at(12, 8));
+        CHECK(at(9, 8) == above && above->PieceId() == abovePiece && above->GetEdgeTypesFlag(kNetworkRoad) == aboveEdges);
+        CHECK(height(5, 8) == 100.0f && height(6, 8) == 100.0f + 13.8f && height(7, 8) == 100.0f + 13.8f && height(8, 8) == 100.0f);
+        CHECK(height(13, 9) == 100.0f + 13.8f && height(12, 9) == 100.0f + 13.8f && height(14, 9) == 100.0f);
+        CHECK(drag({4, 8}, {14, 8}, false) == kFailTunnelBlocked && !tool->TunnelQuote(quote));   // the entrances are taken
+        // under water, along a column: ten steps past the first entrance, three of them wet at 200, and the two approaches
+        city.water = {key(20, 7), key(20, 8), key(20, 9)};
+        CHECK(drag({20, 2}, {20, 14}, false) == 0 && tool->TunnelQuote(quote));
+        CHECK(quote.start == key(20, 3) && quote.end == key(20, 13) && quote.startHeight == 100.0f && !tool->TunnelStands(quote));
+        CHECK(quote.cost == 7 * 100 + 3 * 200);   // the test's road cells cost nothing
+        CHECK(drag({20, 2}, {20, 14}, true) == 0 && !at(20, 8));
+        CHECK(dynamic_cast<cSC4NetworkTunnelOccupant*>(at(20, 3)) && dynamic_cast<cSC4NetworkTunnelOccupant*>(at(20, 13)));
+        CHECK(tool->TunnelStands(quote));
+        // refused drags say why and leave pieces and ground as they are
+        city.water = {key(34, 8)};
+        const auto pieces = city.pieces;
+        const auto ground = city.vertexHeights;
+        CHECK(drag({24, 20}, {29, 20}, true) == kFailTunnelShort);
+        CHECK(drag({22, 14}, {34, 26}, true) == kFailTunnelBent);
+        CHECK(drag({24, 8}, {34, 8}, true) == kFailTunnelShore);
+        city.lots = {key(25, 20)};
+        CHECK(drag({24, 20}, {34, 20}, true) == kFailTunnelBlocked);
+        city.lots.clear();
+        CHECK(drag({9, 12}, {9, 4}, true) == kFailTunnelBlocked);   // an entrance on the road above
+        for (int x = 32; x <= 35; ++x) city.vertexHeights[20 * 41 + x] = city.vertexHeights[21 * 41 + x] = 300.0f;
+        CHECK(drag({24, 20}, {34, 20}, true) == kFailTunnelHeights);
+        city.vertexHeights = ground;
+        // the tunnel is forced, then a later check of the solve ends the drag
+        city.moves.tall = 500.0f;
+        CHECK(drag({24, 20}, {34, 20}, true) == static_cast<int>(0xf0000008) && tool->Tunnels().size() == 1);   // "cannot be supported"
+        CHECK(!tool->TunnelQuote(quote));   // no quote, so the release charges nothing
+        city.moves.tall = 0.0f;
+        CHECK(city.pieces == pieces && city.vertexHeights == ground);
+
+        // the footprint: on level ground three cells wide and three long from each entrance outward into the tunnel
+        const auto tryWith = [&](std::set<std::uint32_t>& set, std::uint32_t x, std::uint32_t z) {
+            set = {key(x, z)};
+            const int why = drag({24, 20}, {34, 20}, false);
+            set.clear();
+            return why;
+        };
+        for (auto* set : {&city.lots, &city.zones}) {
+            CHECK(tryWith(*set, 25, 19) == kFailTunnelBlocked && tryWith(*set, 27, 21) == kFailTunnelBlocked);   // beside and behind
+            CHECK(tryWith(*set, 28, 20) == 0 && tryWith(*set, 25, 18) == 0 && tryWith(*set, 24, 19) == 0);      // further off, and in front
+        }
+        CHECK(tryWith(city.water, 27, 19) == kFailTunnelShore && tryWith(city.water, 29, 20) == 0);
+        // uneven ground under the entrance's front corners: the cells in front move too
+        city.vertexHeights[20 * 41 + 25] = 101.0f;
+        city.vertexHeights[21 * 41 + 25] = 99.0f;
+        CHECK(tryWith(city.lots, 24, 19) == kFailTunnelBlocked && drag({24, 20}, {34, 20}, false) == 0);
+        city.vertexHeights = ground;
+        // a corner the solve moves, one that would end under water, and the city's edge
+        city.moves.moved = {{25 * 41 + 24, 99.0f}};
+        CHECK(tryWith(city.lots, 23, 24) == kFailTunnelBlocked && drag({24, 20}, {34, 20}, false) == 0);
+        city.flood = {{25 * 41 + 24, 99.5f}};
+        CHECK(drag({24, 20}, {34, 20}, false) == kFailTunnelShore);
+        city.moves.moved.clear();
+        city.flood.clear();
+        CHECK(drag({24, 0}, {34, 0}, false) == kFailTunnelEdge);
+        CHECK(city.pieces == pieces && city.vertexHeights == ground);
+        // Tab: the tunnel is one more choice, after the turning lane where that mod is on; the pointer's words
+        const auto next = [&] { const char* name = tool->NextRoadVariant(); return std::string(name ? name : ""); };
+        tool->ChooseTunnel(false);
+        CHECK(next() == "Tunnel" && tool->TunnelDrag() && next() == "Road" && !tool->TunnelDrag());
+        {
+            RoadMods mod;
+            SetNetworkOccupantHost(&mod);
+            CHECK(next() == "Road with turning lane" && next() == "Tunnel" && next() == "Road");
+            SetNetworkOccupantHost(nullptr);
+        }
+        cRZString why;
+        tool->GetFailureReasonString(static_cast<std::uint32_t>(kFailTunnelShort), why);
+        CHECK(std::string(why.ToChar()) == "Too short for a tunnel");
+        tool->GetFailureReasonString(static_cast<std::uint32_t>(kFailTunnelEdge), why);
+        CHECK(std::string(why.ToChar()) == "Too near the city edge");
+        // with the mod off there is no tunnel to choose, and the same drag is a road
+        city.mod = false;
+        CHECK(!tool->NextRoadVariant() && !tool->ChooseTunnel(true) && drag({24, 20}, {34, 20}, true) == 0 && tool->Tunnels().empty() && at(29, 20));
+        tool->Reset();
+        tool->Release();
+        delete city.preview;
+        SetNetworkToolHost(nullptr);
+        SetTileRuleResourceLoader(nullptr);
+        LoadNetworkTileEvaluators();
     }
 
     // ---- Unregister the host and finish ---------------------------------------------------------------------

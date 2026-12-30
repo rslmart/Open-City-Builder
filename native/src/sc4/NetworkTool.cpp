@@ -474,6 +474,13 @@ void cSC4NetworkTool::GetFailureReasonString(cIGZString& out) {
 void cSC4NetworkTool::GetFailureReasonString(std::uint32_t reason, cRZString& out) {
     out.Erase(0, 0xFFFFFFFFu);  // std::string::erase(0, npos)
     if (reason == 0) return;
+    static constexpr const char* kTunnelReasons[] = {   // port (mod "roadtunnels"): from kFailTunnelShort on
+        "Too short for a tunnel", "A tunnel must be straight", "The ends must be on dry land, away from the shore",
+        "Something is in the way of the entrance", "The ends are at too different heights", "Too near the city edge"};
+    if (const std::uint32_t tunnel = reason - static_cast<std::uint32_t>(kFailTunnelShort); tunnel < std::size(kTunnelReasons)) {
+        out.AssignFromCString(kTunnelReasons[tunnel]);
+        return;
+    }
     if (INetworkToolHost* host = GetNetworkToolHost()) {
         if (host->LoadString(kFailureReasonStringGroup, reason, out)) return;
     }
@@ -883,7 +890,17 @@ int cSC4NetworkTool::GetCostOfSolution() {
                 (bridge.endStep - bridge.startStep) * static_cast<std::int32_t>(type.unknown150[1] + placement_.unknownA8[6]);
     }
     // every tunnel costs its length in steps times the type's tunnel cost per cell (i386 +0x364 = params +0x94)
-    for (const tTunnel& tunnel : tunnels_) cost += (tunnel.endStep - tunnel.startStep) * static_cast<std::int32_t>(placement_.unknownA8[7]);
+    for (const tTunnel& tunnel : tunnels_) {
+        if (!tunnelChosen_) {
+            cost += (tunnel.endStep - tunnel.startStep) * static_cast<std::int32_t>(placement_.unknownA8[7]);
+            continue;
+        }
+        // port (mod "roadtunnels"): each step past the first entrance up to the other, by what lies on it: 100 dry, 200 under water
+        for (int s = tunnel.startStep + 1; s <= tunnel.endStep; ++s) {
+            const SC4PointU& cell = cells_[steps_[static_cast<std::size_t>(s)].firstCell];
+            cost += host && host->TerrainAllowsNetwork(cell.x, cell.z) ? 200 : 100;   // CellHasWater
+        }
+    }
     // every recorded intersection adds its rule's cost (Costs, i386 rule +0xac)
     for (const tIntersection& intersection : intersections_)
         if (const nSC4Networks::cIntRule* rule = GetIntersectionRule(intersection.ruleId)) cost += rule->cost;

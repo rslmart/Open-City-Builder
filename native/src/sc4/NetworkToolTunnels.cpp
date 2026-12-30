@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstring>
 #include <list>
+#include <map>
 
 #include "sc4/Exemplar.h"
 #include "sc4/NetworkOccupant.h"
@@ -35,6 +36,9 @@ constexpr std::uint32_t kStepRegular = 0, kStepTunnelPortal = 2, kStepTunnelInte
 // kAltitudeForNetworkType (the file-local table of the i386 network tool): the raised types draw their preview 15.5 up.
 constexpr float kAltitudeForNetworkType[13] = {0, 0, 15.5f, 0, 0, 0, 0, 0, 15.5f, 15.5f, 0, 0, 0};
 constexpr std::uint32_t kTunnelPreviewColor = 0x8000ff00;   // InsertTunnelPieces' translucent green selection
+// port (mod "roadtunnels"): what a tunnel's ground may not take along; pipes and subways lie under it and stay.
+constexpr std::uint32_t kTunnelBlockers = kNetworkFlagMask | kFlagForNetworkType[kNetworkPowerLine];
+constexpr std::uint32_t kPieceKindFlags = 0x1fff | 0x3c0000;   // the types, and bridge, tunnel, intersection, lot piece
 }  // namespace
 
 float cSC4NetworkTool::StepEdgeMeanHeight(int step, int direction) {
@@ -59,6 +63,7 @@ float cSC4NetworkTool::StepEdgeMeanHeight(int step, int direction) {
 // a tunnel at the step before the rise when FindTunnelEnd finds its end more than three steps on. The step count is read,
 // never cut (network-geometry.md §6.3: the tunnel failure code is never set).
 void cSC4NetworkTool::IdentifyTunnelCells(int& steps) {
+    if (tunnelChosen_) return ForceTunnel(steps);                                // port (mod "roadtunnels")
     if (!AllowTunnels() || steps <= 3) return;                                   // vslot 0x100
     // Guard: FindTunnelEnd reads the clearance list's first entry; the list is as long as the portal list, and a type
     // without portals has none (the original reads past an empty vector there; no shipped type that tunnels lacks it).
@@ -92,6 +97,155 @@ void cSC4NetworkTool::IdentifyTunnelCells(int& steps) {
         }
         return;
     }
+}
+
+// port (mod "roadtunnels"): a chosen tunnel is not searched for. The drag's first and last cells are the approaches, ordinary road;
+// the second and the second-to-last get the entrances, whatever lies between. A drag that cannot be that is refused whole.
+void cSC4NetworkTool::ForceTunnel(int& steps) {
+    const auto refuse = [&](int why) {
+        failureReason_ = why;
+        validSteps_ = steps = 0;
+    };
+    const int count = totalSteps_;
+    bool row = true, column = true;
+    for (const SC4PointU& cell : cells_) {
+        row = row && cell.z == cells_[0].z;
+        column = column && cell.x == cells_[0].x;
+    }
+    if (count != straightSteps_ || static_cast<int>(cells_.size()) != count || (!row && !column)) return refuse(kFailTunnelBent);
+    if (count < 7) return refuse(kFailTunnelShort);                              // the game's rule: the end more than three steps on
+    for (const int s : {0, 1, count - 2, count - 1}) {
+        const SC4PointU& cell = cells_[steps_[static_cast<std::size_t>(s)].firstCell];
+        if (const int why = TunnelCellFailure(static_cast<std::int32_t>(cell.x), static_cast<std::int32_t>(cell.z), s == 0 || s == count - 1))
+            return refuse(why);
+    }
+    if (validSteps_ != count || placement_.list60.empty() || placement_.list90.empty()) {
+        steps = validSteps_ = 0;                                                 // refused already, or a type without entrances
+        if (!failureReason_) failureReason_ = static_cast<int>(0xf0000004);      // the game's tunnel reason
+        return;
+    }
+    tTunnel tunnel;
+    tunnel.startStep = 1;
+    tunnel.endStep = count - 2;
+    tunnel.startHeight = StepEdgeMeanHeight(tunnel.startStep, directionA_);
+    tunnel.endHeight = StepEdgeMeanHeight(tunnel.endStep, (directionA_ + 4) & 7);
+    float endSlope = 0.0f;
+    std::memcpy(&endSlope, &placement_.unknown1c, sizeof endSlope);
+    if (!(std::fabs(tunnel.endHeight - tunnel.startHeight) <=
+          static_cast<float>(tunnel.endStep - tunnel.startStep) * cellSize_ * static_cast<float>(std::tan(static_cast<double>(endSlope)))))
+        return refuse(kFailTunnelHeights);
+    tunnels_.push_back(tunnel);
+    for (int s = tunnel.startStep; s <= tunnel.endStep; ++s)
+        steps_[static_cast<std::size_t>(s)].direction = s == tunnel.startStep || s == tunnel.endStep ? kStepTunnelPortal : kStepTunnelInterior;
+}
+
+bool cSC4NetworkTool::ChooseTunnel(bool chosen) {
+    INetworkToolHost* host = GetNetworkToolHost();
+    if (chosen && !(networkType_ == kNetworkRoad && host && host->TunnelsAnywhere())) return false;
+    tunnelChosen_ = chosen;
+    if (chosen) roadMark_ = 0;
+    return true;
+}
+
+// A cell whose ground a tunnel changes holds no water, lot, zone or network; an approach may hold the plain road it joins.
+int cSC4NetworkTool::TunnelCellFailure(std::int32_t x, std::int32_t z, bool approach) {
+    INetworkToolHost* host = GetNetworkToolHost();
+    if (x < 0 || z < 0 || x >= cityWidth_ || z >= cityHeight_) return kFailTunnelEdge;
+    if (!host) return 0;
+    const std::uint32_t ux = static_cast<std::uint32_t>(x), uz = static_cast<std::uint32_t>(z);
+    if (host->TerrainAllowsNetwork(ux, uz)) return kFailTunnelShore;             // CellHasWater
+    std::int32_t lot[4];
+    if (host->LotBoundingRectAt(ux, uz, lot) || host->ZoneTypeAt(ux, uz) != 0) return kFailTunnelBlocked;
+    cSC4NetworkOccupant* occupant = host->NetworkOccupantAt(ux, uz, kTunnelBlockers);
+    if (!occupant) return 0;
+    const bool road = approach && (occupant->GetNetworkFlag() & kPieceKindFlags) == kFlagForNetworkType[kNetworkRoad];
+    occupant->Release();
+    return road ? 0 : kFailTunnelBlocked;
+}
+
+bool cSC4NetworkTool::TunnelInner(std::uint32_t key) const {
+    if (!tunnelChosen_) return false;
+    for (const tTunnel& tunnel : tunnels_)
+        for (int s = tunnel.startStep + 1; s < tunnel.endStep; ++s) {
+            const SC4PointU& cell = cells_[steps_[static_cast<std::size_t>(s)].firstCell];
+            if (Key(cell.x, cell.z) == key) return true;
+        }
+    return false;
+}
+
+bool cSC4NetworkTool::TunnelQuote(tTunnelQuote& out) {
+    if (!tunnelChosen_ || failureReason_ || tunnels_.size() != 1 || validSteps_ != totalSteps_) return false;
+    const tTunnel& tunnel = tunnels_[0];
+    const auto key = [&](int s) {
+        const SC4PointU& cell = cells_[steps_[static_cast<std::size_t>(s)].firstCell];
+        return Key(cell.x, cell.z);
+    };
+    out = {key(tunnel.startStep), key(tunnel.endStep), tunnel.startHeight, tunnel.endHeight, GetCostOfSolution()};
+    return true;
+}
+
+bool cSC4NetworkTool::TunnelStands(const tTunnelQuote& quote) {
+    INetworkToolHost* host = GetNetworkToolHost();
+    if (!host) return false;
+    const auto piece = [&](std::uint32_t key) {
+        return host->NetworkOccupantAt(key & 0xffff, key >> 16, kFlagForNetworkType[kNetworkRoad]);
+    };
+    cSC4NetworkOccupant* a = piece(quote.start);
+    cSC4NetworkOccupant* b = piece(quote.end);
+    cSC4NetworkOccupant* other = a ? host->TunnelOtherEnd(a) : nullptr;
+    const bool stands = a && b && other == b;
+    for (cSC4NetworkOccupant* held : {a, b, other})
+        if (held) held->Release();
+    return stands;
+}
+
+// Nothing is built unless the whole drag solved with the one tunnel asked for (InsertTunnelPieces would quietly leave it out), and
+// every cell that shares a corner the building would move can take it: the solve's corners, each entrance's four at its road
+// height with the two at its back a clearance higher, and the two one cell further back raised to them (InsertTunnelPiece).
+// The network manager rebuilds or removes what stands on moved ground a frame later, so this comes before the first change.
+int cSC4NetworkTool::TunnelFailure() {
+    const bool whole = validSteps_ == totalSteps_ && tunnels_.size() == 1 && tunnels_[0].startStep == 1 && tunnels_[0].endStep == totalSteps_ - 2;
+    INetworkToolHost* host = GetNetworkToolHost();
+    if (!whole || !host) return static_cast<int>(0xf0000004);                    // the game's tunnel reason
+    const tTunnel& tunnel = tunnels_[0];
+    // The entrance corners here are InsertTunnelPiece's geometry, worked out before anything is built: change both together.
+    std::map<std::int32_t, float> corners;                                       // vertex -> height after the building
+    if (constraintB_) {
+        constraintB_->RewindSolvedVertexList();
+        int vertex = 0;
+        float height = 0.0f;
+        while (constraintB_->GetNextSolvedVertexAndItsHeight(vertex, height)) corners[vertex] = height;
+    }
+    const auto cellOfStep = [&](int s) { return cells_[steps_[static_cast<std::size_t>(s)].firstCell]; };
+    const SC4PointU a = cellOfStep(tunnel.startStep), b = cellOfStep(tunnel.endStep);
+    const int stride = widthPlusOne_;
+    for (const bool atEnd : {false, true}) {
+        const SC4PointU& cell = atEnd ? b : a;
+        const SC4PointU& other = atEnd ? a : b;
+        const int fx = (other.x > cell.x) - (other.x < cell.x), fz = (other.z > cell.z) - (other.z < cell.z);   // into the tunnel
+        const float road = atEnd ? tunnel.endHeight : tunnel.startHeight, top = road + placement_.list90.front();
+        for (int i = 0; i < 4; ++i) {
+            const int x = static_cast<int>(cell.x) + (i & 1), z = static_cast<int>(cell.z) + (i >> 1);
+            const bool back = fx ? (i & 1) == (fx > 0) : (i >> 1) == (fz > 0);
+            corners[z * stride + x] = back ? top : road;
+            if (!back) continue;
+            const std::int32_t beyond = (z + fz) * stride + x + fx;
+            const auto found = corners.find(beyond);
+            if ((found != corners.end() ? found->second : host->TerrainVertexHeight(beyond)) < top) corners[beyond] = top;
+        }
+    }
+    const SC4PointU first = cellOfStep(0), last = cellOfStep(totalSteps_ - 1);
+    for (const auto& [vertex, height] : corners) {
+        if (!(std::fabs(height - host->TerrainVertexHeight(vertex)) > 0.001f)) continue;
+        const int vx = vertex % stride, vz = vertex / stride;
+        for (int i = 0; i < 4; ++i) {                                            // the four cells on this corner
+            const int x = vx - (i & 1), z = vz - (i >> 1);
+            const auto is = [&](const SC4PointU& c) { return static_cast<int>(c.x) == x && static_cast<int>(c.z) == z; };
+            if (const int why = TunnelCellFailure(x, z, is(first) || is(last))) return why;
+        }
+        if (height < host->WaterSurfaceAtVertex(vx, vz)) return kFailTunnelShore;
+    }
+    return 0;
 }
 
 // i386 0x004cba96. Walks on from the start step while the steps stay regular, before the last valid step and on the
@@ -278,6 +432,7 @@ cSC4NetworkOccupant* cSC4NetworkTool::InsertTunnelPiece(std::uint8_t direction, 
     SetExemplarForOccupant(occupant, exemplar, offset, static_cast<std::uint8_t>((static_cast<std::uint8_t>(turn) + direction) & 3), 0);
     ClearNetworkOccsFromCell(cell->x, cell->z);
     if (host) cell->occupantId = static_cast<std::uint8_t>(host->InsertNetworkOccupant(occupant, static_cast<std::uint32_t>(unknown458_)));
+    // TunnelFailure foretells the ground raised below (port, mod "roadtunnels"): change both together.
     // The back edge: corners (3 - direction) and (4 - direction) & 3 (corner 0 (x, z), 1 (x, z+1), 2 (x+1, z+1), 3 (x+1, z)).
     const std::uint32_t backA = ~static_cast<std::uint32_t>(direction) & 3;
     const std::uint32_t backB = (backA + 1) & 3;

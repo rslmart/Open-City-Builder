@@ -209,6 +209,7 @@ void cSC4NetworkTool::CreateCellInfosForCurrentPlacementTiles(std::uint32_t netw
         const tDraggedStep& step = steps_[static_cast<std::size_t>(s)];
         for (std::uint32_t c = step.firstCell; c <= step.lastCell; ++c) {
             const std::uint32_t x = cells_[c].x, z = cells_[c].z;
+            if (tunnelChosen_ && step.direction == 3) continue;                  // port: what lies above a chosen tunnel is left alone
             cSC4NetworkCellInfo* cell = GetCellInfo(Key(x, z));
             if (!cell) {
                 cSC4NetworkCellInfo info;
@@ -289,6 +290,7 @@ void cSC4NetworkTool::AssignEdgeMajorTypes(std::uint32_t networkType) {
     const bool oneWay = networkType == 10;
     for (int s = 0; s < validSteps_; ++s) {
         const tDraggedStep& step = steps_[static_cast<std::size_t>(s)];
+        if (tunnelChosen_ && step.direction == 3) continue;
         for (std::uint32_t c = step.firstCell; c <= step.lastCell; ++c) {
             const std::int32_t x = static_cast<std::int32_t>(cells_[c].x), z = static_cast<std::int32_t>(cells_[c].z);
             cSC4NetworkCellInfo* cell = GetCellInfo(Key(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z)));
@@ -522,6 +524,7 @@ void cSC4NetworkTool::BuildSetOfCellsToBeSolved() {
     std::vector<std::uint32_t> seeds;
     for (int s = 0; s < validSteps_; ++s) {
         const tDraggedStep& step = steps_[static_cast<std::size_t>(s)];
+        if (tunnelChosen_ && step.direction == 3) continue;
         for (std::uint32_t c = step.firstCell; c <= step.lastCell; ++c) {
             const std::uint32_t key = Key(cells_[c].x, cells_[c].z);
             cSC4NetworkCellInfo* cell = GetCellInfo(key);
@@ -560,7 +563,7 @@ void cSC4NetworkTool::ExpandToSolveSetBasedOnConnectivity(std::vector<std::uint3
                 const std::uint32_t nx = cell->x + static_cast<std::uint32_t>(kNextX[e]), nz = cell->z + static_cast<std::uint32_t>(kNextZ[e]);
                 if (nx >= static_cast<std::uint32_t>(cityWidth_) || nz >= static_cast<std::uint32_t>(cityHeight_)) continue;
                 const std::uint32_t nkey = Key(nx, nz);
-                if (solvedCells_.count(nkey)) continue;
+                if (solvedCells_.count(nkey) || TunnelInner(nkey)) continue;
                 cSC4NetworkCellInfo* n = GetCellInfo(nkey);
                 if (n && !n->solvedOrImmovable && !n->shortStep) {
                     solvedCells_.insert(nkey);
@@ -3180,12 +3183,20 @@ std::uint8_t cSC4NetworkTool::RoadVariantMark(const cSC4NetworkCellInfo& cell) {
     return mark;
 }
 
-const char* cSC4NetworkTool::RoadVariantName() const { return roadMark_ ? "Road with turning lane" : nullptr; }
+const char* cSC4NetworkTool::RoadVariantName() const {
+    return tunnelChosen_ ? "Tunnel" : roadMark_ ? "Road with turning lane" : nullptr;
+}
 
+// port: the ordinary road, then the road with a turning lane (mod "roadstyles"), then the tunnel (mod "roadtunnels"), each with its mod.
 const char* cSC4NetworkTool::NextRoadVariant() {
-    if (networkType_ != kNetworkRoad || !cSC4NetworkOccupant::RoadVariantsOn()) return nullptr;
-    roadMark_ ^= kCellMarkTurningLane;
-    return roadMark_ ? RoadVariantName() : "Road";
+    INetworkToolHost* host = GetNetworkToolHost();
+    const bool lanes = cSC4NetworkOccupant::RoadVariantsOn(), tunnels = host && host->TunnelsAnywhere();
+    if (networkType_ != kNetworkRoad || (!lanes && !tunnels)) return nullptr;
+    const bool lane = lanes && !tunnelChosen_ && !roadMark_;
+    tunnelChosen_ = tunnels && !lane && !tunnelChosen_;
+    roadMark_ = lane ? kCellMarkTurningLane : 0;
+    const char* name = RoadVariantName();
+    return name ? name : "Road";
 }
 
 // In place: out of the city and back in would mend the cell's pothole, drop its cars and clear the plants beside it. The piece tells
@@ -3517,6 +3528,7 @@ bool cSC4NetworkTool::PlaceNetwork(bool place, cSC4NetworkConstructionCrew* crew
                                    std::uint32_t networkType) {
     if (totalSteps_ == 0) return false;
     unknown98_ = place;
+    if (tunnelChosen_) connectNeighbor = false;                                  // port: no question between the check and the building
     pendingNeighborConnections_.clear();
     neighborConnections_.clear();
     if (DoNetworkSpecificPlacement(allowDiagonals, connectNeighbor)) return true;   // vslot 0xdc: the derived tools
@@ -3551,7 +3563,7 @@ bool cSC4NetworkTool::PlaceNetwork(bool place, cSC4NetworkConstructionCrew* crew
             AssignEdgeMajorTypes(networkType);
             AddGroupingInfo(networkType);
             DoAdditionalDraws();
-            const int crossingSteps = IdentifyHighwayIntersections(validSteps_, networkType);
+            const int crossingSteps = tunnelChosen_ ? validSteps_ : IdentifyHighwayIntersections(validSteps_, networkType);
             const int solvedSteps = crossingSteps < validSteps_ ? crossingSteps : [&] {
                 BuildSetOfCellsToBeSolved();
                 if (networkType == kNetworkOneWayRoad) ResolveOneWayConflicts(networkType);
@@ -3572,6 +3584,13 @@ bool cSC4NetworkTool::PlaceNetwork(bool place, cSC4NetworkConstructionCrew* crew
                     if (std::getenv("SC4_NETDEBUG")) std::fprintf(stderr, "network solve: pass %d failed %08x\n", pass, static_cast<unsigned>(code));
                 }
                 if (!solved) failureReason_ = code;
+            }
+            if (solved && tunnelChosen_) {
+                if (const int why = TunnelFailure()) {
+                    solved = false;
+                    failureReason_ = why;
+                    ClearOccupantHighlights();
+                }
             }
             if (solved) break;
             validSteps_ = 0;

@@ -399,6 +399,19 @@ struct tTunnel {
 };
 static_assert(sizeof(tTunnel) == 0x10, "tTunnel stride");
 
+// port (mod "roadtunnels"): the two entrances of a solved tunnel drag (cell keys x | z << 16), their heights and the price.
+struct tTunnelQuote {
+    std::uint32_t start = 0, end = 0;
+    float startHeight = 0.0f, endHeight = 0.0f;
+    int cost = 0;
+    bool operator==(const tTunnelQuote&) const = default;
+};
+
+// port (mod "roadtunnels"): why a drag for a tunnel is refused.
+constexpr int kFailTunnelShort = static_cast<int>(0xf0000101), kFailTunnelBent = static_cast<int>(0xf0000102),
+              kFailTunnelShore = static_cast<int>(0xf0000103), kFailTunnelBlocked = static_cast<int>(0xf0000104),
+              kFailTunnelHeights = static_cast<int>(0xf0000105), kFailTunnelEdge = static_cast<int>(0xf0000106);
+
 constexpr std::uint8_t kCellMarkTrafficCircle = 1, kCellMarkTurningLane = 2;   // port: cSC4NetworkCellInfo::marks, one bit for each road mark
 
 // The two bounds of one tile corner's allowed height (a std::pair<float, float> in the original).
@@ -695,6 +708,9 @@ public:
     virtual bool ConfirmationDialog(const cIGZString& /*text*/) { return false; }
     virtual void PlayUISound(std::uint32_t /*sound*/) {}
     virtual cSC4NetworkOccupant* TunnelOtherEnd(cSC4NetworkOccupant* /*portal*/) { return nullptr; }
+    // port (mod "roadtunnels"): the mod is on, and the zone of a cell (0: none).
+    virtual bool TunnelsAnywhere() { return false; }
+    virtual int ZoneTypeAt(std::uint32_t /*x*/, std::uint32_t /*z*/) { return 0; }
     // The bridge solve's terrain and occupant queries (i386 the tool's terrain +0x44 and occupant manager +0x48):
     // terrain vslot 0x48 GetMaxSurfaceLevel (the highest corner of land or water), vslot 0x44 GetCellCornerAltitudes (the land
     // corners), and occupant manager vslot 0xa4 GetOccupantsByStandardCityCells over a cell rectangle with the tool's
@@ -801,9 +817,15 @@ public:
     // port (mod "realistic"): Ctrl+click with a road tool. The crossing on the cell becomes a traffic circle, a traffic circle an
     // ordinary crossing again; false: refused, nothing changed.
     virtual bool ToggleTrafficCircle(const SC4PointU& /*cell*/) { return false; }
-    // port (mod "roadstyles"): the next road the tool lays, ordinary or with a turning lane, and its name; null: a tool without a choice.
+    // port (mods "roadstyles", "roadtunnels"): the next thing the road tool lays (road, with a turning lane, tunnel) and its name;
+    // null: a tool without a choice.
     virtual const char* NextRoadVariant() { return nullptr; }
     virtual const char* RoadVariantName() const { return nullptr; }   // null for the ordinary road too
+    // port (mod "roadtunnels"): the drag is for a tunnel; its quote as solved last (false: nothing that can be built); whether
+    // the quoted pair stands now.
+    virtual bool TunnelDrag() const { return false; }
+    virtual bool TunnelQuote(tTunnelQuote& /*out*/) { return false; }
+    virtual bool TunnelStands(const tTunnelQuote& /*quote*/) { return false; }
 };
 
 class cISCPropertyHolder;
@@ -1011,6 +1033,11 @@ public:
     // through the hill when the terrain comes back down within the clearance (IdentifyTunnelCells, FindTunnelEnd); the
     // portal steps get pre-built portal occupants paired with each other (InsertTunnelPieces / InsertTunnelPiece).
     void IdentifyTunnelCells(int& steps);                                                    // i386 0x004cc4ee
+    // port (mod "roadtunnels"): the next drags are tunnels from end to end; false: the mod or the tool does not offer it.
+    bool ChooseTunnel(bool chosen);
+    bool TunnelDrag() const override { return tunnelChosen_; }
+    bool TunnelQuote(tTunnelQuote& out) override;
+    bool TunnelStands(const tTunnelQuote& quote) override;
     bool FindTunnelEnd(tTunnel& tunnel);                                                     // i386 0x004cba96
     void RemoveTunnelPiecesFromSetOfCellsToBeSolved(std::unordered_set<std::uint32_t>& set) const;   // i386 0x004cbd32
     void CopyTunnelElevationConstraintsIntoCellInfo(std::vector<tImmovablePortion>& portions);       // i386 0x001256be
@@ -1021,6 +1048,12 @@ public:
     // The mean terrain height of the edge `direction` (the i386 +0x290 / +0x2b0 vertex offset tables) of a step's first
     // and last cells, as IdentifyTunnelCells and FindTunnelEnd compute it inline.
     float StepEdgeMeanHeight(int step, int direction);
+    // port (mod "roadtunnels"): the drag's one tunnel, forced; why a cell cannot take its ground (0: it can), why the solved drag
+    // cannot be built, and whether a cell lies between the entrances.
+    void ForceTunnel(int& steps);
+    int TunnelCellFailure(std::int32_t x, std::int32_t z, bool approach);
+    int TunnelFailure();
+    bool TunnelInner(std::uint32_t key) const;
     const std::vector<tTunnel>& Tunnels() const { return tunnels_; }
     // --- pre-built intersections ("puzzle pieces", src/sc4/NetworkToolIntersections.cpp; i386 addresses) ---
     // 0x0066dac2: the rule of that id in sIntersectionRules, or null.
@@ -1153,6 +1186,7 @@ private:
     bool unknown9a_ = true;                                 // +0x09a
     bool forceReload_ = false;                              // +0x09b
     std::uint8_t roadMark_ = 0;                             // port: the road being laid: 0 or kCellMarkTurningLane
+    bool tunnelChosen_ = false;                             // port (mod "roadtunnels"): the drag is a tunnel
     std::vector<tDraggedStep> steps_;                       // +0x0a0
     std::vector<SC4PointU> cells_;                          // +0x0b8
     bool stepIsHorizontal_ = false;                         // +0x0d0
