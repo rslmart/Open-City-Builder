@@ -1,7 +1,5 @@
 #include "sc4/Demolition.h"
 
-#include "platform/SimClock.h"
-
 #include <cstdio>
 #include <cstdlib>
 
@@ -99,8 +97,7 @@ std::vector<IDemolishable*> cSC4Demolition::GetDemolishableRectOccupants(const D
 
 // Network pieces (type 0xc772bf98) are collected, told to the neighbour simulator and handed to the network
 // manager in one batch; poles (0x2890d4de) only get the demolished message and are removed from the manager.
-template <class Occupants>
-void cSC4Demolition::UpdateNetworks(const Occupants& occupants) {
+void cSC4Demolition::UpdateNetworks(const OccupantSet& occupants) {
     std::vector<IDemolishable*> networks;
     for (IDemolishable* occupant : occupants) {
         if (!occupant->HasRemovalFlag(1)) continue;
@@ -167,20 +164,16 @@ bool cSC4Demolition::DemolishRegion(bool commit, const DemolitionRegion& region,
     filter_.active = true;
     filter_.mode = privilege == 0 ? 1 : 2;
 
-    std::set<IDemolishable*> occupantSet;
+    platform::StableRanks ranks;
+    OccupantSet occupantSet(OccupantOrder{&ranks});
     std::set<IDemolishableLot*> lotSet;
     std::list<IDemolishableLot*> lotList;
     int newOccupants = 0;
     bool success = true;
-    // The set is walked by address, as in the original, and each demolition effect draws its delays and particles from one shared
-    // generator: where memory landed decides which building gets which dust. A fixed-step run walks the occupants as they were found.
-    std::vector<IDemolishable*> found;
-    auto insert = [&](IDemolishable* o) {
-        const bool isNew = occupantSet.insert(o).second;
-        if (isNew && platform::FixedStep()) found.push_back(o);
-        return isNew;
+    auto addOccupant = [&](IDemolishable* o) {
+        ranks.Add(o);
+        if (occupantSet.insert(o).second) ++newOccupants;
     };
-    auto addOccupant = [&](IDemolishable* o) { if (insert(o)) ++newOccupants; };
 
     const DemolitionCellRect& b = region.bounds;
     for (int x = b.x0; x <= b.x1; ++x) {
@@ -237,18 +230,16 @@ bool cSC4Demolition::DemolishRegion(bool commit, const DemolitionRegion& region,
 
     std::int64_t total = 0;
     std::vector<IDemolishable*> released;
-    auto demolish = [&](IDemolishable* o) {
+    for (IDemolishable* o : occupantSet) {
         std::int64_t price = 0;
-        if (!DemolishOccupant(commit && !effects, o, flags, &price, true, &released)) return;
+        if (!DemolishOccupant(commit && !effects, o, flags, &price, true, &released)) continue;
         if (effects) {
             if (!viewFilter || viewFilter->IsOccupantIncluded(o)) DoDemolishOccupantEffect(o, flags, host_->LotOfOccupant(o), o == primary, viewX, viewY);
             DemolishOccupant(true, o, flags, &price, true, &released);
         }
         total += price;
         if (demolished) demolished->insert(o);
-    };
-    if (platform::FixedStep()) for (IDemolishable* o : found) demolish(o);
-    else for (IDemolishable* o : occupantSet) demolish(o);
+    }
     if (effects && newOccupants > 0) DoDemolishGroupEffect(flags, 0, newOccupants, b);
     if (commit) host_->NetworkBatch(true);
 
@@ -285,11 +276,12 @@ bool cSC4Demolition::DemolishRegion(bool commit, const DemolitionRegion& region,
     while (!released.empty()) {
         IDemolishable* o = released.back();
         released.pop_back();
-        insert(o);
+        ranks.Add(o);
+        occupantSet.insert(o);
         if (demolished) demolished->insert(o);
     }
     if (commit) {
-        platform::FixedStep() ? UpdateNetworks(found) : UpdateNetworks(occupantSet);
+        UpdateNetworks(occupantSet);
         host_->NetworkBatch(false);
     }
     if (cost) *cost = total;
@@ -368,7 +360,7 @@ bool cSC4Demolition::DemolishOccupant(bool commit, IDemolishable* occupant, std:
         break;
     case kDemolishTypeNetwork:
         if (host_->NetworkCost(occupant, price)) {
-            if (commit && !skipNetworks && (occupant->Flags() & 1)) UpdateNetworks(std::set<IDemolishable*>{occupant});
+            if (commit && !skipNetworks && (occupant->Flags() & 1)) UpdateNetworks({occupant});
             ok = true;
         }
         break;

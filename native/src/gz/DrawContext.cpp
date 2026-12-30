@@ -214,7 +214,14 @@ void cGZDrawContext::SetBlt(cIGZUnknown* source, float x, float y, float sx, flo
         RecomputeClipRect();
         return;
     }
-    bltActive_ = engine_->SetBltSource(source, x + originX_, y + originY_, sx, sy, bltClip_);
+    const float left = x + originX_, top = y + originY_;
+    bltActive_ = engine_->SetBltSource(source, left, top, sx, sy, bltClip_);
+    // Native (phase 9): a window buffer or glyph drawn at the frame's detail can start between two game pixels, and then ends
+    // inside the one after the engine's clip (which drops the origin's fraction). The game's own blits start on whole pixels.
+    if (bltActive_) {
+        if (left != std::trunc(left)) ++bltClip_.right;
+        if (top != std::trunc(top)) ++bltClip_.bottom;
+    }
     RecomputeClipRect();
 }
 

@@ -18,6 +18,7 @@
 
 #include "gz/cIGZIStream.h"
 #include "gz/cIGZOStream.h"
+#include "platform/StableOrder.h"
 #include "sc4/SCPropertyHelp.h"
 
 namespace sc4 {
@@ -215,8 +216,14 @@ public:
                           std::vector<IDemolishable*>* released);
     bool DemolishLots(bool commit, const std::list<IDemolishableLot*>& lots, int privilege, std::uint32_t flags, bool keepZones,
                       IDemolishFilter* filter, std::int64_t* cost, std::set<IDemolishable*>* demolished);
-    template <class Occupants>   // of IDemolishable*
-    void UpdateNetworks(const Occupants& occupants);
+    // The occupants of a sweep, ordered by address as the original's (Windows 0x00467950); a fixed-step run orders them by
+    // the order they were found in (platform/StableOrder.h).
+    struct OccupantOrder {
+        const platform::StableRanks* ranks = nullptr;
+        bool operator()(IDemolishable* a, IDemolishable* b) const { return ranks ? ranks->Less(a, b) : std::less<IDemolishable*>()(a, b); }
+    };
+    using OccupantSet = std::set<IDemolishable*, OccupantOrder>;
+    void UpdateNetworks(const OccupantSet& occupants);
     std::vector<IDemolishable*> GetDemolishableLotOccupants(IDemolishableLot* lot);
     std::vector<IDemolishable*> GetDemolishableRectOccupants(const DemolitionCellRect& rect);
     void PostMessage(std::uint32_t message, IDemolishable* occupant, bool sendNow);

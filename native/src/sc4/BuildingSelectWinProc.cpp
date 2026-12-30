@@ -90,8 +90,8 @@ bool cSC4BuildingSelectWinProc::Init() {
         window_->SetFlag(0x800, false);
         collapsedPanel_->SetFlag(0x800, false);
         expandedPanel_->SetFlag(0x800, false);
-        // The original (0x1007594b1) moves two of the panel's own children: x keeps their top, y is the button's (the first one's) right
-        // edge + 2 (+ 8). In the shipped script 0xcbc61581 is no child of the panel itself, so nothing moves.
+        // The years field and its label would follow the mode button, but only as direct children of this window (Windows
+        // 0x0076954b and 0x0076955d, slot 0x88). The shipped layout nests the label deeper, so nothing moves with it.
         gz::cIGZWinBtn* mode = nullptr;
         if (window_->GetChildAsRecursive(kButtonOneAtATime, gz::kGZIID_cIGZWinBtn, reinterpret_cast<void**>(&mode))) {
             mode->FitSizeToContent();

@@ -192,7 +192,7 @@ void cGZDrawContextRenderToHardware::SetGradientTransform(const float (*matrix)[
 }
 
 // 0x1006551ce: installs a blit source, tells the backend about it and fills in the destination rectangle. The rectangle
-// is the source's area scaled by (sx, sy) — rounded with the original's magic sequence — shifted by the truncated origin.
+// is the source's area (Windows 0x00a6453f) scaled by (sx, sy) — rounded with the original's magic sequence — shifted by the truncated origin.
 bool cGZDrawContextRenderToHardware::SetBltSource(cIGZUnknown* source, float x, float y, float sx, float sy,
                                                  cRZRect& clip) {
     dirty_ = true;
@@ -212,7 +212,7 @@ bool cGZDrawContextRenderToHardware::SetBltSource(cIGZUnknown* source, float x, 
             bltScaleY_ = sy;
             bltScaled_ = std::fabs(sx - 1.0f) + std::fabs(sy - 1.0f) > 1e-05f;
             cRZRect area;
-            bltSource_->GetBufferArea(area);   // [+0x30] vslot 0x70, at 0x1006552aa
+            bltSource_->GetBufferArea(area);
             cRZRect destination;
             if (!bltScaled_) {
                 destination = area;

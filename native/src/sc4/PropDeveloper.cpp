@@ -54,31 +54,60 @@ std::uint32_t Uint32Of(const cIGZVariant* value) {
 IPropDeveloperHost* PropDeveloperHost() { return g_host; }
 void SetPropDeveloperHost(IPropDeveloperHost* host) { g_host = host; }
 
-// --------------------------------------------------------------------------------------------------- the lists
+// --------------------------------------------------------------------------------------------------- the prop lists
 
-bool PropList::Remove(cISC4PropOccupant* prop) {
-    const auto it = counts_.find(prop);
-    if (it == counts_.end()) return false;
-    if (--it->second == 0) counts_.erase(it);
-    ++pending_[prop];
-    if (++removed_ >= kMaxRemoved) Compact();
+void PropSwapList::push_back(cISC4PropOccupant* prop) {
+    Place& place = places_[prop];
+    if (place.entries++ == 0) place.first = props_.size();
+    props_.push_back(prop);
+}
+
+bool PropSwapList::Remove(cISC4PropOccupant* prop) {
+    const auto it = places_.find(prop);
+    if (it == places_.end()) return false;
+    const std::size_t gap = it->second.first;
+    cISC4PropOccupant* const last = props_.back();
+    props_[gap] = last;
+    props_.pop_back();
+    if (--it->second.entries == 0) places_.erase(it);
+    else if (last != prop) it->second.first = static_cast<std::size_t>(std::find(props_.begin() + static_cast<std::ptrdiff_t>(gap), props_.end(), prop) - props_.begin());
+    if (last != prop) {
+        Place& moved = places_.find(last)->second;
+        moved.first = std::min(moved.first, gap);   // its only entry was the last one, or an earlier one stays the first
+    }
     return true;
 }
 
-// Drops the first entries of each prop with removed ones, as many as were removed.
-void PropList::Compact() const {
-    if (removed_ == 0) return;
-    auto kept = props_.begin(), entry = kept;
-    for (; removed_ != 0; ++entry) {
-        const auto it = pending_.find(*entry);
-        if (it == pending_.end()) {
-            *kept++ = *entry;
-            continue;
-        }
-        if (--it->second == 0) pending_.erase(it);
-        --removed_;
-    }
-    props_.erase(kept, entry);
+void PropOrderedList::push_back(cISC4PropOccupant* prop) {
+    props_.push_back(prop);
+    ++counts_[prop].listed;
+}
+
+bool PropOrderedList::Remove(cISC4PropOccupant* prop) {
+    const auto it = counts_.find(prop);
+    if (it == counts_.end() || it->second.listed == 0) return false;
+    --it->second.listed;
+    ++it->second.removed;
+    ++gaps_;
+    return true;
+}
+
+void PropOrderedList::clear() {
+    props_.clear();
+    counts_.clear();
+    gaps_ = 0;
+}
+
+void PropOrderedList::CloseGaps() const {
+    if (gaps_ == 0) return;
+    std::erase_if(props_, [this](cISC4PropOccupant* prop) {
+        if (gaps_ == 0) return false;
+        const auto it = counts_.find(prop);
+        if (it->second.removed == 0) return false;
+        --gaps_;
+        if (--it->second.removed == 0 && it->second.listed == 0) counts_.erase(it);
+        return true;
+    });
 }
 
 // --------------------------------------------------------------------------------------------------- lifecycle
@@ -228,7 +257,10 @@ bool cSC4PropDeveloper::Shutdown() {
     ReleaseList(timeProps_, true);
     ReleaseList(dateProps_, true);
     ReleaseList(powerProps_, false);   // kept: the original releases the occupants but leaves the nodes
-    ReleaseList(stateProps_, true);
+    for (cISC4PropOccupant* prop : stateProps_.Entries()) {
+        if (prop) prop->Release();
+    }
+    stateProps_.clear();
 
     if (IPropSimulatorApi* simulator = g_host ? g_host->Simulator() : nullptr) {
         simulator->RemoveAgent(static_cast<cIGZMessageTarget2*>(this));   // vslot 0xa8
@@ -267,8 +299,8 @@ bool cSC4PropDeveloper::Shutdown() {
     return true;
 }
 
-void cSC4PropDeveloper::ReleaseList(PropList& list, bool clear) {
-    for (cISC4PropOccupant* prop : list.Props()) {
+void cSC4PropDeveloper::ReleaseList(PropSwapList& list, bool clear) {
+    for (cISC4PropOccupant* prop : list) {
         if (prop) prop->Release();
     }
     if (clear) list.clear();
@@ -276,7 +308,9 @@ void cSC4PropDeveloper::ReleaseList(PropList& list, bool clear) {
 
 void cSC4PropDeveloper::ReleaseEffectProps() {
     for (auto& entry : effectProps_) {
-        ReleaseList(entry.second, false);
+        for (cISC4PropOccupant* prop : entry.second) {
+            if (prop) prop->Release();
+        }
     }
     effectProps_.clear();
 }
@@ -318,33 +352,33 @@ bool cSC4PropDeveloper::Write(cIGZOStream& stream) const {
     stream.SetUint32(animationBatch_);
     stream.SetUint32(animationSeconds_);
     stream << night_;
-    stream.SetUint32(static_cast<std::uint32_t>(stateProps_.size()));
-    for (cISC4PropOccupant* prop : stateProps_.Props()) {
+    stream.SetUint32(static_cast<std::uint32_t>(stateProps_.Entries().size()));
+    for (cISC4PropOccupant* prop : stateProps_.Entries()) {
         SC4WriteGZSerializable(stream, prop);
     }
     stream.SetUint32(static_cast<std::uint32_t>(effectProps_.size()));
     for (const auto& entry : effectProps_) {
         stream.SetUint32(entry.first);
         stream.SetUint32(static_cast<std::uint32_t>(entry.second.size()));
-        for (cISC4PropOccupant* prop : entry.second.Props()) {
+        for (cISC4PropOccupant* prop : entry.second) {
             SC4WriteGZSerializable(stream, prop);
         }
     }
     stream.SetUint32(static_cast<std::uint32_t>(timeProps_.size()));
-    for (cISC4PropOccupant* prop : timeProps_.Props()) {
+    for (cISC4PropOccupant* prop : timeProps_) {
         SC4WriteGZSerializable(stream, prop);
     }
     stream.SetUint32(static_cast<std::uint32_t>(dateProps_.size()));
-    for (cISC4PropOccupant* prop : dateProps_.Props()) {
+    for (cISC4PropOccupant* prop : dateProps_) {
         SC4WriteGZSerializable(stream, prop);
     }
     stream.SetUint32(static_cast<std::uint32_t>(powerProps_.size()));
-    for (cISC4PropOccupant* prop : powerProps_.Props()) {
+    for (cISC4PropOccupant* prop : powerProps_) {
         SC4WriteGZSerializable(stream, prop);
     }
     stream << signsVisible_;
     stream.SetUint32(static_cast<std::uint32_t>(signProps_.size()));
-    for (cISC4PropOccupant* prop : signProps_.Props()) {
+    for (cISC4PropOccupant* prop : signProps_) {
         SC4WriteGZSerializable(stream, prop);
     }
     return !stream.GetError();
@@ -423,7 +457,7 @@ bool cSC4PropDeveloper::Read(cIGZIStream& stream) {
     for (std::uint32_t i = 0; i < effectCount; ++i) {
         std::uint32_t key = 0, propCount = 0;
         if (!stream.GetUint32(key) || !stream.GetUint32(propCount)) return false;
-        PropList& list = effectProps_[key];
+        std::list<cISC4PropOccupant*>& list = effectProps_[key];
         for (std::uint32_t j = 0; j < propCount; ++j) {
             void* raw = nullptr;
             SC4ReadGZSerializable(stream, kGZIID_cISC4PropOccupant, &raw, false);
@@ -431,8 +465,8 @@ bool cSC4PropDeveloper::Read(cIGZIStream& stream) {
         }
     }
 
-    PropList* lists[3] = {&timeProps_, &dateProps_, &powerProps_};
-    for (PropList* list : lists) {
+    PropSwapList* lists[3] = {&timeProps_, &dateProps_, &powerProps_};
+    for (PropSwapList* list : lists) {
         std::uint32_t propCount = 0;
         if (!stream.GetUint32(propCount)) return false;
         for (std::uint32_t j = 0; j < propCount; ++j) {
@@ -493,7 +527,7 @@ bool cSC4PropDeveloper::DoMessage(cIGZMessage2* message) {
     if (type == kPropMessageAnimationTick) {
         if (trace && animationMode_ != 0)
             std::fprintf(stderr, "prop developer: tick %llu us, mode %d, index %u of %zu\n",
-                         static_cast<unsigned long long>(payload.GetData2()), animationMode_, animationIndex_, stateProps_.size());
+                         static_cast<unsigned long long>(payload.GetData2()), animationMode_, animationIndex_, stateProps_.Entries().size());
         if (animationMode_ == 0) return false;
         // slot 0x70 = data2, the elapsed milliseconds; the original divides by 1000.
         const std::uint32_t elapsed = static_cast<std::uint32_t>(payload.GetData2());
@@ -518,7 +552,8 @@ bool cSC4PropDeveloper::DoMessage(cIGZMessage2* message) {
         DoIdle(0);   // the original calls DoIdle without setting its (ignored) argument
         if (g_host && g_host->Simulator()) {
             const cGZDate today = g_host->Simulator()->Date();   // vslot 0x30
-            for (cISC4PropOccupant* prop : dateProps_.Props()) {
+            for (std::size_t i = 0; i < dateProps_.size(); ++i) {
+                cISC4PropOccupant* prop = dateProps_[i];
                 if (prop) prop->TickSimulatorDate(today);        // prop vslot 0x80
             }
         }
@@ -530,11 +565,10 @@ bool cSC4PropDeveloper::DoMessage(cIGZMessage2* message) {
         const bool on = static_cast<std::uint32_t>(payload.GetData2()) != 0;
         const auto it = effectProps_.find(key);
         if (it != effectProps_.end()) {
-            std::vector<cISC4PropOccupant*>& props = it->second.Props();
-            for (auto entry = props.begin(); entry != props.end();) {
+            for (auto entry = it->second.begin(); entry != it->second.end();) {
                 cISC4PropOccupant* prop = *entry;
                 if (!prop) {
-                    entry = props.erase(entry);
+                    entry = it->second.erase(entry);
                     continue;
                 }
                 prop->SetPropTimerState(kPropTimerBitEffect, on);   // prop vslot 0xa8
@@ -629,8 +663,8 @@ bool cSC4PropDeveloper::DoMessage(cIGZMessage2* message) {
     if (type == kPropMessageLightsOff || type == kPropMessageLightsOn) {
         night_ = type == kPropMessageLightsOn;
         animationMode_ = night_ ? 1 : 2;
-        ShuffleProps(stateProps_.Props());
-        const std::size_t count = stateProps_.size();
+        ShuffleProps(stateProps_.Entries());
+        const std::size_t count = stateProps_.Entries().size();
         animationBatch_ = static_cast<std::uint32_t>(count / 8 + (count % 8 != 0 ? 1 : 0));
         animationIndex_ = 0;
         return true;
@@ -645,13 +679,8 @@ bool cSC4PropDeveloper::DoMessage(cIGZMessage2* message) {
 
 // @ 0x100122d.. The minute-changed body: props whose time-of-day window contains `time` get timer bit 1.
 void cSC4PropDeveloper::ApplyTimeOfDay(float time) {
-    std::vector<cISC4PropOccupant*>& props = timeProps_.Props();
-    for (auto entry = props.begin(); entry != props.end();) {
-        cISC4PropOccupant* prop = *entry;
-        if (!prop) {
-            entry = props.erase(entry);
-            continue;
-        }
+    for (std::size_t i = 0; i < timeProps_.size(); ++i) {
+        cISC4PropOccupant* prop = timeProps_[i];   // never null: Read leaves those out
         float start = 0.0f, end = 0.0f;
         prop->GetTimeOfDayRange(start, end);   // prop vslot 0x70
         bool on;
@@ -661,7 +690,6 @@ void cSC4PropDeveloper::ApplyTimeOfDay(float time) {
             on = time >= start || time <= end;
         }
         prop->SetPropTimerState(kPropTimerBitTimeOfDay, on);   // prop vslot 0xa8
-        ++entry;
     }
 }
 
@@ -745,7 +773,8 @@ void cSC4PropDeveloper::DoAnimationTick(std::uint32_t seconds) {
     const float cellX = g_host->City()->CellSizeX();   // city vslot 0x2d8
     const float cellZ = g_host->City()->CellSizeZ();   // city vslot 0x2e0
     std::uint32_t index = animationIndex_;
-    const std::uint32_t count = static_cast<std::uint32_t>(stateProps_.size());
+    const std::vector<cISC4PropOccupant*>& props = stateProps_.Entries();
+    const std::uint32_t count = static_cast<std::uint32_t>(props.size());
     std::uint32_t portion = animationBatch_;
     if (spread) portion = std::max(1u, portion * std::min(seconds, kPropAnimationStepSeconds / 4) / kPropAnimationStepSeconds);
     std::uint32_t end = portion + index;
@@ -757,7 +786,6 @@ void cSC4PropDeveloper::DoAnimationTick(std::uint32_t seconds) {
     // The original truncates the cell size to an integer before dividing (0x1001250a1-style sequence).
     const float cellXInt = static_cast<float>(static_cast<std::int32_t>(cellX));
     const float cellZInt = static_cast<float>(static_cast<std::int32_t>(cellZ));
-    const std::vector<cISC4PropOccupant*>& props = stateProps_.Props();
     do {
         cISC4PropOccupant* prop = props[index];
         std::uint8_t state = 0;
@@ -779,7 +807,7 @@ void cSC4PropDeveloper::SwitchNightChangeProps(bool night) {
     const float cellZ = g_host->City()->CellSizeZ();
     const float invX = 1.0f / cellX;
     const float invZ = 1.0f / cellZ;
-    std::vector<cISC4PropOccupant*>& props = stateProps_.Props();
+    std::vector<cISC4PropOccupant*>& props = stateProps_.Entries();
     for (auto entry = props.begin(); entry != props.end();) {
         cISC4PropOccupant* prop = *entry;
         if (!prop) {
@@ -861,13 +889,8 @@ void cSC4PropDeveloper::DoPowerChanged(const SC4Rect<int>& rect) {
             occupant->Release();
         }
     }
-    std::vector<cISC4PropOccupant*>& timers = powerProps_.Props();
-    for (auto entry = timers.begin(); entry != timers.end();) {
-        cISC4PropOccupant* prop = *entry;
-        if (!prop) {
-            entry = timers.erase(entry);
-            continue;
-        }
+    for (std::size_t i = 0; i < powerProps_.size(); ++i) {
+        cISC4PropOccupant* prop = powerProps_[i];
         float pos[3] = {0.0f, 0.0f, 0.0f};
         prop->AsOccupant()->GetPosition(pos);
         const int cellXC = static_cast<int>(pos[0] * kPropCellSizeReciprocal);
@@ -876,7 +899,6 @@ void cSC4PropDeveloper::DoPowerChanged(const SC4Rect<int>& rect) {
             prop->SetPropTimerState(kPropTimerBitPower,
                                     powerSimulator_->IsPowered(cellXC, cellZC));   // vslot 0x128
         }
-        ++entry;
     }
 }
 
@@ -904,7 +926,7 @@ void cSC4PropDeveloper::UpdateLotStateProps(cSC4Lot* lot) {
 // @ 0x100124bfe. Puts the sign props on top of the higher of the terrain and the water surface.
 void cSC4PropDeveloper::UpdateSignpostHeights() {
     if (!g_host || !g_host->Terrain() || !g_host->OccupantManager()) return;
-    for (cISC4PropOccupant* prop : signProps_.Props()) {
+    for (cISC4PropOccupant* prop : signProps_) {
         if (!prop) continue;
         if (prop->GetPropType() != kPropTypeSignpost) continue;   // prop vslot 0x38
         cISC4Occupant* occupant = prop->AsOccupant();
@@ -1224,7 +1246,7 @@ void cSC4PropDeveloper::UpdateAllOptionalProps() {
 void cSC4PropDeveloper::ShowSignsAndLabels(bool show) {
     if (signsVisible_ == show) return;
     signsVisible_ = show;
-    for (cISC4PropOccupant* prop : signProps_.Props()) {
+    for (cISC4PropOccupant* prop : signProps_) {
         if (!prop) continue;
         cISC4Occupant* occupant = prop->AsOccupant();   // prop vslot 0x18
         if (show) {
@@ -1289,7 +1311,8 @@ void cSC4PropDeveloper::HandleInsertOccupant(cISC4Occupant* occupant) {
     } else {
         IPropView3DApi* view = g_host->View3D();
         if (view) {
-            effectProps_[effectId].push_back(prop);
+            std::list<cISC4PropOccupant*>& list = effectProps_[effectId];
+            list.push_back(prop);
             prop->AddRef();
             prop->SetPropTimerState(kPropTimerBitEffect, view->GlobalEffectTriggered(effectId));   // view vslot 0x170
             view->Release();
@@ -1371,7 +1394,7 @@ void cSC4PropDeveloper::HandleRemoveOccupant(cISC4Occupant* occupant) {
         hasState == kPropPropertyLotStateValue) {
         cISC4PropOccupant* prop = nullptr;
         if (occupant->QueryInterface(kGZIID_cISC4PropOccupant, reinterpret_cast<void**>(&prop)) && prop) {
-            if (stateProps_.Remove(prop)) prop->Release();   // the vector's reference
+            if (stateProps_.Remove(prop)) prop->Release();   // the list's reference
             prop->Release();                                 // the QI reference
         }
     }
@@ -1383,9 +1406,14 @@ void cSC4PropDeveloper::HandleRemoveOccupant(cISC4Occupant* occupant) {
     if (cSCPropertyHelp::GetPropertyValue(holder, kPropPropertyEffectId, effectId) && effectId != 0) {
         if (IPropView3DApi* view = g_host->View3D()) {
             const auto mapIt = effectProps_.find(effectId);
-            if (mapIt != effectProps_.end() && mapIt->second.Remove(prop)) {
-                if (mapIt->second.empty()) effectProps_.erase(mapIt);
-                prop->Release();   // the list's reference
+            if (mapIt != effectProps_.end()) {
+                for (auto it = mapIt->second.begin(); it != mapIt->second.end(); ++it) {
+                    if (*it != prop) continue;
+                    mapIt->second.erase(it);
+                    if (mapIt->second.empty()) effectProps_.erase(mapIt);
+                    prop->Release();   // the list's reference
+                    break;
+                }
             }
             view->Release();
         }
@@ -1396,7 +1424,13 @@ void cSC4PropDeveloper::HandleRemoveOccupant(cISC4Occupant* occupant) {
     if (holder->HasProperty(kPropPropertyPowerTimer) && powerProps_.Remove(prop)) prop->Release();
 
     const std::uint32_t propType = prop->GetPropType();
-    if ((propType == kPropTypeSignpost || propType == kPropTypeNetworkSign) && signProps_.Remove(prop)) prop->Release();
+    if (propType == kPropTypeSignpost || propType == kPropTypeNetworkSign) {
+        const auto it = std::find(signProps_.begin(), signProps_.end(), prop);
+        if (it != signProps_.end()) {
+            signProps_.erase(it);
+            prop->Release();
+        }
+    }
     prop->Release();   // the QI reference
 }
 
@@ -1408,7 +1442,7 @@ void cSC4PropDeveloper::HandleRemoveNetworkOccupant(cISC4Occupant* occupant) {
     occupant->GetBoundingCityCells(rect);   // occupant vslot 0x58 (only the first cell is used)
     const int cellX = rect.x0;
     const int cellZ = rect.z0;
-    for (cISC4PropOccupant* prop : signProps_.Props()) {
+    for (cISC4PropOccupant* prop : signProps_) {
         if (!prop) continue;
         if (prop->GetPropType() != kPropTypeNetworkSign) continue;
         cISC4Occupant* signOccupant = prop->AsOccupant();

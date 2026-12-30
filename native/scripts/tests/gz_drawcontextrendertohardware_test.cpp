@@ -333,14 +333,11 @@ int main() {
         CHECK(engine->BltScaled());
         CHECK(destination.left == 3 && destination.top == 7 && destination.right == 6 && destination.bottom == 8);
 
-        // A window's own buffer at two pixels per game pixel, as wide as the target: all of it is drawn, not the half that the target's
-        // area gives. At 1.5 its corner may lie between two game pixels; the clip then reaches the end of its last pixel.
-        auto* window = MakeBuffer(16, 6);
-        CHECK(engine->SetBltSource(static_cast<cIGZUnknown*>(static_cast<cIGZBuffer*>(window)), 0.0f, 1.0f, 0.5f, 0.5f, destination));
+        // A source larger than the target, drawn at half size, is not cut at half the target.
+        auto* large = MakeBuffer(16, 6);
+        CHECK(engine->SetBltSource(static_cast<cIGZUnknown*>(static_cast<cIGZBuffer*>(large)), 0.0f, 1.0f, 0.5f, 0.5f, destination));
         CHECK(destination.left == 0 && destination.top == 1 && destination.right == 8 && destination.bottom == 4);
-        CHECK(engine->SetBltSource(static_cast<cIGZUnknown*>(static_cast<cIGZBuffer*>(source)), 2.0f / 1.5f, 1.0f / 1.5f, 0.75f, 0.5f, destination));
-        CHECK(destination.left == 1 && destination.top == 0 && destination.right == 5 && destination.bottom == 2);
-        window->Release();
+        large->Release();
 
         // Exact .5 ties round toward -infinity: a 4x2 source at scale 0.875 has a right edge of exactly 3.5 -> 3.
         auto* smallTarget = MakeBuffer(4, 2);
