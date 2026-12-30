@@ -493,14 +493,18 @@ int main() {
         CHECK(Values(full, factory, kCapacity) == (std::vector<double>{0x4300, 90}) && Values(full, factory, kPower) == std::vector<double>{30});
         CHECK(PairChanges(choices, zoned.Source(), full).size() == 4);   // the saved totals follow all of them
         // demand follows the slider: a worker asks for fewer jobs and a job for more residents, blended; the saved totals follow both
-        const Key workers{kExemplarType, 0xc7bb4816, 0x22114}, jobsOf{kExemplarType, 0xc7bb4816, 0x22010}, census{kExemplarType, 0xc7bb4816, 0x3321};
+        const Key workers{kExemplarType, 0xc7bb4816, 0x22114}, jobsOf{kExemplarType, 0xc7bb4816, 0x22010}, census{kExemplarType, 0xc7bb4816, 0x3321},
+            middleJobs{kExemplarType, 0xc7bb4816, 0x22020}, highJobs{kExemplarType, 0xc7bb4816, 0x22030};
         zoned.records[workers] = MakeRecord("EQZB1###", {{0x47bb3f30, kUint32, true, {0x23110, 22, 0x23120, 15, 0x23320, 67, 0x23330, 22, 0x24300, 22}}});
         zoned.records[jobsOf] = MakeRecord("EQZB1###", {{0x47bb3f32, kUint32, true, {0x21010, 200}}});
+        zoned.records[middleJobs] = MakeRecord("EQZB1###", {{0x47bb3f32, kUint32, true, {0x21020, 200}}});
+        zoned.records[highJobs] = MakeRecord("EQZB1###", {{0x47bb3f32, kUint32, true, {0x21030, 200}}});
         zoned.records[census] = MakeRecord("EQZB1###", {{0x47bb3f30, kUint32, true, {0x2010, 40, 0x2020, 50, 0x2030, 10}}});
         std::map<Key, Record> linked = BuildRecords(choices, zoned.Source());
         CHECK(Values(linked, workers, 0x47bb3f30) == (std::vector<double>{0x23110, 14, 0x23120, 10, 0x23320, 44, 0x23330, 14, 0x24300, 14}));   // 148 -> 96
-        CHECK(Values(linked, jobsOf, 0x47bb3f32) == (std::vector<double>{0x21010, 230}) && !linked.count(census));
-        CHECK(PairChanges(choices, zoned.Source(), linked).size() == 6);
+        CHECK(Values(linked, jobsOf, 0x47bb3f32) == (std::vector<double>{0x21010, 220}) && !linked.count(census));
+        CHECK(Values(linked, middleJobs, 0x47bb3f32) == (std::vector<double>{0x21020, 210}) && !linked.count(highJobs));   // high wealth keeps the game's 200
+        CHECK(PairChanges(choices, zoned.Source(), linked).size() == 7);
         {   // read once: the slider's records and the High-Tech Jobs Fix's census, but not what CAM Demand patches
             const Key highTech{kExemplarType, 0xc7bb4816, 0x4401};
             zoned.records[highTech] = MakeRecord("EQZB1###", {{0x47bb3f30, kUint32, true, {0x2010, 10, 0x2020, 80, 0x2030, 10}}});
@@ -512,7 +516,7 @@ int main() {
         }
         choices.amounts["realistic"] = 50;
         linked = BuildRecords(choices, zoned.Source());
-        CHECK(Values(linked, workers, 0x47bb3f30)[5] == 55 && Values(linked, jobsOf, 0x47bb3f32)[1] == 215);
+        CHECK(Values(linked, workers, 0x47bb3f30)[5] == 55 && Values(linked, jobsOf, 0x47bb3f32)[1] == 210 && Values(linked, middleJobs, 0x47bb3f32)[1] == 205);
         choices.amounts["realistic"] = 0;
         CHECK(BuildRecords(choices, zoned.Source()).empty());
         choices.amounts["realistic"] = 100;
@@ -588,16 +592,16 @@ int main() {
         on.amounts["realistic"] = 100;
         std::map<double, int> buildings;
         double largestClaim = 0;   // a building claims builders for its own wealth's number
-        int demandLinks = 0;       // the 12 kinds of worker and the 3 of jobs
+        int demandLinks = 0;       // the 12 kinds of worker, and low and middle jobs
         for (auto& [key, record] : BuildRecords(on, game)) {
             if (out.count(key)) continue;
-            if (std::get<1>(key) == 0xc7bb4816) {   // a worker asks for just under one job outside the farms, a job for 2.3 residents
+            if (std::get<1>(key) == 0xc7bb4816) {   // a worker asks for just under one job outside the farms, a low job for 2.2 residents, a middle one for 2.1
                 ++demandLinks;
                 const Property* asks = record.Find(0x47bb3f30);
                 const Property* residents = record.Find(0x47bb3f32);
                 double jobs = 0;
                 for (std::size_t i = 0; asks && i + 1 < asks->values.size(); i += 2) jobs += asks->values[i] == 0x24100 ? 0 : asks->values[i + 1];
-                CHECK(asks ? jobs >= 95 && jobs <= 98 : residents && residents->values.size() == 2 && residents->values[1] == 230);
+                CHECK(asks ? jobs >= 95 && jobs <= 98 : residents && residents->values.size() == 2 && residents->values[1] == (std::get<2>(key) == 0x22010 ? 220 : 210));
                 continue;
             }
             const Property* p = record.Find(0x27812834);
@@ -610,7 +614,7 @@ int main() {
             ++buildings[numbers.rbegin()->first];
         }
         CHECK(largestClaim == 20009);   // of the 20,480 a month gives at most
-        CHECK(demandLinks == 15);
+        CHECK(demandLinks == 14);
         CHECK(buildings == (std::map<double, int>{{0x1010, 89}, {0x1020, 68}, {0x3320, 60}, {0x3330, 64}, {0x4200, 35}, {0x4300, 25}, {0x4400, 27}}));
         // ---- Clearer Map Colours: off, the maps are the game's own; on, 32 of the 48 maps change, in their scale and legend only
         CHECK(BuildRecords(Choices{}, game).empty());
