@@ -228,7 +228,8 @@ public:
     // for one whose people another lot counts.
     unsigned HomeWealths() const;
     // Port: for a home whose last finished search left no more than SpareLimit percent of its workers without a job, the share
-    // with one (so never under 1 - the limit); -1 for any other lot, without a note and with the limit 0.
+    // with one (so never under 1 - the limit); 1 for one waiting for its second search (CommuteNote::failedRound); -1 for any
+    // other lot, without a note and with the limit 0.
     float SparedShare() const;
 
     // road access

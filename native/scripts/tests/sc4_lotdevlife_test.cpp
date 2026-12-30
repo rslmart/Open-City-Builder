@@ -408,6 +408,15 @@ int main() {
         note(25);
         CHECK(home->GetTravelPopulation(0x1010) == 20);
         CHECK(dev->TestTravel(*home, house, 24, 20) && count() == 3);
+        // realistic.secondsearch: all without a job for the first time it is not counted, after the next search it is
+        home->SetState(4, 0, 5), home->SetState(3, 1, 0);
+        CHECK(home->SetPopulation(0x1010, 20));
+        CommuteNote& note2 = home->Commute();
+        note2 = {}, note2.made = true, note2.workers[0][CommuteNote::kNoJob] = 30;
+        note2.round = note2.failedRound = 4, note2.failedWealths = 1;
+        CHECK(dev->TestTravel(*home, house, 24, 20) && count() == 0);
+        note2.round = 5;
+        CHECK(dev->TestTravel(*home, house, 24, 20) && count() == 1);
         home->Release();
         daily.trip = 1;
         lotHost.road = lotHost.jobAccess = false;

@@ -44,6 +44,9 @@ bool NativeKeepsGameCapacities();
 bool NativeSetOldCity(bool foundedWithoutSlider);
 bool NativeCountLowerOn();   // Realistic City's setting realistic.countlower (sc4/TrafficSimulator.h CountLowerJobs)
 int NativeSpareLimit();      // Realistic City's setting realistic.sparelimit, percent (sc4/Lot.h ILotHost::SpareLimit)
+// Its further rules for those homes, each on unless its setting is 0, and only with a spare limit above 0
+enum SpareRule : unsigned { kSecondSearch = 1 };
+unsigned NativeSpareRules();
 bool NativeEmptyBuildingsOn();   // Realistic City: abandoned buildings make the blocks around them less wanted (sc4/EmptyBuildings.h)
 bool NativeModsReadOnce(const cGZPersistResourceKey& key);   // our packed file's record is one to read once (mods::ReadOnce)
 bool NativeModsChangeCapacities();   // of zoned buildings (0x27812834) among them

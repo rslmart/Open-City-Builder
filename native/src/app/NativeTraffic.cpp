@@ -331,6 +331,7 @@ public:
     }
     bool RouteBatches() override { return BuiltinModOn("routebatches"); }
     bool CountLowerJobs() override { return NativeCountLowerOn(); }
+    bool SecondSearch() override { return (NativeSpareRules() & native::kSecondSearch) != 0; }
     void PrepareLotLookup() override { lotLookup_ = ZoneDeveloper(); }
     bool LotRectAt(int x, int z, SC4RectInt32& rect, sc4::cISCPropertyHolder*& holder) override {   // no view, no reference: nothing changes
         cSC4Lot* lot = lotLookup_ ? lotLookup_->GetLot(x, z, false) : nullptr;
