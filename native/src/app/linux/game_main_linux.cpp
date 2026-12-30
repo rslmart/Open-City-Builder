@@ -2736,9 +2736,9 @@ void G2Base(std::istream& words) {
     if (!std::getenv("SC4_G2PROOF") || !render || !gDriver) return void(std::printf("g2base: FAILED: no city, or SC4_G2PROOF is not set\n"));
     if (render->DrawsInParts() || (render->Movers() && render->ViewWaits())) return void(std::printf("g2base: FAILED: the view is still being drawn in parts or waits for its picture\n"));
     const std::uint32_t w = gDriver->PixelWidth(), h = gDriver->PixelHeight();
-    const float light = render->GetDrawContext()->Daylight().x;
-    std::printf("g2base: view %s %s zoom %d turn %d thread %s base %s light %.3f frame %ux%u\n", what.c_str(), name.empty() ? "-" : name.c_str(), render->GetCameraControl()->Zoom(), render->GetCameraControl()->Rotation(),
-                render->Movers() ? "on" : "off", render->Base() ? "on" : "off", light, w, h);
+    const cS3DVector3 light = render->GetDrawContext()->Daylight();
+    std::printf("g2base: view %s %s zoom %d turn %d thread %s base %s light %.3f green %.3f blue %.3f day %u frame %ux%u\n", what.c_str(), name.empty() ? "-" : name.c_str(), render->GetCameraControl()->Zoom(), render->GetCameraControl()->Rotation(),
+                render->Movers() ? "on" : "off", render->Base() ? "on" : "off", light.x, light.y, light.z, native::NativeSimDayNumber(), w, h);
     if (what == "uses") {
         G2Draw(*render, false);
         const bool uses = render->baseWork.draws != 0;
@@ -2755,9 +2755,10 @@ void G2Base(std::istream& words) {
         const std::vector<std::uint8_t> kept = G2Picture(*render, "kept", false, false), first = G2Picture(*render, "first", true, false), today = G2Picture(*render, "today", true, false);
         base->AllStale();
         const std::vector<std::uint8_t> anew = G2Picture(*render, "anew", false, true);
-        for (const auto& [way, now] : {std::pair{"today", &today}, {"kept", &kept}, {"anew", &anew}}) {
-            if (first.empty() || now->empty()) continue;
-            const gd::CardDifference d = gd::CompareCards(first, *now, int(w), int(h));
+        struct Way { const char* name; const std::vector<std::uint8_t>&from, &now; };
+        for (const auto& [way, from, now] : {Way{"today", first, today}, {"kept", first, kept}, {"anew", first, anew}, {"renewed", kept, anew}}) {   // renewed: the base against itself, nothing may be out of date
+            if (from.empty() || now.empty()) continue;
+            const gd::CardDifference d = gd::CompareCards(from, now, int(w), int(h));
             std::printf("g2base: compared %s points %u any %zu more %zu largest %d at %d,%d patches %zu rule %s\n", way, w * h, d.any, d.more, d.largest, d.x, d.y, d.patches.size(), d.Holds(std::size_t(w) * h) ? "holds" : "missed");
             for (std::size_t i = 0; i < std::min<std::size_t>(d.patches.size(), 5); ++i) std::printf("g2base: patch %d,%d-%d,%d points %zu\n", d.patches[i].x0, d.patches[i].y0, d.patches[i].x1, d.patches[i].y1, d.patches[i].points);
             if (const char* folder = std::getenv("SC4_G2PICTURES"); folder && d.more != 0) {   // where they differ, to look at
@@ -2765,7 +2766,7 @@ void G2Base(std::istream& words) {
                 if (std::FILE* file = std::fopen(path.c_str(), "wb")) {
                     std::fprintf(file, "P6 %u %u 255\n", w * 2, h);
                     for (std::uint32_t y = 0; y < h; ++y)
-                        for (const std::vector<std::uint8_t>* picture : {&first, now})
+                        for (const std::vector<std::uint8_t>* picture : {&from, &now})
                             for (std::uint32_t x = 0; x < w; ++x)
                                 for (const int c : {2, 1, 0}) std::fputc((*picture)[(std::size_t(y) * w + x) * 4 + std::size_t(c)], file);
                     std::fclose(file);
@@ -2837,7 +2838,8 @@ void G2Base(std::istream& words) {
     render->ForceFullRedraw();
 }
 // Frames of the game, by itself. mark: an edit begins now. until MS: that many, and when the base wrote down something of the edit first and last. days N
-// [rest]: until N days are over, and how long the pictures took; rest: the static view drawn as ever meanwhile. False: the days did not pass.
+// [rest]: until N days are over, and how long the pictures took; rest: the static view drawn as ever meanwhile. light MS [rest]: the same while the
+// daylight changes, for that long. False: the days did not pass.
 bool G2Wait(std::istream& words) {
     static double marked = 0.0;
     std::string what, how;
@@ -2852,11 +2854,15 @@ bool G2Wait(std::istream& words) {
     const double begin = platform::PerfNowMs(), end = begin + (what == "days" ? 240000 : amount);
     double first = -1.0, last = -1.0, came = -1.0, firstTook = 0.0;   // came: the first packet of the static view
     std::size_t written = 0, updates = 0;
-    std::vector<double> pictures, blockMs, drawMs, redrawn;
+    std::vector<double> pictures, blockMs, drawMs, redrawn, lit;   // lit: another light than the picture before, and nothing written down
+    std::set<std::array<float, 3>> lights;
+    const auto daylight = [render] { const cS3DVector3 light = render->GetDrawContext()->Daylight(); return std::array{light.x, light.y, light.z}; };
+    std::array<float, 3> shown = daylight();
+    const float litFrom = shown[0];
     const auto sent = [render] { return render->Statics() ? render->Statics()->drawing.link.Current().body.sentBytes : 0; };
     const std::uint64_t had = sent();
     sc4::cSC43DRender::baseRests = how == "rest";
-    if (what == "days") render->baseWork = {};
+    if (what != "until") render->baseWork = {};
     while (platform::PerfNowMs() < end && (what != "days" || day() - start < std::uint32_t(amount))) {
         const double before = platform::PerfNowMs();
         Frame(true);
@@ -2864,15 +2870,20 @@ bool G2Wait(std::istream& words) {
         pictures.push_back(now - before);
         const auto work = std::exchange(render->baseWork, {});
         if (came < 0.0 && sent() != had) came = now - marked;
+        if (const std::array<float, 3> light = daylight(); lights.insert(light), std::exchange(shown, light) != light && work.draws != 0 && work.written == 0) lit.push_back(now - before);
         if (work.written != 0 && first < 0.0) first = now - marked, firstTook = now - before;
         if (work.written != 0) written += work.written, ++updates, last = now - marked, blockMs.push_back(work.updateMs), drawMs.push_back(work.drawMs), redrawn.push_back(now - before);
         Nap();
     }
     sc4::cSC43DRender::baseRests = false;
     const std::uint32_t passed = day() - start;
-    for (auto* of : {&pictures, &blockMs, &drawMs, &redrawn}) std::ranges::sort(*of);
+    for (auto* of : {&pictures, &blockMs, &drawMs, &redrawn, &lit}) std::ranges::sort(*of);
     const auto at = [](const std::vector<double>& of, int percent) { return of.empty() ? 0.0 : of[(of.size() * std::size_t(percent) + 99) / 100 - 1]; };
-    if (what == "days")
+    if (what == "light")
+        std::printf("g2base: light %d %s pictures %zu median %.2f p95 %.2f p99 %.2f longest %.2f late %td seconds %.1f lights %zu from %.3f to %.3f still %zu stillmedian %.2f stilllongest %.2f blocks %zu updates %zu updatemedian %.2f updatelongest %.2f withmedian %.2f\n", amount,
+                    how == "rest" ? "today" : "base", pictures.size(), at(pictures, 50), at(pictures, 95), at(pictures, 99), at(pictures, 100), std::ranges::count_if(pictures, [](double ms) { return ms > 1000.0 / 60.0; }),
+                    (platform::PerfNowMs() - begin) / 1000.0, lights.size(), litFrom, shown[0], lit.size(), at(lit, 50), at(lit, 100), written, updates, at(blockMs, 50), at(blockMs, 100), at(redrawn, 50));
+    else if (what == "days")
         std::printf("g2base: days %u of %d %s pictures %zu median %.2f p95 %.2f p99 %.2f longest %.2f seconds %.1f blocks %zu updates %zu updatemedian %.2f updatelongest %.2f drawmedian %.2f withmedian %.2f\n", passed, amount, how == "rest" ? "today" : "base", pictures.size(),
                     at(pictures, 50), at(pictures, 95), at(pictures, 99), at(pictures, 100), (platform::PerfNowMs() - begin) / 1000.0, written, updates, at(blockMs, 50), at(blockMs, 100), at(drawMs, 50), at(redrawn, 50));
     else std::printf("g2base: edit blocks %zu updates %zu first %.1f last %.1f ms came %.1f picture %.1f\n", written, updates, first, last, came, firstTook);
@@ -2885,7 +2896,7 @@ bool ScriptCityVerb(const std::string& command) {
     static const std::set<std::string> kVerbs = {
         "accidentcheck", "adlink", "advisorpopups", "alua", "bridgechoose", "brushtool", "cheat", "citydetail", "cmdtext", "command",
         "daynight", "defaultbrush", "demolish", "disaster", "disasterat", "dispatch", "dispatchat", "dispatchfigure", "establish", "floratool", "follow",
-        "funding", "g2base", "globaleffect", "growtract", "hour", "hover", "ignite", "levelcells", "lotfill", "lua", "mysimchangehouse", "mysimmovein", "mysimpanel",
+        "funding", "g2base", "globaleffect", "growtract", "hour", "hover", "ignite", "levelcells", "lotdev", "lotfill", "lua", "mysimchangehouse", "mysimmovein", "mysimpanel",
         "mysimtool", "netline", "netlotpothole", "netlotsverify", "netpreview", "open-city", "open-region", "pipeburst", "placelot",
         "plantwear", "polestyle", "powerfunding", "powerline", "puzzle", "querydump", "querymysim", "queryui", "redraw", "redrawcheck",
         "region-click", "regionview", "renderprop", "riot", "simpause", "simresume", "simspeed", "situations", "slua", "snow",
@@ -4054,7 +4065,7 @@ int RunScenario(const std::string& path) {
                         int(before), int(known()), frames);
         } else if (command == "g2base") {   // g2base same NAME | time N | uses yes|no | mem (for the lab): G2Base
             G2Base(words);
-        } else if (command == "g2wait") {   // g2wait mark | until MS | days N [rest]: G2Wait
+        } else if (command == "g2wait") {   // g2wait mark | until MS | days N [rest] | light MS [rest]: G2Wait
             if (!G2Wait(words)) { std::printf("scenario %d: g2wait gave up\n", number); return 5; }
         } else if (command == "wait") {   // run frames until MS milliseconds of real time passed (the game's eases and timers run on time)
             int ms = 0; words >> ms;
