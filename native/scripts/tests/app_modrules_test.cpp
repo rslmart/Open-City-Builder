@@ -476,9 +476,11 @@ int main() {
         add(cohort, {0x4400, 20});
         Choices choices;
         choices.on = {"realistic"};
-        CHECK(choices.AmountOf(*FindBuiltinMod("realistic")) == 100);   // it starts at 100; a stored amount stays, 0 too
-        choices = ParseChoices(FormatChoices(ParseChoices("realistic=1\nrealistic.amount=0\n")));
-        CHECK(choices.on.count("realistic") && choices.AmountOf(*FindBuiltinMod("realistic")) == 0);
+        choices = ParseChoices(FormatChoices(ParseChoices("realistic=1\nrealistic.amount=100\n")));
+        CHECK(choices.on.count("realistic") && choices.AmountOf(*FindBuiltinMod("realistic")) == 100);   // a stored amount stays
+        choices = {};
+        choices.on = {"realistic"};
+        CHECK(choices.AmountOf(*FindBuiltinMod("realistic")) == 0);   // it starts at 0
         CHECK(BuildRecords(choices, zoned.Source()).empty());   // no record is touched
         choices.amounts["realistic"] = 50;
         std::map<Key, Record> half = BuildRecords(choices, zoned.Source());
