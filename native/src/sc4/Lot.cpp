@@ -630,7 +630,10 @@ float cSC4Lot::SparedShare() const {
     const int limit = g_lotHost ? g_lotHost->SpareLimit() : 0;
     if (limit <= 0 || !commute_.made) return -1.0f;
     std::uint32_t searched = 0, failed = 0;
-    SearchedAndFailed(commute_, HomeWealths(), searched, failed);
+    const unsigned wealths = HomeWealths();
+    // after a takeover the travel people are still those who left until the next lot pass: their wealth must live here now
+    if (!wealths || !GetPopulation(0x1010u + 0x10u * (wealths >> 1))) return -1.0f;
+    SearchedAndFailed(commute_, wealths, searched, failed);
     if (!searched || std::uint64_t(failed) * 100 > std::uint64_t(searched) * std::uint64_t(limit)) return -1.0f;
     return static_cast<float>(searched - failed) / static_cast<float>(searched);
 }

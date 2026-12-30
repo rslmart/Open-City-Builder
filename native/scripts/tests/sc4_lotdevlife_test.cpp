@@ -369,7 +369,7 @@ int main() {
         BuildingProfile house{};
         house.purpose = 1;
         house.wealth = 1;
-        house.capacities = {{{0x1010u, std::uint16_t(30)}}};
+        house.capacities = {{{0x1010u, std::uint16_t(30)}, {0x1020u, std::uint16_t(30)}}};
         lotHost.profile = &house;
         lotHost.road = lotHost.jobAccess = true;
         cSC4Lot* home = MakeLot(24, 20, 1);
@@ -400,6 +400,14 @@ int main() {
         note(25);
         lotHost.spare = 0;                                              // the mod off: the game's rule
         CHECK(dev->TestTravel(*home, house, 24, 20) && count() == 2);
+        // taken over by wealth 2: until the lot's next pass the travel people, and a note the traffic round remakes from the
+        // groups, are still the old residents'
+        lotHost.spare = 25;
+        home->SetState(4, 0, 5), home->SetState(3, 2, 0);
+        CHECK(home->SetPopulation(0x1020, 20));
+        note(25);
+        CHECK(home->GetTravelPopulation(0x1010) == 20);
+        CHECK(dev->TestTravel(*home, house, 24, 20) && count() == 3);
         home->Release();
         daily.trip = 1;
         lotHost.road = lotHost.jobAccess = false;
