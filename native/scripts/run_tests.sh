@@ -41,6 +41,8 @@ LUA50="-I../third_party/lua-5.0.2/include -I../third_party/lua-5.0.2/src -Ibuild
 # app_nativegimex's libpng and libjpeg: a Mac has them in no default folder, so pkg-config says where they are
 PNG_JPEG="-lpng -ljpeg"
 if [ "$(uname)" = Darwin ]; then flags=$(pkg-config --cflags --libs libpng libjpeg 2>/dev/null) && PNG_JPEG=$flags; fi
+# gd_citycards' OpenGL
+EPOXY_GL=$(pkg-config --cflags --libs epoxy 2>/dev/null); if [ "$(uname)" = Darwin ]; then EPOXY_GL="$EPOXY_GL -framework OpenGL"; fi
 declare -a TESTS=(
  "layout:$T/audio_snd_layout_test.cpp"
  "gz_date:$T/gz_date_test.cpp $S/gz/cGZDate.cpp $S/rz/cRZDate.cpp"
@@ -106,6 +108,7 @@ declare -a TESTS=(
  "gz_winimeserver:$T/gz_winimeserver_test.cpp $S/gz/WinIMEServer.cpp $S/rz/cRZSysServPtr.cpp"
  "sc4_quadgrid:$T/sc4_quadgrid_test.cpp $S/sc4/QuadGrid.cpp $S/jobs/ParallelRunner.cpp $S/jobs/JobSystem.cpp -lpthread"
  "sc4_staticscene:$T/sc4_staticscene_test.cpp $S/sc4/QuadGrid.cpp $S/s3d/ModelInstance.cpp $S/sc4/DrawContext.cpp $S/sc4/PackedRenderState.cpp $S/render/gd/GDriverBase.cpp $S/s3d/Camera.cpp $S/s3d/S3DMath.cpp $S/sc4/RenderProperties.cpp $S/rz/cRZRandom.cpp -lpthread"
+ "sc4_citybase:$T/sc4_citybase_test.cpp $S/sc4/QuadGrid.cpp $S/s3d/ModelInstance.cpp $S/sc4/DrawContext.cpp $S/sc4/PackedRenderState.cpp $S/render/gd/GDriverBase.cpp $S/s3d/Camera.cpp $S/s3d/S3DMath.cpp $S/sc4/RenderProperties.cpp $S/rz/cRZRandom.cpp -lpthread"
  "render_primitivepool:$T/render_primitivepool_test.cpp $S/render/PrimitivePool.cpp $S/render/SimGL.cpp"
  "sc4_texutil:$T/sc4_texutil_test.cpp $S/sc4/TexUtil.cpp $S/gz/Buffer.cpp $S/render/gd/GDriverBase.cpp $S/rz/cRZString.cpp -I$T"
  "sc4_slbuffer:$T/sc4_slbuffer_test.cpp $S/sc4/SLBuffer.cpp $S/gz/Buffer.cpp $S/rz/cRZString.cpp"
@@ -144,6 +147,7 @@ declare -a TESTS=(
  "sc4_grouplayer:$T/sc4_grouplayer_test.cpp $S/sc4/GroupLayer.cpp -I$T"
  "render_dx7:$T/render_dx7_test.cpp $S/render/GLApi.cpp $S/render/GLState.cpp $S/render/FastATIVertexProgram.cpp $S/render/MacPreferences.cpp $S/render/MacDisplay.cpp $S/render/D3DVertexBuffer7.cpp $S/render/DDSurface7.cpp $S/render/D3DDevice7.cpp $S/render/MacOpenGL.cpp $S/render/DX7Host.cpp $S/render/DirectDraw7.cpp $S/rz/cRZTimer.cpp $S/platform/MacTools.cpp -I$T"
  "sc4_packedrenderstate:$T/sc4_packedrenderstate_test.cpp $S/sc4/PackedRenderState.cpp $S/render/gd/GDriverBase.cpp -I$T"
+ "gd_citycards:$T/gd_citycards_test.cpp $S/render/gd/GLGDriver.cpp $S/render/gd/HostGDriver.cpp $S/render/gd/GDriverBase.cpp $S/render/gd/ViewEffects.cpp $S/render/gd/TextureTable.cpp $S/render/gd/VideoModes.cpp $S/render/GDIndexOps.cpp $S/render/SimGL.cpp $S/render/TexelOps.cpp $S/render/TextureStageData.cpp $S/render/dx7/dx7_to_metal_bridge.cpp -I$T/glsl $EPOXY_GL -lpthread"
  "gd_foursamples:$T/gd_foursamples_test.cpp $S/render/gd/GLGDriver.cpp $S/render/gd/HostGDriver.cpp $S/render/gd/GDriverBase.cpp $S/render/gd/ViewEffects.cpp $S/render/gd/TextureTable.cpp $S/render/gd/VideoModes.cpp $S/render/GDIndexOps.cpp $S/render/SimGL.cpp $S/render/TexelOps.cpp $S/render/TextureStageData.cpp $S/render/dx7/dx7_to_metal_bridge.cpp -I$T/glsl $(pkg-config --cflags epoxy) -lpthread"
  "gd_texturetable:$T/gd_texturetable_test.cpp $S/render/gd/TextureTable.cpp $S/render/gd/HostGDriver.cpp $S/render/GDIndexOps.cpp $S/render/TexelOps.cpp $S/s3d/FSH.cpp -I$T -lpthread"
  "gd_videomodes:$T/gd_videomodes_test.cpp $S/render/gd/VideoModes.cpp -I$T"
