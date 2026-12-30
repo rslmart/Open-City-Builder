@@ -194,7 +194,6 @@ void cSC4VehicleManager::HandlePostCityInit() {
     for (const auto& [cell, car] : cars) {
         if ((share += surplus) < cars.size()) continue;
         share -= cars.size();
-        const cRZAutoRefCount<IAutomataAutomaton> held(car);   // RemoveAutomaton looks at it after the list's reference is gone
         RemoveAutomaton(car, true);
     }
 }
