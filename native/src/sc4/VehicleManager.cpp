@@ -172,9 +172,10 @@ void cSC4VehicleManager::HandleFundsChanged() {
 // leaves at a dead end or out of view. The surplus over today's limit, without the detail option's factor, leaves here, spread over
 // the cells. Only road traffic the manager spawned goes (layers 1, 2, 3 and 7, flag 2; the flags are RecallAutomatonFromNetwork's, a
 // route and "stays out of view"): no train, dispatched or driven vehicle, trailer, or car with a street sim.
+// Known limit: a save made with the detail option at Medium or Low holds the lowered limit, so a surplus in it can go unseen.
 void cSC4VehicleManager::HandlePostCityInit() {
     cSC4TrafficAutomataManager::HandlePostCityInit();
-    const auto limit = static_cast<std::uint32_t>(AutomataTuning().params.f000);
+    const auto limit = static_cast<std::uint32_t>(std::clamp(AutomataTuning().params.f000, 0, 5000));   // SetMaxCount's range
     ITrafficAutomataManagerHost* host = TrafficHostOrGlobal();
     if (!host || LoadedMaxCount() <= limit || Automata().size() <= limit) return;
     std::multimap<std::pair<int, int>, IAutomataAutomaton*> cars;   // by cell, then in the save's order
