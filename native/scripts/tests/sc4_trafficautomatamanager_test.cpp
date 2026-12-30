@@ -1131,7 +1131,7 @@ int main() {
             SC4Point firstStop;
         } curves[] = {
             {kNetworkStreet, {0.1f, 0.4f}}, {kNetworkRoad, {0.1f, 2.0f}},
-            {kNetworkAvenue, {0.5f, 2.0f}}, {kNetworkHighway, {0.2f, 4.0f}},
+            {kNetworkHighway, {0.2f, 4.0f}},
         };
         for (const auto& curve : curves)
             tuning.spawnRecall[curve.type].curve.SetResponseCurveData(
@@ -1144,10 +1144,12 @@ int main() {
         } pieces[] = {
             {kFlagForNetworkType[kNetworkStreet], kNetworkStreet, 0.4f},
             {kFlagForNetworkType[kNetworkRoad], kNetworkRoad, 2.0f},
-            {kFlagForNetworkType[kNetworkAvenue], kNetworkAvenue, 0.4f},
+            {kFlagForNetworkType[kNetworkAvenue], kNetworkRoad, 2.0f},
             {kFlagForNetworkType[kNetworkHighway], kNetworkHighway, 2.0f},
+            {kFlagForNetworkType[kNetworkGroundHighway], kNetworkHighway, 2.0f},
             {kFlagForNetworkType[kNetworkOneWayRoad], kNetworkRoad, 2.0f},
-            {kFlagForNetworkType[kNetworkStreet] | kFlagForNetworkType[kNetworkAvenue], kNetworkAvenue, 0.4f},
+            {kFlagForNetworkType[kNetworkStreet] | kFlagForNetworkType[kNetworkAvenue], kNetworkRoad, 2.0f},
+            {kFlagForNetworkType[kNetworkStreet] | kFlagForNetworkType[kNetworkGroundHighway], kNetworkHighway, 2.0f},
         };
         for (const auto& piece : pieces) {
             networkOccupant.networkFlags = piece.flags;

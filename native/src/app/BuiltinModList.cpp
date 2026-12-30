@@ -509,7 +509,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "as a share of the shipped one.",
          kTransportation, MakeAmount("Bridge height", "%.0f%%", 0, 100, 10, 0, 100, 0, 0.1), LowerBridges()},
         {"busierstreets", "Busier Streets",
-         "x1 is close to real life. Higher steps are livelier. "
+         "x1 is close to real life. Higher steps are livelier. Quiet side streets stay emptier. "
          "More cars and people in the streets: at x4 up to 1,000 cars and 2,048 people instead of 250 and 512. Also longer "
          "trains and room for 100 boats instead of 20 (no more of either past x4). The city's traffic and commutes are "
          "figured as before. A plugin with its own automata settings keeps its own train and boat numbers. After it is "
