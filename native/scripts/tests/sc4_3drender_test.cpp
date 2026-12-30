@@ -2560,10 +2560,15 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 calls = driver.frame;
                 CHECK(takes());
                 const int grounds = host.groundBuilds;
+                const bool far = zoomTo <= 1;
                 still(1);
-                CHECK(host.groundBuilds == grounds);   // what lies on the ground: by the second picture of the new view alone
+                CHECK(host.groundBuilds == grounds + !far);   // what lies on the ground: by the second picture of a far view alone, else by every one
                 still(2);
-                CHECK(drawn == 1 && host.groundBuilds == grounds + 1);
+                CHECK(drawn == 1 && host.groundBuilds == grounds + (far ? 1 : 3));
+                const double most = std::exchange(cSC43DRender::sweepBusyMs, -1.0);   // a picture that is long already: only a far view waits
+                still(1);
+                CHECK(drawn == !far);
+                cSC43DRender::sweepBusyMs = most;
             };
             const auto builds = [&](bool there) {   // or bulldozes it
                 cSC43DRender::partsFromMs = std::numeric_limits<double>::infinity();   // (a small place)
@@ -2577,9 +2582,11 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                     if (scroll > 0.0f) render->ScrollView(2.0f, scroll);
                 }
                 const std::vector<int> inParts = store.frame;
+                const int grounds = host.groundBuilds;
                 CHECK(!render->ShowsCityView());   // this picture is not on the screen yet
                 CHECK(count < 100 && std::ranges::any_of(inParts, [&](int p) { return p / kChanged % 4 == 1; }) == stands);
                 CHECK(picture() == inParts && drawn == 0 && render->ShowsCityView() && !render->ViewWaits(false));
+                CHECK(host.groundBuilds == grounds + 1);   // without a step
                 const double fromMs = std::exchange(cSC43DRender::partsFromMs, std::numeric_limits<double>::infinity());
                 CHECK(render->RedrawSwept() && picture() == inParts && drawn == 1);
                 cSC43DRender::partsFromMs = fromMs;
@@ -2610,7 +2617,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             begin(2, 0);
             const int grounds = host.groundBuilds;
             still(17);
-            CHECK(host.groundBuilds == grounds);
+            CHECK(host.groundBuilds == grounds + 17);
             builds(false);   // its part has been drawn
             still(1);
             CHECK(drawn == 2 && !click());

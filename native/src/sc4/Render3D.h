@@ -781,7 +781,8 @@ public:
     static inline double sweepLateMs = 3000.0;          // all that is left at once after so long
     static inline double sweepRoomMs = 10000.0;         // the second store goes so long after the last one
     static inline double farLateMs = 3000.0;            // a new view is there so long after the click, its models or not: until then a kept picture is shown (FarPicture)
-    static inline double farLatePictureMs = 30.0;       // ... or soon after: from then on a picture draws so much of a new view, not all at once, which may take a second
+    static inline double latePictureMs = 150.0;         // ... or soon after: from then on a picture draws so much of a new view, not all at once, which may take a second
+    static inline double farLatePictureMs = 30.0;       // ... and of the two farthest zooms
     void NoteLook() { ++looks_; }                       // the city's side: all of it looks different from now on (a data view, the snow)
     double wholeMs[5] = {};                             // per zoom, at magnification 1: what the last picture took that drew all of the view; 0: none yet
     std::vector<scene::MovingPlace> DrawnNear(int x, int y);   // the main thread's, for platform::ToolEvent::drawn
@@ -1099,9 +1100,10 @@ private:
     bool DrawParts(double since);
     void EndParts(double now);
     bool DropParts(const char* by);
-    // What lies on the ground is built for a view that comes in parts by the second picture of it alone, and stays so until the view is there.
+    // At the two farthest zooms what lies on the ground is built for a view that comes in parts by the second picture of it alone, and stays so until the view is there.
     std::optional<CameraLook> groundLook_, partsLook_;   // the view it was last built for; the one that the last picture drew parts of
     void BuildGround();
+    bool DrawsFar() const { return drawnControl_ && drawnControl_->Look().zoom <= 1; }   // the view that is drawn, or comes in parts: one of the two farthest zooms
     bool KeepsPictureFirst();
     void KeepPicture();
     // The two farthest zooms: when such a view is left its store changes places with one of these, the oldest. When it is asked for again and still

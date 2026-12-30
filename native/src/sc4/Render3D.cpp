@@ -1560,7 +1560,7 @@ bool cSC43DRender::PutOff(bool all) {
     for (const cRZRect& r : places) pixels += static_cast<double>(r.right - r.left) * (r.bottom - r.top);
     const double ms = pixels / (viewportWidth_ * viewportHeight_) * ExpectedMs(drawnControl_->Look());
     const bool begins = !sweep_;
-    if (!(ms > (ShowsOldView() || ViewIsAsked() ? 0.25 : 1.0) * partsFromMs) || (begins && !BeginParts(PartsFor::Places))) return false;   // (a picture of a new view has its part to draw, too)
+    if (!(ms > (DrawsFar() && (ShowsOldView() || ViewIsAsked()) ? 0.25 : 1.0) * partsFromMs) || (begins && !BeginParts(PartsFor::Places))) return false;   // (a picture of a new view has its part to draw, too)
     std::vector<cRZRect>& to = begins ? sweep_->todo : sweep_->later;
     for (const cRZRect& r : places)
         if (!Covers(sweep_->todo, r) && !Covers(sweep_->later, r)) to.push_back(r);
@@ -1576,13 +1576,13 @@ bool cSC43DRender::DrawParts(double since) {
     ground_->HoldDaylight(nullptr);
     if (!sweep_ || !stepsStatics_ || storeStale_ || !backingStoreValid_) return false;
     Sweep& sweep = *sweep_;
-    const bool view = ShowsOldView(), light = sweep.what == PartsFor::Light;
+    const bool view = ShowsOldView(), light = sweep.what == PartsFor::Light, far = DrawsFar();
     const double waited = begin - (clickedAt_ > 0.0 ? clickedAt_ : sweep.since);
     if (sweep.far && sweep.parts == 0 && !movers_->drawing.link.Current().body.modelsIn && waited < farLateMs - 3.0 * sweep.expected) return false;   // else it would be drawn again and again as they come
     const bool late = view && waited > farLateMs;
     const bool soon = !view && begin - sweep.begun > sweepSoonMs;   // it is to be over before the next light
-    if (sweep.what == PartsFor::Places && ViewIsAsked()) return false;   // that view is about to go, and they with it
-    if (!late && begin - since > (soon ? 2.5 : 1.0) * sweepBusyMs) return false;   // a long picture gets no longer
+    if (far && sweep.what == PartsFor::Places && ViewIsAsked()) return false;   // that view is about to go, and they with it
+    if (!(far ? late : view) && begin - since > (soon ? 2.5 : 1.0) * sweepBusyMs) return false;   // a long picture gets no longer
     ground_->HoldDaylight(&sweep.to);
     if (!drawContext_->KeepDrawnLight()) return ground_->HoldDaylight(nullptr), false;
     drawsFree_ = sweeping_ = true;
@@ -1609,7 +1609,7 @@ bool cSC43DRender::DrawParts(double since) {
         else sweep.todo.insert(sweep.todo.begin(), rect);   // behind what is older, which is taken from the end: a scroll that goes on holds nothing up
     }
     // As much as the time allows, by what the part before took for its pixels, or all of the view: the city's middle takes longer than its edge.
-    const double most = late ? farLatePictureMs : light && soon ? 2.0 * sweep.most : sweep.most, from = view && !late ? since : begin, fair = viewportWidth_ * viewportHeight_ / sweep.expected;
+    const double most = late ? (far ? farLatePictureMs : latePictureMs) : light && soon ? 2.0 * sweep.most : sweep.most, from = view && !late ? since : begin, fair = viewportWidth_ * viewportHeight_ / sweep.expected;
     for (bool more = true; more && !sweep.todo.empty(); more = now - from < 0.75 * most) {
         const cRZRect part = sweep.Next(viewportWidth_, (most - (now - from)) * sweep.pace);
         const double took = draw(part);
@@ -4336,6 +4336,8 @@ bool cSC43DRender::DrawKept() {
     if (enabled != keptStored_) mbBackingStoreEnabled = keptStored_;
     if (!(asked == keptKey_)) drawContext_->SetZoomAndRotation(keptKey_.zoom, keptKey_.rotation);
     Render3DHost()->FollowDrawnView(*this);
+    const bool far = DrawsFar();
+    if (!far) BuildGround();   // little there: by every picture
     drewWhole_ = false;
     const bool level = DrawKeptStatics(takes);
     if (takes) {
@@ -4344,7 +4346,7 @@ bool cSC43DRender::DrawKept() {
         PictureWaits(false);   // the city may make the next one
     }
     const CameraLook look = drawnControl_->Look();
-    const bool inParts = ShowsOldView(), builds = inParts && groundLook_ != look && partsLook_ == look;   // not with the first, which takes all of the static view
+    const bool inParts = ShowsOldView(), builds = far && inParts && groundLook_ != look && partsLook_ == look;   // not with the first, which takes all of the static view
     if (builds) BuildGround();
     partsLook_ = inParts ? std::optional(look) : std::nullopt;
     const bool swept = DrawParts(begin);
@@ -4361,7 +4363,9 @@ bool cSC43DRender::DrawKept() {
         RestoreUnmovedBackingStore();
         mpBackingStoreExtension->ExchangeSecond();
     } else {
-        if (!inParts || groundLook_ != look) BuildGround();   // the picture that ends the parts is long enough: the next one brings it up to date
+        // The picture that ends the parts is long enough: the next one, which always comes, brings it up to date. Known limit: after a new light or
+        // shadow in mid-parts it shows the old ones, for that one picture.
+        if (far && (!inParts || groundLook_ != look)) BuildGround();
         DrawOverStore(begin, level && !swept);
     }
     pictured_ = std::exchange(keepsPicture_, false);
