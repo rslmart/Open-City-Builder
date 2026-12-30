@@ -67,7 +67,7 @@ int NativeZipperPieceType(sc4::ITrafficAutomatonOccupant* occupant);            
 bool NativeLotBuildingInGroup(void* lot, std::uint32_t group);
 void NativePostCityMessage(std::uint32_t type, std::uint32_t data1, std::uint32_t data2);
 bool NativeDisasterOngoing();                                                         // app/NativeRiot.cpp
-void NativeStartArson(sc4::cISC4Occupant* building);                                 // app/NativeDisasters.cpp
+bool NativeStartArson(sc4::cISC4Occupant* building);                                 // app/NativeDisasters.cpp
 bool NativeProjectToViewport(const float* xyz, float out[3]);                         // app/NativeAutomataManagerHost.cpp
 
 namespace {

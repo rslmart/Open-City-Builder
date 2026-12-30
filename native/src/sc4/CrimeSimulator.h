@@ -113,6 +113,14 @@ public:
     virtual ~ICrimeHost() = default;
     virtual ICrimeLot* RandomLot() = 0;                                     // lot manager vslot 0x68
     virtual ICrimeLot* LotAt(int x, int z) = 0;                              // lot manager vslot 0x28 (x, z, 0)
+    virtual bool HotspotsOn() { return false; }
+    // A draw may reuse scratch storage other than the current best. Keep the winner before an event can hold it.
+    virtual ICrimeLot* RandomHotspotLot(ICrimeLot*) { return RandomLot(); }
+    virtual ICrimeLot* KeepHotspotLot(ICrimeLot* lot) { return lot; }
+    virtual bool AbandonedAt(int, int) { return false; }
+    virtual int UnemploymentScore(ICrimeLot*) { return 0; }
+    virtual bool CrimeLabOn() { return false; }
+    virtual void CrimeLabMonth(int, int, int, int, int, int) {}
     virtual int ZoneTypeAt(int x, int z) = 0;                                // zone manager vslot 0x60 (0 = unzoned)
     virtual int PropCrimeTypeId(std::uint32_t propId) = 0;                   // prop manager vslot 0x68 -> record +0x18 (0 = any crime)
     virtual int PoliceJailPopulation() = 0;                                  // police simulator vslot 0xe8
@@ -232,6 +240,7 @@ public:
     int ComputeCriminalBase() const;
     void DecayCrimeGrid();
     int AddCrimes(int count);
+    int HotspotScore(ICrimeLot* lot);
     void ComputeAverageCrime();
     // Picks a crime type for the lot and records the event; returns the type's severity (0 when no event was created).
     std::uint8_t AddCrimeEvent(ICrimeLot* lot);

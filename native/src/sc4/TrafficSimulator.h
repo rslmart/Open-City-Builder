@@ -1079,6 +1079,7 @@ public:
     // port (mod "realistic"): who has no job, from each home's last finished search (sc4/CommuteNote.h); nothing with the mod off.
     // The share's sums are made anew once a month, after a round's searches, or with `renew`.
     const OutOfWork& OutOfWorkShare(bool renew = false);
+    bool OutOfWorkCounts(int x, int z, std::uint32_t& searched, std::uint32_t& failed);
     std::string OutOfWorkLine(int x, int z);   // the query's line for the home on the cell; "" for anything else
     // Kit verb `outofwork`: the counts, or with `homes` the line of every home whose lot touches the rectangle. Changes nothing.
     void ReportOutOfWork(std::FILE* out, int year, const SC4RectInt32* homes);

@@ -2923,15 +2923,19 @@ const cSC4TrafficSimulator::OutOfWork& cSC4TrafficSimulator::OutOfWorkShare(bool
     return outOfWork_;
 }
 
-std::string cSC4TrafficSimulator::OutOfWorkLine(int x, int z) {
+bool cSC4TrafficSimulator::OutOfWorkCounts(int x, int z, std::uint32_t& searched, std::uint32_t& failed) {
+    searched = failed = 0;
     ITrafficLot* lot = realisticJunctions_ ? host_->LotAt(x, z, 0) : nullptr;
-    if (!lot) return {};
+    if (!lot) return false;
     unsigned wealths = 0;
     const CommuteNote note = LastCommute(*lot, wealths);
-    if (!wealths) return {};
-    std::uint32_t searched = 0, failed = 0;
     SearchedAndFailed(note, wealths, searched, failed);
-    return HomeLine(searched, failed);
+    return wealths != 0;
+}
+
+std::string cSC4TrafficSimulator::OutOfWorkLine(int x, int z) {
+    std::uint32_t searched, failed;
+    return OutOfWorkCounts(x, z, searched, failed) ? HomeLine(searched, failed) : std::string();
 }
 
 void cSC4TrafficSimulator::ReportOutOfWork(std::FILE* out, int year, const SC4RectInt32* homes) {
