@@ -4,16 +4,77 @@
 #include <filesystem>
 #include <fstream>
 #include <cstdlib>
+#include <cstring>
 #include <string>
+#include <vector>
 #include <unistd.h>
 
 #include "rz/cRZString.h"
 #include "sc4/CellKey.h"
 #include "sc4/DBSegment.h"
 #include "sc4/SaveGame.h"
+#include "sc4/cSTETerrain.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
+
+namespace {
+// an object for a save's lists
+struct Listed final : cIGZSerializable {
+    bool QueryInterface(std::uint32_t iid, void** out) override {
+        if (iid != sc4::kGZIID_cIGZSerializable) return false;
+        *out = static_cast<cIGZSerializable*>(this);
+        return true;
+    }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+    bool Write(cIGZOStream& s) const override { return s.SetUint32(7); }
+    bool Read(cIGZIStream&) override { return false; }
+    std::uint32_t GetGZCLSID() const override { return 0xaaaa0001; }
+};
+}  // namespace
+
+// Combine takes its terrain from a packed save as from a plain one, opened and read as OpenParts does (SC4OpenSaveGame, ReadPart).
+// Parts of a 1024x1024 tile are 512 cities, so packed unless that is switched off.
+static void TestPackedPartTerrain(const std::string& path) {
+    sc4::cSTETerrain made;
+    made.Init(4, 4, sc4::TerrainTuning{});
+    std::vector<float> want;
+    for (std::size_t i = 0; i < made.Vertices().size(); ++i) want.push_back(made.Vertices()[i].altitude = 250.0f + 1.25f * float(i));
+    made.SetTerrainTypeRaw(2);
+    for (const bool packed : {false, true}) {
+        sc4::SetCityCellCounts(512, 512);
+        sc4::g_packLargeCities = packed;
+        cIGZPersistDBSegment* writer = sc4::SC4OpenSaveGame(cRZString(path.c_str()), true, false);
+        CHECK(writer && sc4::SC4WriteAppLoadSaveVersion(writer) && made.Save(writer));
+        if (!writer) continue;
+        Listed listed;
+        sc4::cISC4DBSegmentOStream* stream = nullptr;
+        CHECK(static_cast<sc4::cSC4DBSegment*>(writer)->OpenOStream({0x10101010, 0x20202020, 1}, &stream, true));
+        if (stream) {
+            CHECK(sc4::SC4WriteGZSerializable(*stream, &listed) && static_cast<sc4::cSC4DBSegment*>(writer)->CloseOStream(stream));
+            stream->Release();
+        }
+        CHECK(sc4::SC4CloseSaveGame(writer));
+
+        cIGZPersistDBSegment* reader = sc4::SC4OpenSaveGame(cRZString(path.c_str()), false, true);
+        CHECK(reader != nullptr);
+        if (!reader) continue;
+        CHECK(sc4::SC4ReadAppLoadSaveVersion(reader) == (packed ? 0x46u : 0x43u));
+        std::vector<std::uint8_t> list;
+        std::uint32_t first = 0;
+        CHECK(sc4::SC4ReadBinaryRecord(reader, {0xaaaa0001, sc4::kClassObjectGroup, 0}, list, 1000) && list.size() >= 4);
+        if (list.size() >= 4) std::memcpy(&first, list.data(), 4);
+        CHECK((first == PackedBlockHeader::kBlockMagic) == packed);
+        std::vector<float> altitudes;
+        std::int32_t type = 0;
+        CHECK(sc4::cSTETerrain::ReadPart(reader, 4, 4, altitudes, type) && altitudes == want && type == 2);
+        sc4::SC4CloseSaveGame(reader);
+        unlink(path.c_str());
+    }
+    sc4::g_packLargeCities = true;
+    sc4::SetCityCellCounts(256, 256);
+}
 
 int main() {
     sc4::GetSaveGameServices().createCitySegment = []() -> cIGZPersistDBSegment* {
@@ -79,6 +140,7 @@ int main() {
     sc4::g_packLargeCities = true;
     sc4::SetCityCellCounts(256, 256);
     std::remove(path.c_str());
+    TestPackedPartTerrain(path + ".part");
     CHECK(sc4::SC4OpenSaveGame(cRZString("/tmp/definitely/missing.sc4"), false, true) == nullptr);
 
     // the serial number: seconds since 2000 shifted left four bits

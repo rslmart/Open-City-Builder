@@ -75,9 +75,11 @@ int main() {
     for (const bool whole : {true, false}) {
         dbpf::Package p;
         CHECK(p.Open(path, whole));
+        const std::uint64_t opened = whole ? file.size() : 96 + index.size() + dir.size();   // header, index, directory
+        CHECK(p.BytesRead() == opened);
         CHECK(reads(p, 1, plain) && reads(p, 2, picture) && !p.Find(1, 2, 9));   // 9: a picture that is not there
         std::printf("read %llu of %zu bytes (%s)\n", static_cast<unsigned long long>(p.BytesRead()), file.size(), whole ? "whole" : "in parts");
-        CHECK(whole ? p.BytesRead() == file.size() : p.BytesRead() < 16384);
+        CHECK(p.BytesRead() == (whole ? opened : opened + plain.size() + packed.size()));   // packed: as stored
         CHECK(reads(p, 0, large));
     }
 

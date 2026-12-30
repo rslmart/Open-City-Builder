@@ -57,6 +57,7 @@
 #include "sc4/ViewUtilities.h"
 #include "sc4/CameraControl.h"
 #include "sc4/WinRegion3DView.h"
+#include "platform/PerfLog.h"
 
 namespace native {
 sc4::cISCPropertyHolder* RenderHighlightProperties();   // NativeRender3DHost.cpp
@@ -1057,6 +1058,7 @@ public:
         *mask = load(2);
         *altImage = load(4);
         *altMask = load(6);
+        platform::PerfNote("region: city %d,%d pictures: %llu bytes read", x, z, static_cast<unsigned long long>(package.BytesRead()));
         if (std::getenv("SC4_DEBUG")) std::printf("region: city %d,%d thumbnail %s from %s\n", x, z, *image ? "loaded" : "MISSING", path.ToChar());
         return *image != nullptr;
     }
