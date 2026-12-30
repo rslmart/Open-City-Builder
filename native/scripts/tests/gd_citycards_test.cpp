@@ -96,7 +96,7 @@ struct Lab {
         Write(draw);
         CHECK(tape.refused == refused && !tape.runs.empty());
         Clear();
-        cards.Look({0, 0, 0}, {1, 1, 1});
+        cards.Look({}, {1, 1, 1});
         cards.Draw(tape.runs.data(), tape.runs.size(), tape.states);
         Read(frames[1]);
         Equal(name);
@@ -202,7 +202,8 @@ int main() {
     const float day[3] = {0.8f, 0.8f * 0.9f, 0.8f * 0.8f};
     at(24, -10), lab.Clear(), lit(0.8f)(), lab.Read(lab.frames[0]);
     at(0, 0), lab.Clear();
-    lab.cards.Look({24 * 2.0f / kWide, 10 * 2.0f / kHigh, 0}, day);
+    const gd::CardMove by{{{0, 0, 0, 24 * 2.0f / kWide}, {0, 0, 0, 10 * 2.0f / kHigh}}};
+    lab.cards.Look(by, day);
     lab.cards.Draw(lab.tape.runs.data(), lab.tape.runs.size(), lab.tape.states);
     lab.Read(lab.frames[1]);
     lab.Equal("moved");
@@ -225,6 +226,22 @@ int main() {
     CHECK(inside == 150u * 135 && outside == clipped.size() / 4 - 150u * 135);
     driver.SetViewport();
 
+    // Moved by a little more than whole points: an edge that lay before the middle of a point lies behind it then, as today.
+    const auto upright = [&] {
+        Corner c[4];
+        for (int i = 0; i < 4; ++i) c[i] = {i & 1 ? 200.0f : 60.495f / 1.5f, i & 2 ? 180.0f : 20.0f, 0.0f, {255, 200, 255, 255}, {0.3f, 0.3f, 0.3f, 0.3f}};
+        lab.Stage(0, pictures[0], false, false, false);
+        driver.Disable(gd::state::CullFace);
+        driver.InterleavedArrays(gd::vf::V3F_C4UB_2T2F, 0, c), driver.DrawArrays(gd::prim::TriangleStrip, 0, 4);
+    };
+    lab.tape.day[0] = lab.tape.day[1] = lab.tape.day[2] = 1.0f, lab.tape.selfLit = false;
+    at(10.015f / 1.5f, 0), lab.Clear(), upright(), lab.Read(lab.frames[0]);
+    at(0, 0), lab.Write(upright), lab.Clear();
+    lab.cards.Look({{{0, 0, 0, 10.015f / 1.5f * 2.0f / kWide}}}, {1, 1, 1});
+    lab.cards.Draw(lab.tape.runs.data(), lab.tape.runs.size(), lab.tape.states);
+    lab.Read(lab.frames[1]);
+    lab.Equal("moved between points");
+
     // The game loads another picture into a texture that corners name; then so many come that the layers are made anew, with the ones there are.
     std::vector<std::uint32_t> large;
     for (int i = 0; i < 20; ++i) large.push_back(lab.Picture(256, 256));
@@ -238,7 +255,7 @@ int main() {
     std::vector<std::uint32_t> points(64 * 64, 0xff20c0f0u);
     driver.LoadTextureLevel(pictures[0], 0, 0, 0, 64, 64, 3, 1, 0, points.data());
     lab.Clear(), shown(2)(), lab.Read(lab.frames[0]);
-    lab.Clear(), lab.cards.Look({0, 0, 0}, {1, 1, 1}), lab.cards.Draw(lab.tape.runs.data(), lab.tape.runs.size(), lab.tape.states), lab.Read(lab.frames[1]);
+    lab.Clear(), lab.cards.Look({}, {1, 1, 1}), lab.cards.Draw(lab.tape.runs.data(), lab.tape.runs.size(), lab.tape.states), lab.Read(lab.frames[1]);
     lab.Equal("another picture");
     lab.Same("many", 0, shown(large.size()));
     CHECK(lab.cards.Bytes().pictures == 32u * 256 * 256 * 4);

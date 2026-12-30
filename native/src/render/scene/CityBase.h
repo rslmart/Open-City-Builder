@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
@@ -21,8 +22,33 @@
 #include "render/scene/BaseGround.h"
 #include "render/scene/DrawOrder.h"
 #include "render/scene/StaticDrawing.h"
+#include "s3d/Camera.h"
 
 namespace scene {
+
+// Two cameras that are the same but for where they stand; then the way from a place in the one's picture to that in the other's. A camera that moves is
+// worked out anew, so its axes and its place differ in their last bits: a thing far from it is a part of a point elsewhere then, and is drawn there too.
+inline bool MoveOf(const s3d::cS3DCamera& before, const s3d::cS3DCamera& now, gd::CardMove& moved) {
+    const cS3DTransform &to = now.ViewXform(), &from = before.ViewXform();
+    const float *const screen = now.ProjectionMatrix(), *const was = before.ProjectionMatrix();
+    if (to.scale != from.scale) return false;
+    for (int i = 0; i < 16; ++i)
+        if ((i >= 12 || i % 4 != 3) && (screen[i] != was[i] || (i < 12 && i % 5 != 0 && screen[i] != 0.0f))) return false;   // the others put the picture onto whole pixels: they change with each step
+    for (int i = 0; i < 9; ++i)
+        if (std::fabs(to.rotation[i / 3][i % 3] - from.rotation[i / 3][i % 3]) > 2e-6f) return false;
+    for (int a = 0; a < 3; ++a) {
+        double add = static_cast<double>(screen[a * 5]) * (static_cast<double>(to.translation[a]) - from.translation[a]) + (static_cast<double>(screen[a * 4 + 3]) - was[a * 4 + 3]);
+        for (int b = 0; b < 3; ++b) {   // the turn from the old axes to the new ones, less none
+            double turn = 0.0;
+            for (int k = 0; k < 3; ++k) turn += (static_cast<double>(to.rotation[a][k]) - from.rotation[a][k]) * from.rotation[b][k];
+            turn *= static_cast<double>(screen[a * 5]) / was[b * 5];
+            moved.add[a][b] = static_cast<float>(turn);
+            add -= turn * (static_cast<double>(was[b * 5]) * from.translation[b] + was[b * 4 + 3]);
+        }
+        moved.add[a][3] = static_cast<float>(add);
+    }
+    return true;
+}
 
 class CityBase final : public IStaticListener {
 public:
@@ -101,7 +127,7 @@ public:
     }
     // moved, day: ICityCards::Look. old(thing, pass) draws what has no corners, as ever.
     template <class Old>
-    void Draw(const float (&moved)[3], const float (&day)[3], Old&& old) {
+    void Draw(const gd::CardMove& moved, const float (&day)[3], Old&& old) {
         cards_.Look(moved, day);
         std::size_t from = 0;
         for (const Old_& one : olds_) {

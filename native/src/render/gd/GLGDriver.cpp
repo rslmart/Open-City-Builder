@@ -143,12 +143,13 @@ layout(location = 1) in vec4 aUv;
 layout(location = 2) in vec4 aColour;
 layout(location = 3) in uint aPictures;
 uniform usampler2D uTable;   // x + y * 256, layer, width, height
-uniform vec3 uMoved, uDay;
+uniform mat4x3 uMoved;
+uniform vec3 uDay;
 out vec4 vUv, vColour;
 flat out uvec4 vFirst, vOver;
 flat out uint vPictures;
 void main() {
-    gl_Position = vec4(aPlace + uMoved, 1.0);
+    gl_Position = vec4(aPlace + uMoved * vec4(aPlace, 1.0), 1.0);
     vUv = aUv;
     vColour = aColour * 2.0;
 #if SIGNED
@@ -999,7 +1000,8 @@ struct cGLGDriver::Impl {
         std::size_t cornerRoom = 0, indexBytes = 0;
         std::uint32_t clip[4] = {};         // the driver's, while Record has the whole frame
         bool clipped = false;
-        float moved[3] = {}, day[3] = {1.0f, 1.0f, 1.0f};
+        CardMove moved;
+        float day[3] = {1.0f, 1.0f, 1.0f};
 
         explicit Cards(Impl* impl) : m(impl), serial(Next()) {}
         static std::uint64_t Next() { static std::uint64_t made = 0; return ++made; }
@@ -1184,12 +1186,9 @@ struct cGLGDriver::Impl {
             glBindVertexArray(m->vao);
             return glGetError() == GL_NO_ERROR;
         }
-        void Look(const float (&by)[3], const float (&light)[3]) override {
-            std::copy_n(by, 3, moved);
+        void Look(const CardMove& by, const float (&light)[3]) override {
+            moved = by;
             std::copy_n(light, 3, day);
-            const float half[2] = {float(m->pixelWidth) * 0.5f, float(m->pixelHeight) * 0.5f};
-            for (int a = 0; a < 2; ++a)   // by whole points, but for what the camera's own numbers are not: just so
-                if (const float points = std::round(moved[a] * half[a]); std::fabs(moved[a] * half[a] - points) < 0.02f) moved[a] = points / half[a];
         }
 
         static GLuint Link(const std::string& vertex, const std::string& fragment) {
@@ -1309,7 +1308,7 @@ struct cGLGDriver::Impl {
                     glBindTexture(GL_TEXTURE_2D_ARRAY, layers);
                     glBindSampler(0, 0);
                 }
-                if (looks != program.name) looks = program.name, glUniform3fv(program.moved, 1, moved), glUniform3fv(program.day, 1, day);
+                if (looks != program.name) looks = program.name, glUniformMatrix4x3fv(program.moved, 1, GL_TRUE, moved.add[0]), glUniform3fv(program.day, 1, day);
                 if (from.alphaTest) glUniform1ui(program.alphaReference, from.alphaReference);
                 glDrawElements(GL_TRIANGLES, GLsizei(runs[i].count), GL_UNSIGNED_INT, reinterpret_cast<const void*>(std::size_t(runs[i].first) * 4));
                 ++m->draws;

@@ -3859,21 +3859,6 @@ struct cSC43DRender::BaseView {
     float projection[4] = {};     // ... and its depth
     bool missed = false;          // a thing without a record was told
     bool off = false;             // the card has no room: as ever, until there is another
-    // The same but for where it stands; then how far the picture has moved since, of the whole frame's -1 to 1, and in depth.
-    bool Moves(const s3d::cS3DCamera& now, float (&moved)[3]) const {
-        const cS3DTransform &to = now.ViewXform(), &from = camera.ViewXform();
-        const float *const screen = now.ProjectionMatrix(), *const was = camera.ProjectionMatrix();
-        if (to.scale != from.scale) return false;
-        for (int i = 0; i < 16; ++i)
-            if ((i >= 12 || i % 4 != 3) && screen[i] != was[i]) return false;   // the others put the picture onto whole pixels: they change with each step
-        for (int i = 0; i < 9; ++i)
-            if (std::fabs(to.rotation[i / 3][i % 3] - from.rotation[i / 3][i % 3]) > 2e-6f) return false;
-        for (int a = 0; a < 3; ++a) {
-            moved[a] = screen[a * 4 + 3] - was[a * 4 + 3];
-            for (int k = 0; k < 3; ++k) moved[a] += screen[a * 4 + k] * (to.translation[k] - from.translation[k]);
-        }
-        return true;
-    }
 };
 
 void cSC43DRender::SyncStatics() {
@@ -4126,16 +4111,16 @@ bool cSC43DRender::DrawBase(int x0, int z0, int x1, int z1) {
     BaseView& base = *base_;
     s3d::cS3DCamera now = *drawContext_->Camera();
     now.ClearSubview();
-    float moved[3] = {};
+    gd::CardMove moved;
     const int zoom = drawContext_->Zoom(), rotation = drawContext_->ViewRotation();
-    if (zoom != base.zoom || rotation != base.rotation || !base.Moves(now, moved)) {
+    if (zoom != base.zoom || rotation != base.rotation || !scene::MoveOf(base.camera, now, moved)) {
         if (now.ViewportWidth() != base.camera.ViewportWidth() || now.ViewportHeight() != base.camera.ViewportHeight()) EndBase("another window");
         base.blocks.AllStale();
         base.camera = now;
         base.zoom = zoom, base.rotation = rotation;
         base.view = DrawnView()->Projection();
         ComputeViewportZProjection(base.projection, *DrawnView());
-        std::ranges::fill(moved, 0.0f);
+        moved = {};
     }
     const double begin = platform::PerfNowMs();
     Render3DHost()->GroundChanges(base.blocks);

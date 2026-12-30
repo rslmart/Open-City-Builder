@@ -552,7 +552,7 @@ struct CardDriver final : sc4test::FakeGDriver, gd::ICityCards {
     bool offers = true;
     int asked = 0, plain = 0, cardDraws = 0, drops = 0;   // plain: draws that are not written down
     std::size_t put = 0;
-    float moved[3] = {}, day[3] = {};
+    float moved[2] = {}, day[3] = {};
     bool Punt(std::uint32_t iid, void* data) override {
         if (iid != gd::kCityCardsExtension) return FakeGDriver::Punt(iid, data);
         ++asked;
@@ -574,7 +574,7 @@ struct CardDriver final : sc4test::FakeGDriver, gd::ICityCards {
     void BeginPictures() override {}
     bool Put(std::size_t, const gd::CardCorner*, std::size_t count) override { put += count; return true; }
     bool List(const std::vector<std::uint32_t>&) override { return true; }
-    void Look(const float (&m)[3], const float (&d)[3]) override { std::copy_n(m, 3, moved), std::copy_n(d, 3, day); }
+    void Look(const gd::CardMove& m, const float (&d)[3]) override { moved[0] = m.add[0][3], moved[1] = m.add[1][3], std::copy_n(d, 3, day); }
     void Draw(const gd::CardRun*, std::size_t, const std::vector<gd::CardState>&) override { ++cardDraws; }
     void Drop() override { ++drops; }
     gd::CardBytes Bytes() const override { return {}; }
@@ -4982,6 +4982,47 @@ int main() {
         }
         CHECK(render->Shutdown());
         CHECK(render->Release() == 0);
+    }
+
+    // ---- built-in mod "modernbase": a corner that was written down before the view scrolled lies where one of now does, to a thousandth of a point, in a
+    // window whose points are no whole ones of the view, at the largest city's other end. (Without the turn it is up to two of them off) ------
+    {
+        const float scale = sc4::cSC4CameraControl::DevicePixelScale(), size = 8192.0f, half[2] = {1850.0f, 1161.0f};
+        sc4::cSC4CameraControl::SetDevicePixelScale(1.935f);
+        auto* camera = new s3d::cS3DCamera();
+        auto* control = new sc4::cSC4CameraControl();
+        control->AddRef();
+        control->Init(cS3DVector3{4096.0f, 270.0f, 4096.0f}, camera);
+        control->SetViewportSize(1912, 1200);
+        control->SetCitySize(size, size);
+        control->SetZoomAndRotation(0, 0);
+        control->UpdateCameraPosition(sc4::kCameraUpdateCitySize);
+        const s3d::cS3DCamera before = *camera;
+        const auto place = [](const s3d::cS3DCamera& by, const float (&at)[3], int axis) {   // as the card works it out
+            const cS3DTransform& v = by.ViewXform();
+            const float* const p = by.ProjectionMatrix() + axis * 4;
+            float out = p[3];
+            for (int k = 0; k < 3; ++k) out += p[k] * (v.rotation[k][0] * at[0] + v.rotation[k][1] * at[1] + v.rotation[k][2] * at[2] + v.translation[k]);
+            return out;
+        };
+        for (const cS3DVector3 target : {cS3DVector3{5814.0f, 270.0f, 8243.0f}, cS3DVector3{2048.0f, 270.0f, 2560.0f}, cS3DVector3{3840.0f, 270.0f, 4352.0f}}) {
+            control->SetViewTargetPosition(target);
+            gd::CardMove move;
+            CHECK(scene::MoveOf(before, *camera, move));
+            CHECK(std::fabs(move.add[0][3]) + std::fabs(move.add[1][3]) > 0.01f);
+            float most = 0.0f;
+            for (int i = 0; i < 81 * 81; ++i) {
+                const float at[3] = {static_cast<float>(i % 81) * size / 80.0f + 0.3f, 250.0f + static_cast<float>(i % 7) * 20.0f, static_cast<float>(i / 81) * size / 80.0f + 0.7f};
+                const float was[2] = {place(before, at, 0), place(before, at, 1)}, now[2] = {place(*camera, at, 0), place(*camera, at, 1)}, deep = place(before, at, 2);
+                if (std::fabs(now[0]) > 1.0f || std::fabs(now[1]) > 1.0f) continue;
+                for (int a = 0; a < 2; ++a)
+                    most = std::max(most, half[a] * std::fabs(was[a] + (move.add[a][0] * was[0] + move.add[a][1] * was[1] + move.add[a][2] * deep + move.add[a][3]) - now[a]));
+            }
+            std::printf("a corner of before the scroll is up to %.5f points off\n", most);
+            CHECK(most < 0.001f);
+        }
+        control->Release();
+        sc4::cSC4CameraControl::SetDevicePixelScale(scale);
     }
 
     // ---- built-in mod "modernbase": the static view of the two farthest zooms by day comes from the card, and a block of it is written down again only

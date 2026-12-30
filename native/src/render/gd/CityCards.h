@@ -90,6 +90,11 @@ inline void CardTape::Ground(std::uint32_t cellX, std::uint32_t cellZ) {
 struct CardBytes {
     std::size_t corners = 0, indices = 0, pictures = 0;
 };
+// From a corner's place, as it was written down, to where it is now: what is added to it, by row, of its x, y, z and 1. The numbers are small, so that
+// the sum is as exact as the place. All zero: it has not moved.
+struct CardMove {
+    float add[3][4] = {};
+};
 class ICityCards {
 public:
     virtual ~ICityCards() = default;
@@ -99,8 +104,7 @@ public:
     virtual void BeginPictures() = 0;                   // no picture is there any more, nor what names one
     virtual bool Put(std::size_t at, const CardCorner* corners, std::size_t count) = 0;   // false: no memory
     virtual bool List(const std::vector<std::uint32_t>& indices) = 0;
-    // How far the picture has moved since the corners were written down, of the whole frame's -1 to 1 and in depth, and the daylight now.
-    virtual void Look(const float (&moved)[3], const float (&day)[3]) = 0;
+    virtual void Look(const CardMove& moved, const float (&day)[3]) = 0;   // and the daylight now
     virtual void Draw(const CardRun* runs, std::size_t count, const std::vector<CardState>& states) = 0;   // within the driver's clip
     virtual void Drop() = 0;                            // all of it goes back
     virtual CardBytes Bytes() const = 0;

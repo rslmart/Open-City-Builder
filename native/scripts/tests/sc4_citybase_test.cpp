@@ -75,7 +75,7 @@ struct Cards final : gd::ICityCards {
         return true;
     }
     bool List(const std::vector<std::uint32_t>& indices) override { return list = indices, true; }
-    void Look(const float (&)[3], const float (&)[3]) override {}
+    void Look(const gd::CardMove&, const float (&)[3]) override {}
     void Draw(const gd::CardRun* runs, std::size_t count, const std::vector<gd::CardState>&) override {
         for (std::size_t i = 0; i < count; ++i)
             for (std::uint32_t at = runs[i].first; at < runs[i].first + runs[i].count; at += 3) {
@@ -210,7 +210,7 @@ struct City {
         const auto sortValue = [this](std::uint32_t thing) { return SortValue(thing); };
         if (!base.Update(scene.drawing, x0, z0, x1, z1, projection, [this](std::uint32_t thing, int pass) { return Record(thing, pass); }, sortValue)) return false;
         cards.drawn.clear();
-        base.Draw({0, 0, 0}, {1, 1, 1}, [this](std::uint32_t thing, int pass) { cards.drawn.push_back({pass, thing, Height(thing)}); });
+        base.Draw({}, {1, 1, 1}, [this](std::uint32_t thing, int pass) { cards.drawn.push_back({pass, thing, Height(thing)}); });
         std::vector<std::tuple<int, std::uint32_t, std::uint32_t>> order;   // pass, the key's opposite, thing
         std::vector<bool> seen;
         scene.drawing.Walk(x0, z0, x1, z1, [&](std::uint32_t thing, const cS3DBoundingBox& box) {
