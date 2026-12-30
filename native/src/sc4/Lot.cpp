@@ -737,7 +737,7 @@ void cSC4Lot::UpdateTrafficVolume() {
                 }
             } else if (count > target) {
                 std::uint32_t need = (count - target) & 0xffff;
-                for (const int first : {failedFirst ? 5 : 4, 4})
+                for (int first = failedFirst ? 5 : 4; first >= 4; --first)
                     for (auto it = trips_.begin(); it != trips_.end() && static_cast<std::uint16_t>(need) != 0;) {
                         if (it->index == idx && it->kind == first) {
                             if (it->count <= need) { need -= it->count; it = trips_.erase(it); continue; }
@@ -781,6 +781,7 @@ void cSC4Lot::KeepTripSplit(std::uint8_t kind, std::uint16_t (&target)[3]) const
     std::uint32_t excess = now - want;
     for (const bool failed : {true, false})
         for (const auto& trip : trips_) {
+            if (!excess) break;
             if (trip.type != kind || trip.index >= 3 || (trip.kind == 5) != failed) continue;
             const std::uint32_t lost = std::min<std::uint32_t>(excess, trip.count);
             have[trip.index] -= lost, excess -= lost;
