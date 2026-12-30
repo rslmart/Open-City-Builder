@@ -164,12 +164,15 @@ std::vector<Rule> RealisticCity() {
         }
     // Demand, so that a city settles near one job per worker. As shipped a worker asks for 1.48 jobs (every education band's
     // percents add up to 147-149) and a job for 2 residents, of whom half work: cities end at 1.4-1.5 jobs per worker. Here a
-    // worker asks for 0.96 job places and a job for 2.9 home places. Only what stands counts, at about 0.885 jobs per job place
-    // and 0.405 workers per home place (measured, the slider at 100, year 20), so by itself a worker's jobs must bring about one
-    // worker or a city stops growing: 0.96 x 0.885 x 2.9 x 0.405 = 1.0 here, 0.79 at 2.3 home places, 1.06 as shipped. The mix
-    // of shops, offices and industry a worker asks for stays as shipped. Saved totals follow through the links' shares (ModShares).
+    // worker asks for 0.96 job places and a job for 2.3 home places. Jobs ask for homes of their own wealth, and a commuter takes only
+    // those (TrafficSimulator SetupTrip), so where homes fill up to what is asked, a wealth has 1 / (home places x workers per
+    // home place) jobs per worker. Measured are 0.40 to 0.43 workers per home place (middle and high wealth, grown 512 and new 256
+    // city), so 2.3 is the most that leaves a job for each: 1.01 at 0.43. At 2.9 it was 0.8, and homes whose workers find no free
+    // job are left (vacate reason 4). By itself a worker's jobs then bring 0.96 x 0.885 x 2.3 x 0.405 = 0.79 workers; the placed
+    // buildings' jobs carry the rest of the growth. The mix of shops, offices and industry a worker asks for stays as shipped.
+    // Saved totals follow through the links' shares (ModShares).
     constexpr std::uint32_t kDemandGroup = 0xc7bb4816, kWorkersAskJobs = 0x47bb3f30, kJobsAskResidents = 0x47bb3f32;
-    Rule jobs = Scale(kExemplarType, kDemandGroup, 0, kWorkersAskJobs, 0.65, 1, 2), residents = Scale(kExemplarType, kDemandGroup, 0, kJobsAskResidents, 1.45, 1, 2);
+    Rule jobs = Scale(kExemplarType, kDemandGroup, 0, kWorkersAskJobs, 0.65, 1, 2), residents = Scale(kExemplarType, kDemandGroup, 0, kJobsAskResidents, 1.15, 1, 2);
     for (std::uint32_t wealth : {0x22110u, 0x22120u, 0x22130u})
         for (std::uint32_t band = 1; band <= 4; ++band) jobs.select.instances.push_back(wealth + band);   // Total WF by wealth and education
     residents.select.instances = {0x22010, 0x22020, 0x22030};                                          // Total Jobs by wealth
