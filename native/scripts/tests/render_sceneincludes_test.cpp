@@ -1,5 +1,5 @@
 // A source check: the drawing's own files (src/render/scene/) may include only each other, plain data types and the standard
-// library, so that nothing in them can reach the city (platform/WaitProbe.h and behind it platform/PerfLog.h, the counted mutexes, know no more; platform/HandOver.h holds only what it is given).
+// library, so that nothing in them can reach the city (platform/WaitProbe.h and behind it platform/PerfLog.h, the counted mutexes, know no more; platform/HandOver.h holds only what it is given, render/gd/CityCards.h has only the standard library behind it, s3d/Camera.h only the plain data).
 // Runs in native/ (scripts/run_tests.sh).
 #include <cstdio>
 #include <filesystem>
@@ -10,7 +10,7 @@
 
 int main() {
     static const std::set<std::string> kPlainData = {"gz/StreamOps.h", "s3d/S3DMath.h", "s3d/MeshAndMaterial.h", "platform/WaitProbe.h",
-                                                    "platform/HandOver.h"};
+                                                    "platform/HandOver.h", "render/gd/CityCards.h", "s3d/Camera.h"};
     static const std::regex kInclude(R"re(^\s*#\s*include\s*(?:"|<(?=[^>]*[/.]))([^">]+))re");
     int files = 0, bad = 0;
     for (const auto& entry : std::filesystem::recursive_directory_iterator("src/render/scene")) {
