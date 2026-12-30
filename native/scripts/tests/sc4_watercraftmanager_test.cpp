@@ -230,6 +230,8 @@ struct FakeHost final : IWatercraftManagerHost {
     // streams
     std::vector<cSC4Lot*> lotTable;
     std::vector<cISC4Occupant*> occupantTable;
+    std::vector<cSC4Lot*> wroteLots;        // in the order written
+    std::vector<cIGZUnknown*> wroteObjects;   // the same, null references left out
 
     void WorldToCell(float x, float z, int& cellX, int& cellZ) override {
         cellX = static_cast<int>(std::floor(x / kCellSize));
@@ -293,6 +295,7 @@ struct FakeHost final : IWatercraftManagerHost {
     }
     bool WriteSerializable(cIGZOStream& stream, cIGZUnknown* object) override {
         if (!object) { stream.SetUint32(0xffffffffu); return true; }
+        wroteObjects.push_back(object);
         auto* occupant = static_cast<cISC4Occupant*>(object);
         for (std::size_t i = 0; i < occupantTable.size(); ++i) {
             if (occupantTable[i] != occupant) continue;
@@ -311,6 +314,7 @@ struct FakeHost final : IWatercraftManagerHost {
         return occupantTable[index];
     }
     bool WriteLot(cIGZOStream& stream, cSC4Lot* lot) override {
+        wroteLots.push_back(lot);
         if (!lot) { stream.SetUint32(0xffffffffu); return true; }
         for (std::size_t i = 0; i < lotTable.size(); ++i) {
             if (lotTable[i] != lot) continue;
@@ -1026,6 +1030,56 @@ int main() {
         manager.Shutdown();
         writeLot1->Release();
         writeLot2->Release();
+    }
+
+    // the record lists the three registries by position, whatever order the maps (keyed by address) walk them in
+    {
+        FakeBase base;
+        FakeHost host;
+        host.base = &base;
+        cSC4WatercraftManager manager;
+        manager.SetBase(&base);
+        manager.SetHost(&host);
+        CHECK(manager.Init());
+        std::vector<cSC4Lot*> lots;
+        FakeOccupant marinas[6];
+        for (int i = 0; i < 6; ++i) {
+            lots.push_back(MakeLot(0, 0, 1, 1));
+            manager.MarinaLots().emplace(cRZAutoRefCount<cSC4Lot>(lots[i]), cRZAutoRefCount<cISC4Occupant>());
+            manager.Terminals().emplace(cRZAutoRefCount<cSC4Lot>(lots[i]), FerryTerminalInformation{});
+            manager.MarinaOccupants().emplace(cRZAutoRefCount<cISC4Occupant>(&marinas[i]), nullptr);
+        }
+        // positions against the maps' walks: z first (falling along them), x only between equal z. A lot cannot be moved, so
+        // it is built again where it lies; the two lot maps, filled alike, walk alike.
+        std::vector<cSC4Lot*> expectedLots;
+        int z = 6;
+        for (const auto& entry : manager.MarinaLots()) {
+            cSC4Lot* lot = entry.first.get();
+            lot->~cSC4Lot();
+            ::new (lot) cSC4Lot(10 - z, z, 1, 1, 0);
+            lot->AddRef();   // the test's
+            lot->AddRef();   // the two maps'
+            lot->AddRef();
+            expectedLots.insert(expectedLots.begin(), lot);
+            --z;
+        }
+        std::vector<cIGZUnknown*> expectedMarinas;
+        float markerZ = 6.0f;
+        for (const auto& entry : manager.MarinaOccupants()) {
+            auto* marina = static_cast<FakeOccupant*>(entry.first.get());
+            marina->position[0] = 100.0f - markerZ;
+            marina->position[2] = markerZ;
+            markerZ -= 1.0f;
+            expectedMarinas.insert(expectedMarinas.begin(), marina);
+        }
+        PortMemoryOStream out;
+        CHECK(manager.Write(out));
+        CHECK(host.wroteObjects == expectedMarinas);
+        std::vector<cSC4Lot*> twice = expectedLots;   // the marina lots, then the terminals
+        twice.insert(twice.end(), expectedLots.begin(), expectedLots.end());
+        CHECK(host.wroteLots == twice);
+        manager.Shutdown();
+        for (cSC4Lot* lot : lots) lot->Release();
     }
 
     // ---------------------------------------------------------------------------------------------------------------

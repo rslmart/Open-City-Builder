@@ -236,6 +236,7 @@ struct Host : ITrafficNetworkMapHost {
     void MakeTunnelPaths(ITrafficNetworkMapPathInfo*, ITrafficNetworkMapOccupant*, ITrafficNetworkMapOccupant*) override {}
     // every cISC4Occupant of this test is a FakeBase; a piece read back from a file is found by its tag
     std::vector<FakeOccupant*> pieces;
+    std::vector<ITrafficNetworkMapOccupant*> asked;   // the pieces in the order a read asks for them
     ITrafficNetworkMapOccupant* AsMapOccupant(cISC4Occupant* occupant) override;
 };
 
@@ -273,7 +274,10 @@ ITrafficNetworkMapOccupant* Host::AsMapOccupant(cISC4Occupant* occupant) {
     auto* base = static_cast<FakeBase*>(occupant);
     FakeOccupant* found = base->owner;
     if (!found && base->tag < pieces.size()) found = pieces[base->tag];
-    if (found) found->AddRef();
+    if (found) {
+        found->AddRef();
+        asked.push_back(found);
+    }
     return found;
 }
 
@@ -301,6 +305,10 @@ void InitStreet(FakeOccupant& occupant, std::uint32_t x, std::uint32_t z) {
 }  // namespace
 
 int main() {
+    {   // a position that is not a number (a damaged save) counts as 0, or the sort of a save's entries would break
+        struct Broken { void GetPosition(float (&at)[3]) { at[0] = __builtin_nanf(""); at[1] = 2.0f; at[2] = 3.0f; } } broken;
+        CHECK(platform::PositionKey(&broken) == (std::array<float, 3>{3.0f, 0.0f, 2.0f}));
+    }
     Host host;
     TrafficNetworkMapTuning tuning;
     tuning.stoplightPeriodA = 10.0f;
@@ -937,6 +945,56 @@ int main() {
             seg->Release();
         }
         CHECK(!first.empty() && second == first);
+
+        // the record lists the intersections and the train junctions by position, whatever order their maps (keyed by address)
+        // walk them in
+        {
+            FakeOccupant junctions[6];
+            host.pieces.clear();
+            cSC4TrafficNetworkMap lights(&host, &tuning);
+            CHECK(lights.Init());
+            for (std::uint32_t i = 0; i < 6; ++i) {
+                junctions[i].base.tag = i;
+                host.pieces.push_back(&junctions[i]);
+                InitStreet(junctions[i], 1 + 2 * (i % 3), 1 + 2 * (i / 3));
+                junctions[i].pathInfo.intersections[kPathTypeCar] = true;
+                junctions[i].pathInfo.junctionKeys = {11u};
+                CHECK(lights.HandleNetworkOccupantUsable(&junctions[i], false));
+            }
+            CHECK(lights.GetIntersectionMap().size() == 6 && lights.TrainJunctions().size() == 6);
+            // positions against the map's walk: z first (falling along it), x only between equal z
+            std::vector<ITrafficNetworkMapOccupant*> expectedOrder;
+            float z = 6.0f;
+            for (const auto& entry : lights.GetIntersectionMap()) {
+                float* position = static_cast<FakeBase*>(entry.first->AsOccupant())->position;
+                position[0] = 100.0f - z;
+                position[2] = z;
+                z -= 1.0f;
+                expectedOrder.insert(expectedOrder.begin(), entry.first);
+            }
+            CHECK(save(lights, path, key));
+            cSC4TrafficNetworkMap loaded(&host, &tuning);
+            host.asked.clear();
+            if (sc4::cSC4DBSegment* seg = open(path, false)) {
+                CHECK(seg->LoadClassObjects(0x41));
+                sc4::cISC4DBSegmentIStream* is = nullptr;
+                CHECK(seg->OpenIStream(key, &is));
+                if (is) {
+                    CHECK(loaded.Read(*is));
+                    seg->CloseIStream(is);
+                    is->Release();
+                }
+                seg->Close();
+                seg->Release();
+            }
+            CHECK(host.asked.size() == 18);   // the six tiles, the six intersections, the six train junctions
+            if (host.asked.size() == 18) {
+                CHECK(std::equal(expectedOrder.begin(), expectedOrder.end(), host.asked.begin() + 6));
+                CHECK(std::equal(expectedOrder.begin(), expectedOrder.end(), host.asked.begin() + 12));
+            }
+            loaded.Shutdown();
+            lights.Shutdown();
+        }
         unlink(path.c_str());
         unlink(again.c_str());
         sc4::SetSerializableFactory(nullptr);

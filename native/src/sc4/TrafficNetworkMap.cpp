@@ -1971,9 +1971,12 @@ bool cSC4TrafficNetworkMap::Write(cIGZOStream& stream) const {
             }
         }
     }
-    // the intersections: occupant, the +0x50 flag (i386 node +0x58), the automata, then the four approaches
+    // the intersections: occupant, the +0x50 flag (i386 node +0x58), the automata, then the four approaches. This map and
+    // the train junctions' are keyed by address, as the original's are; the record lists both by position, so one city saves alike.
+    const auto position = [](const auto& entry) { return platform::PositionKey(entry.first->AsOccupant()); };
     stream.SetUint32(static_cast<std::uint32_t>(intersections_.size()));
-    for (const auto& entry : intersections_) {
+    for (const auto* at : platform::SortedBy(intersections_, position)) {
+        const auto& entry = *at;
         WriteOccupantReference(stream, entry.first);
         stream << (entry.second.flag50 != 0);
         WriteAutomata(stream, entry.second.automata);
@@ -2002,7 +2005,8 @@ bool cSC4TrafficNetworkMap::Write(cIGZOStream& stream) const {
     stream << (stoplightGroupB_ != 0);
     // the train junctions: occupant, then four key lists with their cursor
     stream.SetUint32(static_cast<std::uint32_t>(trainJunctions_.size()));
-    for (const auto& entry : trainJunctions_) {
+    for (const auto* at : platform::SortedBy(trainJunctions_, position)) {
+        const auto& entry = *at;
         WriteOccupantReference(stream, entry.first);
         for (std::uint32_t type = 0; type < 4; ++type) {
             stream.SetUint32(static_cast<std::uint32_t>(entry.second.keys[type].size()));

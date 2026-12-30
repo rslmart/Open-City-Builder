@@ -1,5 +1,6 @@
 // cSC4WatercraftManager — see WatercraftManager.h for the class notes, the original layout and the quirks.
 #include "sc4/WatercraftManager.h"
+#include "platform/StableOrder.h"
 #include "platform/Unwired.h"
 
 #include <bit>
@@ -916,15 +917,24 @@ bool cSC4WatercraftManager::Write(cIGZOStream& stream) const {
     stream.SetUint16(6);
     if (!host_ || !base_) return false;
     if (!base_->Write(stream)) return false;
+    // The three registries are keyed by address, as the original's are; the record lists them by position.
+    const auto lotCell = [](const auto& entry) {
+        int x = 0, z = 0;
+        if (entry.first) entry.first.get()->GetLocation(x, z);
+        return std::pair(z, x);
+    };
     stream.SetSint32(static_cast<std::int32_t>(marinaLots_.size()));
-    for (const auto& entry : marinaLots_) {
+    for (const auto* at : platform::SortedBy(marinaLots_, lotCell)) {
+        const auto& entry = *at;
         host_->WriteLot(stream, entry.first.get());
         host_->WriteSerializable(stream, entry.second.get());
     }
     stream.SetSint32(static_cast<std::int32_t>(marinaOccupants_.size()));
-    for (const auto& entry : marinaOccupants_) host_->WriteSerializable(stream, entry.first.get());
+    for (const auto* at : platform::SortedBy(marinaOccupants_, [](const auto& e) { return platform::PositionKey(e.first.get()); }))
+        host_->WriteSerializable(stream, at->first.get());
     stream.SetSint32(static_cast<std::int32_t>(terminals_.size()));
-    for (const auto& entry : terminals_) {
+    for (const auto* at : platform::SortedBy(terminals_, lotCell)) {
+        const auto& entry = *at;
         const FerryTerminalInformation& info = entry.second;
         host_->WriteLot(stream, entry.first.get());
         host_->WriteSerializable(stream, info.occupant.get());

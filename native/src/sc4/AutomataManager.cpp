@@ -906,10 +906,13 @@ bool cSC4AutomataManager::ChaseAutomaton(std::uint32_t group, float radius, IAut
         ReleaseAutomatonSet(candidates);
         return false;
     }
+    // The set is keyed by address, as the original's hash set is: take its members in the order the automata were added.
+    std::vector<IAutomataAutomaton*> inOrder;
+    for (IAutomataAutomaton* automaton : automata_)
+        if (candidates.count(automaton)) inOrder.push_back(automaton);
     bool result = false;
     if (all) {
-        for (IAutomataAutomaton* automaton : candidates) {
-            if (!automaton) continue;
+        for (IAutomataAutomaton* automaton : inOrder) {
             float position[3] = {0.0f, 0.0f, 0.0f};
             automaton->GetPosition(position);
             if (SC4GeometryUtilities::LengthOfLineSquared(position, center) < radiusSquared) {
@@ -920,8 +923,7 @@ bool cSC4AutomataManager::ChaseAutomaton(std::uint32_t group, float radius, IAut
     } else {
         IAutomataAutomaton* best = nullptr;
         float bestDistance = radiusSquared;
-        for (IAutomataAutomaton* automaton : candidates) {
-            if (!automaton) continue;
+        for (IAutomataAutomaton* automaton : inOrder) {
             float position[3] = {0.0f, 0.0f, 0.0f};
             automaton->GetPosition(position);
             const float distance = SC4GeometryUtilities::LengthOfLineSquared(position, center);
