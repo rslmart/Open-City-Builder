@@ -37,6 +37,7 @@ void SetAutomataControllerHost(IAutomataControllerHost* host) { g_host = host; }
 
 cSC4AutomataController::~cSC4AutomataController() {
     if (city_) city_->Release();
+    for (IControllerAutomaton* automaton : automata_) automaton->LetGo();
     automata_.clear();   // the automata are not released here (Shutdown does that)
     if (occupant_) occupant_->Release();
 }
@@ -129,6 +130,7 @@ bool cSC4AutomataController::Shutdown() {
         initialized_ = false;
         for (IControllerAutomaton* automaton : automata_) {
             if (CheckFlag(kCtrlFlagDetachOnShutdown)) automaton->SetController(nullptr);
+            automaton->LetGo();
             automaton->Release();
         }
         automata_.clear();
@@ -292,6 +294,7 @@ bool cSC4AutomataController::HandleRemoveAutomaton(IControllerAutomaton* automat
     if (IControllerQueue* queue = QueueOf(false)) queue->RemoveFromQueue(automaton);
     for (auto it = automata_.begin(); it != automata_.end(); ++it) {
         if (*it == automaton) {
+            automaton->LetGo();
             automaton->Release();
             automata_.erase(it);
             --automataCount_;
@@ -529,7 +532,7 @@ bool cSC4AutomataController::Read(cIGZIStream& stream) {
         void* automaton = nullptr;
         SC4ReadGZSerializable(stream, kAutomatonIid, &automaton, false);
         // A null (an automaton class that could not be made) is dropped: every later walk of the list calls through it.
-        if (IControllerAutomaton* link = automaton ? g_host->AutomatonLink(automaton) : nullptr) automata_.push_back(link);
+        if (IControllerAutomaton* link = automaton ? g_host->AutomatonLink(automaton) : nullptr) Keep(link);
     }
     return !stream.GetError();
 }

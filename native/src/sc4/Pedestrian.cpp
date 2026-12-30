@@ -625,14 +625,9 @@ bool cSC4Pedestrian::DoRiotFollowerTick(float milliseconds) {
             if (state->stateType != kPedestrianStateRiotFollower || !state->controller) continue;
             cISC4Occupant* occupant = state->controller->GetOccupant();
             if (!occupant) continue;
-            if (leader_) {
-                cSC4Automaton* previous = leader_;
-                leader_ = nullptr;
-                previous->Release();
-            }
             void* found = nullptr;
             occupant->QueryInterface(kAutomatonIid, &found);
-            leader_ = static_cast<cSC4Automaton*>(found);
+            AdoptLeader(static_cast<cSC4Automaton*>(found));
             break;
         }
         if (!leader_) {

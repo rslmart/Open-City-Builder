@@ -131,6 +131,7 @@ struct tGeneratorTemplate : tControllerTemplate {
 
 // ---- seams ------------------------------------------------------------------------------------------------------------
 // cISC4Automaton as the controller uses it.
+class cSC4AutomataController;
 class IControllerLeader {   // what automaton vslot 0x180 answers (the automaton ahead in the queue)
 public:
     virtual ~IControllerLeader() = default;
@@ -146,6 +147,15 @@ public:
     virtual void SetPosition(const float* xyz) = 0;    // vslot 0x50
     virtual IControllerLeader* GetLeader() = 0;        // vslot 0x180
     virtual void SetLeader(IControllerAutomaton* leader) { (void)leader; }   // vslot 0x188 (the automaton ahead in a queue; null = first)
+    // port: in how many controller lists and queues it is, so that its removal asks only those that can have it. Whatever puts it
+    // in one or takes it out says so. Holder(): the controller, while its list is the only one of them; else null.
+    void Held(cSC4AutomataController* list) { holder_ = holdings_++ == 0 ? list : nullptr; }   // a queue: Held(nullptr)
+    void LetGo() { --holdings_; holder_ = nullptr; }
+    int Holdings() const { return holdings_; }
+    cSC4AutomataController* Holder() const { return holder_; }
+private:
+    int holdings_ = 0;
+    cSC4AutomataController* holder_ = nullptr;
 };
 // tControllerQInfo of cSC4AutomataControllerManager (queue point of an occupant).
 class IControllerQueue {
@@ -201,6 +211,8 @@ public:
     // automaton's IControllerAutomaton link. An automaton read from a save (interface 0xa9b40f05, the reference carries over)
     // or carried by a message becomes its link, and a link becomes the serializable object again for writing.
     virtual IControllerAutomaton* AutomatonLink(void* object) { return static_cast<IControllerAutomaton*>(object); }
+    // The link only if one was made already: lists and queues hold links, so an automaton without one is in none of them.
+    virtual IControllerAutomaton* ExistingAutomatonLink(void* object) { return AutomatonLink(object); }
     virtual const cIGZSerializable* AutomatonObject(IControllerAutomaton* link) { return reinterpret_cast<const cIGZSerializable*>(link); }
 };
 IAutomataControllerHost* AutomataControllerHost();
@@ -288,6 +300,7 @@ public:
 
 protected:
     IControllerQueue* QueueOf(bool create) const;
+    void Keep(IControllerAutomaton* automaton) { automata_.push_back(automaton); automaton->Held(this); }   // into automata_
 
     bool initialized_ = false;                      // +0x10
     cISC4Occupant* occupant_ = nullptr;             // +0x18

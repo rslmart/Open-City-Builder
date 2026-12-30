@@ -672,8 +672,20 @@ bool cSC4AutomataControllerManager::DoMessage(cIGZMessage2* base) {
             return true;
         case kCtrlMsgAutomatonRemoved: {
             if (message->GetData2() != 3) return true;
-            IControllerAutomaton* automaton = message->GetVoid1() ? AutomataControllerHost()->AutomatonLink(message->GetVoid1()) : nullptr;
-            if (!automaton) return true;
+            IControllerAutomaton* automaton = message->GetVoid1() ? AutomataControllerHost()->ExistingAutomatonLink(message->GetVoid1()) : nullptr;
+            // In no list and no queue: every controller would find nothing.
+            if (!automaton || automaton->Holdings() == 0) return true;
+            // In one controller's list and nowhere else: only that one can find it. One the manager no longer has is not asked.
+            if (cSC4AutomataController* holder = automaton->Holder()) {
+                const auto entry = controllers_.find(KeyOf(holder->GetOccupant()));
+                if (entry != controllers_.end()) {
+                    auto& list = entry->second.controllers;
+                    if (std::find(list.begin(), list.end(), holder) != list.end()) {
+                        holder->HandleRemoveAutomaton(automaton);
+                        return true;
+                    }
+                }
+            }
             for (auto& node : controllers_) for (cSC4AutomataController* controller : node.second.controllers) controller->HandleRemoveAutomaton(automaton);
             return true;
         }
@@ -783,7 +795,11 @@ bool cSC4AutomataControllerManager::Read(cIGZIStream& stream) {
         for (std::uint32_t j = 0; j < queued; ++j) {
             void* automaton = nullptr;
             SC4ReadGZSerializable(stream, kAutomatonIid, &automaton, false);
-            if (isNew && automaton) entry.info.queue.push_back(AutomataControllerHost()->AutomatonLink(automaton));
+            if (isNew && automaton) {
+                IControllerAutomaton* link = AutomataControllerHost()->AutomatonLink(automaton);
+                entry.info.queue.push_back(link);
+                link->Held(nullptr);
+            }
         }
         cS3DVector3 vector;
         stream >> vector;

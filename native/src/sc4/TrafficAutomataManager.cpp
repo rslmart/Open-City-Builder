@@ -1206,10 +1206,12 @@ void cSC4TrafficAutomataManager::ChooseRandomModel(std::uint32_t group, ITraffic
 // ---- automaton registry -------------------------------------------------------------------------------------------------
 void cSC4TrafficAutomataManager::RecalculateLeaders(ITrafficAutomataAutomaton* automaton) {
     // 0x100115ac0: every automaton that followed `automaton` re-runs its FindLeader.
-    if (!automaton) return;
+    // Port: nothing to find when nothing follows it.
+    if (!automaton || !automaton->HasFollowers()) return;
+    ITrafficAutomataManagerHost* host = TrafficHostOrGlobal();
+    if (!host) return;
     for (IAutomataAutomaton* candidate : Automata()) {
-        ITrafficAutomataAutomaton* traffic = TrafficHostOrGlobal() ? TrafficHostOrGlobal()->AsTrafficAutomaton(candidate)
-                                                                   : nullptr;
+        ITrafficAutomataAutomaton* traffic = host->AsTrafficAutomaton(candidate);
         if (!traffic) continue;
         if (traffic->Leader() != automaton) continue;
         traffic->SetLeader(automaton->FindLeader());

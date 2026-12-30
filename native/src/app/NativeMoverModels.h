@@ -18,11 +18,15 @@ namespace native {
 // resource also holds the texture bindings that the records point at.
 class MoverModels final : public IMoverModels {
 public:
-    const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance* model) override {
+    bool PlainClass(s3d::cIS3DModelInstance* model, const s3d::cS3DModelInstance*& instance) override {
         const std::type_info& type = typeid(*model);
-        if (type != typeid(s3d::cS3DModelInstance) && type != typeid(s3d::cS3DModelInstanceAnimated)) return nullptr;
-        const auto* plain = dynamic_cast<const s3d::cS3DModelInstance*>(model);
-        return plain->CountedVertexArrays() && plain->GetResModel() ? plain : nullptr;
+        const bool plain = type == typeid(s3d::cS3DModelInstance) || type == typeid(s3d::cS3DModelInstanceAnimated);
+        instance = plain ? dynamic_cast<const s3d::cS3DModelInstance*>(model) : nullptr;
+        return plain;
+    }
+    const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance* model) override {
+        const s3d::cS3DModelInstance* instance = nullptr;
+        return PlainClass(model, instance) ? InstanceRecords(*instance) : nullptr;
     }
     scene::MoverResource* Take(s3d::cIS3DModelInstance* model, const s3d::cS3DMeshAndMaterial& records) override {
         auto* copy = new scene::MoverResource;

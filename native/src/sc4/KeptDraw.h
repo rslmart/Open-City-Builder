@@ -25,6 +25,12 @@ public:
     virtual ~IMoverModels() = default;
     // The model's records, or null when its draw is more than cS3DModelInstance's own.
     virtual const s3d::cS3DMeshAndMaterial* PlainRecords(s3d::cIS3DModelInstance* model) = 0;
+    // What of that goes by the model's class, which never changes, so that the movers ask once a model: false, it never has records; true
+    // with `instance`, it has that one's (InstanceRecords); true without, PlainRecords is asked every time.
+    virtual bool PlainClass(s3d::cIS3DModelInstance*, const s3d::cS3DModelInstance*& instance) { instance = nullptr; return true; }
+    static const s3d::cS3DMeshAndMaterial* InstanceRecords(const s3d::cS3DModelInstance& instance) {
+        return instance.CountedVertexArrays() && instance.GetResModel() ? &instance : nullptr;
+    }
     // The records with references of their own, and their end.
     virtual scene::MoverResource* Take(s3d::cIS3DModelInstance* model, const s3d::cS3DMeshAndMaterial& records) = 0;
     virtual void Free(scene::MoverResource* resource) = 0;

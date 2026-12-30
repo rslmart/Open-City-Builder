@@ -142,6 +142,7 @@ struct NativeAutomataControllerHost final : IAutomataControllerHost {
     }
     // An automaton answers interface 0xa9b40f05 with itself, and its callback message carries itself.
     IControllerAutomaton* AutomatonLink(void* object) override { return static_cast<cSC4Automaton*>(object)->ControllerLinkFor(); }
+    IControllerAutomaton* ExistingAutomatonLink(void* object) override { return static_cast<cSC4Automaton*>(object)->ExistingControllerLink(); }
     const cIGZSerializable* AutomatonObject(IControllerAutomaton* link) override {
         return static_cast<const cIGZSerializable*>(cSC4Automaton::OfControllerLink(link));
     }

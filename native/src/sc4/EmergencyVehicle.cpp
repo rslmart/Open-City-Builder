@@ -135,13 +135,7 @@ bool cSC4EmergencyVehicle::DoEnRouteTick(float milliseconds) {
         Remove(false);
     } else if (!route_.empty()) {
         if (CheckAutomataFlag(0x20) && leader_ != nullptr && leader_->CheckAutomataFlag(0x20)) {
-            cSC4Automaton* leader = FindLeader();
-            if (leader_ != leader) {
-                if (leader) leader->AddRef();
-                cSC4Automaton* old = leader_;
-                leader_ = leader;
-                if (old) old->Release();
-            }
+            SetLeader(FindLeader());
         }
     }
     return true;

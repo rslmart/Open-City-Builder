@@ -11,9 +11,13 @@
 #include <cstring>
 #include <list>
 #include <set>
+#include <string>
 #include <vector>
+#include <unistd.h>
 
 #include "rz/PortMemoryStreams.h"
+#include "rz/cRZString.h"
+#include "sc4/DBSegment.h"
 #include "sc4/PathInfo.h"
 #include "sc4/TrafficAutomaton.h"
 #include "sc4/TrafficEffectManager.h"
@@ -269,7 +273,10 @@ struct FakeTrafficHost final : ITrafficAutomatonHost {
     void StopAudioEvent(std::uint32_t) override { ++audioStops; }
     ITrafficParticleSystem* CreateParticleSystem() override { ++particleRequests; return &particles; }
     ITrafficAutomatonOccupant* readOccupant = nullptr;   // what the saved occupant reference resolves to (one reference handed out)
-    ITrafficAutomatonOccupant* ReadNetworkOccupant(cIGZIStream&) override {
+    bool consumeSaved = false;   // reading a real save: take the reference out of the stream, as the real host does
+    ITrafficAutomatonOccupant* ReadNetworkOccupant(cIGZIStream& stream) override {
+        void* saved = nullptr;
+        if (consumeSaved) SC4ReadGZSerializable(stream, kNetworkOccupantIid, &saved, false);
         if (readOccupant) readOccupant->AddRef();
         return readOccupant;
     }
@@ -392,9 +399,82 @@ void PlaceOnMap(World& world, FakeOccupant& occupant, int cellX, int cellZ) {
     world.map->HandleNetworkOccupantUsable(&occupant, false);
 }
 
+// A save that hands out the test's own automata for what it reads, in the order it asks: the follower, then its leader.
+struct AutomatonFactory final : ISerializableFactory {
+    std::vector<cSC4TrafficAutomaton*> made;
+    std::size_t next = 0;
+    cIGZSerializable* CreateSerializable(std::uint32_t) override {
+        if (next >= made.size()) return nullptr;
+        made[next]->AddRef();
+        return static_cast<cIGZSerializable*>(made[next++]);
+    }
+};
+
+std::uint32_t Refs(cSC4Automaton* automaton) {
+    automaton->AddRef();
+    return automaton->Release();
+}
+
 }  // namespace
 
 int main() {
+    // ---- followers are counted: a save read back (also over the same leader), reassignment, teardown ------------------
+    {
+        World world;
+        cSC4TrafficAutomaton* leader = MakeAutomaton(world);
+        cSC4TrafficAutomaton* other = MakeAutomaton(world);
+        cSC4TrafficAutomaton* follower = MakeAutomaton(world);
+        follower->SetLeader(leader);
+        follower->SetLeader(leader);
+        CHECK(leader->FollowerCount() == 1 && Refs(leader) == 2);
+        const char* tmp = std::getenv("TMPDIR");
+        const std::string path = std::string(tmp ? tmp : "/tmp") + "/sc4_trafficautomaton_test_" + std::to_string(getpid()) + ".sc4";
+        const cGZPersistResourceKey rootKey{0x10101010, 0x20202020, 7};
+        {
+            cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+            CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(false, true));
+            cISC4DBSegmentOStream* os = nullptr;
+            CHECK(seg->OpenOStream(rootKey, &os, true));
+            CHECK(SC4WriteGZSerializable(*os, static_cast<const cIGZSerializable*>(follower)));
+            CHECK(seg->CloseOStream(os));
+            os->Release();
+            CHECK(seg->SaveClassObjects() && seg->Close());
+        }
+        follower->SetLeader(other);
+        CHECK(leader->FollowerCount() == 0 && other->FollowerCount() == 1 && Refs(leader) == 1);
+        world.host.consumeSaved = true;
+        for (const bool sameLeader : {false, true}) {
+            AutomatonFactory factory;
+            factory.made = {MakeAutomaton(world), MakeAutomaton(world)};
+            cSC4TrafficAutomaton* loaded = factory.made[0];
+            cSC4TrafficAutomaton* ahead = factory.made[1];
+            if (sameLeader) loaded->SetLeader(ahead);
+            SetSerializableFactory(&factory);
+            {
+                cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+                CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(true, false) && seg->LoadClassObjects(0));
+                CHECK(seg->Close());
+            }
+            SetSerializableFactory(nullptr);
+            CHECK(factory.next == 2 && loaded->GetLeader() == ahead && ahead->FollowerCount() == 1);
+            CHECK(Refs(ahead) == 2);
+            loaded->Release();
+            CHECK(ahead->FollowerCount() == 0 && Refs(ahead) == 1);
+            ahead->Release();
+        }
+        unlink(path.c_str());
+        // teardown of one in the city (Shutdown), then of one that never was (the destructor)
+        follower->Init();
+        follower->Shutdown();
+        CHECK(follower->GetLeader() == nullptr && other->FollowerCount() == 0 && Refs(other) == 1);
+        follower->SetLeader(other);
+        CHECK(follower->Release() == 0);
+        CHECK(other->FollowerCount() == 0 && Refs(other) == 1);
+        CHECK(other->Release() == 0);
+        CHECK(leader->Release() == 0);
+    }
+
+
     // ---- FindBestNeighborConnection: a search per connection, its off-map cell clamped into the 8 x 4 city ------------------
     {
         World world;

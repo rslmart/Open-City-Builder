@@ -463,6 +463,8 @@ public:
     void RecreateNamedEffects(const cRZString& effect, int transition, bool on);  // 0x178
     cSC4Automaton* GetLeader() const;                                 // 0x180 @ 0x10011b710
     void SetLeader(cSC4Automaton* leader);                            // 0x188 @ 0x100106b86
+    // Port, not saved: how many automata have this one as their leader.
+    std::uint32_t FollowerCount() const { return followers_; }
     virtual cSC4Automaton* FindDrivingAutomaton() { return this; }    // 0x190 @ 0x100107cd8
     bool SetState(std::uint32_t state, cSC4AutomataController* controller, float timer, bool flag, std::uint32_t animOffset,
                   std::uint32_t sfx, const tBehaviorTemplate* behavior);   // 0x198 @ 0x10010cda2
@@ -618,9 +620,12 @@ protected:
     // 0x68 Remove(false), 0x50 SetDestination, 0x180 GetLeader, 0x188 SetLeader.
 public:
     IControllerAutomaton* ControllerLinkFor();
+    IControllerAutomaton* ExistingControllerLink() const;   // port: the same link, null if none was ever made
     static cSC4Automaton* OfControllerLink(IControllerAutomaton* link);   // the automaton behind a link ControllerLinkFor made
 protected:
     IAutomatonEffects* EnsureEffects();
+    // Port: every change of leader_ goes through here. Takes over the caller's reference to `leader`.
+    void AdoptLeader(cSC4Automaton* leader);
     bool StateIsFinished(const tAutomataState* state) const;
 
     IAutomatonHost* host_ = nullptr;   // port seam (not in the original)
@@ -644,7 +649,8 @@ protected:
     float attractionDistance_ = 0.0f;                              // +0xd8 (how far the strongest attractor is)
     float attractionStrength_ = 0.0f;                            // +0xdc (its pull; negative repels)
     cS3DVector3 attraction_{0.0f, 0.0f, 0.0f};                   // +0xe0
-    cSC4Automaton* leader_ = nullptr;                            // +0xf0
+    cSC4Automaton* leader_ = nullptr;                            // +0xf0 (written by AdoptLeader only)
+    std::uint32_t followers_ = 0;                                // port: FollowerCount
     std::vector<tAutomataState*> states_;                        // +0xf8
     std::vector<cGZPersistResourceKey> modelKeys_;               // +0x110
     IAutomatonModel* auxiliaryModel_ = nullptr;                  // +0x128

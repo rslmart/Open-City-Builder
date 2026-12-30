@@ -7,7 +7,10 @@
 #include <list>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
+
+#include <unistd.h>
 
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
@@ -30,8 +33,10 @@ Occ* NewOcc(float x, float z) { auto* o = new Occ(x, z); o->AddRef(); return o; 
 
 struct Ctl : cSC4AutomataController {
     std::uint32_t type = kControllerTypeGenerator;
-    int shutdowns = 0, ticks = 0, timeChecks = 0, sourceChanges = 0, effectChecks = 0, viewChanges = 0;
+    int shutdowns = 0, ticks = 0, timeChecks = 0, sourceChanges = 0, effectChecks = 0, viewChanges = 0, removals = 0;
     bool tickable = true, expired = false;
+    void Spawned(IControllerAutomaton* a) { Keep(a); a->AddRef(); ++automataCount_; }   // as a generator adds one
+    bool HandleRemoveAutomaton(IControllerAutomaton* a) override { ++removals; return cSC4AutomataController::HandleRemoveAutomaton(a); }
     std::uint32_t GetControllerType() const override { return type; }
     bool Shutdown() override { ++shutdowns; return cSC4AutomataController::Shutdown(); }
     bool IsTickable() const override { return tickable; }
@@ -117,6 +122,63 @@ struct Server final : cIGZMessageServer2 {
     bool CreateMessage(std::uint32_t, std::uint32_t, void**) override { return false; }
 };
 
+// An automaton in a save: the stream writes and reads this object and asks it for the automaton, one reference with it.
+constexpr std::uint32_t kSavedClass = 0x51a7ed01, kAutomatonIid = 0xa9b40f05;
+struct Saved final : cIGZSerializable {
+    Automaton* who;
+    std::uint32_t refs = 1;
+    explicit Saved(Automaton* a) : who(a) {}
+    bool QueryInterface(std::uint32_t iid, void** out) override {
+        if (iid != kAutomatonIid) { ++refs; *out = static_cast<cIGZSerializable*>(this); return true; }
+        who->AddRef();
+        *out = static_cast<IControllerAutomaton*>(who);
+        return true;
+    }
+    std::uint32_t AddRef() override { return ++refs; }
+    std::uint32_t Release() override { return --refs; }
+    bool Write(cIGZOStream&) const override { return true; }
+    bool Read(cIGZIStream&) override { return true; }
+    std::uint32_t GetGZCLSID() const override { return kSavedClass; }
+};
+struct SavedFactory final : ISerializableFactory {
+    Saved* object;
+    explicit SavedFactory(Saved* o) : object(o) {}
+    cIGZSerializable* CreateSerializable(std::uint32_t id) override {
+        if (id != kSavedClass) return nullptr;
+        object->AddRef();
+        return object;
+    }
+};
+// What `write` puts into a save, then read back by `read`.
+template <class Write, class Read>
+void SaveAndRead(Saved& object, Write write, Read read) {
+    const char* tmp = std::getenv("TMPDIR");
+    const std::string path = std::string(tmp ? tmp : "/tmp") + "/sc4_automatacontrollermanager_test_" + std::to_string(getpid()) + ".sc4";
+    const cGZPersistResourceKey key{0x10101010, 0x20202020, 7};
+    {
+        cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+        cISC4DBSegmentOStream* os = nullptr;
+        CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(false, true) && seg->OpenOStream(key, &os, true));
+        write(*os);
+        CHECK(seg->CloseOStream(os));
+        os->Release();
+        CHECK(seg->SaveClassObjects() && seg->Close());
+    }
+    SavedFactory factory(&object);
+    SetSerializableFactory(&factory);
+    {
+        cRZAutoRefCount<cSC4DBSegment> seg(new cSC4DBSegment());
+        cISC4DBSegmentIStream* is = nullptr;
+        CHECK(seg->Init() && seg->SetPath(cRZString(path.c_str())) && seg->Open(true, false) && seg->LoadClassObjects(0) && seg->OpenIStream(key, &is));
+        read(*is);
+        CHECK(seg->CloseIStream(is));
+        is->Release();
+        CHECK(seg->Close());
+    }
+    SetSerializableFactory(nullptr);
+    unlink(path.c_str());
+}
+
 struct CtrlHost final : IAutomataControllerHost {
     Unk city;
     bool network = true;
@@ -133,7 +195,17 @@ struct CtrlHost final : IAutomataControllerHost {
     float GroundHeight(float, float) override { return 0; }
     float CityWidth() override { return 1024.0f; }
     float CityDepth() override { return 1024.0f; }
-    IControllerQueue* GetQueue(cISC4Occupant*, bool) override { return nullptr; }
+    IControllerQueue* queue = nullptr;
+    IControllerQueue* GetQueue(cISC4Occupant*, bool) override { return queue; }
+    // as the real host: an automaton has a link once somebody was handed one (here: it is in `linked`)
+    std::set<void*> linked;
+    IControllerAutomaton* ExistingAutomatonLink(void* object) override {
+        return linked.count(object) ? static_cast<IControllerAutomaton*>(object) : nullptr;
+    }
+    std::map<const IControllerAutomaton*, const cIGZSerializable*> saved;   // what is written for an automaton
+    const cIGZSerializable* AutomatonObject(IControllerAutomaton* link) override { return saved.count(link) ? saved[link] : nullptr; }
+    int linksAsked = 0;
+    IControllerAutomaton* AutomatonLink(void* object) override { ++linksAsked; return static_cast<IControllerAutomaton*>(object); }
     void RegisterActiveController(void*) override {}
     bool BeginEffectQuery() override { return false; }
     bool IsEffectActive(std::uint32_t) override { return false; }
@@ -698,9 +770,9 @@ int main() {
         // queue: leaders
         Automaton a, b, c;
         q.AddToQueue(&a); q.AddToQueue(&b); q.AddToQueue(&c); q.AddToQueue(&b);
-        CHECK(q.queue.size() == 3 && a.leader == nullptr && b.leader == &a && c.leader == &b && b.refs == 2);
+        CHECK(q.queue.size() == 3 && a.leader == nullptr && b.leader == &a && c.leader == &b && b.refs == 2 && b.Holdings() == 1);
         q.RemoveFromQueue(&b);
-        CHECK(q.queue.size() == 2 && c.leader == &a && b.refs == 1);
+        CHECK(q.queue.size() == 2 && c.leader == &a && b.refs == 1 && b.Holdings() == 0);
         q.RemoveFromQueue(&a);
         CHECK(c.leader == nullptr);
         q.RemoveFromQueue(&a);   // not queued: nothing
@@ -863,6 +935,84 @@ int main() {
         mgr->DoMessage(static_cast<cIGZMessage2*>(h));
         CHECK(mgr->GetControllerTime().time == 10.5f && static_cast<Ctl*>(s1)->timeChecks == 1);
         h->Release(); m->Release();
+    }
+
+    // ---- a removed automaton: only what has it is asked; without a link, or in no list and no queue, nothing is walked
+    {
+        Automaton queued, spawned, both, stranger, unheld, left, dropped, listed, waiting;
+        Ctl* shopCtl = static_cast<Ctl*>(s1);
+        Ctl* parkCtl = static_cast<Ctl*>(free1);
+        tControllerQInfo* line = mgr->GetControllerQInfo(b1, true);
+        ctrl.queue = line;
+        ctrl.linked = {&queued, &spawned, &both, &unheld, &left, &dropped, &listed, &waiting};
+        auto* gone = Msg(kCtrlMsgAutomatonRemoved);
+        gone->SetData2(3);
+        const auto remove = [&](Automaton& a) {   // how often the two controllers were asked
+            const int shopBefore = shopCtl->removals, parkBefore = parkCtl->removals;
+            gone->SetVoid1(&a);
+            mgr->DoMessage(static_cast<cIGZMessage2*>(gone));
+            return std::make_pair(shopCtl->removals - shopBefore, parkCtl->removals - parkBefore);
+        };
+        const std::pair<int, int> none{0, 0}, all{1, 1};
+        CHECK(remove(stranger) == none && ctrl.linksAsked == 0);
+        CHECK(remove(unheld) == none);
+        // a generator's: that one controller alone is asked
+        shopCtl->Spawned(&spawned);
+        const std::uint32_t count = shopCtl->AutomataCount();
+        CHECK(spawned.Holder() == shopCtl && remove(spawned) == std::make_pair(1, 0));
+        CHECK(shopCtl->AutomataCount() == count - 1 && spawned.refs == 1 && spawned.Holdings() == 0);
+        // in a queue, and in a queue and a list: the walk
+        line->AddToQueue(&queued);
+        CHECK(queued.Holdings() == 1 && queued.Holder() == nullptr && remove(queued) == all && line->queue.empty() && queued.refs == 1);
+        shopCtl->Spawned(&both);
+        line->AddToQueue(&both);
+        CHECK(both.Holdings() == 2 && both.Holder() == nullptr && remove(both) == all);
+        CHECK(line->queue.empty() && both.refs == 1 && both.Holdings() == 0 && shopCtl->AutomataCount() == count - 1);
+        // its controller went first: nothing has it
+        cSC4AutomataController* brief = mgr->AddControllerFromTemplateName(nullptr, cRZString("Park"), spot);
+        static_cast<Ctl*>(brief)->Spawned(&left);
+        CHECK(mgr->RemoveController(brief) && left.Holdings() == 0 && left.refs == 1 && remove(left) == none);
+        // a list of a controller the manager does not have (a read drops some): the walk, which does not reach it
+        auto* lost = new Ctl();
+        lost->AddRef();
+        lost->Spawned(&dropped);
+        CHECK(dropped.Holder() == lost && remove(dropped) == all && lost->removals == 0 && dropped.Holdings() == 1);
+        lost->Release();   // destroyed without a Shutdown: it forgets them
+        CHECK(dropped.Holdings() == 0 && dropped.Holder() == nullptr && remove(dropped) == none);
+        // read from a save: a controller's list, and a queue
+        Saved list(&listed), wait(&waiting);
+        ctrl.saved = {{&listed, &list}, {&waiting, &wait}};
+        auto* writer = new Ctl();
+        writer->AddRef();
+        writer->Spawned(&listed);
+        cSC4AutomataController* loaded = mgr->AddControllerFromTemplateName(nullptr, cRZString("Park"), spot);
+        SaveAndRead(list, [&](cISC4DBSegmentOStream& os) {
+            CHECK(writer->Write(os));
+            writer->Release();   // gone before the reading: only the one that reads it holds it
+        }, [&](cISC4DBSegmentIStream& is) { CHECK(loaded->Read(is)); });
+        CHECK(listed.Holdings() == 1 && listed.Holder() == loaded && remove(listed) == none && loaded->Automata().empty());
+        CHECK(static_cast<Ctl*>(loaded)->removals == 1 && listed.Holdings() == 0);
+        CHECK(mgr->RemoveController(loaded));
+        auto* other = new cSC4AutomataControllerManager();
+        other->AddRef();
+        SaveAndRead(wait, [&](cISC4DBSegmentOStream& os) {
+            os.SetUint16(1);   // the manager's stream version
+            SC4WriteGZSerializable(os, static_cast<const cIGZSerializable*>(nullptr));   // no clock
+            os.SetFloat32(0); os.SetSint16(0); os.SetFloat32(0); os.SetSint16(0);
+            os.SetUint32(0);                       // no controllers
+            os.SetUint32(1);                       // one queue, of no occupant, with one automaton
+            SC4WriteGZSerializable(os, static_cast<const cIGZSerializable*>(nullptr));
+            os.SetUint32(1);
+            SC4WriteGZSerializable(os, static_cast<const cIGZSerializable*>(&wait));
+            os << cS3DVector3{0, 0, 0} << cS3DVector3{1, 0, 0} << false;
+        }, [&](cISC4DBSegmentIStream& is) { CHECK(other->Read(is)); });
+        CHECK(waiting.Holdings() == 1 && waiting.Holder() == nullptr && other->GetControllerQInfo(nullptr, false)->queue.size() == 1);
+        other->ClearControllerQInfo();
+        CHECK(waiting.Holdings() == 0);
+        delete other;
+        gone->Release();
+        ctrl.queue = nullptr;
+        ctrl.saved.clear();
     }
 
     // ---- occupant messages and groups

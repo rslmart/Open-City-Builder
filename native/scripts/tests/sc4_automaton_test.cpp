@@ -334,6 +334,9 @@ int main() {
         automaton->SetCallNumber(12);   // a no-op in the original
         CHECK(automaton->GetCallNumber() == 0);
         CHECK(automaton->FindDrivingAutomaton() == automaton);
+        CHECK(automaton->ExistingControllerLink() == nullptr);   // asking makes none
+        IControllerAutomaton* link = automaton->ControllerLinkFor();
+        CHECK(link != nullptr && automaton->ExistingControllerLink() == link);
         CHECK(automaton->GetCollidingAutomaton(1.0f) == nullptr);
         automaton->RecalculateLeaders();
         CHECK(automaton->HandleCollision(nullptr, cS3DVector3{}));

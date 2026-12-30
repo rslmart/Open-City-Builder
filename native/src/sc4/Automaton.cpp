@@ -2,6 +2,7 @@
 #include "sc4/AutomataTrace.h"
 
 #include <algorithm>
+#include <cassert>
 #include <chrono>
 #include <string>
 #include <dlfcn.h>
@@ -257,7 +258,7 @@ cSC4Automaton::~cSC4Automaton() {
     }
     models_.clear();
     if (attractionController_) attractionController_->Release();
-    if (leader_) leader_->Release();
+    AdoptLeader(nullptr);
     if (effects_) {
         effects_->SetModel(nullptr);
         effects_->Shutdown();
@@ -294,6 +295,8 @@ IControllerAutomaton* cSC4Automaton::ControllerLinkFor() {
     if (!controllerLink_) controllerLink_ = new ControllerLink(*this);
     return controllerLink_;
 }
+
+IControllerAutomaton* cSC4Automaton::ExistingControllerLink() const { return controllerLink_; }
 
 cSC4Automaton* cSC4Automaton::OfControllerLink(IControllerAutomaton* link) {
     return link ? &static_cast<ControllerLink*>(link)->owner() : nullptr;
@@ -334,11 +337,7 @@ bool cSC4Automaton::Shutdown() {
     if (IsInitialized()) {
         HandleExitState(GetState());
         ClearStateStack();
-        if (leader_) {
-            cSC4Automaton* old = leader_;
-            leader_ = nullptr;
-            old->Release();
-        }
+        AdoptLeader(nullptr);
         if (IsFlagSet(kAutomatonOccupantInManager)) PlaceInOccupantManager(false);
         if (IsFlagSet(kAutomatonOccupantInRenderer)) PlaceInRenderer(false);
         ShutdownGhostModel();
@@ -663,13 +662,7 @@ bool cSC4Automaton::Read(cIGZIStream& stream) {
     stream >> attraction_;
     void* rawLeader = nullptr;
     SC4ReadGZSerializable(stream, kAutomatonIid, &rawLeader, false);
-    if (leader_) {
-        cSC4Automaton* old = leader_;
-        leader_ = static_cast<cSC4Automaton*>(rawLeader);
-        old->Release();
-    } else {
-        leader_ = static_cast<cSC4Automaton*>(rawLeader);
-    }
+    AdoptLeader(static_cast<cSC4Automaton*>(rawLeader));   // the reader's reference
     std::uint32_t stateCount = 0;
     stream.GetUint32(stateCount);
     for (std::uint32_t i = 0; i < stateCount; ++i) {
@@ -713,9 +706,17 @@ cSC4Automaton* cSC4Automaton::GetLeader() const { return leader_; }
 void cSC4Automaton::SetLeader(cSC4Automaton* leader) {
     if (leader_ == leader) return;
     if (leader) leader->AddRef();
+    AdoptLeader(leader);
+}
+
+void cSC4Automaton::AdoptLeader(cSC4Automaton* leader) {
     cSC4Automaton* previous = leader_;
+    if (leader) ++leader->followers_;
     leader_ = leader;
-    if (previous) previous->Release();
+    if (!previous) return;
+    assert(previous->followers_ > 0);
+    --previous->followers_;
+    previous->Release();
 }
 
 // 0x100106ae4: the pursuit target of a chase state reports that it is gone (data2 2 or 3).

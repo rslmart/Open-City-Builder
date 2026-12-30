@@ -163,13 +163,14 @@ private:
     std::uint32_t BaseLiveCount() override { return automataCount_; }
     void BaseAddAutomaton(IAutomaton* automaton) override {
         IControllerAutomaton* link = static_cast<Spawned*>(automaton)->automaton->ControllerLinkFor();
-        automata_.push_back(link);
+        Keep(link);
         link->AddRef();
         ++automataCount_;
     }
     void BaseReleaseAutomata() override {
         for (IControllerAutomaton* link : automata_) {
             link->SetController(nullptr);   // automaton vslot 0x68 with 0
+            link->LetGo();
             link->Release();
         }
         automata_.clear();
