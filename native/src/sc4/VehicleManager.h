@@ -103,6 +103,7 @@ public:
 
     // ---- per-kind overrides ----
     bool AddAutomaton(IAutomataAutomaton* automaton) override;          // @ 0x1000dab6e
+    void HandlePostCityInit() override;                                 // port: the surplus of a higher limit leaves
     bool HandleTuningParametersChanged() override;                      // @ 0x1000da884
     bool HandleRenderPropertiesChanged() override;                      // @ 0x1000da8b6
     cSC4ResponseCurve& GetEdgeDensityCurve(PopulateLayer layer) override;   // @ 0x1000da95c

@@ -1852,7 +1852,7 @@ bool cSC4AutomataManager::ReadInternal(cIGZIStream& stream, std::uint16_t versio
     postCityInitPending_ = true;
     std::int32_t maxCount = 0;
     stream.GetSint32(maxCount);
-    maxCount_ = static_cast<std::uint32_t>(maxCount);
+    maxCount_ = loadedMaxCount_ = static_cast<std::uint32_t>(maxCount);
     bool active = false, loaded = false;
     stream >> active;
     stream >> loaded;

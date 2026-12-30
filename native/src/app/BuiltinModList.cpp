@@ -507,7 +507,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "More cars and people in the streets: at x4 up to 1,000 cars and 2,048 people instead of 250 and 512. Also longer "
          "trains and room for 100 boats instead of 20 (no more of either past x4). The city's traffic and commutes are "
          "figured as before. A plugin with its own automata settings keeps its own train and boat numbers. After it is "
-         "turned off, the extra cars go away little by little. Takes effect when the game starts.",
+         "turned off or set lower, the extra cars are gone when a city is loaded. Takes effect when the game starts.",
          kTransportation, MakeAmount("Traffic shown", "x%.0f", 1, 8, 1, 4, 1, 4), BusierStreets()},
         {"nopower", "No Power Needed",
          "Buildings grow and work without power, as with the FightThePower cheat. Unlike the typed cheat, which stays in "

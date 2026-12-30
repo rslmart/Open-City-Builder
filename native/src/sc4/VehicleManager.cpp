@@ -4,9 +4,11 @@
 #include "sc4/VehicleManager.h"
 #include "platform/Unwired.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <vector>
 
 #include "sc4/SCPropertyHelp.h"
@@ -164,6 +166,37 @@ bool cSC4VehicleManager::DoMessage(cIGZMessage2* message) {
 // city lists, templates and controllers are the host's: HandleFundsChangedSweep).
 void cSC4VehicleManager::HandleFundsChanged() {
     if (IVehicleManagerHost* host = VehicleHostOrGlobal()) host->HandleFundsChangedSweep();
+}
+
+// Port: a city saved under a higher limit (mod "busierstreets", a plug-in) keeps its cars for years, as road traffic (layer 7) only
+// leaves at a dead end or out of view. The surplus over today's limit, without the detail option's factor, leaves here, spread over
+// the cells. Only road traffic the manager spawned goes (layers 1, 2, 3 and 7, flag 2; the flags are RecallAutomatonFromNetwork's, a
+// route and "stays out of view"): no train, dispatched or driven vehicle, trailer, or car with a street sim.
+// Known limit: a save made with the detail option at Medium or Low holds the lowered limit, so a surplus in it can go unseen.
+void cSC4VehicleManager::HandlePostCityInit() {
+    cSC4TrafficAutomataManager::HandlePostCityInit();
+    const auto limit = static_cast<std::uint32_t>(std::clamp(AutomataTuning().params.f000, 0, 5000));   // SetMaxCount's range
+    ITrafficAutomataManagerHost* host = TrafficHostOrGlobal();
+    if (!host || LoadedMaxCount() <= limit || Automata().size() <= limit) return;
+    std::multimap<std::pair<int, int>, IAutomataAutomaton*> cars;   // by cell, then in the save's order
+    for (IAutomataAutomaton* automaton : Automata()) {
+        const ITrafficAutomataAutomaton* traffic = host->AsTrafficAutomaton(automaton);
+        const std::uint32_t layer = traffic ? traffic->PopulateLayer() : 0;
+        if ((layer - 1u > 2u && layer != 7) || !automaton->CheckAutomataFlag(2) || automaton->CheckAutomataFlag(0x22100c0) || automaton->GetPriority() == 0xff) continue;
+        float at[3];
+        std::pair<int, int> cell;
+        automaton->GetPosition(at);
+        host->WorldToCell(at[0], at[2], cell.first, cell.second);
+        cars.emplace(cell, automaton);
+    }
+    const std::size_t surplus = std::min(Automata().size() - limit, cars.size());
+    std::size_t share = 0;
+    for (const auto& [cell, car] : cars) {
+        if ((share += surplus) < cars.size()) continue;
+        share -= cars.size();
+        const cRZAutoRefCount<IAutomataAutomaton> held(car);   // RemoveAutomaton looks at it after the list's reference is gone
+        RemoveAutomaton(car, true);
+    }
 }
 
 // 0x1000da884: the max count is the tuning params' first field (300 by default); the min zoom is the byte at 0x100b219d4.

@@ -15,6 +15,7 @@
 #include <string>
 #include <tuple>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <SDL.h>   // the stub clock (g_ticksNS) cRZTimer reads
@@ -102,7 +103,7 @@ struct FakeTrafficAutomaton final : ITrafficAutomataAutomaton {
     std::uint32_t flags = 0;
     std::uint32_t group = 0;
     std::uint32_t callbacks = 0;
-    int shutdowns = 0, inits = 0;
+    int shutdowns = 0, inits = 0, refsAtShutdown = 0;
     std::vector<std::uint32_t> sentEvents;
     IAutomataAutomaton* stateTarget = nullptr;
     bool hasState = true;
@@ -123,7 +124,7 @@ struct FakeTrafficAutomaton final : ITrafficAutomataAutomaton {
     std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
     std::uint32_t Release() override { return static_cast<std::uint32_t>(--refs); }
     bool Init() override { ++inits; return true; }
-    bool Shutdown() override { ++shutdowns; return true; }
+    bool Shutdown() override { ++shutdowns; refsAtShutdown = refs; return true; }
     IAutomataOccupant* Occupant() override { return &occupant; }
     void GetPosition(float* xyz) override { std::memcpy(xyz, position, sizeof position); }
     void SetPosition(const float* xyz) override { std::memcpy(position, xyz, sizeof position); }
@@ -1623,6 +1624,43 @@ int main() {
         host.cityOccupants.erase(&occupant);
         holder->Release();
         delete cityOccupant;
+    }
+
+    // ---------------------------------------------------------------- port: the surplus of a save with a higher limit leaves at load
+    // the save's limit, today's, and the road traffic left on each cell: a surplus, a stock save, fewer cars than today's limit, a plug-in's -1
+    const int surplusCases[][3] = {{16, 8, 2}, {8, 8, 4}, {32, 20, 4}, {16, -1, 0}};
+    for (const auto& [stored, today, each] : surplusCases) {
+        const auto stock = std::exchange(tuning.params.f000, today);
+        auto* manager = new cSC4VehicleManager(&host);
+        manager->AddRef();
+        CHECK(manager->Init());
+        manager->SetMaxCount(stored);
+        PortMemoryOStream save;
+        CHECK(manager->Write(save));
+        PortMemoryIStream load(save.bytes().data(), save.bytes().size());
+        CHECK(manager->Read(load));
+        manager->SetMaxCount(4);   // the detail option at Medium takes nothing
+        FakeTrafficAutomaton cars[12];   // 0-7 road traffic, in turn on two cells; then a train, a dispatched, a street sim's and a driven car
+        for (int i = 0; i < 12; ++i) {
+            cars[i].flags = 2;
+            cars[i].position[0] = i % 2 ? 100.0f : 0.0f;
+            host.trafficAutomata[&cars[i]] = &cars[i];
+            manager->AddAutomaton(&cars[i]);
+        }
+        cars[8].populateLayer = 5;
+        cars[9].populateLayer = 0;
+        cars[10].flags |= 0x2000000;
+        cars[11].priority = 0xff;
+        manager->HandlePostCityInit();
+        for (const FakeTrafficAutomaton& car : cars) CHECK(car.shutdowns == 0 || car.refsAtShutdown == 3);   // the test, the list and one held
+        int left[2] = {0, 0};
+        for (int i = 0; i < 8; ++i) left[i % 2] += cars[i].shutdowns == 0;
+        CHECK(left[0] == each && left[1] == each && manager->Automata().size() == std::size_t(2 * each + 4));
+        for (int i = 8; i < 12; ++i) CHECK(cars[i].shutdowns == 0);
+        manager->DestroyAutomata();
+        for (FakeTrafficAutomaton& car : cars) CHECK(car.refs == 1 && host.trafficAutomata.erase(&car) == 1);
+        manager->Release();
+        tuning.params.f000 = stock;
     }
 
     host.tuningHolder->Release();   // the test's own reference taken at the start
