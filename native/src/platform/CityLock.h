@@ -76,7 +76,7 @@ constexpr double kStepMs = 1000.0 / 30.0;   // from one step's start to the next
 constexpr double kStepMaxMs = 100.0;   // ... and the longest, but for a step that costs more than half of it
 constexpr double kAskAgainMs = 250.0;  // from a dialog that could not come to the next try
 constexpr double kStepShare = 0.3;     // of the time, for the steps, while the simulation is behind its speed
-constexpr double kLentMs = 15.0;       // of waiting work in place of a tick: as long as a tick's budget, so the steps come no later for it ...
+constexpr double kLentMs = 15.0;       // of waiting work in place of a tick, to the end of its piece: a tick's budget, so the steps come hardly later for it ...
 constexpr int kLentMost = 3;           // ... and so many times one after the other
 
 // How the time is shared between the simulation's ticks and what is seen of the city, its steps (the animation). While the simulation is
@@ -118,9 +118,9 @@ struct CityPace {
         ticked = pressed = false;
         lentMs = 0;
     }
-    void Lent(double ms) {   // a piece of work was made in a tick's place
+    void Lent(double ms, bool due) {   // a piece of work was made in a tick's place; due: the simulation has work by now, its tick goes ahead of the step
         lentMs += ms;
-        if (lentMs >= kLentMs) ticked = true, ++lent;
+        if (lentMs >= kLentMs && !due) ticked = true, ++lent;
     }
     double Next() const { return stepAt + (behind && !pressed && !holds ? every : kStepMs); }
 };
@@ -385,7 +385,7 @@ inline void RunWorker() {
         } else if (!stands && (!tickFirst || s.pace.lends) && s.hooks->HasWork()) {   // ahead of the ticks, as when it was one piece; the main thread gets in between two
             s.hooks->Work();
             s.hooks->EndPart();
-            if (s.pace.lends) s.pace.Lent(PerfNowMs() - s.workerAcquiredAt);
+            if (s.pace.lends) s.pace.Lent(PerfNowMs() - s.workerAcquiredAt, s.hooks->Behind());
             if (s.pace.pressed) s.pace.slow = true;   // it took a drag's time between two steps, which was the tick's
             Give(s);
             continue;

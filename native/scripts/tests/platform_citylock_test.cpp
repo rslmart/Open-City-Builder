@@ -928,8 +928,9 @@ int main() {
     // tick's place between two steps (S) three times, then the tick (T) comes. As soon as the simulation has work of its own that is due, its
     // tick goes ahead, and after it the pace is the one of a simulation that is behind
     struct Lender final : CityWorkerHooks {
-        const int dayAt;   // the step after which a day is due (0: none)
+        const int dayAt;   // the step after which a day is due (0: none); less than 0: due in the piece of work that uses up the time after that step
         std::atomic<int> steps{0};
+        double worked = 0;   // since the last step
         bool day = false;
         std::string order;   // the worker's, until it is joined
         explicit Lender(int at) : dayAt(at) {}
@@ -940,11 +941,15 @@ int main() {
         bool HasWork() override { return true; }
         void Work() override {
             if (!order.ends_with('W')) order += 'W';
+            const double start = Now();
             Sleep(5);
+            const double before = worked;
+            worked += Now() - start;
+            if (steps == -dayAt && before < kLentMs && worked + 1 >= kLentMs) Sleep(2), day = true;
         }
-        void Step() override { order += 'S', Sleep(kStepMs + 5), day = ++steps == dayAt; }
+        void Step() override { order += 'S', Sleep(kStepMs + 5), day = ++steps == dayAt, worked = 0; }
     };
-    for (const auto& [dayAt, order] : {std::pair{0, "SWSWSWSTSWSWSWST"}, {2, "SWSWTSWSWSWST"}}) {
+    for (const auto& [dayAt, order] : {std::pair{0, "SWSWSWSTSWSWSWST"}, {2, "SWSWTSWSWSWST"}, {-2, "SWSWTS"}}) {
         Reset();
         s.pace = {};
         s.pace.stepAt = Now() - 1000;   // the first step is due
