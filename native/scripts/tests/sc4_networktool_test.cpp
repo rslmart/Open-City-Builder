@@ -1923,6 +1923,21 @@ int main() {
             int ZoneTypeAt(std::uint32_t x, std::uint32_t z) override { return zones.count(x | (z << 16)) ? 1 : 0; }
             bool LotBoundingRectAt(std::uint32_t x, std::uint32_t z, std::int32_t (&)[4]) override { return lots.count(x | (z << 16)) != 0; }
             void SetTerrainVertexHeight(std::int32_t vertex, float height) override { vertexHeights[vertex] = height; }
+            std::map<std::int32_t, float> flood;   // the water surface where it is not far below
+            float WaterSurfaceAtVertex(std::int32_t x, std::int32_t z) override { auto it = flood.find(z * 41 + x); return it == flood.end() ? -1000.0f : it->second; }
+            // a height solve that moves the corners the test names
+            struct Moves final : FakeConstraintSatisfier {
+                std::map<int, float> moved;
+                std::map<int, float>::const_iterator next;
+                void RewindSolvedVertexList() override { next = moved.begin(); }
+                bool GetNextSolvedVertexAndItsHeight(int& vertex, float& height) override {
+                    if (next == moved.end()) return false;
+                    vertex = next->first, height = next->second;
+                    ++next;
+                    return true;
+                }
+            } moves;
+            INetworkConstraintSatisfier* CreateConstraintSatisfier() override { return &moves; }
             int InsertNetworkOccupant(cSC4NetworkOccupant* piece, std::uint32_t) override {
                 std::uint32_t x = 0, z = 0;
                 piece->GetOccupiedCell(x, z);
@@ -1991,6 +2006,33 @@ int main() {
         CHECK(drag({24, 20}, {34, 20}, true) == kFailTunnelBlocked);
         city.lots.clear();
         CHECK(drag({9, 12}, {9, 4}, true) == kFailTunnelBlocked);   // an entrance on the road above
+        CHECK(city.pieces == pieces && city.vertexHeights == ground);
+
+        // the footprint: on level ground three cells wide and three long from each entrance outward into the tunnel
+        const auto tryWith = [&](std::set<std::uint32_t>& set, std::uint32_t x, std::uint32_t z) {
+            set = {key(x, z)};
+            const int why = drag({24, 20}, {34, 20}, false);
+            set.clear();
+            return why;
+        };
+        for (auto* set : {&city.lots, &city.zones}) {
+            CHECK(tryWith(*set, 25, 19) == kFailTunnelBlocked && tryWith(*set, 27, 21) == kFailTunnelBlocked);   // beside and behind
+            CHECK(tryWith(*set, 28, 20) == 0 && tryWith(*set, 25, 18) == 0 && tryWith(*set, 24, 19) == 0);      // further off, and in front
+        }
+        CHECK(tryWith(city.water, 27, 19) == kFailTunnelShore && tryWith(city.water, 29, 20) == 0);
+        // uneven ground under the entrance's front corners: the cells in front move too
+        city.vertexHeights[20 * 41 + 25] = 101.0f;
+        city.vertexHeights[21 * 41 + 25] = 99.0f;
+        CHECK(tryWith(city.lots, 24, 19) == kFailTunnelBlocked && drag({24, 20}, {34, 20}, false) == 0);
+        city.vertexHeights = ground;
+        // a corner the solve moves, one that would end under water, and the city's edge
+        city.moves.moved = {{25 * 41 + 24, 99.0f}};
+        CHECK(tryWith(city.lots, 23, 24) == kFailTunnelBlocked && drag({24, 20}, {34, 20}, false) == 0);
+        city.flood = {{25 * 41 + 24, 99.5f}};
+        CHECK(drag({24, 20}, {34, 20}, false) == kFailTunnelShore);
+        city.moves.moved.clear();
+        city.flood.clear();
+        CHECK(drag({24, 0}, {34, 0}, false) == kFailTunnelEdge);
         CHECK(city.pieces == pieces && city.vertexHeights == ground);
         // with the mod off there is no tunnel to choose, and the same drag is a road
         tool->ChooseTunnel(false);

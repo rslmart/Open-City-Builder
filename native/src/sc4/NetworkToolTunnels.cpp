@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstring>
 #include <list>
+#include <map>
 
 #include "sc4/Exemplar.h"
 #include "sc4/NetworkOccupant.h"
@@ -172,10 +173,52 @@ bool cSC4NetworkTool::TunnelInner(std::uint32_t key) const {
     return false;
 }
 
-// Nothing is built unless the whole drag solved with the one tunnel asked for (InsertTunnelPieces would quietly leave it out).
+// Nothing is built unless the whole drag solved with the one tunnel asked for (InsertTunnelPieces would quietly leave it out), and
+// every cell that shares a corner the building would move can take it: the solve's corners, each entrance's four at its road
+// height with the two at its back a clearance higher, and the two one cell further back raised to them (InsertTunnelPiece).
+// The network manager rebuilds or removes what stands on moved ground a frame later, so this comes before the first change.
 int cSC4NetworkTool::TunnelFailure() {
     const bool whole = validSteps_ == totalSteps_ && tunnels_.size() == 1 && tunnels_[0].startStep == 1 && tunnels_[0].endStep == totalSteps_ - 2;
-    return whole ? 0 : static_cast<int>(0xf0000004);
+    INetworkToolHost* host = GetNetworkToolHost();
+    if (!whole || !host) return static_cast<int>(0xf0000004);                    // the game's tunnel reason
+    const tTunnel& tunnel = tunnels_[0];
+    std::map<std::int32_t, float> corners;                                       // vertex -> height after the building
+    if (constraintB_) {
+        constraintB_->RewindSolvedVertexList();
+        int vertex = 0;
+        float height = 0.0f;
+        while (constraintB_->GetNextSolvedVertexAndItsHeight(vertex, height)) corners[vertex] = height;
+    }
+    const auto cellOfStep = [&](int s) { return cells_[steps_[static_cast<std::size_t>(s)].firstCell]; };
+    const SC4PointU a = cellOfStep(tunnel.startStep), b = cellOfStep(tunnel.endStep);
+    const int stride = widthPlusOne_;
+    for (const bool atEnd : {false, true}) {
+        const SC4PointU& cell = atEnd ? b : a;
+        const SC4PointU& other = atEnd ? a : b;
+        const int fx = (other.x > cell.x) - (other.x < cell.x), fz = (other.z > cell.z) - (other.z < cell.z);   // into the tunnel
+        const float road = atEnd ? tunnel.endHeight : tunnel.startHeight, top = road + placement_.list90.front();
+        for (int i = 0; i < 4; ++i) {
+            const int x = static_cast<int>(cell.x) + (i & 1), z = static_cast<int>(cell.z) + (i >> 1);
+            const bool back = fx ? (i & 1) == (fx > 0) : (i >> 1) == (fz > 0);
+            corners[z * stride + x] = back ? top : road;
+            if (!back) continue;
+            const std::int32_t beyond = (z + fz) * stride + x + fx;
+            const auto found = corners.find(beyond);
+            if ((found != corners.end() ? found->second : host->TerrainVertexHeight(beyond)) < top) corners[beyond] = top;
+        }
+    }
+    const SC4PointU first = cellOfStep(0), last = cellOfStep(totalSteps_ - 1);
+    for (const auto& [vertex, height] : corners) {
+        if (!(std::fabs(height - host->TerrainVertexHeight(vertex)) > 0.001f)) continue;
+        const int vx = vertex % stride, vz = vertex / stride;
+        for (int i = 0; i < 4; ++i) {                                            // the four cells on this corner
+            const int x = vx - (i & 1), z = vz - (i >> 1);
+            const auto is = [&](const SC4PointU& c) { return static_cast<int>(c.x) == x && static_cast<int>(c.z) == z; };
+            if (const int why = TunnelCellFailure(x, z, is(first) || is(last))) return why;
+        }
+        if (height < host->WaterSurfaceAtVertex(vx, vz)) return kFailTunnelShore;
+    }
+    return 0;
 }
 
 // i386 0x004cba96. Walks on from the start step while the steps stay regular, before the last valid step and on the
