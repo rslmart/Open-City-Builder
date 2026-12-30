@@ -665,11 +665,17 @@ bool ReadyTerrainView(sc4::cSC43DRender& render) {
     g_terrainView->ComputeViewFrustumOptimizationInfo(draw);
     return true;
 }
+static bool FollowsCopy() {
+    return g_groundScene && g_terrainView && g_terrainView->Follows() && g_groundScene->drawing.HasTerrain() && g_terrainView->Terrain() == &g_groundScene->Terrain();
+}
 void FollowDrawnView(sc4::cSC43DRender& render) {
-    if (!g_groundScene) return;
-    if (!g_terrainView || !g_terrainView->Follows() || !g_groundScene->drawing.HasTerrain() || g_terrainView->Terrain() != &g_groundScene->Terrain()) return g_groundScene->drawing.Build();
+    if (!FollowsCopy()) return;
     NoteView(render);
     g_terrainView->ComputeViewFrustumOptimizationInfo(DrawContext(*render.GetDrawContext(), *render.GetViewUtilities(), 0));
+}
+void BuildDrawnGround() {
+    if (!g_groundScene) return;
+    if (!FollowsCopy()) return g_groundScene->drawing.Build();
     scene::ViewRows rows;
     rows.known = TerrainViewCullingInfo(rows.rowBegin, rows.rowEnd, rows.colStart, rows.colEnd);
     rows.rowBegin = std::max(0, rows.rowBegin);

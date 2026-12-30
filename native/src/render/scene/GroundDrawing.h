@@ -141,9 +141,10 @@ public:
     void Prepare() {
         if (Take()) Build();
     }
-    // The first half: reads the link. True: there was a packet and it is whole.
+    // The first half: reads the link. True: there was a packet and it is whole. The arrays may be drawn as they are until the next Build: what
+    // they were built from, and so its textures, stays that long.
     bool Take() {
-        link.FinishPicture(picture_);
+        link.FinishPicture(arraysAt_);
         if (!link.Acquire(++picture_, [this](const GroundResource* before, const GroundResource* now) { Apply(before, now); })) return false;
         built_ = false;
         ready_ = link.Current().complete;
@@ -168,10 +169,15 @@ public:
         if (shadowsStale_ || !(in.hill == hill_) || !SameView(shadowView, shadowView_.view)) {
             shadowView_.Set(shadowView);
             hill_ = in.hill;
-            shadows = {};
+            for (auto& [look, triangles] : shadows.batches) triangles.clear();   // most will need their room again: a hundred megabytes at the farthest view
+            shadows.live = 0;
             shadowsUsed.clear();
             Source source{*this, in, shadowsUsed};
             BuildShadows(shadowView_.view, source, shadows);
+            std::erase_if(shadows.batches, [](auto& batch) {
+                if (batch.second.capacity() > 4 * batch.second.size()) batch.second.shrink_to_fit();
+                return batch.second.empty();
+            });
             shadowsStale_ = false;
             ++shadowBuilds;
         }
@@ -185,6 +191,7 @@ public:
             decalsStale_ = false;
             ++decalBuilds;
         }
+        arraysAt_ = picture_;
     }
     // The arrays are those of the packet with this number, and for its own view.
     bool Ready(std::uint64_t serial) { return built_ && ready_ && link.Current().body.serial == serial; }
@@ -410,7 +417,7 @@ private:
         news.any = true;
     }
 
-    std::uint64_t picture_ = 0;
+    std::uint64_t picture_ = 0, arraysAt_ = 0;   // the second: when the arrays were last built, or were right
     bool ready_ = false, built_ = false, whole_ = false, shadowsStale_ = true, decalsStale_ = true;
     SpareRoom decalsRoom_;   // of decals.vertices
     KeptView<ShadowView> shadowView_;   // what the arrays were built for

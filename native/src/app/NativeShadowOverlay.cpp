@@ -361,6 +361,7 @@ const scene::ShadowArrays* PreparedShadows(const ShadowInputs& in) {
     if (prepared && GroundSceneCheck()) {
         ShadowArrays fresh;
         BuildShadows(in, fresh);
+        std::erase_if(fresh.batches, [](const auto& batch) { return batch.second.empty(); });   // as the drawing does
         sc4::cGroundScene::Count& count = g_groundScene->shadowCount;
         count.differences += CompareBatches("scenecheck: shadows", "prepared", count.prepared, prepared->batches, fresh.batches);
     }

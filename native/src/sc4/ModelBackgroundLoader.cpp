@@ -326,6 +326,7 @@ std::uint32_t cSC4ModelBackgroundLoader::RunLoadThreadSlice() {
     if (!tasks_.empty()) {
         sleep = threadSleepMicros_.GetOutputValue(tasks_.front().progress);
         if (sleep > kSleepLongestMicros) sleep = kSleepLongestMicros;
+        if (pieceMicros_ && zoom_ <= 1 && progress_ < 1.0f) sleep *= 0.25f;   // port: the far view is not shown before its models are in; it slept most of that time
     }
     return static_cast<std::uint32_t>(std::lround(sleep));
 }

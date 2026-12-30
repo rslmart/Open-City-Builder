@@ -1560,7 +1560,7 @@ bool cSC43DRender::PutOff(bool all) {
     for (const cRZRect& r : places) pixels += static_cast<double>(r.right - r.left) * (r.bottom - r.top);
     const double ms = pixels / (viewportWidth_ * viewportHeight_) * ExpectedMs(drawnControl_->Look());
     const bool begins = !sweep_;
-    if (!(ms > partsFromMs) || (begins && !BeginParts(PartsFor::Places))) return false;
+    if (!(ms > (ShowsOldView() ? 0.4 : 1.0) * partsFromMs) || (begins && !BeginParts(PartsFor::Places))) return false;   // (a picture of a new view has its part to draw, too)
     std::vector<cRZRect>& to = begins ? sweep_->todo : sweep_->later;
     for (const cRZRect& r : places)
         if (!Covers(sweep_->todo, r) && !Covers(sweep_->later, r)) to.push_back(r);
@@ -1578,7 +1578,7 @@ bool cSC43DRender::DrawParts(double since) {
     Sweep& sweep = *sweep_;
     const bool view = ShowsOldView(), light = sweep.what == PartsFor::Light;
     const double waited = begin - (clickedAt_ > 0.0 ? clickedAt_ : sweep.since);
-    if (sweep.far && sweep.parts == 0 && !movers_->drawing.link.Current().body.modelsIn && waited < farLateMs - 2.0 * sweep.expected) return false;   // else it would be drawn again and again as they come
+    if (sweep.far && sweep.parts == 0 && !movers_->drawing.link.Current().body.modelsIn && waited < farLateMs - 3.0 * sweep.expected) return false;   // else it would be drawn again and again as they come
     const bool late = view && waited > farLateMs;
     const bool soon = !view && begin - sweep.begun > sweepSoonMs;   // it is to be over before the next light
     if (!view && begin - since > (soon ? 2.5 : 1.0) * sweepBusyMs) return false;   // a long picture gets no longer
@@ -4302,6 +4302,11 @@ bool cSC43DRender::DrawKeptStatics(bool takes) {
     return drawn;
 }
 
+void cSC43DRender::BuildGround() {
+    Render3DHost()->BuildDrawnGround();
+    groundLook_ = drawnControl_->Look();
+}
+
 // A picture without the city (built-in mod "simthread"): the kept static view and the last packet over it, both where the drawing's own view
 // is by now. It reads nothing that the simulation thread writes. While the packet of the moving view waits that one makes no other; so all
 // that is taken here is of one step, and what it reads of the ground's and the static view's drawing stands still up to the last line.
@@ -4337,13 +4342,17 @@ bool cSC43DRender::DrawKept() {
         platform::PictureTaken(true);
         PictureWaits(false);   // the city may make the next one
     }
+    const CameraLook look = drawnControl_->Look();
+    const bool inParts = ShowsOldView(), builds = inParts && groundLook_ != look && partsLook_ == look;   // not with the first, which takes all of the static view
+    if (builds) BuildGround();
+    partsLook_ = inParts ? std::optional(look) : std::nullopt;
     const bool swept = DrawParts(begin);
     movingStats.open = true;
     ++movingStats.again;
     if (!sweep_ && !statics_->drawing.redrawAll) storeLooks_ = movers_->drawing.link.Current().body.looks;
     if (ShowsFar(drawnControl_->Look()) && !ShowsOldView() && backingStoreValid_ && !storeStale_) farShown_ = 0;   // the view itself is there
     if (farShown_) held_ = true;
-    if (farShown_ && !ShowsFar(drawnControl_->Look())) {   // before the step's picture of it: nothing says what moves there
+    if (farShown_ && (!ShowsFar(look) || (inParts && (builds || groundLook_ != look)))) {   // before the step's picture of it nothing says what moves there
         DrawFar();
     } else if (ShowsOldView() && !farShown_) {   // that, as it was; what moves waits for the new one
         held_ = true;
@@ -4351,6 +4360,7 @@ bool cSC43DRender::DrawKept() {
         RestoreUnmovedBackingStore();
         mpBackingStoreExtension->ExchangeSecond();
     } else {
+        if (!inParts || groundLook_ != look) BuildGround();   // the picture that ends the parts is long enough: the next one brings it up to date
         DrawOverStore(begin, level && !swept);
     }
     pictured_ = std::exchange(keepsPicture_, false);

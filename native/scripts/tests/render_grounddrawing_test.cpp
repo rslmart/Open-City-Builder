@@ -25,6 +25,7 @@ std::uint64_t Hash(const void* data, std::size_t bytes, std::uint64_t h) {
 std::uint64_t Sum(const ShadowArrays& shadows, const DecalArrays& decals) {
     std::uint64_t h = 14695981039346656037ull;
     for (const auto& [key, vertices] : shadows.batches) {
+        if (vertices.empty()) continue;   // the drawing drops these
         h = Hash(&key.resource, sizeof key.resource, h);
         h = Hash(&key.alpha, sizeof key.alpha, h);
         h = Hash(&key.texture, sizeof key.texture, h);
@@ -254,6 +255,21 @@ int main() {
     drawing.Build();
     CHECK(drawing.Ready(city.serial) && Sum(drawing.shadows, drawing.decals) == city.sums.at(city.serial));
     CHECK(!drawing.HasSurface(city.serial));   // this city never sends the water: no picks on the copy
+    // Steps are taken and nothing is built: the arrays may be drawn on, so what they were built from stays until the next build.
+    const std::vector<const OverlayResource*> used = drawing.shadowsUsed;
+    for (int i = 0; i < 20; ++i) {
+        for (int n = 0; n < 20; ++n) city.Step();
+        city.Publish();
+        CHECK(drawing.Take());
+    }
+    std::uint64_t named = 0;
+    for (const OverlayResource* overlay : used) named += overlay->resourceId + overlay->textureId;   // (the address sanitizer's)
+    const std::size_t kept = drawing.link.KeptBytes();
+    drawing.Build();
+    city.Publish();
+    drawing.Take();
+    city.Free();
+    CHECK(!used.empty() && named < ~std::uint64_t{0} && drawing.link.KeptBytes() < kept && Sum(drawing.shadows, drawing.decals) == city.sums.at(city.serial));
 
     // Decals over a whole city need much room; it goes back after 120 builds in a row of views that need little of it.
     city.Load(200);

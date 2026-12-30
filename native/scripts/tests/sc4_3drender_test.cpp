@@ -642,6 +642,8 @@ struct FakeHost final : IRender3DHost {
     bool ViewModelsIn() override { return modelsIn; }
     int walksFinished = 0;
     void FinishModelWalks() override { ++walksFinished; }
+    int groundBuilds = 0;
+    void BuildDrawnGround() override { ++groundBuilds; }
     std::function<void()> viewChanged;
     void DrawnViewChanged() override { if (viewChanged) viewChanged(); }
     IRender3DSettings* Settings() override { return &settings; }
@@ -2557,8 +2559,11 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 CHECK(!takes() && picture() == old);
                 calls = driver.frame;
                 CHECK(takes());
-                still(3);
-                CHECK(drawn == 1);
+                const int grounds = host.groundBuilds;
+                still(1);
+                CHECK(host.groundBuilds == grounds);   // what lies on the ground: by the second picture of the new view alone
+                still(2);
+                CHECK(drawn == 1 && host.groundBuilds == grounds + 1);
             };
             const auto builds = [&](bool there) {   // or bulldozes it
                 cSC43DRender::partsFromMs = std::numeric_limits<double>::infinity();   // (a small place)
@@ -2603,7 +2608,9 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(takes());
             picture();
             begin(2, 0);
+            const int grounds = host.groundBuilds;
             still(17);
+            CHECK(host.groundBuilds == grounds);
             builds(false);   // its part has been drawn
             still(1);
             CHECK(drawn == 2 && !click());
@@ -2696,6 +2703,11 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             const auto answer = [&] {
                 step([&] { render->TakeCameraMail(); render->TakeViewMail(); publish(); });
                 while (!takes()) picture();
+                const int fars = store.fars, grounds = host.groundBuilds;
+                picture();
+                if (store.fars == fars) return;
+                picture();
+                CHECK(driver.frame.empty() && host.groundBuilds == grounds + 1);   // the kept picture alone until what lies on the ground is built
                 picture();
             };
             const auto go = [&](int zoomTo, int turnTo) {   // and wait until it is there
@@ -2703,7 +2715,8 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 render->AskView({zoomTo, turnTo});
                 answer();
                 for (int i = 0; i < 200 && !render->ShowsCityView(); ++i) picture();
-                CHECK(render->ShowsCityView() && picture() == store.stored);
+                const int grounds = host.groundBuilds;
+                CHECK(render->ShowsCityView() && picture() == store.stored && host.groundBuilds == grounds + 1);
                 return store.frame;
             };
             const auto back = [&](int zoomTo, int turnTo) {   // asked for, and one picture before any step: whether that is a kept one

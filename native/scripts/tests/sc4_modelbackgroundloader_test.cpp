@@ -500,8 +500,8 @@ int main() {
         CHECK(loader->PiecesWaiting() && loader->HoldsPicture() && loader->MsUntilPass() == 0.0);
         loader->ProcessBackgroundThreadToMainThreadCommunications();   // a pass and, with a clock that stands, its whole slice
         CHECK(loader->PendingCellCount() == 0 && loader->Tasks().size() == 1);
-        CHECK(!loader->PiecesWaiting() && loader->MsUntilPass() == 65.536);
-        host.clock += 65535;
+        CHECK(!loader->PiecesWaiting() && loader->MsUntilPass() == 65.536 / 4.0);   // the view waits for its models
+        host.clock += 65535 / 4;
         CHECK(!loader->PiecesWaiting() && loader->MsUntilPass() > 0.0);
         host.clock += 1;
         CHECK(loader->PiecesWaiting() && loader->MsUntilPass() == 0.0 && !loader->HoldsPicture());
