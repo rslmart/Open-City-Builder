@@ -96,6 +96,7 @@ public:
     // Port (mod "realistic"): percent of a home's workers that may be without a job before its failed commute counts towards
     // leaving (the setting realistic.sparelimit); 0 with the mod off.
     virtual int SpareLimit() { return 0; }
+    virtual bool FailedFirst() { return false; }   // port: the setting realistic.failedfirst
     virtual float ResidentialTravelFactor(int x, int z) = 0;                 // residential sim vslot 0xf0
     virtual float TravelVolumeFactor() = 0;                                  // traffic sim vslot 0xd8
     virtual void TravelDistribution(int kind, float out[3]) = 0;             // traffic sim vslot 0xd0
@@ -221,7 +222,7 @@ public:
     void GetJobs(float* jobs) const;      // jobs[1..3] by wealth (jobs[0] unused)
     void UpdateJobs();
     bool HasJobAccess() const;
-    void UpdateTrafficVolume();
+    void UpdateTrafficVolume();   // with ILotHost::FailedFirst a shrinking home loses those without a job first
     std::list<cSC4TripData>& GetTripDataList() { return trips_; }
     CommuteNote& Commute() { return commute_; }   // port (mod "realistic"): not saved
     // Port: bit w for the one wealth w + 1 of a home's people now, picked as UpdateTrafficVolume does; 0 for any other lot and
@@ -244,6 +245,7 @@ public:
 private:
     void SetFlagBit(std::uint8_t bit, bool on) { flags_ = on ? (flags_ | bit) : (flags_ & ~bit); }
     bool CalculateRoadAccess() const;
+    void KeepTripSplit(std::uint8_t kind, std::uint16_t (&target)[3]) const;   // UpdateTrafficVolume's, for FailedFirst
     bool CalculateOrganicRoadAccess(std::uint32_t purpose) const;
     bool CalculateFerryTerminalRoadAccess() const;
     std::uint32_t DeveloperTypeFor(std::uint32_t purpose, std::int32_t wealth) const;

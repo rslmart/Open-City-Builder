@@ -39,6 +39,8 @@ public:
     std::int32_t TrafficJobs(const cSC4Lot&, int kind) override { return trafficJobs[std::size_t(kind)]; }
     void SetTrafficJobs(const cSC4Lot&, int kind, std::int32_t jobs) override { trafficJobs[std::size_t(kind)] = jobs; }
     bool ModsChangeJobs() override { return modsChangeJobs; }
+    bool failedFirst = false;   // the setting realistic.failedfirst
+    bool FailedFirst() override { return failedFirst; }
     float ResidentialTravelFactor(int, int) override { return 1.0f; }
     float TravelVolumeFactor() override { return 1.0f; }
     void TravelDistribution(int, float out[3]) override { out[0] = 0.5f; out[1] = 0.5f; out[2] = 0; }

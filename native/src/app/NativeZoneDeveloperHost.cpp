@@ -496,6 +496,7 @@ struct LotHost final : ILotHost {
     void SetTrafficJobs(const cSC4Lot& lot, int kind, std::int32_t jobs) override {
         cSC4TrafficSimulator::SetMaxTripCapacity(&const_cast<cSC4Lot&>(lot).Properties(), std::uint32_t(kind), std::uint32_t(jobs));
     }
+    bool FailedFirst() override { return (NativeSpareRules() & native::kFailedFirst) != 0; }
     int SpareLimit() override { return native::NativeSpareLimit(); }
     bool ModsChangeJobs() override {
         auto* demand = Component<cSC4DemandSimulator>(CityComponent::DemandSimulator, kGZCLSID_cSC4DemandSimulator);
