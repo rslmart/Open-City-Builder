@@ -166,7 +166,7 @@ std::vector<Rule> RealisticCity() {
     // percents add up to 147-149) and a job for 2 residents, of whom half work: cities end at 1.4-1.5 jobs per worker. Here a
     // worker asks for 0.96 job places and a job for 2.2, 2.1 or 2 home places by its wealth. Jobs ask for homes of their own wealth, and a
     // commuter takes only those (TrafficSimulator SetupTrip), so where homes fill up to what is asked, a wealth has 1 / (home places x
-    // workers per home place) jobs per worker (within 3 percent in the test cities, year by year). Workers per home place are
+    // workers per home place) jobs per worker. Workers per home place are
     // 0.45-0.49, 0.41-0.43 and 0.42-0.44 for low, middle and high wealth: 0.93-1.01, 1.11-1.16 and 1.14-1.19 jobs each. At 2.3 for all it was
     // 1.05 and 0.95 for middle and high wealth, and low homes, which only get the land those two leave, stayed far behind their jobs (1.6).
     // Low homes hold the most people per tile, so the city keeps its size. High wealth's 2 is the shipped number: no
