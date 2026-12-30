@@ -399,6 +399,14 @@ struct tTunnel {
 };
 static_assert(sizeof(tTunnel) == 0x10, "tTunnel stride");
 
+// port (mod "roadtunnels"): the two entrances of a solved tunnel drag (cell keys x | z << 16), their heights and the price.
+struct tTunnelQuote {
+    std::uint32_t start = 0, end = 0;
+    float startHeight = 0.0f, endHeight = 0.0f;
+    int cost = 0;
+    bool operator==(const tTunnelQuote&) const = default;
+};
+
 // port (mod "roadtunnels"): why a drag for a tunnel is refused.
 constexpr int kFailTunnelShort = static_cast<int>(0xf0000101), kFailTunnelBent = static_cast<int>(0xf0000102),
               kFailTunnelShore = static_cast<int>(0xf0000103), kFailTunnelBlocked = static_cast<int>(0xf0000104),
@@ -812,6 +820,11 @@ public:
     // port (mod "roadstyles"): the next road the tool lays, ordinary or with a turning lane, and its name; null: a tool without a choice.
     virtual const char* NextRoadVariant() { return nullptr; }
     virtual const char* RoadVariantName() const { return nullptr; }   // null for the ordinary road too
+    // port (mod "roadtunnels"): the drag is for a tunnel; its quote as solved last (false: nothing that can be built); whether
+    // the quoted pair stands now.
+    virtual bool TunnelDrag() const { return false; }
+    virtual bool TunnelQuote(tTunnelQuote& /*out*/) { return false; }
+    virtual bool TunnelStands(const tTunnelQuote& /*quote*/) { return false; }
 };
 
 class cISCPropertyHolder;
@@ -1021,6 +1034,9 @@ public:
     void IdentifyTunnelCells(int& steps);                                                    // i386 0x004cc4ee
     // port (mod "roadtunnels"): the next drags are tunnels from end to end; false: the mod or the tool does not offer it.
     bool ChooseTunnel(bool chosen);
+    bool TunnelDrag() const override { return tunnelChosen_; }
+    bool TunnelQuote(tTunnelQuote& out) override;
+    bool TunnelStands(const tTunnelQuote& quote) override;
     bool FindTunnelEnd(tTunnel& tunnel);                                                     // i386 0x004cba96
     void RemoveTunnelPiecesFromSetOfCellsToBeSolved(std::unordered_set<std::uint32_t>& set) const;   // i386 0x004cbd32
     void CopyTunnelElevationConstraintsIntoCellInfo(std::vector<tImmovablePortion>& portions);       // i386 0x001256be

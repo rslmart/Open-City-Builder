@@ -890,7 +890,17 @@ int cSC4NetworkTool::GetCostOfSolution() {
                 (bridge.endStep - bridge.startStep) * static_cast<std::int32_t>(type.unknown150[1] + placement_.unknownA8[6]);
     }
     // every tunnel costs its length in steps times the type's tunnel cost per cell (i386 +0x364 = params +0x94)
-    for (const tTunnel& tunnel : tunnels_) cost += (tunnel.endStep - tunnel.startStep) * static_cast<std::int32_t>(placement_.unknownA8[7]);
+    for (const tTunnel& tunnel : tunnels_) {
+        if (!tunnelChosen_) {
+            cost += (tunnel.endStep - tunnel.startStep) * static_cast<std::int32_t>(placement_.unknownA8[7]);
+            continue;
+        }
+        // port (mod "roadtunnels"): each step past the first entrance up to the other, by what lies on it: 100 dry, 200 under water
+        for (int s = tunnel.startStep + 1; s <= tunnel.endStep; ++s) {
+            const SC4PointU& cell = cells_[steps_[static_cast<std::size_t>(s)].firstCell];
+            cost += host && host->TerrainAllowsNetwork(cell.x, cell.z) ? 200 : 100;   // CellHasWater
+        }
+    }
     // every recorded intersection adds its rule's cost (Costs, i386 rule +0xac)
     for (const tIntersection& intersection : intersections_)
         if (const nSC4Networks::cIntRule* rule = GetIntersectionRule(intersection.ruleId)) cost += rule->cost;

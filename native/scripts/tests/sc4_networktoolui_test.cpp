@@ -258,6 +258,47 @@ void ReleaseAsks() {
     sc4::SetNetworkToolUIHost(nullptr);
 }
 
+// The release of a tunnel drag (mod "roadtunnels"): solved again and compared, built, and charged only when the pair stands.
+void TunnelRelease() {
+    struct Tool final : AskTool {
+        sc4::tTunnelQuote quote{1, 2, 100.0f, 100.0f, 40};
+        bool stands = true;
+        bool TunnelDrag() const override { return true; }
+        bool TunnelQuote(sc4::tTunnelQuote& out) override { out = quote; return true; }
+        bool TunnelStands(const sc4::tTunnelQuote&) override { return stands; }
+    };
+    sc4::SetNetworkToolUIHost(&g_uiHost);
+    auto* tool = new Tool();
+    tool->AddRef();
+    auto* ui = new sc4::cSC4NetworkToolUI();
+    ui->AddRef();
+    ui->Init(tool, 0);
+    ui->AttachToView(&g_uiView);
+    const auto release = [&](const std::function<void()>& after) {   // press, drag, what changes before the button goes up
+        tool->quote = {1, 2, 100.0f, 100.0f, 40};
+        tool->stands = true;
+        ui->OnMouseDownL(1, 1, 0);
+        ui->OnMouseMove(9, 1, 0);
+        after();
+        g_calls.clear();
+        ui->OnMouseUpL(9, 1, 0);
+        return std::exchange(g_calls, "");
+    };
+    CHECK(release([] {}) == "reset try reset place spend40 reset end ");
+    CHECK(release([&] { tool->quote.cost = 41; }) == "reset try reset end ");            // not what was shown
+    CHECK(release([&] { tool->quote.end = 3; }) == "reset try reset end ");
+    CHECK(release([&] { tool->stands = false; }) == "reset try reset place reset end ");   // no pair: no charge
+    const auto dear = [&] {   // more than the city has
+        tool->quote.cost = 2000;
+        ui->OnMouseMove(10, 1, 0);
+    };
+    CHECK(release(dear) == "reset try reset end ");
+    ui->Shutdown();
+    ui->Release();
+    tool->Release();
+    sc4::SetNetworkToolUIHost(nullptr);
+}
+
 // The traffic circle's click (mod "realistic"): Ctrl with the road, street or one-way road tool asks the tool and begins no drag.
 struct CircleTool final : AskTool {
     bool can = true;
@@ -574,6 +615,7 @@ void DragOnSimThread() {
         g_controlHost.view = nullptr;
     }
     ReleaseAsks();
+    TunnelRelease();
     CircleClick();
     NextRoad();
     BridgePreview();

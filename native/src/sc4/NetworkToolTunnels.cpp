@@ -173,6 +173,32 @@ bool cSC4NetworkTool::TunnelInner(std::uint32_t key) const {
     return false;
 }
 
+bool cSC4NetworkTool::TunnelQuote(tTunnelQuote& out) {
+    if (!tunnelChosen_ || failureReason_ || tunnels_.size() != 1 || validSteps_ != totalSteps_) return false;
+    const tTunnel& tunnel = tunnels_[0];
+    const auto key = [&](int s) {
+        const SC4PointU& cell = cells_[steps_[static_cast<std::size_t>(s)].firstCell];
+        return Key(cell.x, cell.z);
+    };
+    out = {key(tunnel.startStep), key(tunnel.endStep), tunnel.startHeight, tunnel.endHeight, GetCostOfSolution()};
+    return true;
+}
+
+bool cSC4NetworkTool::TunnelStands(const tTunnelQuote& quote) {
+    INetworkToolHost* host = GetNetworkToolHost();
+    if (!host) return false;
+    const auto piece = [&](std::uint32_t key) {
+        return host->NetworkOccupantAt(key & 0xffff, key >> 16, kFlagForNetworkType[kNetworkRoad]);
+    };
+    cSC4NetworkOccupant* a = piece(quote.start);
+    cSC4NetworkOccupant* b = piece(quote.end);
+    cSC4NetworkOccupant* other = a ? host->TunnelOtherEnd(a) : nullptr;
+    const bool stands = a && b && other == b;
+    for (cSC4NetworkOccupant* held : {a, b, other})
+        if (held) held->Release();
+    return stands;
+}
+
 // Nothing is built unless the whole drag solved with the one tunnel asked for (InsertTunnelPieces would quietly leave it out), and
 // every cell that shares a corner the building would move can take it: the solve's corners, each entrance's four at its road
 // height with the two at its back a clearance higher, and the two one cell further back raised to them (InsertTunnelPiece).

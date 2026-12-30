@@ -1923,6 +1923,12 @@ int main() {
             int ZoneTypeAt(std::uint32_t x, std::uint32_t z) override { return zones.count(x | (z << 16)) ? 1 : 0; }
             bool LotBoundingRectAt(std::uint32_t x, std::uint32_t z, std::int32_t (&)[4]) override { return lots.count(x | (z << 16)) != 0; }
             void SetTerrainVertexHeight(std::int32_t vertex, float height) override { vertexHeights[vertex] = height; }
+            cSC4NetworkOccupant* TunnelOtherEnd(cSC4NetworkOccupant* portal) override {
+                auto* tunnel = dynamic_cast<cSC4NetworkTunnelOccupant*>(portal);
+                cSC4NetworkOccupant* other = tunnel ? tunnel->GetOtherEndOccupant() : nullptr;
+                if (other) other->AddRef();
+                return other;
+            }
             std::map<std::int32_t, float> flood;   // the water surface where it is not far below
             float WaterSurfaceAtVertex(std::int32_t x, std::int32_t z) override { auto it = flood.find(z * 41 + x); return it == flood.end() ? -1000.0f : it->second; }
             // a height solve that moves the corners the test names
@@ -1991,10 +1997,16 @@ int main() {
         CHECK(at(9, 8) == above && above->PieceId() == abovePiece && above->GetEdgeTypesFlag(kNetworkRoad) == aboveEdges);
         CHECK(height(5, 8) == 100.0f && height(6, 8) == 100.0f + 13.8f && height(7, 8) == 100.0f + 13.8f && height(8, 8) == 100.0f);
         CHECK(height(13, 9) == 100.0f + 13.8f && height(12, 9) == 100.0f + 13.8f && height(14, 9) == 100.0f);
-        // under water, along a column
+        tTunnelQuote quote;
+        CHECK(drag({4, 8}, {14, 8}, false) == kFailTunnelBlocked && !tool->TunnelQuote(quote));   // the entrances are taken
+        // under water, along a column: 8 steps past the first entrance at 100, 3 of them wet at 200, and the two approaches
         city.water = {key(20, 7), key(20, 8), key(20, 9)};
+        CHECK(drag({20, 2}, {20, 14}, false) == 0 && tool->TunnelQuote(quote));
+        CHECK(quote.start == key(20, 3) && quote.end == key(20, 13) && quote.startHeight == 100.0f && !tool->TunnelStands(quote));
+        CHECK(quote.cost == 7 * 100 + 3 * 200);   // the test's road cells cost nothing
         CHECK(drag({20, 2}, {20, 14}, true) == 0 && !at(20, 8));
         CHECK(dynamic_cast<cSC4NetworkTunnelOccupant*>(at(20, 3)) && dynamic_cast<cSC4NetworkTunnelOccupant*>(at(20, 13)));
+        CHECK(tool->TunnelStands(quote));
         // refused drags say why and leave pieces and ground as they are
         city.water = {key(34, 8)};
         const auto pieces = city.pieces;

@@ -47,6 +47,11 @@ constexpr std::uint32_t kBridgeRowScript = 0xebd0d36d, kBridgeRowId = 0xa0000, k
 // The sender classes of the command messages: a button, a slider or scroll bar.
 constexpr std::uint64_t kSenderButton = 0x287259f6, kSenderSlider = 0x887113a3;
 
+// Whether the city's money covers `cost`.
+bool Affords(INetworkToolUIHost* host, std::uint32_t cost) {
+    const std::int64_t funds = host ? host->Funds() : 0;
+    return !(funds < 0x100000000LL && (funds < 0 || static_cast<std::uint32_t>(funds) < cost));
+}
 void Play(const std::uint32_t* table, std::uint32_t type) {
     if (g_host && type < 13 && table[type] != 0) g_host->PlaySound(table[type]);
 }
@@ -160,6 +165,7 @@ void cSC4NetworkToolUI::AbortPlacement() {
 void cSC4NetworkToolUI::DoPlacement() {
     if (!placing_) return;
     CloseBridgeChooser();
+    if (tool_->TunnelDrag()) return PlaceTunnel();   // port (mod "roadtunnels")
     const bool paid = g_host && g_host->SpendFunds(static_cast<std::uint32_t>(tool_->GetCostOfSolution()));
     view_->ClearCostIndicator(paid);
     placing_ = false;
@@ -179,6 +185,31 @@ void cSC4NetworkToolUI::DoPlacement() {
             });
     }
     FinishPlacement(paid, false);
+}
+
+// port (mod "roadtunnels"): a tunnel drag is solved again and compared with what was shown, built, and charged only when the
+// pair stands, all in one step; it makes no neighbour connection, so nothing is asked in between.
+void cSC4NetworkToolUI::PlaceTunnel() {
+    const auto solve = [this](bool place) {
+        tool_->Reset();
+        tool_->SetPreferredBridge(preferredBridge_);
+        tool_->SetBridgeAltitudeOverride(bridgeAltitudeOverride_);
+        tool_->SetAnchorPoints(anchors_);
+        tool_->PlaceAllSegments(place, allowDiagonals_, false, networkType_);
+    };
+    solve(false);
+    tTunnelQuote now;
+    bool built = false;
+    if (tool_->TunnelQuote(now) && now == shownTunnel_ && Affords(g_host, static_cast<std::uint32_t>(now.cost))) {
+        solve(true);
+        built = tool_->TunnelStands(now);
+    }
+    const bool paid = built && g_host->SpendFunds(static_cast<std::uint32_t>(now.cost));
+    view_->ClearCostIndicator(paid);
+    placing_ = false;
+    if (Trace()) std::fprintf(stderr, "network ui: place tunnel, cost %d, built %d, paid %d\n", now.cost, built ? 1 : 0, paid ? 1 : 0);
+    if (paid) Play(kNetworkPlopSound, networkType_);
+    FinishPlacement(false, false);
 }
 
 void cSC4NetworkToolUI::FinishPlacement(bool paid, bool connect) {
@@ -249,6 +280,8 @@ bool cSC4NetworkToolUI::UpdatePreview() {
         failureText_.Copy(why);
         view_->SetCursorText(kNetworkToolCursorText, 0, nullptr, &failureText_, failure ? 1 : 0);
     }
+    shownTunnel_ = {};
+    if (ok && tool_->TunnelDrag()) tool_->TunnelQuote(shownTunnel_);
     cRZString costText;
     bool affordable = false;
     if (!ok) {
@@ -258,8 +291,7 @@ bool cSC4NetworkToolUI::UpdatePreview() {
         const std::uint32_t cost = static_cast<std::uint32_t>(tool_->GetCostOfSolution());
         view_->SetCostIndicator(cost);
         if (Trace()) std::fprintf(stderr, "network ui: shown, cost %u, \"%s\"\n", cost, failureText_.ToChar());
-        const std::int64_t funds = g_host ? g_host->Funds() : 0;
-        affordable = !(funds < 0x100000000LL && (funds < 0 || static_cast<std::uint32_t>(funds) < cost));
+        affordable = Affords(g_host, cost);
         SC4MakeMoneyString(static_cast<std::int64_t>(cost), costText);
     }
     OnChooser([costText](cIGZWin& chooser) {
