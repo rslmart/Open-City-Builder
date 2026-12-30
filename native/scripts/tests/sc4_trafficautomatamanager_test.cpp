@@ -15,6 +15,7 @@
 #include <string>
 #include <tuple>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <SDL.h>   // the stub clock (g_ticksNS) cRZTimer reads
@@ -1623,6 +1624,41 @@ int main() {
         host.cityOccupants.erase(&occupant);
         holder->Release();
         delete cityOccupant;
+    }
+
+    // ---------------------------------------------------------------- port: the surplus of a save with a higher limit leaves at load
+    for (int stored : {16, 8}) {   // 8 is today's limit: nothing may change
+        const auto stock = std::exchange(tuning.params.f000, 8);
+        auto* manager = new cSC4VehicleManager(&host);
+        manager->AddRef();
+        CHECK(manager->Init());
+        manager->SetMaxCount(stored);
+        PortMemoryOStream save;
+        CHECK(manager->Write(save));
+        PortMemoryIStream load(save.bytes().data(), save.bytes().size());
+        CHECK(manager->Read(load));
+        manager->SetMaxCount(4);   // the detail option at Medium takes nothing
+        FakeTrafficAutomaton cars[12];   // 0-7 road traffic, in turn on two cells; then a train, a dispatched, a street sim's and a driven car
+        for (int i = 0; i < 12; ++i) {
+            cars[i].flags = 2;
+            cars[i].position[0] = i % 2 ? 100.0f : 0.0f;
+            host.trafficAutomata[&cars[i]] = &cars[i];
+            manager->AddAutomaton(&cars[i]);
+        }
+        cars[8].populateLayer = 5;
+        cars[9].populateLayer = 0;
+        cars[10].flags |= 0x2000000;
+        cars[11].priority = 0xff;
+        manager->HandlePostCityInit();
+        int left[2] = {0, 0};
+        for (int i = 0; i < 8; ++i) left[i % 2] += cars[i].shutdowns == 0;
+        const int each = stored == 16 ? 2 : 4;
+        CHECK(left[0] == each && left[1] == each && manager->Automata().size() == std::size_t(2 * each + 4));
+        for (int i = 8; i < 12; ++i) CHECK(cars[i].shutdowns == 0);
+        manager->DestroyAutomata();
+        for (FakeTrafficAutomaton& car : cars) CHECK(car.refs == 1 && host.trafficAutomata.erase(&car) == 1);
+        manager->Release();
+        tuning.params.f000 = stock;
     }
 
     host.tuningHolder->Release();   // the test's own reference taken at the start

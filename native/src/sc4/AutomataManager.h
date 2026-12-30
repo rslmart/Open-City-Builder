@@ -811,6 +811,7 @@ public:
     void SetFallbackGroup(std::uint32_t group) { fallbackGroup_ = group; }
     void SetExemplarGroup(std::uint32_t group) { exemplarGroup_ = group; }
     std::uint32_t MaxCount() const { return maxCount_; }
+    std::uint32_t LoadedMaxCount() const { return loadedMaxCount_; }   // port: the limit in the save (0: not loaded); Init sets MaxCount again
     std::uint32_t MaxCountLimit() const { return maxCountLimit_; }
     float ViewRect(int index) const { return viewRect_[index]; }
     std::uint32_t LoadedFlag() const { return loadedFlag_; }
@@ -829,6 +830,7 @@ private:
 
     std::uint32_t maxCount_ = 0;             // +0x4c
     std::uint32_t maxCountLimit_ = 0;        // +0x50
+    std::uint32_t loadedMaxCount_ = 0;       // port
     bool postCityInitPending_ = false;       // +0x20
     bool initialized_ = false;               // +0x44
     std::uint32_t refCount_ = 0;             // +0x48
