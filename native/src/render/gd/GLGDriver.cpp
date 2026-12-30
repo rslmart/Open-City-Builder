@@ -1151,11 +1151,11 @@ struct cGLGDriver::Impl {
             NoErrors();
             if (at + count > cornerRoom) {
                 // What is there goes by the process, once in a while: Apple's OpenGL says that it has no copy from buffer to buffer.
-                std::vector<CardCorner> there(cornerRoom);
+                std::vector<CardCorner> there(std::min(at, cornerRoom));   // the rest is written over
                 if (!corners) glGenBuffers(1, &corners);
                 glBindBuffer(GL_ARRAY_BUFFER, corners);
-                if (cornerRoom != 0) glGetBufferSubData(GL_ARRAY_BUFFER, 0, GLsizeiptr(cornerRoom * sizeof(CardCorner)), there.data());
-                const std::size_t room = std::max(at + count, cornerRoom + cornerRoom / 2);
+                if (!there.empty()) glGetBufferSubData(GL_ARRAY_BUFFER, 0, GLsizeiptr(there.size() * sizeof(CardCorner)), there.data());
+                const std::size_t room = at + count + (at + count) / 4;   // what an edit adds finds its place
                 glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(room * sizeof(CardCorner)), nullptr, GL_STATIC_DRAW);
                 if (glGetError() != GL_NO_ERROR) return false;
                 if (!there.empty()) glBufferSubData(GL_ARRAY_BUFFER, 0, GLsizeiptr(there.size() * sizeof(CardCorner)), there.data());

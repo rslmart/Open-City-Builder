@@ -129,7 +129,7 @@ int main() {
         }
     });
     CHECK(lab.tape.indices.size() == 90 && lab.tape.states.size() == 1);   // the back is left out
-    CHECK(lab.cards.Bytes().pictures == 16u * 256 * 256 * 4 && lab.cards.Bytes().corners == 64 * sizeof(gd::CardCorner) - 4 * sizeof(gd::CardCorner));
+    CHECK(lab.cards.Bytes().pictures == 16u * 256 * 256 * 4 && lab.cards.Bytes().corners == 75 * sizeof(gd::CardCorner));   // and a quarter more room
     driver.Disable(gd::state::AlphaTest), driver.Disable(gd::state::CullFace);
 
     // The clamped edge: where the coordinate is 0 and where it is 1, a smooth reading takes half of its colour from beyond the picture, and that is

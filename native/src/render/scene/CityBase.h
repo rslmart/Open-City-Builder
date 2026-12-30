@@ -73,7 +73,7 @@ public:
     void AllStale() {
         for (Block& block : blocks_) block = {};
         std::ranges::fill(owner_, 0u);
-        pieces_.clear(), fresh_.clear(), runs_.clear(), olds_.clear(), free_.clear(), squares_.clear();
+        pieces_.clear(), fresh_.clear(), list_.clear(), runs_.clear(), olds_.clear(), free_.clear(), squares_.clear();
         end_ = loose_ = 0;
         cards_.BeginPictures();
         listed_ = false;
@@ -82,7 +82,7 @@ public:
     BaseGround ground;   // whoever compares it tells GroundChanged
     void Forget() {      // the city goes: nothing of it stays in the process either
         AllStale();
-        GiveBack(blocks_, owner_, squares_, pieces_, next_, fresh_, runs_, list_);
+        GiveBack(blocks_, owner_, squares_, pieces_, next_, fresh_, runs_, list_, nextList_);
         tape_ = {}, ground = {};
         side_ = 0;
         reach_ = {};
@@ -147,11 +147,11 @@ public:
     };
     Counts Count() const {
         Counts counts;
-        for (const Block& block : blocks_) counts.blocks += block.written, counts.things += block.things, counts.corners += block.corners, counts.processBytes += block.indices.capacity() * sizeof(std::uint32_t);
+        for (const Block& block : blocks_) counts.blocks += block.written, counts.things += block.things, counts.corners += block.corners;
         counts.olds = olds_.size(), counts.runs = runs_.size();
         for (const gd::CardRun& run : runs_) counts.indices += run.count;
         counts.processBytes += blocks_.capacity() * sizeof(Block) + owner_.capacity() * sizeof owner_[0] + (pieces_.capacity() + next_.capacity() + fresh_.capacity()) * sizeof(Piece) +
-                               list_.capacity() * sizeof list_[0] + tape_.corners.capacity() * sizeof(gd::CardCorner) + tape_.indices.capacity() * sizeof(std::uint32_t) +
+                               (list_.capacity() + nextList_.capacity()) * sizeof list_[0] + tape_.corners.capacity() * sizeof(gd::CardCorner) + tape_.indices.capacity() * sizeof(std::uint32_t) +
                                squares_.capacity() * sizeof squares_[0];
         counts.card = cards_.Bytes();
         return counts;
@@ -163,11 +163,11 @@ private:
         bool cut = false;             // not all of it is sent: it is not empty there, and is written down again once it is
         bool renewed = false;         // by the Update under way
         std::uint32_t place = 0, room = 0, corners = 0, things = 0;   // on the card
-        std::vector<std::uint32_t> indices;               // from its first corner on
+        std::uint32_t from = 0;       // on the tape, its first corner
     };
     struct Piece {   // what a thing draws in one pass with one state
         std::uint64_t order = 0;      // OrderOf
-        std::uint32_t block = 0, first = 0, count = 0;    // of the block's indices; count 0: as ever
+        std::uint32_t block = 0, first = 0, count = 0;    // indices: of the list, or of the tape until they are in it; count 0: as ever, and first is the thing
         std::uint32_t state = 0;
     };
     struct Old_ {
@@ -229,7 +229,7 @@ private:
         Block& block = blocks_[at];
         const int left = static_cast<int>(at) / across_ * kSide, top = static_cast<int>(at) % across_ * kSide;
         const int right = std::min(left + kSide, side_) - 1, bottom = std::min(top + kSide, side_) - 1;
-        const std::size_t firstCorner = tape_.corners.size(), firstIndex = tape_.indices.size();
+        const std::size_t firstCorner = tape_.corners.size();
         bool late = false;
         tape_.squares.clear();
         block.things = 0;
@@ -253,7 +253,7 @@ private:
                         }
                         tape_.refused += refused;
                         for (std::size_t i = runs; i < tape_.runs.size(); ++i)
-                            fresh_.push_back({static_cast<std::uint64_t>(pass), at, tape_.runs[i].first - static_cast<std::uint32_t>(firstIndex), tape_.runs[i].count, tape_.runs[i].state});
+                            fresh_.push_back({static_cast<std::uint64_t>(pass), at, tape_.runs[i].first, tape_.runs[i].count, tape_.runs[i].state});
                         late |= (says & kLate) != 0;
                         if ((says & kAgain) == 0) break;
                     }
@@ -262,8 +262,7 @@ private:
                     for (std::size_t i = begin; i < fresh_.size(); ++i) fresh_[i].order = OrderOf(static_cast<int>(fresh_[i].order), sort, depth, thing);
                 }
             }
-        block.indices.assign(tape_.indices.begin() + static_cast<std::ptrdiff_t>(firstIndex), tape_.indices.end());
-        for (std::uint32_t& index : block.indices) index -= static_cast<std::uint32_t>(firstCorner);
+        block.from = static_cast<std::uint32_t>(firstCorner);
         block.corners = static_cast<std::uint32_t>(tape_.corners.size() - firstCorner);
         block.cut = left < reach_.x0 || top < reach_.z0 || right > reach_.x1 || bottom > reach_.z1 || (reach_.x0 > 0 && left == reach_.x0) || (reach_.z0 > 0 && top == reach_.z0);
         block.stale = late;
@@ -296,7 +295,6 @@ private:
             block = {};
             block.renewed = true;
         }
-        std::erase_if(pieces_, [this](const Piece& piece) { return blocks_[piece.block].renewed; });
         bool room = true;
         std::size_t from = 0, corner = 0;   // of the tape: what waits to be put, and up to where
         std::uint32_t place = 0;
@@ -312,29 +310,56 @@ private:
             corner += block.corners;
         }
         put();
-        for (Block& block : blocks_) block.renewed = false;
         std::stable_sort(fresh_.begin(), fresh_.end(), Before);
-        next_.clear();
-        next_.reserve(pieces_.size() + fresh_.size());
-        std::merge(pieces_.begin(), pieces_.end(), fresh_.begin(), fresh_.end(), std::back_inserter(next_), Before);
-        pieces_.swap(next_);
-        fresh_.clear();
         std::erase_if(free_, [](const auto& hole) { return hole.second == 0; });
-        list_.clear(), runs_.clear(), olds_.clear();
-        for (const Piece& piece : pieces_) {
-            if (piece.count == 0) {
-                olds_.push_back({runs_.size(), piece.first, static_cast<int>(piece.order >> 60)});
-                continue;
-            }
-            const Block& block = blocks_[piece.block];
-            const bool joins = !runs_.empty() && runs_.back().state == piece.state && (olds_.empty() || olds_.back().at < runs_.size());
-            if (!joins) runs_.push_back({piece.state, static_cast<std::uint32_t>(list_.size()), 0});
-            runs_.back().count += piece.count;
-            for (std::uint32_t i = piece.first; i < piece.first + piece.count; ++i) list_.push_back(block.indices[i] + block.place);
-        }
-        if (tape_.corners.capacity() > (1u << 20) && tape_.corners.size() * 4 > tape_.corners.capacity()) GiveBack(tape_.corners, tape_.indices, fresh_, next_);   // all of a city: once
+        Merge();
+        for (Block& block : blocks_) block.renewed = false;
+        if (tape_.corners.capacity() > (1u << 20) && tape_.corners.size() * 4 > tape_.corners.capacity()) GiveBack(tape_.corners, tape_.indices, fresh_);   // all of a city: once
         listed_ = true;
         return room && (list_.empty() || cards_.List(list_));
+    }
+    // The pieces that stay and the fresh ones, in their order, and the list for the card. Of hundreds of thousands a few change: what stays goes over in stretches.
+    void Merge() {
+        next_.clear(), runs_.clear(), olds_.clear();
+        next_.reserve(pieces_.size() + fresh_.size());
+        nextList_.resize(list_.size() + tape_.indices.size());
+        std::uint32_t at = 0, from = 0, to = 0;   // in the new list; the stretch of the old one that waits for its copy, which ends there
+        const auto copy = [&] {
+            std::copy(list_.data() + from, list_.data() + to, nextList_.data() + at - (to - from));
+            from = to = 0;
+        };
+        const auto put = [&](Piece piece, bool fresh) {
+            if (piece.count == 0) {
+                olds_.push_back({runs_.size(), piece.first, static_cast<int>(piece.order >> 60)});
+                next_.push_back(piece);
+                return;
+            }
+            const bool joins = !runs_.empty() && runs_.back().state == piece.state && (olds_.empty() || olds_.back().at < runs_.size());
+            if (!joins) runs_.push_back({piece.state, at, 0});
+            runs_.back().count += piece.count;
+            if (fresh) {
+                copy();
+                const std::uint32_t shift = blocks_[piece.block].place - blocks_[piece.block].from;
+                for (std::uint32_t i = 0; i < piece.count; ++i) nextList_[at + i] = tape_.indices[piece.first + i] + shift;
+            } else {
+                if (piece.first != to) copy(), from = piece.first;
+                to = piece.first + piece.count;
+            }
+            piece.first = at;
+            at += piece.count;
+            next_.push_back(piece);
+        };
+        auto one = fresh_.cbegin();
+        for (const Piece& piece : pieces_) {
+            if (blocks_[piece.block].renewed) continue;
+            for (; one != fresh_.cend() && Before(*one, piece); ++one) put(*one, true);
+            put(piece, false);
+        }
+        for (; one != fresh_.cend(); ++one) put(*one, true);
+        copy();
+        nextList_.resize(at);
+        pieces_.swap(next_), list_.swap(nextList_);
+        fresh_.clear();
     }
     template <class... List>
     static void GiveBack(List&... lists) { (List().swap(lists), ...); }
@@ -348,7 +373,7 @@ private:
     std::vector<Block> blocks_;
     std::vector<std::uint32_t> owner_;   // by thing: its block, plus one
     std::vector<std::pair<std::uint32_t, std::uint32_t>> squares_;   // of the ground, and a block that lies on it
-    std::vector<std::uint32_t> wanted_, list_;
+    std::vector<std::uint32_t> wanted_, list_, nextList_;
     std::vector<Piece> pieces_, next_, fresh_;   // in their order; those of the blocks under way
     std::vector<gd::CardRun> runs_;
     std::vector<Old_> olds_;
