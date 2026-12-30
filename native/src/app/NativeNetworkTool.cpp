@@ -1,4 +1,3 @@
-#include "app/NativeMods.h"
 #include "app/NativeNetworkTool.h"
 #include "app/NativeNetworkManager.h"
 
@@ -14,6 +13,7 @@
 
 #include "app/NativeAudio.h"
 #include "app/NativeCityView.h"
+#include "app/NativeMods.h"
 #include "app/NativeZoneTool.h"
 #include "sc4/SurfaceWater.h"
 #include "sc4/AutoHelpers.h"
