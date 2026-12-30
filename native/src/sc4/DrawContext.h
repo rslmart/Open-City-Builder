@@ -342,6 +342,7 @@ public:
     void SetDriver(gd::cIGZGDriver* driver) { driver_ = driver; }                       // +0x40
     gd::cIGZGDriver* Driver() const { return driver_; }
     s3d::cS3DCamera* Camera() const { return camera_; }
+    cS3DVector3 Daylight() const { return {ambientLight_[0], ambientLight_[1], ambientLight_[2]}; }   // that it draws with while it is lit
     void SetRenderProperties(sc4::cSC4RenderProperties* properties) { renderProperties_ = properties; }   // +0x50
     void SetViewUtilities(IS4ViewUtilities* utilities) { viewUtilities_ = utilities; }   // +0x28
     // GOG Windows cSC43DRender::Init (0x007c6410) stores the graphic system's 0x0073283c view at +0x28 (i386 offsets); the
@@ -389,6 +390,7 @@ private:
     float ViewportUnitsPerWorld() const;  // +0x28 -> SC4ViewUtilities +0x15c
     const cS3DTransform& ViewForModel() const;
     void ApplyLighting(bool enable, const cS3DVector3& ambient);
+    void Multiply(float r, float g, float b, bool daylight);   // the driver's colours
     void ApplyMaterial(const s3d::cS3DMaterial& material, const s3d::SC4DrawAttributes& attributes, bool highlight,
                        const scene::MaterialTextures& textures);
     void ApplyHighlight(const s3d::cS3DMaterial& material, const s3d::SC4DrawAttributes& attributes, const scene::MaterialTextures& textures);

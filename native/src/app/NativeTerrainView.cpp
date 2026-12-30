@@ -26,6 +26,7 @@
 #include "app/NativeModelMaker.h"
 #include "app/NativeRenderProperties.h"
 #include "app/NativeUi.h"
+#include "render/gd/CityCards.h"
 #include "render/gd/IGZGDriver.h"
 #include "s3d/FSH.h"
 #include "gz/cGZPersistResourceManager.h"
@@ -689,6 +690,7 @@ void DrawTerrainViewTexturedQuad(SC4DrawContext& dc, std::uint32_t x, std::uint3
     sc4::TerrainSurfacePoint quad[4];
     const std::uint16_t* indices = g_terrainView->TexturedTerrainQuad(x, z, uvs, alpha, force, quad);
     if (!indices) return;
+    if (gd::cardTape) gd::cardTape->Ground(x, z);   // the mod "modernbase": what is written down now lies on this cell
     dc.SetIndexBuffer(6, indices);
     dc.SetVertexBuffer(0xb, 4, quad);
     dc.DrawPrimsIndexed(0, 0, 6);

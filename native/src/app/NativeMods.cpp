@@ -820,6 +820,11 @@ void RunModsDialog() {
     proc->Release();
 }
 
+bool ModernBaseOn() {
+    static const bool on = LoadChoices().on.count("modernbase") != 0;
+    return on;
+}
+
 bool BuiltinModOn(const char* key) {
     if (!gChoicesCached) {
         gCachedChoices = LoadChoices();

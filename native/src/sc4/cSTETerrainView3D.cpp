@@ -374,6 +374,7 @@ void cSTETerrainView3D::Shutdown() {                                            
 // ===============================================================================================================
 void cSTETerrainView3D::ObtainHeightFieldInfo(const TerrainRect& r) {                              // 0x100748eca
     Shared& s = S();
+    ++s.groundChanges;
     const float sea = SeaLevel();
     const std::int32_t vx = static_cast<std::int32_t>(s.vertexCountX), cz = static_cast<std::int32_t>(s.cellCountZ),
                        cx = static_cast<std::int32_t>(s.cellCountX);
@@ -849,6 +850,7 @@ void cSTETerrainView3D::GetViewCullingInfo(int* rowBegin, int* rowEnd, const std
 void cSTETerrainView3D::DoLighting() {                                                             // 0x100748b34
     if (lightingDone_) return;
     if (host_) host_->ApplyTerrainLighting(lightRect_);
+    ++S().groundChanges;
     LightBorderCliffs();
     lightingDone_ = true;
 }
@@ -1025,6 +1027,7 @@ bool cSTETerrainView3D::MarkSelected(std::pair<int, int> cell, const SelectionTe
 // ===============================================================================================================
 void cSTETerrainView3D::SetTriangleIndicesForCell(int z, int x) {                                  // 0x10074f376
     Shared& s = S();
+    ++s.groundChanges;
     CellTriangles(CellFlags(x, z), x, &s.allTriangleIndices[static_cast<std::size_t>(z) * s.numTriangleIndicesPerRow + static_cast<std::size_t>(x) * 6]);
 }
 
@@ -1277,6 +1280,7 @@ void cSTETerrainView3D::TakeGround() {
                 for (int x = tile.left; x <= std::min(tile.right, cellsX - 1); ++x) SetTriangleIndicesForCell(z, x);
     }
     news.any = false;
+    ++s.groundChanges;
     const bool moved = heights.left <= heights.right, wet = water.left <= water.right;
     if (moved) ObtainHeightFieldInfo(heights);
     if (wet) ObtainWaterSurfaceInfo(water);

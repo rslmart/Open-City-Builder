@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "gz/cIGZSerializable.h"
+#include "render/scene/BaseGround.h"
 #include "render/scene/GroundDrawing.h"
 #include "sc4/cSTETerrain.h"
 
@@ -303,6 +304,7 @@ public:
         std::vector<std::vector<int>> drawnTextures;   // by texture, for drawnType and drawnZoom
         int drawnType = -1, drawnZoom = -1;
         bool refill = false;                       // the arrays are to be filled from the live terrain again
+        std::uint32_t groundChanges = 1;           // counts what may have changed a height, a colour or a diagonal (BaseGround)
     };
     static Shared& S();
 
@@ -312,6 +314,25 @@ public:
     scene::TerrainState CityState(int zoom, int rotation);
     // The drawing's half, under the city lock: draw from this copy from now on, or (null) from the live terrain.
     void Follow(scene::GroundDrawing* ground);
+    // Mod "modernbase": brings `base` up to date and tells the points that are others now. The corners get their own colours, also where the terrain is
+    // out of view and its draw leaves them.
+    template <class Tell>
+    void CompareGround(scene::BaseGround& base, Tell&& tell) const {
+        Shared& s = S();
+        if (base.points.size() == s.points.size() && base.seen == s.groundChanges) return;
+        base.seen = s.groundChanges;
+        base.points.resize(s.points.size());
+        for (int z = 0, at = 0; z < static_cast<int>(s.vertexCountZ); ++z)
+            for (int x = 0; x < static_cast<int>(s.vertexCountX); ++x, ++at) {
+                const std::uint8_t* const own = Colours(x, z);
+                const scene::BaseGround::Point now{Altitude(x, z), {own[0], own[1], own[2]}, static_cast<std::uint8_t>((CellFlags(x, z) & 0x3000) != 0)};
+                scene::BaseGround::Point& point = base.points[static_cast<std::size_t>(at)];
+                if (now == point) continue;
+                point = now;
+                std::copy_n(own, 3, s.points[static_cast<std::size_t>(at)].diffuse);
+                tell(x, z);
+            }
+    }
     void TakeGround();                             // without the lock: what came into the copy goes into the arrays
     // With it, before a packet and after CityState: while the pipes are shown, what they look like in these cells and a few around them.
     // It returns the cells, tile by tile, whose look has changed: they are to be drawn again.

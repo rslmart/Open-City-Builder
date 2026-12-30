@@ -1381,13 +1381,14 @@ void ForgetModelMakerRender(const sc4::cSC43DRender* render) {
 void InstallModelMakerHosts(sc4::cSC43DRender& render) {
     g_render = &render;
     s3d::lookListener = nullptr;   // a tutorial city after another: the thread is hidden, the listener would be the last city's
+    static MoverModels moverModels;
     if (platform::SimThreadActive()) {
-        static MoverModels moverModels;
         MoverModels::followed = &FollowedAutomaton;
         CalloutView::viewPlace = [] { return g_render ? g_render->ViewPlace() : CalloutView::Place{}; };
         render.EnableMovers(moverModels);
-        s3d::lookListener = [](s3d::cIS3DModelInstance* model) { if (g_render) g_render->SceneModelChanged(model); };
     }
+    if (ModernBaseOn()) render.EnableBase(moverModels);
+    if (render.Statics()) s3d::lookListener = [](s3d::cIS3DModelInstance* model) { if (g_render) g_render->SceneModelChanged(model); };
     static ModelInstanceHost instanceHost;
     static PlaceableHost placeableHost;
     static ModelMakerHost makerHost;
@@ -1525,7 +1526,7 @@ void ReportModelMaker() {
 namespace native {
 namespace {
 TextureRelease<TextureRecords, LotTextures> g_textureRelease(g_textureRecords, g_lotTextures, g_sceneTextures, kLotTextureGroup);
-cStaticScene* CityStatics() { return CityRenderer() ? CityRenderer()->Statics() : nullptr; }
+cStaticScene* CityStatics() { return CityRenderer() && CityRenderer()->Movers() ? CityRenderer()->Statics() : nullptr; }
 }  // namespace
 void LoadWantedTextures() {
     platform::AssertCityOwner("LoadWantedTextures");
