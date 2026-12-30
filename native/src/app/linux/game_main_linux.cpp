@@ -2777,21 +2777,23 @@ void G2Base(std::istream& words) {
         const int times = std::max(30, std::atoi(name.c_str()));
         // update, draw: the base's own part; plot: the whole picture, processor; card: the same by the card's clock; whole: until the card is through.
         static const char* const kNames[] = {"update", "draw", "plot", "card", "whole"};
-        struct Way { const char* name; bool rests; int stale; int pictures; std::vector<double> of[std::size(kNames)]; int faults = 0; };   // stale: 0 nothing, 1 one block, 2 all
-        Way ways[] = {{"today", true, 0, times, {}}, {"base", false, 0, times, {}}, {"one", false, 1, times, {}}, {"all", false, 2, 10, {}}};
+        struct Way { const char* name; bool rests; int stale; int pictures; std::vector<double> of[std::size(kNames)]; int faults = 0; };   // stale: 0 nothing, 1 one block, 2 one with a new list, 3 all
+        Way ways[] = {{"today", true, 0, times, {}}, {"base", false, 0, times, {}}, {"one", false, 1, times, {}}, {"edit", false, 2, times, {}}, {"all", false, 3, 10, {}}};
         const scene::StaticPicture& sent = render->Statics()->drawing.link.Current().body;
         GLuint query = 0;
         glGenQueries(1, &query);
         std::uint32_t seed = 1;
+        base->AllStale();   // what is written after the next picture is what it shows
         G2Draw(*render, false);
         for (Way& way : ways)
             for (int turn = -3; turn < way.pictures; ++turn) {
-                if (way.stale == 2) base->AllStale();
-                if (way.stale == 1) {   // of the middle half of what is sent
-                    const auto within = [&seed](int from, int to) { seed = seed * 1103515245u + 12345u; return from + (to - from) / 4 + int((seed >> 16) % std::uint32_t(std::max(1, (to - from) / 2))); };
-                    const int last = static_cast<int>(sent.dimension) - 1;   // (the reach has no end once all of the city is sent)
-                    const int x = within(sent.reach.x0, std::min(sent.reach.x1, last)), z = within(sent.reach.z0, std::min(sent.reach.z1, last));
-                    base->ListChanged(std::uint32_t(x) * std::uint32_t(sent.dimension) + std::uint32_t(z));
+                if (way.stale == 3) base->AllStale();
+                if (way.stale == 1 || way.stale == 2) {   // one that the view shows, with things
+                    const std::uint32_t quadrants = std::uint32_t(sent.dimension) * std::uint32_t(sent.dimension);
+                    std::uint32_t at = 0;
+                    for (int tries = 0; tries < 100000 && (tries == 0 || !base->Holds(at)); ++tries) seed = seed * 1664525u + 1013904223u, at = (seed >> 8) % quadrants;
+                    base->ListChanged(at);
+                    if (way.stale == 2) base->ListAnew();
                 }
                 glFinish();
                 glBeginQuery(GL_TIME_ELAPSED, query);
@@ -2803,7 +2805,7 @@ void G2Base(std::istream& words) {
                 glGetQueryObjectui64v(query, GL_QUERY_RESULT, &card);
                 const auto& work = render->baseWork;
                 if (turn < 0) continue;
-                way.faults += (work.draws == 0) != way.rests || (way.stale != 0 && work.written == 0) || (way.stale == 0 && work.written != 0) || (way.stale == 1 && work.written != 1) || glGetError() != GL_NO_ERROR;
+                way.faults += (work.draws == 0) != way.rests || (way.stale != 0 && work.written == 0) || (way.stale == 0 && work.written != 0) || ((way.stale == 1 || way.stale == 2) && work.written != 1) || glGetError() != GL_NO_ERROR;
                 const double values[] = {work.updateMs, work.drawMs, plot, double(card) / 1e6, whole};
                 for (std::size_t v = 0; v < std::size(kNames); ++v) way.of[v].push_back(values[v]);
             }

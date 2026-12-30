@@ -63,7 +63,7 @@ struct Cards final : gd::ICityCards {
     std::vector<gd::CardCorner> corners;
     std::vector<std::uint32_t> list;
     std::vector<Drawn> drawn;
-    int begun = 0;
+    int begun = 0, lists = 0;
     bool full = false;
     std::uint64_t Serial() const override { return 1; }
     void Record(gd::CardTape* to) override { tape = to; }
@@ -74,7 +74,7 @@ struct Cards final : gd::ICityCards {
         std::copy_n(from, count, corners.begin() + static_cast<std::ptrdiff_t>(at));
         return true;
     }
-    bool List(const std::vector<std::uint32_t>& indices) override { return list = indices, true; }
+    bool List(const std::vector<std::uint32_t>& indices) override { return ++lists, list = indices, true; }
     void Look(const gd::CardMove&, const float (&)[3]) override {}
     void Draw(const gd::CardRun* runs, std::size_t count, const std::vector<gd::CardState>&) override {
         for (std::size_t i = 0; i < count; ++i)
@@ -252,8 +252,12 @@ void Reasons(bool records) {
     const auto written = [&city](std::size_t blocks) { return city.Same() && city.base.written == blocks; };
     CHECK(written(25) && written(0));
     SC43DGridElement& cell = *city.elements[0];
-    city.Change(cell);                          // its record is another
-    CHECK(written(1) && written(0));
+    city.Change(cell);                          // its record is another: other corners in their places, and the list on the card is still right
+    const int lists = city.cards.lists;
+    CHECK(written(1) && written(0) && city.cards.lists == lists);
+    City::LookOf(cell).picture += 7;            // another picture has another place in the order
+    city.Change(cell);
+    CHECK(written(1) && written(0) && city.cards.lists == lists + 1);
     city.Change(*city.elements[1]);
     CHECK(written(1) && written(0));
     city.Add(12, 12, 0, kPlain);                // one comes
