@@ -1551,14 +1551,10 @@ bool cSC4TrafficAutomaton::Read(cIGZIStream& stream) {
     stream.GetUint16(version);
     if (version != 2) return false;
     if (!cSC4Automaton::Read(stream)) return false;
-    if (leader_) {
-        cSC4Automaton* old = leader_;
-        leader_ = nullptr;
-        old->Release();
-    }
+    AdoptLeader(nullptr);
     void* rawLeader = nullptr;
     SC4ReadGZSerializable(stream, kAutomatonIid, &rawLeader, false);
-    leader_ = static_cast<cSC4Automaton*>(rawLeader);
+    AdoptLeader(static_cast<cSC4Automaton*>(rawLeader));
     std::uint32_t layer = 0;
     stream.GetUint32(layer);
     populateLayer_ = layer;

@@ -187,6 +187,8 @@ struct FakeTrafficAutomaton final : ITrafficAutomataAutomaton {
     bool detectCollisions = true;
     IAutomataAutomaton* leader = nullptr;
     IAutomataAutomaton* findLeaderResult = nullptr;
+    bool followed = true;
+    bool HasFollowers() const override { return followed; }
     int startTrips = 0, occupantRemovals = 0, pathSets = 0;
     bool startTripResult = true;
     std::uint32_t tripKey = 0;
@@ -1049,6 +1051,11 @@ int main() {
         follower->leader->AddRef();
         manager->RecalculateLeaders(automaton);
         CHECK(follower->leader == newLeader);
+        follower->SetLeader(automaton);
+        automaton->followed = false;            // nothing follows: the list is not walked
+        manager->RecalculateLeaders(automaton);
+        CHECK(follower->leader == automaton);
+        automaton->followed = true;
         automaton->findLeaderResult = nullptr;
         follower->SetLeader(automaton);
         manager->RemoveAutomaton(automaton, true);

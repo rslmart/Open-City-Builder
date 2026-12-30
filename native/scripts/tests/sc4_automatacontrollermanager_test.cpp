@@ -30,8 +30,10 @@ Occ* NewOcc(float x, float z) { auto* o = new Occ(x, z); o->AddRef(); return o; 
 
 struct Ctl : cSC4AutomataController {
     std::uint32_t type = kControllerTypeGenerator;
-    int shutdowns = 0, ticks = 0, timeChecks = 0, sourceChanges = 0, effectChecks = 0, viewChanges = 0;
+    int shutdowns = 0, ticks = 0, timeChecks = 0, sourceChanges = 0, effectChecks = 0, viewChanges = 0, removals = 0;
     bool tickable = true, expired = false;
+    void Spawned(IControllerAutomaton* a) { automata_.push_back(a); a->AddRef(); ++automataCount_; }   // as a generator adds one
+    bool HandleRemoveAutomaton(IControllerAutomaton* a) override { ++removals; return cSC4AutomataController::HandleRemoveAutomaton(a); }
     std::uint32_t GetControllerType() const override { return type; }
     bool Shutdown() override { ++shutdowns; return cSC4AutomataController::Shutdown(); }
     bool IsTickable() const override { return tickable; }
@@ -133,7 +135,15 @@ struct CtrlHost final : IAutomataControllerHost {
     float GroundHeight(float, float) override { return 0; }
     float CityWidth() override { return 1024.0f; }
     float CityDepth() override { return 1024.0f; }
-    IControllerQueue* GetQueue(cISC4Occupant*, bool) override { return nullptr; }
+    IControllerQueue* queue = nullptr;
+    IControllerQueue* GetQueue(cISC4Occupant*, bool) override { return queue; }
+    // as the real host: an automaton has a link once somebody was handed one (here: it is in `linked`)
+    std::set<void*> linked;
+    IControllerAutomaton* ExistingAutomatonLink(void* object) override {
+        return linked.count(object) ? static_cast<IControllerAutomaton*>(object) : nullptr;
+    }
+    int linksAsked = 0;
+    IControllerAutomaton* AutomatonLink(void* object) override { ++linksAsked; return static_cast<IControllerAutomaton*>(object); }
     void RegisterActiveController(void*) override {}
     bool BeginEffectQuery() override { return false; }
     bool IsEffectActive(std::uint32_t) override { return false; }
@@ -863,6 +873,32 @@ int main() {
         mgr->DoMessage(static_cast<cIGZMessage2*>(h));
         CHECK(mgr->GetControllerTime().time == 10.5f && static_cast<Ctl*>(s1)->timeChecks == 1);
         h->Release(); m->Release();
+    }
+
+    // ---- a removed automaton: let go from a queue and from a generator's list; one without a link is not looked for
+    {
+        Automaton queued, spawned, stranger;
+        Ctl* shopCtl = static_cast<Ctl*>(s1);
+        tControllerQInfo* line = mgr->GetControllerQInfo(b1, true);
+        ctrl.queue = line;
+        line->AddToQueue(&queued);
+        shopCtl->Spawned(&spawned);
+        const std::uint32_t listed = shopCtl->AutomataCount();
+        ctrl.linked = {&queued, &spawned};
+        auto* gone = Msg(kCtrlMsgAutomatonRemoved);
+        gone->SetData2(3);
+        const int removals = shopCtl->removals;
+        gone->SetVoid1(&stranger);
+        mgr->DoMessage(static_cast<cIGZMessage2*>(gone));
+        CHECK(shopCtl->removals == removals && ctrl.linksAsked == 0);
+        gone->SetVoid1(&queued);
+        mgr->DoMessage(static_cast<cIGZMessage2*>(gone));
+        CHECK(line->queue.empty() && queued.refs == 1);
+        gone->SetVoid1(&spawned);
+        mgr->DoMessage(static_cast<cIGZMessage2*>(gone));
+        CHECK(shopCtl->AutomataCount() == listed - 1 && spawned.refs == 1);
+        gone->Release();
+        ctrl.queue = nullptr;
     }
 
     // ---- occupant messages and groups

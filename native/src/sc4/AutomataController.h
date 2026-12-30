@@ -201,6 +201,8 @@ public:
     // automaton's IControllerAutomaton link. An automaton read from a save (interface 0xa9b40f05, the reference carries over)
     // or carried by a message becomes its link, and a link becomes the serializable object again for writing.
     virtual IControllerAutomaton* AutomatonLink(void* object) { return static_cast<IControllerAutomaton*>(object); }
+    // The link only if one was made already: lists and queues hold links, so an automaton without one is in none of them.
+    virtual IControllerAutomaton* ExistingAutomatonLink(void* object) { return AutomatonLink(object); }
     virtual const cIGZSerializable* AutomatonObject(IControllerAutomaton* link) { return reinterpret_cast<const cIGZSerializable*>(link); }
 };
 IAutomataControllerHost* AutomataControllerHost();

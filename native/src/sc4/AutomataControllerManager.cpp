@@ -672,7 +672,7 @@ bool cSC4AutomataControllerManager::DoMessage(cIGZMessage2* base) {
             return true;
         case kCtrlMsgAutomatonRemoved: {
             if (message->GetData2() != 3) return true;
-            IControllerAutomaton* automaton = message->GetVoid1() ? AutomataControllerHost()->AutomatonLink(message->GetVoid1()) : nullptr;
+            IControllerAutomaton* automaton = message->GetVoid1() ? AutomataControllerHost()->ExistingAutomatonLink(message->GetVoid1()) : nullptr;
             if (!automaton) return true;
             for (auto& node : controllers_) for (cSC4AutomataController* controller : node.second.controllers) controller->HandleRemoveAutomaton(automaton);
             return true;

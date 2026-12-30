@@ -106,6 +106,8 @@ public:
     virtual IAutomataAutomaton* FindLeader() = 0;                                 // 0x4d8
     virtual IAutomataAutomaton* Leader() const = 0;                               // +0xf0
     virtual void SetLeader(IAutomataAutomaton* leader) = 0;                       // +0xf0 (counted)
+    // Port: false only when no automaton has this one as its leader. A view that does not count says true.
+    virtual bool HasFollowers() const { return true; }
     // The dispatch route slots (Dispatch(automaton, ...) i386 0x000ce2f6).
     virtual void HandleDispatched(const cS3DVector3& position, cISC4Occupant* source) = 0;   // 0x2b8 (i386 0x15c)
     virtual std::deque<RouteData>* RouteDeque() = 0;                              // +0x368 (i386 +0x23c)
