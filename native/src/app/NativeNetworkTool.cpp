@@ -1,3 +1,4 @@
+#include "app/NativeMods.h"
 #include "app/NativeNetworkTool.h"
 #include "app/NativeNetworkManager.h"
 
@@ -349,6 +350,8 @@ public:
     bool ConfirmationDialog(const cIGZString& text) override { return nSC4UI::GenericConfirmationDialog(cRZString(""), text, nullptr, nullptr); }
     void PlayUISound(std::uint32_t sound) override { PlayGameSound(sound); }
     bool TerrainAllowsNetwork(std::uint32_t x, std::uint32_t z) override { sc4::cSTETerrain* t = Terrain(); return t && t->CellHasWater(x, z); }
+    bool TunnelsAnywhere() override { return native::BuiltinModOn("roadtunnels"); }
+    int ZoneTypeAt(std::uint32_t x, std::uint32_t z) override { return NativeZoneTypeAt(static_cast<int>(x), static_cast<int>(z)); }
     // The bridge solve: terrain vslot 0x48 / 0x44 and occupant manager vslot 0xa4 with the tool's cSC4NetworkORFilter.
     float CellMaxSurfaceLevel(std::uint32_t x, std::uint32_t z) override { sc4::cSTETerrain* t = Terrain(); return t ? t->GetMaxSurfaceLevel(x, z) : 0.0f; }
     void CellCornerAltitudes(std::uint32_t x, std::uint32_t z, float out[4]) override {

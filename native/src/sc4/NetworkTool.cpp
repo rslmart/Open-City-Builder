@@ -474,6 +474,13 @@ void cSC4NetworkTool::GetFailureReasonString(cIGZString& out) {
 void cSC4NetworkTool::GetFailureReasonString(std::uint32_t reason, cRZString& out) {
     out.Erase(0, 0xFFFFFFFFu);  // std::string::erase(0, npos)
     if (reason == 0) return;
+    static constexpr const char* kTunnelReasons[] = {   // port (mod "roadtunnels"): from kFailTunnelShort on
+        "Too short for a tunnel", "A tunnel must be straight", "The ends must be on dry land, away from the shore",
+        "Something is in the way of the entrance", "The ends are at too different heights", "Too near the city edge"};
+    if (const std::uint32_t tunnel = reason - static_cast<std::uint32_t>(kFailTunnelShort); tunnel < std::size(kTunnelReasons)) {
+        out.AssignFromCString(kTunnelReasons[tunnel]);
+        return;
+    }
     if (INetworkToolHost* host = GetNetworkToolHost()) {
         if (host->LoadString(kFailureReasonStringGroup, reason, out)) return;
     }
