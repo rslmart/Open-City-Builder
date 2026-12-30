@@ -4681,13 +4681,16 @@ int RunScenario(const std::string& path) {
             std::string rest; std::getline(words >> std::ws, rest);
             const std::string text = "Snow " + rest;
             std::printf("snow: %s\n", native::RunSnowCheat(text.c_str()) ? "done" : "no effects manager");
-        } else if (command == "viewdrag") {   // viewdrag CX0 CZ0 CX1 CZ1 STEPS [OVER]: the city view's own press / moves / release (in process, no
+        } else if (command == "viewdrag") {   // viewdrag CX0 CZ0 CX1 CZ1 STEPS [OVER [held]]: the city view's own press / moves / release (in process, no
             // input device) from cell CX0,CZ0 to CX1,CZ1, then OVER more steps past the end in the same direction before the release;
-            // a cell coordinate may be fractional (13.5: the grid line between cells 13 and 14, where a two-cell-wide pen centres)
+            // a cell coordinate may be fractional (13.5: the grid line between cells 13 and 14, where a two-cell-wide pen centres);
+            // `held` leaves the button down, for `key Escape`
             float cx0 = 0, cz0 = 0, cx1 = 0, cz1 = 0;
             int steps = 10, over = 0;
             words >> cx0 >> cz0 >> cx1 >> cz1 >> steps;
             if (!(words >> over)) over = 0;
+            std::string keep;
+            words >> keep;
             sc4::cSC4View3DWin* view = gAppWindow ? gAppWindow->View3D() : nullptr;
             if (!view) { std::printf("viewdrag: no city view\n"); continue; }
             const int vw = view->GetW(), vh = view->GetH();
@@ -4759,6 +4762,7 @@ int RunScenario(const std::string& path) {
                 { const native::ScriptFrames free; for (int i = 0; i < 3; ++i) { Frame(); Nap(); } }
                 WritePng(held);
             }
+            if (keep == "held") { std::printf("viewdrag: held\n"); continue; }
             const bool released = threaded ? post(kGZMsgMouseUpL, x, y, held) : view->GZOnMouseUpL(x, y, held);
             std::printf("viewdrag: released at %d,%d (%s)\n", x, y, released ? "taken" : "not taken");
         } else if (command == "tutorialfilter") {   // tutorialfilter X Y FLAGS: the city view's tutorial mouse filter at a view point (-1 press, 0 move, 1 release)
