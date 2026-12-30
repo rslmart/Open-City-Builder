@@ -5062,7 +5062,7 @@ int main() {
             for (int i = 0; i < 5 && places.draws == 0; ++i) places = look(false);
             CHECK(places.draws == 1 && places.card && places.corners == 6);
             view(0, 1);
-            CHECK(fromCard(look(true), 12));
+            CHECK(fromCard(look(true), 12) && driver.moved[0] == 0.0f && driver.moved[1] == 0.0f);   // by the camera of this view
             view(1, 1);
             CHECK(fromCard(look(true), 12));
             view(2, 1);
