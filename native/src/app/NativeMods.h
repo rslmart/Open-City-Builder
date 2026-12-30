@@ -42,6 +42,7 @@ bool NativeModsChangePairs();
 bool NativeSliderOn();
 bool NativeKeepsGameCapacities();
 bool NativeSetOldCity(bool foundedWithoutSlider);
+bool NativeCountLowerOn();   // Realistic City's setting realistic.countlower (sc4/TrafficSimulator.h CountLowerJobs)
 bool NativeEmptyBuildingsOn();   // Realistic City: abandoned buildings make the blocks around them less wanted (sc4/EmptyBuildings.h)
 bool NativeModsReadOnce(const cGZPersistResourceKey& key);   // our packed file's record is one to read once (mods::ReadOnce)
 bool NativeModsChangeCapacities();   // of zoned buildings (0x27812834) among them

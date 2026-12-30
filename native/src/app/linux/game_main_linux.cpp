@@ -2667,7 +2667,7 @@ bool ScriptCityVerb(const std::string& command) {
         "accidentcheck", "adlink", "advisorpopups", "alua", "bridgechoose", "brushtool", "cheat", "citydetail", "cmdtext", "command",
         "daynight", "defaultbrush", "demolish", "disaster", "disasterat", "dispatch", "dispatchat", "dispatchfigure", "establish", "floratool", "follow",
         "funding", "globaleffect", "growtract", "hour", "hover", "ignite", "levelcells", "lotfill", "lua", "mysimchangehouse", "mysimmovein", "mysimpanel",
-        "mysimtool", "netline", "netlotpothole", "netlotsverify", "netpreview", "open-city", "open-region", "pipeburst", "placelot",
+        "mysimtool", "netline", "netlotpothole", "netlotsverify", "netpreview", "open-city", "open-region", "outofwork", "pipeburst", "placelot",
         "plantwear", "polestyle", "powerfunding", "powerline", "puzzle", "querydump", "querymysim", "queryui", "redraw", "redrawcheck",
         "region-click", "regionview", "renderprop", "riot", "simpause", "simresume", "simspeed", "situations", "slua", "snow",
         "taxes", "terrainedit", "terraingrid", "terraintool", "toxic", "tutorialcheat", "tutorialend", "udi", "viewcmd", "zonealpha",
@@ -3604,6 +3604,11 @@ int RunScenario(const std::string& path) {
             std::string label;
             words >> label;
             native::NativeModeSplitReport(label.c_str());
+        } else if (command == "outofwork") {   // outofwork [X0 Z0 X1 Z1]: Realistic City's workers without a job (read-only)
+            int homes[4] = {};
+            const bool rect = static_cast<bool>(words >> homes[0] >> homes[1] >> homes[2] >> homes[3]);
+            const native::CityFigures own = native::g_shownCity.Take();
+            native::NativeOutOfWorkReport(sc4::cSC4View3DWin::ClockYear(own.year, own.startYear), rect ? homes : nullptr);
         } else if (command == "routeparity") {   // routeparity [N]: stored commuter routes searched again toward their destinations (read-only)
             int limit = 0;
             words >> limit;

@@ -3548,6 +3548,13 @@ void cSC4ViewInputControlQuery::GetBuildingOccupantTipInfo(cRZString& title, cRZ
         title = name;
     }
     GetBuildingOccupantHeadlines(occupant_, text);
+    if (!lot || !host->Routes()) return;   // port (mod "realistic"): a home's last line
+    SC4CellRect cells{};
+    lot->GetCellRect(cells);
+    if (const std::string line = host->Routes()->OutOfWork(cells.x0, cells.z0); !line.empty()) {
+        if (text.Strlen() != 0) text.AppendString(cRZString("\n"));
+        text.AppendString(cRZString(line.c_str()));
+    }
 }
 // @ 0x1002c5558 / 0x1002c55ae: the property's name, else the exemplar's localized name, else the plain property 0x20
 void cSC4ViewInputControlQuery::GetPropOccupantSummaryInfo(cRZString& title) {

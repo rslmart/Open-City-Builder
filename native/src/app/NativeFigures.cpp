@@ -41,9 +41,12 @@ std::string FigureName(FiguresHost& host, int figure, bool brief) {
         return text;
     }
     if (figure < 4) return host.Text(kTextGroup, figure == 1 ? kPeopleText : figure == 2 ? kMoneyText : kRatingText);
-    const std::string name = host.Text(kDemandTextGroup, kDemandNames[figure - 4].text);
+    const bool work = figure >= kFirstWorkFigure;   // the wealth in the words of the residents' demand: "Out of work (R-$)"
+    const std::string name = host.Text(kDemandTextGroup, kDemandNames[work ? figure - kFirstWorkFigure : figure - 4].text);
     const std::size_t open = name.rfind('('), close = name.rfind(')');
-    return brief && open != std::string::npos && close != std::string::npos && close > open ? name.substr(open + 1, close - open - 1) : name;
+    const std::string wealth = open != std::string::npos && close != std::string::npos && close > open ? name.substr(open + 1, close - open - 1) : name;
+    if (work) return "Out of work (" + wealth + ")";
+    return brief ? wealth : name;
 }
 
 std::string FigureText(FiguresHost& host, int figure, const CityFigures& now) {
@@ -53,6 +56,10 @@ std::string FigureText(FiguresHost& host, int figure, const CityFigures& now) {
         case 2: return host.Money(now.funds);
         case 3: return host.Number(now.mayorRating);
         default: {
+            if (figure >= kFirstWorkFigure) {
+                const int percent = now.outOfWork[figure - kFirstWorkFigure];
+                return percent < 0 ? std::string("-") : host.Number(percent) + " %";
+            }
             const auto* const at = std::find(std::begin(kShownDemands), std::end(kShownDemands), kDemandNames[figure - 4].demand);
             return host.Number(std::llround(now.demands[at - std::begin(kShownDemands)].value));
         }
@@ -134,8 +141,9 @@ private:
         width_ = list_ ? kFiguresListWidth : kFiguresWidth;
         int row = kTop;
         for (int i = 0; i < kFigureCount; ++i) {
-            const bool ticked = (choice_.ticks >> i & 1) != 0, shown = list_ || ticked;
-            Put(kFigureTick + i, list_, kPad, row + 2, kPad + 16, row + 18);
+            const bool there = work_ || i < kFirstWorkFigure;   // "Out of work" with the mod "realistic" only
+            const bool ticked = there && (choice_.ticks >> i & 1) != 0, shown = there && (list_ || ticked);
+            Put(kFigureTick + i, there && list_, kPad, row + 2, kPad + 16, row + 18);
             Put(kFigureName + i, shown, list_ ? kPad + 24 : kPad, row, width_ - kPad, row + kRow);
             Put(kFigureValue + i, !list_ && ticked, kPad, row, width_ - kPad, row + kRow);
             if (auto* box = As<gz::cIGZWinBtn>(kFigureTick + i, gz::kGZIID_cIGZWinBtn)) ticked ? box->ToggleOn() : box->ToggleOff();
@@ -153,6 +161,10 @@ private:
 
     void Tick() {
         const CityFigures now = host_.Shown();
+        if (const bool work = now.outOfWork[0] != -2; work != work_) {
+            work_ = work;
+            return Layout();   // which comes here again
+        }
         if (now.established != window_.IsVisible()) {
             now.established ? window_.ShowWindow() : window_.HideWindow();
             window_.InvalidateSelfAndParents();
@@ -160,7 +172,7 @@ private:
         Place();   // the view may have become smaller
         if (list_) return;
         for (int i = 0; i < kFigureCount; ++i) {
-            if (!(choice_.ticks >> i & 1)) continue;
+            if (!(choice_.ticks >> i & 1) || (i >= kFirstWorkFigure && !work_)) continue;
             std::string text = FigureText(host_, i, now);
             const std::uint32_t color = i == 2 && now.funds < 0 ? window_.MakeFillColor(0x77, 0, 0) : Ink();
             if (text == written_[i] && color == colors_[i]) continue;
@@ -173,7 +185,7 @@ private:
     FiguresHost& host_;
     FiguresChoice choice_;
     cRZCallbackTimer timer_;
-    bool list_ = false, dragging_ = false;
+    bool list_ = false, dragging_ = false, work_ = false;
     int width_ = kFiguresWidth, height_ = 0, grabX_ = 0, grabY_ = 0;
     std::string written_[kFigureCount];   // the numbers as the lines have them
     std::uint32_t colors_[kFigureCount] = {};
@@ -204,12 +216,12 @@ FiguresChoice ParseFigures(const std::string& line) {
     if (std::sscanf(line.c_str(), "%d %d %d %x%n", &open, &x, &y, &ticks, &used) != 4 || static_cast<std::size_t>(used) != line.size() ||
         (open != 0 && open != 1) || ticks >= 1u << kFigureCount)
         return choice;
-    return {open == 1, x, y, ticks};
+    return {open == 1, x, y, ticks ^ kWorkTicks};
 }
 
 std::string FormatFigures(const FiguresChoice& choice) {
     char line[64];
-    std::snprintf(line, sizeof line, "%d %d %d %x", choice.open ? 1 : 0, choice.x, choice.y, choice.ticks);
+    std::snprintf(line, sizeof line, "%d %d %d %x", choice.open ? 1 : 0, choice.x, choice.y, choice.ticks ^ kWorkTicks);
     return line;
 }
 

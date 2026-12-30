@@ -848,6 +848,11 @@ bool NativeEmptyBuildingsOn() {   // realistic.noempty=1: a setting for test run
     const auto setting = gCachedChoices.amounts.find("realistic.noempty");
     return setting == gCachedChoices.amounts.end() || setting->second != 1;
 }
+bool NativeCountLowerOn() {   // realistic.countlower=1, likewise: "Out of work" also counts the workers a lower-paid job would take
+    if (!BuiltinModOn("realistic")) return false;
+    const auto setting = gCachedChoices.amounts.find("realistic.countlower");
+    return setting != gCachedChoices.amounts.end() && setting->second == 1;
+}
 bool NativeModsReadOnce(const cGZPersistResourceKey& key) { return gReadOnce.count({key.type, key.group, key.instance}) != 0; }
 bool NativeModsChangeCapacities() {   // the slider replaces the only other mod that does
     return !gGameCapacities && std::any_of(gPairChanges.begin(), gPairChanges.end(), [](const auto& change) { return change.first.second == 0x27812834; });

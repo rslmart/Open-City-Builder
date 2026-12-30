@@ -148,6 +148,11 @@ int main() {
     other.Init();
     other.AddTravelPopulation(lot);
     CHECK(other.GetTravelPopulation(0x201) == 4);
+    other.Commute().made = true;   // port (mod "realistic"): the noted search goes with the people
+    other.SetState(kLotStateLivable, 0, 0);
+    CHECK(other.Commute().made);
+    other.SetState(kLotStateAbandoned, 0, 0);
+    CHECK(!other.Commute().made);
 
     // trips
     lot.SetState(kLotStateLivable, 0, 0);

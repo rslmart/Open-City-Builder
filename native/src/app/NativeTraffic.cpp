@@ -185,6 +185,7 @@ public:
     void* TrafficSource() override { return connection_; }
     std::list<cSC4TripData>* TripList(void*) override { return &connection_->GetTripDataList(); }
     void RefreshTrafficSource(void*) override { connection_->UpdateTrafficVolume(); }
+    CommuteNote* Commute(unsigned& wealths) override { wealths = 7; return &connection_->Commute(); }
     bool IsSameLot(ITrafficLot* other) override {
         auto* view = dynamic_cast<ConnectionSourceView*>(other);
         return view && view->connection_ == connection_;
@@ -207,6 +208,13 @@ public:
     void* TrafficSource() override { return lot_; }
     std::list<cSC4TripData>* TripList(void*) override { return &lot_->GetTripDataList(); }
     void RefreshTrafficSource(void*) override { lot_->UpdateTrafficVolume(); }
+    // a home's people are of one wealth (UpdateTrafficVolume); none in a lot whose people another lot counts
+    CommuteNote* Commute(unsigned& wealths) override {
+        wealths = 0;
+        for (int w = 0; w < 3 && !wealths && lot_->IsInLivableState() && !lot_->GetTravelDesignate(); ++w)
+            if (lot_->GetTravelPopulation(0x1010u + 0x10u * unsigned(w))) wealths = 1u << w;
+        return &lot_->Commute();
+    }
     void Location(int& x, int& z) override { lot_->GetLocation(x, z); }
     int ZoneType() override { return lot_->GetZoneType(); }
     bool HasRoadAccess() override { return lot_->HasRoadAccess(); }
@@ -325,6 +333,7 @@ public:
         return developer && developer->GetLot(x, z, false);
     }
     bool RouteBatches() override { return BuiltinModOn("routebatches"); }
+    bool CountLowerJobs() override { return NativeCountLowerOn(); }
     void PrepareLotLookup() override { lotLookup_ = ZoneDeveloper(); }
     bool LotRectAt(int x, int z, SC4RectInt32& rect, sc4::cISCPropertyHolder*& holder) override {   // no view, no reference: nothing changes
         cSC4Lot* lot = lotLookup_ ? lotLookup_->GetLot(x, z, false) : nullptr;

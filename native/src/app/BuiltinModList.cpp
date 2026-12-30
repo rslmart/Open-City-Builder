@@ -627,7 +627,8 @@ std::string FormatChoices(const Choices& choices) {
 
 namespace {
 // Realistic City's settings for test runs, by hand in mods.conf (the Mods window drops them when it saves): realistic.commute=MINUTES,
-// realistic.oldcurve=1 for the game's congestion curve on the roads too, and realistic.noempty=1 (NativeEmptyBuildingsOn).
+// realistic.oldcurve=1 for the game's congestion curve on the roads too, realistic.noempty=1 (NativeEmptyBuildingsOn) and
+// realistic.countlower=1 (NativeCountLowerOn).
 std::vector<Rule> WithLabSettings(std::vector<Rule> rules, const Choices& choices) {
     const auto setting = [&](const char* name) { const auto it = choices.amounts.find(name); return it == choices.amounts.end() ? 0.0 : it->second; };
     if (setting("realistic.oldcurve") == 1) std::erase_if(rules, [](const Rule& r) { return r.property == kRoadCurve; });

@@ -37,6 +37,9 @@ struct CityFigures {   // as it stands: no city
     bool missions = false;   // there is a situation manager; the seconds are its active situation's
     struct Demand { float min = 0, max = 0, value = 0; } demands[std::size(kShownDemands)];
     float missionLimit = 0.0f, missionRemaining = 0.0f;
+    // Realistic City: the workers without a job of those a job was searched for, by wealth, in per cent; -1 nobody searched for yet,
+    // -2 the mod is off.
+    int outOfWork[3] = {-2, -2, -2};
 };
 
 class ShownCity {

@@ -30,6 +30,7 @@
 #include "app/NativeSearch.h"
 #include "app/ShownCity.h"
 #include "sc4/DemandSimulator.h"
+#include "sc4/TrafficSimulator.h"
 #include "sc4/cSC4Demand.h"
 #include "app/NativeGamePause.h"
 #include "app/NativeMods.h"
@@ -303,6 +304,12 @@ void CopyCityFigures(native::CityFigures& out) {
     for (std::size_t i = 0; demands && i < std::size(native::kShownDemands); ++i)   // ours, "Figures", shows them without the thread too
         if (const cSC4Demand* demand = demands->CityDemand(native::kShownDemands[i]))
             out.demands[i] = {demand->QueryActiveDemandMin(), demand->QueryActiveDemandMax(), demand->QueryActiveDemandValue()};
+    if (auto* traffic = CityComponentAs<cSC4TrafficSimulator>(CityComponent::TrafficSimulator, kGZCLSID_cSC4TrafficSimulator);
+        out.established && traffic && traffic->RealisticJunctions()) {   // the mod "realistic"; summed once a month
+        const cSC4TrafficSimulator::OutOfWork& work = traffic->OutOfWorkShare();
+        for (std::size_t w = 0; w < 3; ++w)
+            out.outOfWork[w] = work.searched[w] ? static_cast<int>(std::llround(100.0 * double(work.failed[w]) / double(work.searched[w]))) : -1;
+    }
     if (platform::CityWorkerExists()) {   // only what is published is shown: with the city at hand a window asks its owner
         out.signsVisible = native::NativeSignsAndLabelsVisible();
         out.visualTimeMode = native::NativeVisualTimeMode();

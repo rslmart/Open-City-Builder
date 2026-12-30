@@ -68,6 +68,7 @@ public:
     void SetVisitedThisCycle(bool visited) override { flags_ = visited ? (flags_ | 1) : (flags_ & 0xfe); }
     bool GetIsActive() const override { return !((flags_ >> 1) & 1); }
     void SetIsActive(bool active) override { flags_ = active ? (flags_ & 0xfd) : (flags_ | 2); }
+    sc4::CommuteNote& Commute() { return commute_; }   // port (mod "realistic"): not saved
     std::list<cSC4TripData>& GetTripDataList() { return tripData_; }   // traffic source vslot 0x18 (i386 0x00606eea)
     // i386 0x0004d3b2: once per connection (the constructor marks it), the trips become the other side's last-cycle volumes
     // (properties 0xaa9ea81d + wealth, nine purposes each): missing counts are added to a kind-5 trip of that wealth and purpose
@@ -95,6 +96,7 @@ private:
     int otherX_ = 0, otherZ_ = 0;     // +0x50
     std::uint8_t flags_ = 0;          // +0x58
     std::list<cSC4TripData> tripData_;   // +0x60 (i386 +0x3c)
+    sc4::CommuteNote commute_;           // port (mod "realistic"): not saved
     bool trafficVolumeDirty_ = true;     // i386 +0x44
 };
 

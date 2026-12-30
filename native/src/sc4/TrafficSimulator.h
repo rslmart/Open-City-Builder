@@ -34,6 +34,7 @@
 #include "rz/cRZRandom.h"
 #include "rz/cRZTimer.h"
 #include "sc4/CommonIIDs.h"
+#include "sc4/CommuteNote.h"
 #include "sc4/DestinationMap.h"
 #include "sc4/LimitTimer.h"
 #include "sc4/MiscTypes.h"
@@ -190,6 +191,8 @@ public:
     virtual void* Building() { return nullptr; }                    // the lot's building occupant, as an identity only
     virtual void ClearTripFlag() {}                                 // flag 0x80 (FinishTripMap)
     virtual bool IsSameLot(ITrafficLot* other) { return other == this; }
+    // port (mod "realistic"): the source's note of its commuters, if it keeps one, and the wealths (bits 0..2) of those it has now
+    virtual CommuteNote* Commute(unsigned& wealths) { wealths = 0; return nullptr; }
     // lot slot 54 GetPopulations: occupant counts by developer type, one map per occupant group (none: empty)
     virtual void Populations(std::vector<std::map<std::uint32_t, std::uint16_t>>& out) { out.clear(); }
 };
@@ -221,6 +224,7 @@ public:
     // port (route batches): whether homes are searched in batches, asked when the city opens; then LotAt's lot (filter 0) by its
     // rectangle and property holder, in a call that changes nothing, after PrepareLotLookup and while the city stands still
     virtual bool RouteBatches() { return false; }
+    virtual bool CountLowerJobs() { return false; }   // port: the setting realistic.countlower, asked when a city is opened
     virtual void PrepareLotLookup() {}
     virtual bool LotRectAt(int x, int z, SC4RectInt32& rect, cISCPropertyHolder*& holder) {
         ITrafficLot* lot = LotAt(x, z, 0);
@@ -870,6 +874,10 @@ private:
 
     // ---- the live simulator ----
     class PathGraph;
+    class LowerGraph;   // port: realistic.countlower
+public:
+    struct OutOfWork { std::array<std::uint64_t, 3> searched{}, failed{}; };   // port: the city's own homes, by wealth
+private:
     friend class PathGraph;
     PathGraph* graph_ = nullptr;   // owned (TrafficCycle.cpp)
     cSC4PathFinder* pf_ = nullptr;      // outbound
@@ -948,6 +956,17 @@ private:
     bool continueSearch_ = false;
     std::array<TrafficStatsRow, 14> statsWork_{}, statsPublished_{};
     std::array<std::uint32_t, 5> roadLoadsWork_{}, roadLoads_{};
+    std::uint32_t roadCapacityWork_ = 0, roadCapacity_ = 0;   // port: the road cells that have a capacity, counted with them
+    // port (mod "realistic"), none of it saved
+    CommuteNote TallyCommuters(const std::list<cSC4TripData>& trips) const;
+    CommuteNote LastCommute(ITrafficLot& lot, unsigned& wealths) const;   // the note; without one, the groups as they are
+    void NoteCommute(ITrafficLot& source, const std::list<cSC4TripData>& trips);
+    void CountLower(ITrafficLot& source, const std::list<cSC4TripData>& trips, CommuteNote& note);
+    bool countLower_ = false;
+    LowerGraph* lowerGraph_ = nullptr;   // owned
+    std::uint32_t round_ = 1;            // rounds begun since the city was opened, and one
+    std::uint32_t shareMonth_ = ~0u;     // the month (of 30 days) outOfWork_ was summed in
+    OutOfWork outOfWork_;
     std::array<float, 14> statsCompare_{};
     std::array<std::uint32_t, 14> statsCount_{};            // the records behind each working row's sum (+0x6b4, +0x6e8)
     std::array<TransitSwitchStatsRow, 12> switchStatsWork_{}, switchStatsPublished_{};   // +0x578 / +0x31c
@@ -1057,6 +1076,12 @@ public:
         std::array<std::array<std::uint64_t, 3>, 3> byStrategy{};   // [strategy][0 routed, 1 any transit, 2 car]
     };
     ModeSplit CommuteModeSplit() const;
+    // port (mod "realistic"): who has no job, from each home's last finished search (sc4/CommuteNote.h); nothing with the mod off.
+    // The share's sums are made anew once a month, after a round's searches, or with `renew`.
+    const OutOfWork& OutOfWorkShare(bool renew = false);
+    std::string OutOfWorkLine(int x, int z);   // the query's line for the home on the cell; "" for anything else
+    // Kit verb `outofwork`: the counts, or with `homes` the line of every home whose lot touches the rectangle. Changes nothing.
+    void ReportOutOfWork(std::FILE* out, int year, const SC4RectInt32* homes);
     // The first LIMIT routed commuter trips the lots hold, each searched again with SetupTrip's commuter settings toward its own
     // destination by a separate path finder: how many come out with the same travel types and the same route. Changes nothing.
     struct RouteParityResult {
