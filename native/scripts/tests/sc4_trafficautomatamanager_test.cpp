@@ -26,6 +26,7 @@
 #include "sc4/SCProperty.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/TrafficAutomataManager.h"
+#include "sc4/NetworkTool.h"
 #include "sc4/VehicleManager.h"
 #include "sc4/PedestrianManager.h"
 
@@ -504,7 +505,7 @@ struct FakeTrafficOccupant final : ITrafficNetworkOccupant {
     std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
     std::uint32_t Release() override { ++releases; return static_cast<std::uint32_t>(--refs); }
     cISC4Occupant* AsOccupant() override { return &city; }
-    bool HasNetworkFlag(std::uint32_t flags) const override { return (networkFlags & flags) != 0; }
+    bool HasNetworkFlag(std::uint32_t flags) const override { return (networkFlags & flags) == flags; }
     bool HasAnyNetworkFlag(std::uint32_t flags) const override { return (networkFlags & flags) != 0; }
     void SetNetworkFlag(std::uint32_t flags) override { networkFlags |= flags; }
     void ClearNetworkFlag(std::uint32_t flags) override { networkFlags &= ~flags; }
@@ -518,7 +519,7 @@ struct FakeTrafficOccupant final : ITrafficNetworkOccupant {
     bool IsIntersection() const override { return false; }
     float GetAltitude(float, float) const override { return 0.0f; }
     void GetOccupiedCell(std::uint32_t& x, std::uint32_t& z) const override { x = 0; z = 0; }
-    bool IsOfType(std::uint32_t) const override { return false; }
+    bool IsOfType(std::uint32_t type) const override { return HasNetworkFlag(kFlagForNetworkType[type]); }
     bool IsUsable() const override { return true; }
 };
 
@@ -1124,11 +1125,50 @@ int main() {
         CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 2) == 2);
         CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 3) == 1);
         CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 4) == 7);
-        networkOccupant.networkFlags = 0x8;   // no flag 2 / 6 / 0 -> no network
-        CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 1) == -1);
+        networkOccupant.networkFlags = 0x8;   // flag 0 always matches
+        CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 1) == 0);
         networkOccupant.networkFlags = 0x0;
-        CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 1) == -1);
+        CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 1) == 0);
         CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 9) == -1);
+
+        // First segments of the shipped curves with the mod's x4 doubling of wanted cars.
+        const auto savedSpawnRecall = tuning.spawnRecall;
+        const struct {
+            eNetworkType type;
+            SC4Point firstStop;
+        } curves[] = {
+            {kNetworkStreet, {0.1f, 0.4f}}, {kNetworkRoad, {0.1f, 2.0f}},
+            {kNetworkHighway, {0.2f, 4.0f}},
+        };
+        for (const auto& curve : curves)
+            tuning.spawnRecall[curve.type].curve.SetResponseCurveData(
+                std::vector<SC4Point>{{0.0f, 0.0f}, curve.firstStop});
+        tuning.useRoadTypeForCarDensity = true;
+        const struct {
+            std::uint32_t flags;
+            int curve;
+            float wanted;
+        } pieces[] = {
+            {kFlagForNetworkType[kNetworkStreet], kNetworkStreet, 0.4f},
+            {kFlagForNetworkType[kNetworkRoad], kNetworkRoad, 2.0f},
+            {kFlagForNetworkType[kNetworkAvenue], kNetworkRoad, 2.0f},
+            {kFlagForNetworkType[kNetworkHighway], kNetworkHighway, 2.0f},
+            {kFlagForNetworkType[kNetworkGroundHighway], kNetworkHighway, 2.0f},
+            {kFlagForNetworkType[kNetworkOneWayRoad], kNetworkRoad, 2.0f},
+            {kFlagForNetworkType[kNetworkStreet] | kFlagForNetworkType[kNetworkAvenue], kNetworkRoad, 2.0f},
+            {kFlagForNetworkType[kNetworkStreet] | kFlagForNetworkType[kNetworkGroundHighway], kNetworkHighway, 2.0f},
+        };
+        for (const auto& piece : pieces) {
+            networkOccupant.networkFlags = piece.flags;
+            const int type = manager->ChooseNetworkTypeForPathType(&networkOccupant, 1);
+            CHECK(type == piece.curve);
+            CHECK(std::abs(tuning.spawnRecall[type].curve.GetOutputValue(0.1f) - piece.wanted) < 0.001f);
+        }
+        CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 2) == kNetworkRoad);
+        tuning.useRoadTypeForCarDensity = false;
+        CHECK(manager->ChooseNetworkTypeForPathType(&networkOccupant, 1) == kNetworkRoad);
+        networkOccupant.networkFlags = 0;
+        tuning.spawnRecall = savedSpawnRecall;
 
         // ---- RecallAutomatonFromNetwork (0x100114c6e) removes one matching automaton of the tile list
         TrafficTileInfo tile;

@@ -2,6 +2,7 @@
 // Every function follows the decompilation at the address in its comment; the ones that still depend on an unrecovered
 // neighbour are listed under PARTIAL in notes/ledger_pending/cSC4TrafficAutomataManager.txt.
 #include "sc4/TrafficAutomataManager.h"
+#include "sc4/NetworkTool.h"
 #include "platform/Unwired.h"
 #include "sc4/PathFinder.h"
 
@@ -576,11 +577,26 @@ void cSC4TrafficAutomataManager::GetOccupantTripEdgeDensity(ITrafficNetworkMapOc
     }
 }
 
+namespace {
+eNetworkType CarRoadPiece(ITrafficNetworkMapOccupant* occupant) {
+    for (const auto type : {kNetworkHighway, kNetworkGroundHighway, kNetworkAvenue, kNetworkRoad,
+                            kNetworkOneWayRoad, kNetworkDirtRoad, kNetworkStreet})
+        if (occupant->IsOfType(type)) return type;
+    return kNetworkRoad;
+}
+}  // namespace
+
 int cSC4TrafficAutomataManager::ChooseNetworkTypeForPathType(ITrafficNetworkMapOccupant* occupant,
                                                              std::uint32_t pathType) {
     // 0x100114de4
     if (!occupant) return -1;
     if (pathType - 1 < 2) {
+        if (pathType == 1 && AutomataTuning().useRoadTypeForCarDensity) {
+            const auto type = CarRoadPiece(occupant);
+            if (type == kNetworkHighway || type == kNetworkGroundHighway) return kNetworkHighway;
+            // Avenues keep the road curve so main roads do not look emptier.
+            return type == kNetworkStreet ? kNetworkStreet : kNetworkRoad;
+        }
         if (occupant->HasNetworkFlag(2)) return 2;
         if (occupant->HasNetworkFlag(6)) return 6;
         if (occupant->HasNetworkFlag(0)) return 0;
@@ -783,26 +799,26 @@ void cSC4TrafficAutomataManager::PopulateNetworkOccupant(ITrafficNetworkMapOccup
 //   PARTIAL: the layer-2 clock factor (tuning +0x178) and the player-drive path (vslot 0x34 and tuning +0x170) are not
 //   ported. The map test at 0x88 is IsIntersection: no car is spawned on an intersection tile.
 namespace {
-// SC4_SPAWNDEBUG: the car layers' spawn inputs per network type, summed over 5 s of real time: the summed edge density,
+// SC4_SPAWNDEBUG: car spawn inputs per physical road type, summed over 5 s of real time: the summed edge density,
 // the cell capacity, the curve's target and the smoothed and current automata counts of the occupants passed.
-void TraceSpawnInputs(int networkType, float total, float capacity, float desired, float smoothed, std::uint32_t count,
+void TraceSpawnInputs(ITrafficNetworkMapOccupant* occupant, float total, float capacity, float desired, float smoothed, std::uint32_t count,
                       float f0, float f4) {
     static const bool trace = std::getenv("SC4_SPAWNDEBUG") != nullptr;
     if (!trace) return;
     struct Sum { double n = 0, total = 0, capacity = 0, desired = 0, smoothed = 0, count = 0, under = 0; float f0 = 0, f4 = 0; };
-    static Sum sums[16];
+    static Sum sums[kNetworkTypeCount];
     static auto last = std::chrono::steady_clock::now();
-    Sum& s = sums[networkType & 15];
+    Sum& s = sums[CarRoadPiece(occupant)];
     s.n += 1; s.total += total; s.capacity += capacity; s.desired += desired; s.smoothed += smoothed; s.count += count;
     if (desired > 0.0f && smoothed / desired < f4) s.under += 1;
     s.f0 = f0; s.f4 = f4;
     const auto now = std::chrono::steady_clock::now();
     if (now - last < std::chrono::seconds(5)) return;
     last = now;
-    for (int t = 0; t < 16; ++t) {
+    for (std::uint32_t t = 0; t < kNetworkTypeCount; ++t) {
         Sum& v = sums[t];
         if (v.n == 0) continue;
-        std::fprintf(stderr, "spawn: net %d passes %.0f total %.3f capacity %.2f desired %.3f smoothed %.3f count %.3f under %.0f%% (f0 %.2f f4 %.2f)\n",
+        std::fprintf(stderr, "spawn: net %u passes %.0f total %.3f capacity %.2f desired %.3f smoothed %.3f count %.3f under %.0f%% (f0 %.2f f4 %.2f) piece\n",
                      t, v.n, v.total / v.n, v.capacity / v.n, v.desired / v.n, v.smoothed / v.n, v.count / v.n, 100.0 * v.under / v.n, v.f0, v.f4);
         v = Sum{};
     }
@@ -850,8 +866,9 @@ void cSC4TrafficAutomataManager::PopulateNetworkOccupant(ITrafficNetworkMapOccup
         auto& params = AutomataTuning().spawnRecall[networkType];
         float desired = params.curve.GetOutputValue(total / capacity);
         if (driving) desired = AutomataTuning().f21a74;   // i386 sTuningParams +0x170
-        TraceSpawnInputs(networkType, total, capacity, desired, smoothed,
-                         network->OccupantAutomataCount(occupant, pathType), params.f0, params.f4);
+        if (pathType == 1)
+            TraceSpawnInputs(occupant, total, capacity, desired, smoothed,
+                             network->OccupantAutomataCount(occupant, pathType), params.f0, params.f4);
         if (smoothed <= desired || (flags & 2) != 0) {
             if (!(desired > 0.0f && total > 0.01f && (flags & 1) == 0 && smoothed / desired < params.f4 &&
                   !network->OccupantIsIntersection(occupant) &&

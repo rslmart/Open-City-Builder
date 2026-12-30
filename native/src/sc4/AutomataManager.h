@@ -480,6 +480,7 @@ struct AutomataTuningGlobals {
     std::unordered_map<std::uint32_t, cSC4ResponseCurve> clockCurves;   // 0x100b21a80 PopulateLayer -> curve
     struct SpawnRecallParams { float f0 = 0.25f, f4 = 0.5f, f8 = 0.5f, fc = 0.5f; cSC4ResponseCurve curve; };
     std::unordered_map<std::int32_t, SpawnRecallParams> spawnRecall;    // 0x100b21ab0 network type -> params
+    bool useRoadTypeForCarDensity = false;     // Busier Streets, set with the mod's exemplar overrides at boot
 };
 
 // -------------------------------------------------------------------------------------------------------------------------

@@ -402,6 +402,9 @@ int main() {
         Choices busy;
         CHECK(BuildRecords(busy, automata.Source()).empty());   // off: no record of ours, the game's and a plugin's stand
         busy.on = {"busierstreets"};
+        auto defaults = BuildRecords(busy, automata.Source());
+        CHECK(Values(defaults, tuning, 0x4998c89f) == std::vector<double>{500});
+        CHECK(Values(defaults, tuning, 0x4998c904) == std::vector<double>{1024});
         for (const int amount : {1, 4, 8}) {
             busy.amounts["busierstreets"] = amount;
             std::map<Key, Record> out = BuildRecords(busy, automata.Source());
