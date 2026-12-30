@@ -119,7 +119,12 @@ struct FakeTrafficAutomaton final : ITrafficAutomataAutomaton {
         return false;
     }
     std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
-    std::uint32_t Release() override { return static_cast<std::uint32_t>(--refs); }
+    int* deletions = nullptr;   // set: the last Release deletes it, as the real one does
+    std::uint32_t Release() override {
+        const int left = --refs;
+        if (left == 0 && deletions) { ++*deletions; delete this; }
+        return static_cast<std::uint32_t>(left);
+    }
     bool Init() override { ++inits; return true; }
     bool Shutdown() override { ++shutdowns; return true; }
     IAutomataOccupant* Occupant() override { return &occupant; }
@@ -783,6 +788,7 @@ struct FakeTrafficHost final : IVehicleManagerHost {
     float ClockTimeMagnification() override { return magnification; }
     float AttractionCommotion(ITrafficNetworkMapOccupant* occupant) override { commotionAsked = occupant; return commotion; }
     ITrafficAutomataAutomaton* AsTrafficAutomaton(IAutomataAutomaton* automaton) override {
+        if (!dynamic_cast<ITrafficAutomataAutomaton*>(automaton)) return nullptr;   // reads the object, as the real host does
         auto it = trafficAutomata.find(automaton);
         return it == trafficAutomata.end() ? nullptr : it->second;
     }
@@ -1041,6 +1047,20 @@ int main() {
         manager->RemoveAutomaton(automaton, true);
         CHECK(follower->leader == nullptr);   // RecalculateLeaders ran through the traffic view
         newLeader->Release();
+
+        // ---- the list holds the removed car's last reference (with a follower, the follower one more)
+        for (const bool followed : {false, true}) {
+            int deletions = 0;
+            auto* car = new FakeTrafficAutomaton();
+            car->deletions = &deletions;
+            host.trafficAutomata[car] = car;
+            manager->AddAutomaton(car);
+            if (followed) follower->SetLeader(car);
+            car->Release();   // the creation reference, as CreateAutomaton and Dispatch drop it
+            manager->RemoveAutomaton(car, true);
+            CHECK(deletions == 1);
+            host.trafficAutomata.erase(car);
+        }
 
         // ---- HandleRemoveOccupant (0x100112074) drops the response entries that target the occupant
         auto* cityOccupant = new FakeCityOccupant();

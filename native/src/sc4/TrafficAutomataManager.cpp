@@ -1219,9 +1219,11 @@ void cSC4TrafficAutomataManager::RecalculateLeaders(ITrafficAutomataAutomaton* a
 
 bool cSC4TrafficAutomataManager::RemoveAutomaton(IAutomataAutomaton* automaton, bool force) {
     // 0x1001159c4
+    if (automaton) automaton->AddRef();   // a forced removal can drop the last reference before the leaders are redone
     const bool result = cSC4AutomataManager::RemoveAutomaton(automaton, force);
     ITrafficAutomataManagerHost* host = TrafficHostOrGlobal();
     if (host) RecalculateLeaders(host->AsTrafficAutomaton(automaton));
+    if (automaton) automaton->Release();
     return result;
 }
 
