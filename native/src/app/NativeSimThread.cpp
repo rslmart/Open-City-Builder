@@ -91,11 +91,11 @@ struct SimThreadHooks final : platform::CityWorkerHooks {
     // (sc4/ModelMaker.h): between two of its pieces a tick that is due goes first. After a turn the walk that takes the old models goes ahead of
     // the loader, but for the slice that the turn's picture waits for; so does a changed filter's, until the view has it (HoldsPicture).
     // A pass of the loader that has only come due does not follow another before a tick that is due: with a slice as long as the
-    // load thread's sleep the loader would else have the thread until the load is over.
+    // load thread's sleep the loader would else have the thread until the load is over. Not where the worker counts that itself (CityPace::lends).
     bool walked = false, passed = false;   // since the last tick
     bool loads = false;                    // HasWork's choice for Work: a tick may come due between the two
     bool LoaderHasWork() {
-        return NativeModelLoaderPiecesWaiting() && !(passed && NativeModelLoaderMsUntilPass() == 0.0 && CanTick() && MsUntilTick() <= 0.0);
+        return NativeModelLoaderPiecesWaiting() && !(passed && !platform::CityLockData().pace.lends && NativeModelLoaderMsUntilPass() == 0.0 && CanTick() && MsUntilTick() <= 0.0);
     }
     bool rests = false;                    // ... too
     bool HasWork() override {

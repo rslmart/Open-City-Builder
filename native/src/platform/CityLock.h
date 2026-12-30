@@ -76,6 +76,8 @@ constexpr double kStepMs = 1000.0 / 30.0;   // from one step's start to the next
 constexpr double kStepMaxMs = 100.0;   // ... and the longest, but for a step that costs more than half of it
 constexpr double kAskAgainMs = 250.0;  // from a dialog that could not come to the next try
 constexpr double kStepShare = 0.3;     // of the time, for the steps, while the simulation is behind its speed
+constexpr double kLentMs = 15.0;       // of waiting work in place of a tick: as long as a tick's budget, so the steps come no later for it ...
+constexpr int kLentMost = 3;           // ... and so many times one after the other
 
 // How the time is shared between the simulation's ticks and what is seen of the city, its steps (the animation). While the simulation is
 // behind, the next step comes when the last one is kStepShare of the time since it began, but never sooner than kStepMs nor later than
@@ -89,6 +91,9 @@ constexpr double kStepShare = 0.3;     // of the time, for the steps, while the 
 // does: if that one took another view, or another is asked for by then, the pace and the due tick come first, as after any slow step.
 // A step's cost is its own: what was made of the tools' events right ahead of it (a click, a call, a whole auto save) only counts as time that the
 // ticks did not have, so that a due one goes first (MakeStep).
+// While the simulation keeps up (a pause, a slower speed) and a step costs more than kStepMs, the steps follow each other with one tick between,
+// and work that waits (the model loader's) would have no time but the steps' own. Such a tick has only idle rounds to fill its budget with, so
+// the work takes its place three times of four (CityPace::lends). A tick with work of its own, a press and a step that is asked for lend nothing.
 // Read and changed with the city lock held.
 struct CityPace {
     bool behind = false;
@@ -97,6 +102,9 @@ struct CityPace {
     bool served = false;                  // the last step made what was asked for (stepAsked): the next that is asked for waits for its time (StepAtOnce)
     bool left = false;                    // this step could not make it (AskCityStep's caller): it still may come at once
     bool holds = false;                   // the last step's view is not shown yet: the next step comes at the shortest and ahead of a tick
+    bool lends = false;                   // the work that is asked for now would take a tick's place: it need not let a due one go first
+    int lent = 0;                         // ticks that it has taken one after the other
+    double lentMs = 0;                    // ... and its time since the last step
     double stepAt = 0, every = kStepMs;   // the last step's start as planned; from there to the next while behind
     void StepOver(double start, double now, bool isBehind, bool held = false) {
         const bool early = std::exchange(holds, false);           // it came for the view of the one before
@@ -108,6 +116,11 @@ struct CityPace {
         holds = held && !early;
         slow = cost > kStepMs || held;
         ticked = pressed = false;
+        lentMs = 0;
+    }
+    void Lent(double ms) {   // a piece of work was made in a tick's place
+        lentMs += ms;
+        if (lentMs >= kLentMs) ticked = true, ++lent;
     }
     double Next() const { return stepAt + (behind && !pressed && !holds ? every : kStepMs); }
 };
@@ -350,6 +363,7 @@ inline void RunWorker() {
         const bool stepDue = s.mode == SimThreadMode::Normal && !stands && s.cityUp &&   // also while the simulation is paused
                              (StepAtOnce(s) || (PerfNowMs() >= s.pace.Next() && (s.pace.pressed || !s.hooks->HoldsSteps())));
         const bool tickFirst = stepDue && !s.pace.ticked && !s.pace.holds && (s.pace.slow || StepAtOnce(s)) && s.hooks->CanTick() && s.hooks->MsUntilTick() <= 0.0;
+        s.pace.lends = tickFirst && !s.pace.pressed && !StepAtOnce(s) && s.pace.lent < kLentMost && !s.hooks->Behind();
         if (s.mode == SimThreadMode::Lockstep) {
             if (s.lockstepRequests > lockstepSeen) {
                 lockstepSeen = s.lockstepRequests;
@@ -368,9 +382,10 @@ inline void RunWorker() {
             MakeStep(s);
             Give(s);
             continue;
-        } else if (!stands && !tickFirst && s.hooks->HasWork()) {   // ahead of the ticks, as when it was one piece; the main thread gets in between two
+        } else if (!stands && (!tickFirst || s.pace.lends) && s.hooks->HasWork()) {   // ahead of the ticks, as when it was one piece; the main thread gets in between two
             s.hooks->Work();
             s.hooks->EndPart();
+            if (s.pace.lends) s.pace.Lent(PerfNowMs() - s.workerAcquiredAt);
             if (s.pace.pressed) s.pace.slow = true;   // it took a drag's time between two steps, which was the tick's
             Give(s);
             continue;
@@ -382,6 +397,7 @@ inline void RunWorker() {
                 s.ticksDone.fetch_add(1, std::memory_order_relaxed);
                 s.pace.behind = s.hooks->Behind();
                 s.pace.ticked = true;
+                s.pace.lent = 0;
                 if (days) {   // counted before the lock goes: a later day wait must not see this day as its own
                     std::lock_guard lock(s.progressMutex);
                     s.days += days;
