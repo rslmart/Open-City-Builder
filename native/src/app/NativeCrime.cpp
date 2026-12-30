@@ -196,10 +196,7 @@ public:
         auto* lots = CityAs<cSC4ZoneDeveloper>(CityComponent::ZoneDeveloper);
         return LotView(lots ? lots->GetLot(x, z, false) : nullptr);
     }
-    bool HotspotsOn() override {
-        static const bool control = std::getenv("SC4_CRIME_CONTROL") != nullptr;
-        return BuiltinModOn("realistic") && !control;
-    }
+    bool HotspotsOn() override { return BuiltinModOn("realistic"); }
     ICrimeLot* RandomHotspotLot(ICrimeLot* best) override {
         auto* lots = CityAs<cSC4ZoneDeveloper>(CityComponent::ZoneDeveloper);
         auto* lot = lots ? lots->GetRandomLot(&random_) : nullptr;

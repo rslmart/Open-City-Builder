@@ -307,6 +307,25 @@ int main() {
     CHECK(sim.GetCrimeGrid()->GetGridData()[0][0] == 0);
     CHECK(sim.CurrentStep() == cSC4CrimeSimulator::kIdle);
 
+    // Clip the ring at the lower edge and upper corner, retaining the in-city diagonals.
+    {
+        FakeLot boundary;
+        auto* grid = const_cast<cSC4SimGrid<std::uint8_t>*>(sim.GetCrimeGrid());
+        auto& cells = grid->GetGridData();
+        boundary.x0 = boundary.x1 = 0;
+        boundary.z0 = boundary.z1 = 6;
+        cells[0][3] = 4;
+        cells[1][2] = 7;
+        cells[2][3] = 11;   // beyond the ring
+        CHECK(sim.HotspotScore(&boundary) == 2 * 4 + 7);
+        boundary.x0 = boundary.x1 = boundary.z0 = boundary.z1 = 15;
+        cells[7][7] = 5;
+        cells[6][6] = 8;
+        cells[5][7] = 13;   // beyond the ring
+        CHECK(sim.HotspotScore(&boundary) == 2 * 5 + 8);
+        grid->SetTractValues(0);
+    }
+
     // lot bits: zone 1/2 -> bits, wealth table, building class/subclass
     lot.cx = lot.cz = 4;
     host.zones[{4, 4}] = 5;   // 1-based zone type 5 -> bit 2

@@ -450,6 +450,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "A highway ramp of one lane carries 1,200 cars instead of 4,000, and where a highway crosses a road on a bridge each has its "
          "own traffic, for routes and jams; the figures shown there are for both. Roads filled beyond their capacity get much slower, and a trip to work or with freight may take up to 7 minutes instead of 6. "
          "An abandoned building makes the blocks around it less wanted, more so the longer it stands empty, until it is used again or demolished. "
+         "Crime gathers in hot spots, and a police station helps most when it stands near one. "
          "Pointing at a road names its junction. Schools, "
          "hospitals, landmarks, power plants and other placed buildings offer jobs in realistic numbers, and every building's jobs of each wealth reach the commute. The slider does the same for zoned "
          "buildings by their size: fewer people in low- and medium-wealth homes, more jobs in offices and industry; above 0% it "
