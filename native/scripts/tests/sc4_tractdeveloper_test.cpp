@@ -255,6 +255,8 @@ struct FakeGrowthDeveloper : IGrowthDeveloperApi {
 };
 
 struct FakeLotHost : ILotHost {
+    int spare = 0, spareAsks = 0;
+    int SpareLimit() override { ++spareAsks; return spare; }
     LotBuildingProfile profile;
     int day = 100;
     std::uint8_t zone = 2;
@@ -442,7 +444,9 @@ struct FakeHost : ITractDeveloperHost {
     std::uint8_t PoweredAt(int, int) override { return 2; }
     bool FireProtectedAt(int, int) override { return true; }
     std::int16_t ParkEffectAt(int, int) override { return 1; }
-    bool HasTripLengthAt(int, int) override { return true; }
+    bool trip = true;
+    int tripAsks = 0;
+    bool HasTripLengthAt(int, int) override { ++tripAsks; return trip; }
     int demolitions = 0;
     void DemolishLots(const std::list<cRZAutoRefCount<cSC4Lot>>& lots, std::uint32_t) override {
         demolitions += static_cast<int>(lots.size());
@@ -1563,6 +1567,41 @@ void TestUpdatePopulation() {
     host.growthDeveloper.desirability.cells[{1, 1}] = 50;
     developer.UpdatePopulation(grow);
     CHECK(lot->GetPopulation(0x1010) == 9);
+    // Realistic City: a home the limit spares holds the share of its people with a job while its commute fails
+    host.growthDeveloper.wealth = 1;
+    host.growthDeveloper.desirability.cells[{1, 1}] = 46;   // the building's 5.52
+    host.trip = false;
+    developer.UpdatePopulation(grow);
+    CHECK(lot->GetPopulation(0x1010) == 6);                 // no note: the game's rule
+    lot->Commute().made = true;
+    lot->Commute().workers[0][CommuteNote::kJobInCity] = 80;
+    lot->Commute().workers[0][CommuteNote::kNoJob] = 20;
+    lotHost.spareAsks = host.tripAsks = 0;
+    developer.UpdatePopulation(grow);                       // the mod off: one question, the game's rule
+    CHECK(lot->GetPopulation(0x1010) == 6 && lotHost.spareAsks == 1 && host.tripAsks == 0);
+    lotHost.spare = 25;
+    for (int month = 0; month < 2; ++month) {
+        developer.UpdatePopulation(grow);
+        CHECK(lot->GetPopulation(0x1010) == 4);             // 5.52 x 0.8, rounded after
+    }
+    host.growthDeveloper.desirability.cells[{1, 1}] = 90;
+    developer.UpdatePopulation(grow);
+    CHECK(lot->GetPopulation(0x1010) == 4);                 // no rise while it fails
+    host.trip = true;
+    developer.UpdatePopulation(grow);
+    CHECK(lot->GetPopulation(0x1010) == 11);                // the ordinary 10.8
+    // a job lot beside it, its note without workers: as ever
+    lotHost.profile.capacities = {{{0x3110, 12}}};
+    cSC4Lot* shop = AddLot(host, 6, 4, 1, 1, 0);
+    shop->SetBuildingType(0x1234);
+    shop->SetState(kLotStateUnderConstruction, 1, 0);
+    shop->SetState(kLotStateLivable, 1, 0);
+    shop->Commute().made = true;
+    host.trip = false;
+    host.growthDeveloper.developerType = 0x3110;
+    host.growthDeveloper.desirability.cells[{1, 1}] = 46;
+    developer.UpdatePopulation(grow);
+    CHECK(shop->GetPopulation(0x3110) == 6);
     developer.Shutdown();
     SetLotHost(nullptr);
     SetTractDeveloperHost(nullptr);

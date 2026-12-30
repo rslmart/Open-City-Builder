@@ -853,6 +853,11 @@ bool NativeCountLowerOn() {   // realistic.countlower=1, likewise: "Out of work"
     const auto setting = gCachedChoices.amounts.find("realistic.countlower");
     return setting != gCachedChoices.amounts.end() && setting->second == 1;
 }
+int NativeSpareLimit() {   // realistic.sparelimit=PERCENT, likewise: 25 when not given, 0 for the game's rule
+    if (!BuiltinModOn("realistic")) return 0;
+    const auto setting = gCachedChoices.amounts.find("realistic.sparelimit");
+    return setting == gCachedChoices.amounts.end() ? 25 : static_cast<int>(std::clamp(setting->second, 0.0, 100.0));
+}
 bool NativeModsReadOnce(const cGZPersistResourceKey& key) { return gReadOnce.count({key.type, key.group, key.instance}) != 0; }
 bool NativeModsChangeCapacities() {   // the slider replaces the only other mod that does
     return !gGameCapacities && std::any_of(gPairChanges.begin(), gPairChanges.end(), [](const auto& change) { return change.first.second == 0x27812834; });

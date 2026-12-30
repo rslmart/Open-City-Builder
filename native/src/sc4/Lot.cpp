@@ -620,6 +620,18 @@ bool cSC4Lot::HasJobAccess() const {
     return false;
 }
 
+float cSC4Lot::SparedShare() const {
+    const int limit = g_lotHost ? g_lotHost->SpareLimit() : 0;
+    if (limit <= 0 || !commute_.made) return -1.0f;
+    std::uint64_t searched = 0, failed = 0;
+    for (const auto& w : commute_.workers) {
+        searched += std::uint64_t(w[CommuteNote::kJobInCity]) + w[CommuteNote::kJobOutside] + w[CommuteNote::kNoJob];
+        failed += w[CommuteNote::kNoJob];
+    }
+    if (!searched || failed * 100 > searched * std::uint64_t(limit)) return -1.0f;
+    return static_cast<float>(searched - failed) / static_cast<float>(searched);
+}
+
 void cSC4Lot::UpdateTrafficVolume() {
     ILotHost* host = g_lotHost;
     if (!host) return;

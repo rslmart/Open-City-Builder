@@ -44,9 +44,12 @@ public:
     void ExemplarJobs(const cSC4Lot&, float*) override {}
     bool ExemplarProperty(const cSC4Lot&, std::uint32_t, std::int32_t&) override { return false; }
     bool PowerRequirementExceeded(const cSC4Lot&, const LotBuildingProfile&, bool& available) override { available = false; return false; }
-    bool TrafficHasJobAccess(const cSC4Lot&, int) override { return false; }
+    bool TrafficHasJobAccess(const cSC4Lot&, int) override { return jobAccess; }
     void NeighborLots(const cSC4Lot&, int, std::vector<cSC4Lot*>&) override {}
     void GetLotOccupants(const cSC4Lot&, std::vector<cIGZUnknown*>&) override {}
+    int spare = 0, spareAsks = 0;
+    int SpareLimit() override { ++spareAsks; return spare; }
+    bool jobAccess = false;
     bool road = false;
     bool RoadAccessCells(const cSC4Lot&, int) override { return road; }
     bool IsFerryTerminal(const cSC4Lot&) override { return false; }
@@ -129,7 +132,8 @@ public:
     bool CheatIgnorePlumbing() override { return false; }
     bool IsPowered(int, int) override { return powered; }
     bool IsCellWatered(int, int) override { return true; }
-    std::uint8_t TripLengthAt(int, int) override { return 1; }
+    std::uint8_t trip = 1;
+    std::uint8_t TripLengthAt(int, int) override { return trip; }
     void CellWidths(float& x, float& z) override { x = z = 16.0f; }
     std::int32_t SimDateNumber() override { return 500; }
     bool CityHasJobs() override { return true; }
@@ -359,6 +363,46 @@ int main() {
         CHECK(dev->TestTravel(*work, shop, 20, 20) && count() == 0);
         CHECK(lotHost.jobQuestions == 0);
         work->Release();
+        lotHost.profile = nullptr;
+    }
+    {   // Realistic City: a home's failed commute counts only when more than the limit of its workers are without a job
+        BuildingProfile house{};
+        house.purpose = 1;
+        house.wealth = 1;
+        lotHost.profile = &house;
+        lotHost.road = lotHost.jobAccess = true;
+        cSC4Lot* home = MakeLot(24, 20, 1);
+        home->SetBuildingType(1);
+        home->UpdateRoadAccess();
+        home->SetState(3, 1, 0);
+        daily.trip = 0;
+        auto count = [&] {
+            std::uint32_t value = 0;
+            cSCPropertyHelp::GetPropertyValue(&home->Properties(), kLotPropTravelCounter, value);
+            return value;
+        };
+        auto note = [&](std::uint32_t nojob) {
+            CommuteNote& n = home->Commute();
+            n = {};
+            n.made = true;
+            n.workers[0][CommuteNote::kJobInCity] = 90 - nojob;
+            n.workers[0][CommuteNote::kJobOutside] = 10;
+            n.workers[0][CommuteNote::kNoJob] = nojob;
+            n.workers[0][CommuteNote::kNotSearched] = 50;   // not counted either way
+        };
+        lotHost.spare = 25;
+        CHECK(dev->TestTravel(*home, house, 24, 20) && count() == 1);   // no note: the game's rule
+        note(25);
+        CHECK(dev->TestTravel(*home, house, 24, 20) && count() == 0);   // at the limit: spared
+        note(26);
+        CHECK(dev->TestTravel(*home, house, 24, 20) && count() == 1);
+        note(25);
+        lotHost.spare = 0;                                              // the mod off: one question, then the game's rule
+        lotHost.spareAsks = 0;
+        CHECK(dev->TestTravel(*home, house, 24, 20) && count() == 2 && lotHost.spareAsks == 1);
+        home->Release();
+        daily.trip = 1;
+        lotHost.road = lotHost.jobAccess = false;
         lotHost.profile = nullptr;
     }
     {   // Shutdown gives everything back: the agents, the tick, the nine messages, the deque (one reference each) and the rules
