@@ -148,7 +148,7 @@ bool cSC4ViewInputControlNetworkTool::OnMouseUpL(int x, int y, std::uint32_t mod
 bool cSC4ViewInputControlNetworkTool::OnKeyDown(std::uint32_t key, std::uint32_t modifiers) {
     // SC4SIM.dll: Tab / Shift+Tab (modifier bit 0) cycles the pole styles while the tool lays power lines (network type 5).
     if (key == 0x09 && networkType_ == 5 && cSC4PowerLineTool::CyclePoleStyle((modifiers & 1) != 0)) return true;
-    if (key == 0x09 && IsOnTop() && ui_ && ui_->NextRoadVariant()) return true;   // port (mod "roadstyles"); with two kinds Shift+Tab is the same
+    if (key == 0x09 && IsOnTop() && ui_ && ui_->NextRoadVariant()) return true;   // port (mods "roadstyles", "roadtunnels"); Shift+Tab is the same
     if (!IsOnTop() || key != kKeyEscape) return false;
     if (ui_ && ui_->IsActive()) ui_->CancelInput();
     else EndInput();

@@ -817,7 +817,8 @@ public:
     // port (mod "realistic"): Ctrl+click with a road tool. The crossing on the cell becomes a traffic circle, a traffic circle an
     // ordinary crossing again; false: refused, nothing changed.
     virtual bool ToggleTrafficCircle(const SC4PointU& /*cell*/) { return false; }
-    // port (mod "roadstyles"): the next road the tool lays, ordinary or with a turning lane, and its name; null: a tool without a choice.
+    // port (mods "roadstyles", "roadtunnels"): the next thing the road tool lays (road, with a turning lane, tunnel) and its name;
+    // null: a tool without a choice.
     virtual const char* NextRoadVariant() { return nullptr; }
     virtual const char* RoadVariantName() const { return nullptr; }   // null for the ordinary road too
     // port (mod "roadtunnels"): the drag is for a tunnel; its quote as solved last (false: nothing that can be built); whether

@@ -3183,12 +3183,20 @@ std::uint8_t cSC4NetworkTool::RoadVariantMark(const cSC4NetworkCellInfo& cell) {
     return mark;
 }
 
-const char* cSC4NetworkTool::RoadVariantName() const { return roadMark_ ? "Road with turning lane" : nullptr; }
+const char* cSC4NetworkTool::RoadVariantName() const {
+    return tunnelChosen_ ? "Tunnel" : roadMark_ ? "Road with turning lane" : nullptr;
+}
 
+// port: the ordinary road, then the road with a turning lane (mod "roadstyles"), then the tunnel (mod "roadtunnels"), each with its mod.
 const char* cSC4NetworkTool::NextRoadVariant() {
-    if (networkType_ != kNetworkRoad || !cSC4NetworkOccupant::RoadVariantsOn()) return nullptr;
-    roadMark_ ^= kCellMarkTurningLane;
-    return roadMark_ ? RoadVariantName() : "Road";
+    INetworkToolHost* host = GetNetworkToolHost();
+    const bool lanes = cSC4NetworkOccupant::RoadVariantsOn(), tunnels = host && host->TunnelsAnywhere();
+    if (networkType_ != kNetworkRoad || (!lanes && !tunnels)) return nullptr;
+    const bool lane = lanes && !tunnelChosen_ && !roadMark_;
+    tunnelChosen_ = tunnels && !lane && !tunnelChosen_;
+    roadMark_ = lane ? kCellMarkTurningLane : 0;
+    const char* name = RoadVariantName();
+    return name ? name : "Road";
 }
 
 // In place: out of the city and back in would mend the cell's pothole, drop its cars and clear the plants beside it. The piece tells

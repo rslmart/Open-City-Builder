@@ -2046,10 +2046,24 @@ int main() {
         city.flood.clear();
         CHECK(drag({24, 0}, {34, 0}, false) == kFailTunnelEdge);
         CHECK(city.pieces == pieces && city.vertexHeights == ground);
-        // with the mod off there is no tunnel to choose, and the same drag is a road
+        // Tab: the tunnel is one more choice, after the turning lane where that mod is on; the pointer's words
+        const auto next = [&] { const char* name = tool->NextRoadVariant(); return std::string(name ? name : ""); };
         tool->ChooseTunnel(false);
+        CHECK(next() == "Tunnel" && tool->TunnelDrag() && next() == "Road" && !tool->TunnelDrag());
+        {
+            RoadMods mod;
+            SetNetworkOccupantHost(&mod);
+            CHECK(next() == "Road with turning lane" && next() == "Tunnel" && next() == "Road");
+            SetNetworkOccupantHost(nullptr);
+        }
+        cRZString why;
+        tool->GetFailureReasonString(static_cast<std::uint32_t>(kFailTunnelShort), why);
+        CHECK(std::string(why.ToChar()) == "Too short for a tunnel");
+        tool->GetFailureReasonString(static_cast<std::uint32_t>(kFailTunnelEdge), why);
+        CHECK(std::string(why.ToChar()) == "Too near the city edge");
+        // with the mod off there is no tunnel to choose, and the same drag is a road
         city.mod = false;
-        CHECK(!tool->ChooseTunnel(true) && drag({24, 20}, {34, 20}, true) == 0 && tool->Tunnels().empty() && at(29, 20));
+        CHECK(!tool->NextRoadVariant() && !tool->ChooseTunnel(true) && drag({24, 20}, {34, 20}, true) == 0 && tool->Tunnels().empty() && at(29, 20));
         tool->Reset();
         tool->Release();
         delete city.preview;
