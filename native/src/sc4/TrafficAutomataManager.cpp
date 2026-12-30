@@ -2,6 +2,7 @@
 // Every function follows the decompilation at the address in its comment; the ones that still depend on an unrecovered
 // neighbour are listed under PARTIAL in notes/ledger_pending/cSC4TrafficAutomataManager.txt.
 #include "sc4/TrafficAutomataManager.h"
+#include "sc4/NetworkTool.h"
 #include "platform/Unwired.h"
 #include "sc4/PathFinder.h"
 
@@ -581,6 +582,11 @@ int cSC4TrafficAutomataManager::ChooseNetworkTypeForPathType(ITrafficNetworkMapO
     // 0x100114de4
     if (!occupant) return -1;
     if (pathType - 1 < 2) {
+        if (pathType == 1 && AutomataTuning().useRoadTypeForCarDensity) {
+            for (const auto type : {kNetworkHighway, kNetworkAvenue, kNetworkRoad, kNetworkStreet})
+                if (occupant->IsOfType(type)) return type;
+            return kNetworkRoad;   // One-way roads and other pieces still get cars.
+        }
         if (occupant->HasNetworkFlag(2)) return 2;
         if (occupant->HasNetworkFlag(6)) return 6;
         if (occupant->HasNetworkFlag(0)) return 0;

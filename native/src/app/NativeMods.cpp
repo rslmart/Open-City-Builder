@@ -36,6 +36,7 @@
 #include "gz/cGZPersistResourceManager.h"
 #include "rz/cRZString.h"
 #include "sc4/AppResources.h"
+#include "sc4/AutomataManager.h"
 #include "sc4/BudgetUIWinProc.h"
 #include "sc4/Exemplar.h"
 #include "sc4/SCProperty.h"
@@ -116,6 +117,7 @@ const cIGZPersistDBSegment* SegmentOf(const cGZPersistResourceKey& key) {
 // game data, patched by the mods' rules, and registered as one more packed file.
 void RegisterChosenMods() {
     const mods::Choices choices = LoadChoices();
+    sc4::AutomataTuning().useRoadTypeForCarDensity = choices.on.count("busierstreets") != 0;
     std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<std::uint32_t>> listed;   // (type, group) -> instances
     mods::RecordSource source;
     source.load = [](const mods::Key& key, std::vector<std::uint8_t>& bytes) {
