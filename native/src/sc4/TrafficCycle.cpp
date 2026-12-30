@@ -261,6 +261,20 @@ protected:
     cSC4TrafficSimulator& s_;
 };
 
+// port (mod "realistic", realistic.countlower): the city as a second search for a lower-paid job sees it. The search changes nothing:
+// no job or cell of the job map is taken, nothing is counted in the city, and it ends in no neighbour city.
+class cSC4TrafficSimulator::LowerGraph final : public PathGraph {
+public:
+    explicit LowerGraph(cSC4TrafficSimulator& sim) : PathGraph(sim), finder(this) {
+        finder.Init();
+        finder.SetBatch(true);   // no clock read, no trace note
+    }
+    cSC4PathFinder finder;   // its own: its nodes are not the day's work
+    std::uint8_t DestinationByte(int x, int z) override { return InCity(x, z) ? PathGraph::DestinationByte(x, z) : 0; }
+    void SetDestinationByte(int, int, std::uint8_t) override {}
+    void DecrementFreeDestinations(int) override {}
+};
+
 // ---- port: homes searched in batches (the routebatches mod) ---------------------------------------------------------------------
 //
 // The original searches one home after another, each on the roads and jobs the one before it left. A batch searches its homes against a
@@ -505,6 +519,8 @@ bool cSC4TrafficSimulator::Shutdown() {
         if (*pf) { (*pf)->Release(); *pf = nullptr; }
     delete homeGraph_;
     homeGraph_ = nullptr;
+    delete lowerGraph_;
+    lowerGraph_ = nullptr;
     for (HomeGraph* graph : moreGraphs_) delete graph;
     moreGraphs_.clear();
     auto drop = [](auto*& grid) { if (grid) { grid->Release(); grid = nullptr; } };
@@ -1485,6 +1501,8 @@ void cSC4TrafficSimulator::DoPostCityInit() {
             std::fprintf(stderr, "traffic: %zu transit switches, %zu saved, %zu lots\n", transitSwitches_.size(), loaded_.switches.size(), lots.size());
     }
     realisticJunctions_ = host_->RealisticJunctions();
+    countLower_ = realisticJunctions_ && host_->CountLowerJobs();
+    shareMonth_ = ~0u;
     const auto shipped = [this](int k) { return std::fabs(tunables_.inverse_e58[std::size_t(k)] * kShippedHighwayCapacity - 1.0f) < 1e-4f; };
     highwayRules_ = realisticJunctions_ && !native::NamOn() && shipped(2) && shipped(12) && tunables_.value_bd4 == 0.0f;
     DoConnectionsChanged(0, 0, cellsX_ - 1, cellsZ_ - 1);
@@ -1685,6 +1703,7 @@ void cSC4TrafficSimulator::EnterState(std::uint32_t state) {
             statsCompare_.fill(-1.0f);
             statsCount_.fill(0);
             roadLoadsWork_.fill(0);
+            roadCapacityWork_ = 0;
             for (auto& row : switchStatsWork_) row = TransitSwitchStatsRow{};
             commercialWork_->SetTractValues(0);
             break;
@@ -1861,6 +1880,7 @@ bool cSC4TrafficSimulator::DayQuotaMet() const {
 
 void cSC4TrafficSimulator::StartRecalc() {
     cycleStartDate_ = host_->SimDateNumber();   // the record's cycle start date (GetSimDateNumber)
+    ++round_;
     incomeAcc_ = feeAcc_ = 0.0;
     tripCapacityTotals_.fill(0);
     attempted_.fill(0);
@@ -1889,6 +1909,10 @@ bool cSC4TrafficSimulator::ConfirmTripsPhase(std::int64_t work) {
     while (sourceIndex_ < sources_.size()) {
         if (work <= 0) return false;
         ITrafficLot& source = *sources_[sourceIndex_++];
+        if (realisticJunctions_) {   // port: a missing note is made before the refresh, which puts those moving in into a failed group
+            unsigned wealths = 0;
+            if (CommuteNote* note = source.Commute(wealths)) *note = LastCommute(source, wealths);
+        }
         source.RefreshTrafficSource(source.TrafficSource());   // UpdateTrafficVolume
         work -= kConfirmSourceWork + ConfirmSourceTrips(source);
     }
@@ -2343,6 +2367,7 @@ bool cSC4TrafficSimulator::SearchPhase(bool reRoute, std::int64_t& work, const c
         homeSearched_ = false;
     }
     if (!reRoute) std::swap(typeCountsBuilding_, typeCountsPublished_);
+    if (!reRoute) shareMonth_ = ~0u;   // port
     if (Debug()) std::fprintf(stderr, "traffic: search phase %s done at day %u: %u searched, %zu sources, %llu nodes so far\n",
                               reRoute ? "re-route" : "new", host_->SimDateNumber(), processed_, sources_.size(), (unsigned long long)SearchNodes());
     return true;
@@ -2352,6 +2377,7 @@ bool cSC4TrafficSimulator::SearchPhase(bool reRoute, std::int64_t& work, const c
 void cSC4TrafficSimulator::CompleteTripSourceCalculations(ITrafficLot& source) {
     std::list<cSC4TripData>* trips = source.TripList(source.TrafficSource());
     if (!trips) return;
+    if (realisticJunctions_) NoteCommute(source, *trips);   // port; on the thread that runs the simulator, with several cores too
     float acc = 0;
     std::uint32_t n = 0;
     bool failed = false;
@@ -2531,8 +2557,10 @@ bool cSC4TrafficSimulator::CreateMaps(const cSC4LimitTimer& timer) {
                     if (&level == &bridge->second[0] || level.volume * level.inverseCapacity > road.volume * road.inverseCapacity) road = level;
             const float r = road.volume * road.inverseCapacity;
             d = std::max(d, r);
-            if (n == 1 && keptCongestion_.PointCount())   // port: for RoadLoads, with the mod "realistic" only; every cell is above -1
+            if (n == 1 && keptCongestion_.PointCount()) {   // port: for RoadLoads, with the mod "realistic" only; every cell is above -1
                 for (std::size_t k = 0; const float times : {-1.0f, 1.0f, 1.5f, 2.0f, 3.0f}) roadLoadsWork_[k++] += r > times;
+                roadCapacityWork_ += road.inverseCapacity > 0.0f;
+            }
             // a road or street cell joining more than three pieces is accident prone with the chance
             // accidentByCongestion(volume / capacity) x accidentByCapacity(capacity)
             if (std::uint32_t(n - 1) < 2u && info.connectionCount > 3) {
@@ -2589,6 +2617,7 @@ bool cSC4TrafficSimulator::CreateMaps(const cSC4LimitTimer& timer) {
     // the walk is done: the sums become averages, the working rows are published and the cell counts replaced
     DropMapDensities();
     roadLoads_ = roadLoadsWork_;
+    roadCapacity_ = roadCapacityWork_;
     for (std::size_t s = 0; s < statsWork_.size(); ++s) {
         TrafficStatsRow& row = statsWork_[s];
         if (statsCount_[s] != 0) row.average /= float(statsCount_[s]);
@@ -2805,6 +2834,209 @@ cSC4TrafficSimulator::ModeSplit cSC4TrafficSimulator::CommuteModeSplit() const {
         }
     }
     return out;
+}
+
+// ---- port (mod "realistic"): who has no job -----------------------------------------------------------------------------------
+
+CommuteNote cSC4TrafficSimulator::TallyCommuters(const std::list<cSC4TripData>& trips) const {
+    CommuteNote out;
+    out.made = true;
+    for (const cSC4TripData& t : trips) {
+        if ((t.flags & 2) || t.type > 2) continue;   // probes and freight
+        // 3: a job; 1: a job, its route to be searched again; 5: none; 0 and 4: waiting for a search
+        const bool inCity = unsigned(t.sourceX) < unsigned(cellsX_) && unsigned(t.sourceZ) < unsigned(cellsZ_);
+        const int state = t.kind == 5 ? CommuteNote::kNoJob
+                          : t.kind != 1 && t.kind != 3 ? CommuteNote::kNotSearched
+                                                       : inCity ? CommuteNote::kJobInCity : CommuteNote::kJobOutside;
+        out.workers[t.type][state] += t.count;
+    }
+    return out;
+}
+
+CommuteNote cSC4TrafficSimulator::LastCommute(ITrafficLot& lot, unsigned& wealths) const {
+    const CommuteNote* note = lot.Commute(wealths);
+    if (note && note->made) return *note;
+    const std::list<cSC4TripData>* trips = lot.TripList(lot.TrafficSource());
+    return trips ? TallyCommuters(*trips) : CommuteNote{};
+}
+
+void cSC4TrafficSimulator::NoteCommute(ITrafficLot& source, const std::list<cSC4TripData>& trips) {
+    unsigned wealths = 0;
+    CommuteNote* note = source.Commute(wealths);
+    if (!note) return;
+    *note = TallyCommuters(trips);
+    note->round = round_;
+    if (countLower_) CountLower(source, trips, *note);
+}
+
+// realistic.countlower: after a failed search of a medium or high group of a home in the city, a second one for any lower level, there
+// only. Every group is told the same places are free, as none is taken.
+void cSC4TrafficSimulator::CountLower(ITrafficLot& source, const std::list<cSC4TripData>& trips, CommuteNote& note) {
+    SC4RectInt32 home;
+    source.OccupiedRect(home);
+    if (!graph_->InCity(home.x0, home.z0)) return;
+    for (const cSC4TripData& failed : trips) {
+        if (failed.kind != 5 || (failed.flags & 2) || failed.type < 1 || failed.type > 2) continue;
+        if (!lowerGraph_) lowerGraph_ = new LowerGraph(*this);
+        cSC4PathFinder& finder = lowerGraph_->finder;
+        cSC4TripData trip = failed;
+        SetupTripFor(Finders{*lowerGraph_, finder, finder}, home, trip, false);
+        finder.ClearAllDestinationFlags();
+        finder.SetDestinationFlag(std::uint8_t((1u << trip.type) - 1u));
+        if (finder.FindPath() != 1) continue;
+        note.lower[trip.type] += trip.count;
+        note.lowerFits[trip.type] += finder.GetTrafficArrived();
+    }
+}
+
+namespace {
+// The workers of a note's wealths that have a finished search, and those of them without a job.
+void SearchedAndFailed(const CommuteNote& note, unsigned wealths, std::uint32_t& searched, std::uint32_t& failed) {
+    searched = failed = 0;
+    for (int w = 0; w < 3; ++w) {
+        if (!(wealths >> w & 1)) continue;
+        searched += note.workers[w][CommuteNote::kJobInCity] + note.workers[w][CommuteNote::kJobOutside] + note.workers[w][CommuteNote::kNoJob];
+        failed += note.workers[w][CommuteNote::kNoJob];
+    }
+}
+std::string HomeLine(std::uint32_t searched, std::uint32_t failed) {
+    return searched ? "Out of work: " + std::to_string(failed) + " of " + std::to_string(searched) + " workers" : "Out of work: -";
+}
+}  // namespace
+
+const cSC4TrafficSimulator::OutOfWork& cSC4TrafficSimulator::OutOfWorkShare(bool renew) {
+    if (!realisticJunctions_ || (!renew && host_->SimDateNumber() / 30 == shareMonth_)) return outOfWork_;
+    shareMonth_ = host_->SimDateNumber() / 30;
+    outOfWork_ = {};
+    std::vector<std::unique_ptr<ITrafficLot>> lots;
+    host_->AllLots(lots);
+    for (auto& lot : lots) {
+        unsigned wealths = 0;
+        const CommuteNote note = LastCommute(*lot, wealths);
+        for (unsigned w = 0; w < 3; ++w) {
+            std::uint32_t searched = 0, failed = 0;
+            SearchedAndFailed(note, wealths & (1u << w), searched, failed);
+            outOfWork_.searched[w] += searched;
+            outOfWork_.failed[w] += failed;
+        }
+    }
+    return outOfWork_;
+}
+
+std::string cSC4TrafficSimulator::OutOfWorkLine(int x, int z) {
+    ITrafficLot* lot = realisticJunctions_ ? host_->LotAt(x, z, 0) : nullptr;
+    if (!lot) return {};
+    unsigned wealths = 0;
+    const CommuteNote note = LastCommute(*lot, wealths);
+    if (!wealths) return {};
+    std::uint32_t searched = 0, failed = 0;
+    SearchedAndFailed(note, wealths, searched, failed);
+    return HomeLine(searched, failed);
+}
+
+void cSC4TrafficSimulator::ReportOutOfWork(std::FILE* out, int year, const SC4RectInt32* homes) {
+    if (!realisticJunctions_) {
+        std::fprintf(out, "outofwork: off\n");
+        return;
+    }
+    char at[64];
+    std::snprintf(at, sizeof at, "year %d round %u", year, round_);
+    std::vector<std::unique_ptr<ITrafficLot>> lots;
+    if (homes) {
+        host_->AllLots(lots);
+        for (auto& lot : lots) {
+            SC4RectInt32 r;
+            lot->OccupiedRect(r);
+            if (r.x1 < homes->x0 || r.x0 > homes->x1 || r.z1 < homes->z0 || r.z0 > homes->z1) continue;
+            unsigned wealths = 0;
+            const CommuteNote note = LastCommute(*lot, wealths);
+            if (!wealths) continue;
+            std::uint32_t searched = 0, failed = 0;
+            SearchedAndFailed(note, wealths, searched, failed);
+            std::fprintf(out, "outofwork: home %s x0 %d z0 %d noted %u failed %u searched %u line %s\n", at, r.x0, r.z0, note.round, failed,
+                         searched, HomeLine(searched, failed).c_str());
+        }
+        return;
+    }
+
+    // [0] the city's lots, [1] the neighbour connections; [..][0] the groups as they are, [..][1] the last finished searches
+    std::uint64_t workers[2][2][3][CommuteNote::kStates] = {};
+    std::uint64_t lower[3] = {}, lowerFits[3] = {}, places[3][2] = {}, filled[3][2] = {}, outside[3] = {};
+    struct Limit { std::uint64_t failedHomes, failedWorkers, failedNoJob, spared, sparedWorkers, sparedNoJob; };
+    constexpr int kPercent[3] = {10, 25, 50};
+    Limit limits[3] = {};
+    std::uint64_t apart = 0, apartWorkers = 0, apartNoJob = 0;
+    host_->AllTrafficSources(lots);
+    for (auto& lot : lots) {
+        SC4RectInt32 r;
+        lot->OccupiedRect(r);
+        const bool city = graph_->InCity(r.x0, r.z0);
+        const int zone = lot->ZoneType();
+        if (city)
+            if (cISCPropertyHolder* properties = lot->Properties())
+                for (std::uint32_t w = 0; w < 3; ++w) places[w][zone == 0 || zone == 15] += GetMaxTripCapacitySlot(properties, w);
+        const std::list<cSC4TripData>* trips = lot->TripList(lot->TrafficSource());
+        if (!trips) continue;
+        const CommuteNote live = TallyCommuters(*trips);
+        unsigned wealths = 0;
+        const CommuteNote last = LastCommute(*lot, wealths);
+        for (std::size_t w = 0; w < 3; ++w)
+            for (std::size_t s = 0; s < CommuteNote::kStates; ++s) {
+                workers[!city][0][w][s] += live.workers[w][s];
+                if (wealths >> w & 1) workers[!city][1][w][s] += last.workers[w][s];
+            }
+        for (const cSC4TripData& t : *trips) {   // the jobs the groups hold, by level of the job
+            if ((t.flags & 2) || t.type > 2 || (t.kind != 1 && t.kind != 3)) continue;
+            if (!graph_->InCity(t.sourceX, t.sourceZ)) outside[t.type] += t.count;
+            else if (ITrafficLot* job = host_->LotAt(t.sourceX, t.sourceZ, 0))
+                filled[t.type][job->ZoneType() == 0 || job->ZoneType() == 15] += t.count;
+        }
+        if (!city || !wealths) continue;
+        for (std::size_t w = 0; w < 3; ++w)
+            if (wealths >> w & 1) lower[w] += last.lower[w], lowerFits[w] += last.lowerFits[w];
+        std::uint32_t searched = 0, failed = 0;
+        SearchedAndFailed(last, wealths, searched, failed);
+        // without road or job access, as the lot developer tests a home (TestTravel)
+        const cISCPropertyHolder* properties = lot->Properties();
+        if (!lot->HasRoadAccess() || (properties && !GetConnectedDestinationCount(properties, 0) && !GetConnectedDestinationCount(properties, 1))) {
+            ++apart, apartWorkers += searched, apartNoJob += failed;
+            continue;
+        }
+        if (!failed) continue;
+        for (int k = 0; k < 3; ++k) {
+            Limit& l = limits[k];
+            ++l.failedHomes, l.failedWorkers += searched, l.failedNoJob += failed;
+            if (std::uint64_t(failed) * 100 <= std::uint64_t(searched) * kPercent[k]) ++l.spared, l.sparedWorkers += searched, l.sparedNoJob += failed;
+        }
+    }
+    using U = unsigned long long;
+    static constexpr const char* kCounts[2][2] = {{"live", "last"}, {"commuters-live", "commuters-last"}};
+    for (int from = 0; from < 2; ++from)
+        for (int count = 0; count < 2; ++count)
+            for (int w = 0; w < 3; ++w) {
+                const std::uint64_t* n = workers[from][count][w];
+                std::fprintf(out, "outofwork: %s %s wealth %d city %llu neighbour %llu nojob %llu unsearched %llu\n", kCounts[from][count], at, w + 1,
+                             U(n[0]), U(n[1]), U(n[2]), U(n[3]));
+            }
+    const OutOfWork& share = OutOfWorkShare(true);   // the Figures panel reads these sums
+    for (std::size_t w = 0; w < 3; ++w)
+        std::fprintf(out, "outofwork: share %s wealth %zu searched %llu nojob %llu percent %.2f\n", at, w + 1, U(share.searched[w]),
+                     U(share.failed[w]), share.searched[w] ? 100.0 * double(share.failed[w]) / double(share.searched[w]) : -1.0);
+    for (int w = 0; w < 3; ++w)
+        std::fprintf(out, "outofwork: places %s level %d zoned %llu filled %llu placed %llu placedfilled %llu outsidefilled %llu\n", at, w + 1,
+                     U(places[w][0]), U(filled[w][0]), U(places[w][1]), U(filled[w][1]), U(outside[w]));
+    for (int k = 0; k < 3; ++k)
+        std::fprintf(out, "outofwork: limit %s percent %d failedhomes %llu workers %llu nojob %llu spared %llu sparedworkers %llu sparednojob %llu\n",
+                     at, kPercent[k], U(limits[k].failedHomes), U(limits[k].failedWorkers), U(limits[k].failedNoJob), U(limits[k].spared),
+                     U(limits[k].sparedWorkers), U(limits[k].sparedNoJob));
+    std::fprintf(out, "outofwork: noaccess %s homes %llu workers %llu nojob %llu\n", at, U(apart), U(apartWorkers), U(apartNoJob));
+    std::fprintf(out, "outofwork: roads %s capacity %u over2 %u percent %.2f\n", at, roadCapacity_, roadLoads_[3],
+                 roadCapacity_ ? 100.0 * roadLoads_[3] / roadCapacity_ : 0.0);
+    if (!countLower_) std::fprintf(out, "outofwork: lower %s off\n", at);
+    else
+        for (int w = 1; w < 3; ++w)
+            std::fprintf(out, "outofwork: lower %s wealth %d reach %llu fits %llu\n", at, w + 1, U(lower[w]), U(lowerFits[w]));
+    std::fprintf(out, "outofwork: end %s state %u\n", at, cycleState_);
 }
 
 cSC4TrafficSimulator::RouteParityResult cSC4TrafficSimulator::RouteParity(std::uint32_t limit) {

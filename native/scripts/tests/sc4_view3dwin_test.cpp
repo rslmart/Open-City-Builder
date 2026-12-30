@@ -4623,6 +4623,15 @@ void TestFigures(FakeHost& host) {
     // the six lines of the start, at the upper right
     CHECK(lines() == "Date=3/2/54|Name2854  (B2854)=1200|Name3580  (B3580)=$50000|B2457=11|B2458=-20|B2459=30|");
     CHECK(at() == std::pair(800 - native::kFiguresWidth - 8, 60));
+    // the mod "realistic": "Out of work" by wealth, a dash before anybody was searched for, and gone with the mod off
+    const std::string plain = lines();
+    const int height = window()->GetH();
+    figures.city.outOfWork[0] = 14, figures.city.outOfWork[1] = -1, figures.city.outOfWork[2] = 0;
+    tick();
+    CHECK(lines() == plain + "Out  of  work  (B2457)=14 %|Out  of  work  (B2458)=-|Out  of  work  (B2459)=0 %|" && window()->GetH() > height);
+    figures.city.outOfWork[0] = -2;
+    tick();
+    CHECK(lines() == plain && window()->GetH() == height);
     // the look "Modern": beside a drive's mission panel; and over the bar the city scrolls at the last row, but not under a tool that scrolls itself
     gz::g_lowBar = gz::g_lowBarShown = 84;
     auto* const other = new cGZWin(&mgr);

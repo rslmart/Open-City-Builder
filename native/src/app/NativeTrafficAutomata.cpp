@@ -902,6 +902,18 @@ void NativeModeSplitReport(const char* label) {
 
 namespace native {
 
+// Kit command `outofwork [X0 Z0 X1 Z1]` (cSC4TrafficSimulator::ReportOutOfWork). Read-only.
+void NativeOutOfWorkReport(int year, const int* homes) {
+    auto* simulator = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator);
+    if (!simulator) {
+        std::printf("outofwork: no traffic simulator\n");
+        return;
+    }
+    SC4RectInt32 rect{};
+    if (homes) rect = SC4RectInt32{homes[0], homes[1], homes[2], homes[3]};
+    simulator->ReportOutOfWork(stdout, year, homes ? &rect : nullptr);
+}
+
 // Kit command `routeparity [N]`: the first N routed commuter trips searched again toward their own destinations
 // (cSC4TrafficSimulator::RouteParity); right after loading a city these are the routes the original computed. Changes nothing.
 void NativeRouteParityReport(int limit) {

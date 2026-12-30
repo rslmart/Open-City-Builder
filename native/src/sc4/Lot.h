@@ -19,6 +19,7 @@
 
 #include "gz/cIGZSerializable.h"
 #include "sc4/BuildingOccupant.h"
+#include "sc4/CommuteNote.h"
 #include "sc4/Exemplar.h"
 #include "sc4/SCProperty.h"
 
@@ -219,6 +220,7 @@ public:
     bool HasJobAccess() const;
     void UpdateTrafficVolume();
     std::list<cSC4TripData>& GetTripDataList() { return trips_; }
+    CommuteNote& Commute() { return commute_; }   // port (mod "realistic"): not saved
 
     // road access
     bool HasRoadAccess() const { return HasOrganicRoadAccess(0); }
@@ -264,6 +266,7 @@ private:
     std::list<cSC4TripData> trips_;             // +0xd8
     std::uint8_t randomPercent_ = 0xff;         // +0xf0
     cSCPropertyHolder properties_;              // +0x10
+    CommuteNote commute_;                       // port
 };
 
 }  // namespace sc4

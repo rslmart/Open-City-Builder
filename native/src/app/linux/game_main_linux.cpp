@@ -2674,8 +2674,8 @@ bool ScriptCityVerb(const std::string& command) {
     static const std::set<std::string> kVerbs = {
         "accidentcheck", "adlink", "advisorpopups", "alua", "bridgechoose", "brushtool", "cheat", "citydetail", "cmdtext", "command",
         "daynight", "defaultbrush", "demolish", "disaster", "disasterat", "dispatch", "dispatchat", "dispatchfigure", "establish", "floratool", "follow",
-        "funding", "globaleffect", "growtract", "hour", "hover", "ignite", "levelcells", "lotfill", "lua", "mysimchangehouse", "mysimmovein", "mysimpanel",
-        "mysimtool", "netline", "netlotpothole", "netlotsverify", "netpreview", "open-city", "open-region", "pipeburst", "placelot",
+        "funding", "globaleffect", "growtract", "hour", "hover", "hovered", "ignite", "levelcells", "lotfill", "lua", "mysimchangehouse", "mysimmovein", "mysimpanel",
+        "mysimtool", "netline", "netlotpothole", "netlotsverify", "netpreview", "open-city", "open-region", "outofwork", "pipeburst", "placelot",
         "plantwear", "polestyle", "powerfunding", "powerline", "puzzle", "querydump", "querymysim", "queryui", "redraw", "redrawcheck",
         "region-click", "regionview", "renderprop", "riot", "simpause", "simresume", "simspeed", "situations", "slua", "snow",
         "taxes", "terrainedit", "terraingrid", "terraintool", "toxic", "tutorialcheat", "tutorialend", "udi", "viewcmd", "zonealpha",
@@ -3612,6 +3612,11 @@ int RunScenario(const std::string& path) {
             std::string label;
             words >> label;
             native::NativeModeSplitReport(label.c_str());
+        } else if (command == "outofwork") {   // outofwork [X0 Z0 X1 Z1]: Realistic City's workers without a job (read-only)
+            int homes[4] = {};
+            const bool rect = static_cast<bool>(words >> homes[0] >> homes[1] >> homes[2] >> homes[3]);
+            const native::CityFigures own = native::g_shownCity.Take();
+            native::NativeOutOfWorkReport(sc4::cSC4View3DWin::ClockYear(own.year, own.startYear), rect ? homes : nullptr);
         } else if (command == "routeparity") {   // routeparity [N]: stored commuter routes searched again toward their destinations (read-only)
             int limit = 0;
             words >> limit;
@@ -4406,6 +4411,16 @@ int RunScenario(const std::string& path) {
                 for (char& c : cursor) if (c == '\n') c = '|';
                 std::printf("hover %d,%d: callout %s image %s title \"%s\" text \"%s\" cursor \"%s\"\n", hx, hy, shown ? "shown" : "hidden",
                             box && box->GetBackgroundImage() ? "yes" : "no", shown ? title.c_str() : "", shown ? text.c_str() : "", cursor.c_str());
+            }
+        } else if (command == "hovered") {   // hovered: the cell of the occupant the query tool holds after `hover` (read only)
+            sc4::cSC4View3DWin* view = native::CityView3DWin();
+            auto* query = view ? dynamic_cast<sc4::cSC4ViewInputControlQuery*>(view->GetCurrentViewInputControl()) : nullptr;
+            float at[3] = {};
+            if (auto* occupant = query ? query->HoveredOccupant() : nullptr) {
+                occupant->GetPosition(at);
+                std::printf("hovered: cell %d,%d\n", static_cast<int>(at[0] / 16.0f), static_cast<int>(at[2] / 16.0f));
+            } else {
+                std::printf("hovered: nothing\n");
             }
         } else if (command == "keydown" || command == "keyup") {
             // keydown NAME / keyup NAME: only the press (or only the release) of one key as an SDL event through the player's key

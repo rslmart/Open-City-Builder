@@ -28,6 +28,7 @@
 #include "sc4/TrafficNetworkMap.h"
 #include "sc4/TrafficSimulator.h"
 #include "sc4/WaterPathFinder.h"
+#include "LotHost.h"
 #include "rz/cRZMessage2Standard.h"
 
 static int failures = 0;
@@ -55,10 +56,16 @@ struct FakeLot : ITrafficLot {
     sc4::cISCPropertyHolder* Properties() override { return &props; }
     void OccupiedRect(SC4RectInt32& out) override { out = rect; }
     void* TrafficSource() override { return this; }
-    std::list<cSC4TripData>* TripList(void*) override { return &trips; }
+    cSC4Lot* real = nullptr;   // a real lot's trips, refresh and note instead of the ones here
+    std::list<cSC4TripData>* TripList(void*) override { return real ? &real->GetTripDataList() : &trips; }
     void* building = nullptr;
     void* Building() override { return building; }
-    void RefreshTrafficSource(void*) override { ++refreshes; }
+    void RefreshTrafficSource(void*) override { ++refreshes; if (real) real->UpdateTrafficVolume(); }
+    bool road = false;
+    bool HasRoadAccess() override { return road; }
+    sc4::CommuteNote commute;
+    unsigned wealths = 0;   // of its residents
+    sc4::CommuteNote* Commute(unsigned& out) override { out = wealths; return real ? &real->Commute() : &commute; }
 };
 
 // One cISC4NeighborConnection.
@@ -155,6 +162,8 @@ struct Host : ITrafficHost {
     std::uint32_t GrowthScale() override { return growthScale; }
     bool batches = false;   // the routebatches mod
     bool RouteBatches() override { return batches; }
+    bool countLower = false;   // the setting realistic.countlower
+    bool CountLowerJobs() override { return countLower; }
     std::uint32_t simDate = 0;
     std::uint32_t SimDateNumber() override { return simDate; }
     std::map<std::uint32_t, int> messages;
@@ -279,6 +288,8 @@ struct Host : ITrafficHost {
         std::list<cSC4TripData>* TripList(void* s) override { return lot->TripList(s); }
         void RefreshTrafficSource(void* s) override { lot->RefreshTrafficSource(s); }
         bool IsSameLot(ITrafficLot* other) override { return other == lot; }
+        bool HasRoadAccess() override { return lot->road; }
+        sc4::CommuteNote* Commute(unsigned& out) override { return lot->Commute(out); }
     };
     // ferries: marker props by cell, water cells, the type-9 neighbour connection cells, the water path finder's host
     std::vector<PropCell> props;
@@ -401,6 +412,7 @@ struct RouteCity final : sc4::ISimGridCity {
         trip.type = type;
         trip.index = strategy;
         home.trips.push_back(trip);
+        if (type < 3) home.wealths |= 1u << type;
         return home;
     }
     FakeLot& AddJobs(int x, int z, std::uint32_t jobs, std::uint8_t type = 0) {
@@ -586,6 +598,86 @@ void TestRouteSearches() {
     std::vector<std::uint32_t> perDay;
     city.Round(&perDay);
     CHECK(perDay.size() == 12 && city.Fingerprint() == 0xf876c3b77b9bdc30ull && counted.clock.ns == 3600012860000ull);
+}
+
+// The mod "realistic": who has no job is noted per home, and counting the lower-paid jobs they could take changes nothing.
+void TestOutOfWork() {
+    std::uint64_t print[2][2];
+    for (const bool batches : {false, true})
+        for (const bool lower : {false, true}) {
+            RouteCity city(batches);
+            city.host.realistic = true;
+            city.host.countLower = lower;
+            city.sim.DoPostCityInit();
+            city.Streets();
+            city.host.listed = {&city.AddJobs(6, 5, 10, 1), &city.AddJobs(14, 5, 50)};   // medium and low
+            FakeLot& home = city.AddHome(3, 5, 30, 1);                                   // 30 medium, 10 places
+            CHECK(city.sim.OutOfWorkLine(3, 5) == "Out of work: -" && city.sim.OutOfWorkLine(6, 5).empty());
+            city.Round();
+            const auto share = city.sim.OutOfWorkShare(true);
+            CHECK(share.searched[1] == 30 && share.failed[1] == 20 && share.searched[0] == 0 && home.commute.made);
+            CHECK(city.sim.OutOfWorkLine(3, 5) == "Out of work: 20 of 30 workers");
+            print[batches][lower] = city.Fingerprint();
+            home.road = true;   // and on a way to places of work, so that the report does not count it as cut off
+            city.sim.Subnetworks().resize(2);
+            city.sim.Subnetworks()[1].destinations = {1, 0, 0, 0};
+            cSCPropertyHelp::SetPropertyValue(&home.props, kLotSubnetworksProperty, std::vector<std::uint32_t>{1});
+            std::FILE* file = std::tmpfile();
+            city.sim.ReportOutOfWork(file, 2000, nullptr);
+            std::string report(std::size_t(std::ftell(file)), 0);
+            std::rewind(file);
+            CHECK(std::fread(report.data(), 1, report.size(), file) == report.size());
+            std::fclose(file);
+            for (const char* part : {"wealth 2 city 10 neighbour 0 nojob 20 unsearched 0", "level 2 zoned 0 filled 0 placed 10 placedfilled 10",
+                                     "percent 50 failedhomes 1 workers 30 nojob 20 spared 0",
+                                     lower ? "wealth 2 reach 20 fits 20" : "outofwork: lower year 2000 round 2 off"})
+                CHECK(report.find(part) != std::string::npos);
+            home.commute = {};   // as after loading: made from the groups, at the latest before the confirm resets the failed ones
+            for (int days = 0; city.Waiting() == 0 && days < 2000; ++days) city.sim.DoDailySimulation();
+            CHECK(city.sim.OutOfWorkLine(3, 5) == "Out of work: 20 of 30 workers");
+        }
+    CHECK(print[0][0] == print[0][1] && print[1][0] == print[1][1]);
+    RouteCity off(false);
+    FakeLot& home = off.AddHome(3, 5, 30, 1);
+    off.Round();
+    CHECK(!home.commute.made && off.sim.OutOfWorkLine(3, 5).empty() && off.sim.OutOfWorkShare(true).searched[1] == 0);
+}
+
+// As after loading, the note is gone and the home has grown since: the real lot's refresh puts those who moved in into its failed
+// group, and the note must be made before that.
+void TestOutOfWorkGrowth() {
+    StubLotHost lots;
+    lots.profile.capacities = {{{0x1020, 30}}};
+    SetLotHost(&lots);
+    cSC4Lot real(1, 0, 1, 1, 0);   // zone 1: residential
+    real.Init();
+    real.SetBuildingType(0x1234);
+    real.SetState(kLotStateLivable, 0, 0);
+    const auto residents = [&](std::uint16_t people) {
+        CHECK(real.SetPopulation(0x1020, people));
+        real.ResetTravelPopulation();
+        real.AddTravelPopulation(real);
+    };
+    residents(30);
+    {
+        RouteCity city(false);
+        city.host.realistic = true;
+        city.sim.DoPostCityInit();
+        city.Streets();
+        city.AddJobs(14, 5, 10, 1);   // medium: the neighbour takes low-paid workers only
+        FakeLot& home = city.AddHome(3, 5, 30, 1);
+        real.UpdateTrafficVolume();   // its 30 residents, waiting
+        home.real = &real;
+        city.Round();
+        CHECK(city.sim.OutOfWorkLine(3, 5) == "Out of work: 20 of 30 workers");
+        real.Commute() = {};
+        lots.profile.capacities = {{{0x1020, 42}}};
+        residents(42);
+        const auto waiting = [&] { return std::ranges::any_of(real.GetTripDataList(), [](const cSC4TripData& t) { return t.kind == 0; }); };
+        for (int days = 0; !waiting() && days < 2000; ++days) city.sim.DoDailySimulation();
+        CHECK(city.sim.OutOfWorkLine(3, 5) == "Out of work: 20 of 30 workers");
+    }
+    SetLotHost(nullptr);
 }
 
 void TestRouteBatches() {
@@ -3267,6 +3359,8 @@ int main() {
     }
 
     TestRouteBatches();
+    TestOutOfWork();
+    TestOutOfWorkGrowth();
     TestHighways();
     TestTrafficCircles();
     TestTurningLanes();

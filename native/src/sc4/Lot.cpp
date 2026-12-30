@@ -299,6 +299,7 @@ void cSC4Lot::SetState(std::uint32_t state, std::uint32_t wealthArg, std::uint8_
     platform::DetTrace("lotstate", (std::uint64_t(cellX_) << 24) | (std::uint64_t(cellZ_) << 8) | state_);
     ILotHost* host = g_lotHost;
     if (host) lastStateChange_ = static_cast<std::uint32_t>(host->SimulatorDay());
+    if (state_ != kLotStateLivable) commute_ = {};   // port: the people of the noted search are gone
 
     if (old == kLotStateUnderConstruction && buildingType_ != 0 && host) {
         const LotBuildingProfile* profile = host->BuildingProfile(buildingType_);

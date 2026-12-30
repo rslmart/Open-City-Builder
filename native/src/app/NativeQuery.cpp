@@ -874,6 +874,10 @@ public:
         cSC4TrafficSimulator* traffic = Serializable<cSC4TrafficSimulator>(CityComponent::TrafficSimulator, kGZCLSID_cSC4TrafficSimulator);
         return traffic ? traffic->GetTrafficEdgeDensity(x, z, travelType, reverse).density : 0;
     }
+    std::string OutOfWork(int x, int z) override {
+        cSC4TrafficSimulator* traffic = Serializable<cSC4TrafficSimulator>(CityComponent::TrafficSimulator, kGZCLSID_cSC4TrafficSimulator);
+        return traffic ? traffic->OutOfWorkLine(x, z) : std::string();
+    }
     std::string JunctionKind(int x, int z) override {
         cSC4TrafficSimulator* traffic = Serializable<cSC4TrafficSimulator>(CityComponent::TrafficSimulator, kGZCLSID_cSC4TrafficSimulator);
         std::string kind = traffic && traffic->RealisticJunctions() ? NativeJunctionKind(x, z) : std::string();
