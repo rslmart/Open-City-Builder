@@ -1935,6 +1935,8 @@ int main() {
             struct Moves final : FakeConstraintSatisfier {
                 std::map<int, float> moved;
                 std::map<int, float>::const_iterator next;
+                float tall = 0.0f;   // a network height no ground can carry
+                bool GetHeight(int, float& out) override { out = tall; return tall != 0.0f; }
                 void RewindSolvedVertexList() override { next = moved.begin(); }
                 bool GetNextSolvedVertexAndItsHeight(int& vertex, float& height) override {
                     if (next == moved.end()) return false;
@@ -1992,14 +1994,15 @@ int main() {
         const std::uint32_t abovePiece = above ? above->PieceId() : 0, aboveEdges = above ? above->GetEdgeTypesFlag(kNetworkRoad) : 0;
         CHECK(tool->ChooseTunnel(true));
         CHECK(drag({4, 8}, {14, 8}, false) == 0 && !at(5, 8) && height(6, 8) == 100.0f);   // the preview changes no ground
+        tTunnelQuote quote;
+        CHECK(tool->TunnelQuote(quote) && quote.cost == 8 * 100);   // dry: eight steps past the first entrance
         CHECK(drag({4, 8}, {14, 8}, true) == 0 && tool->Tunnels().size() == 1 && paired(5, 13, 8));
         CHECK(at(4, 8) && at(14, 8) && !at(6, 8) && !at(12, 8));
         CHECK(at(9, 8) == above && above->PieceId() == abovePiece && above->GetEdgeTypesFlag(kNetworkRoad) == aboveEdges);
         CHECK(height(5, 8) == 100.0f && height(6, 8) == 100.0f + 13.8f && height(7, 8) == 100.0f + 13.8f && height(8, 8) == 100.0f);
         CHECK(height(13, 9) == 100.0f + 13.8f && height(12, 9) == 100.0f + 13.8f && height(14, 9) == 100.0f);
-        tTunnelQuote quote;
         CHECK(drag({4, 8}, {14, 8}, false) == kFailTunnelBlocked && !tool->TunnelQuote(quote));   // the entrances are taken
-        // under water, along a column: 8 steps past the first entrance at 100, 3 of them wet at 200, and the two approaches
+        // under water, along a column: ten steps past the first entrance, three of them wet at 200, and the two approaches
         city.water = {key(20, 7), key(20, 8), key(20, 9)};
         CHECK(drag({20, 2}, {20, 14}, false) == 0 && tool->TunnelQuote(quote));
         CHECK(quote.start == key(20, 3) && quote.end == key(20, 13) && quote.startHeight == 100.0f && !tool->TunnelStands(quote));
@@ -2018,6 +2021,14 @@ int main() {
         CHECK(drag({24, 20}, {34, 20}, true) == kFailTunnelBlocked);
         city.lots.clear();
         CHECK(drag({9, 12}, {9, 4}, true) == kFailTunnelBlocked);   // an entrance on the road above
+        for (int x = 32; x <= 35; ++x) city.vertexHeights[20 * 41 + x] = city.vertexHeights[21 * 41 + x] = 300.0f;
+        CHECK(drag({24, 20}, {34, 20}, true) == kFailTunnelHeights);
+        city.vertexHeights = ground;
+        // the tunnel is forced, then a later check of the solve ends the drag
+        city.moves.tall = 500.0f;
+        CHECK(drag({24, 20}, {34, 20}, true) == static_cast<int>(0xf0000008) && tool->Tunnels().size() == 1);   // "cannot be supported"
+        CHECK(!tool->TunnelQuote(quote));   // no quote, so the release charges nothing
+        city.moves.tall = 0.0f;
         CHECK(city.pieces == pieces && city.vertexHeights == ground);
 
         // the footprint: on level ground three cells wide and three long from each entrance outward into the tunnel

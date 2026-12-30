@@ -208,6 +208,7 @@ int cSC4NetworkTool::TunnelFailure() {
     INetworkToolHost* host = GetNetworkToolHost();
     if (!whole || !host) return static_cast<int>(0xf0000004);                    // the game's tunnel reason
     const tTunnel& tunnel = tunnels_[0];
+    // The entrance corners here are InsertTunnelPiece's geometry, worked out before anything is built: change both together.
     std::map<std::int32_t, float> corners;                                       // vertex -> height after the building
     if (constraintB_) {
         constraintB_->RewindSolvedVertexList();
@@ -431,6 +432,7 @@ cSC4NetworkOccupant* cSC4NetworkTool::InsertTunnelPiece(std::uint8_t direction, 
     SetExemplarForOccupant(occupant, exemplar, offset, static_cast<std::uint8_t>((static_cast<std::uint8_t>(turn) + direction) & 3), 0);
     ClearNetworkOccsFromCell(cell->x, cell->z);
     if (host) cell->occupantId = static_cast<std::uint8_t>(host->InsertNetworkOccupant(occupant, static_cast<std::uint32_t>(unknown458_)));
+    // TunnelFailure foretells the ground raised below (port, mod "roadtunnels"): change both together.
     // The back edge: corners (3 - direction) and (4 - direction) & 3 (corner 0 (x, z), 1 (x, z+1), 2 (x+1, z+1), 3 (x+1, z)).
     const std::uint32_t backA = ~static_cast<std::uint32_t>(direction) & 3;
     const std::uint32_t backB = (backA + 1) & 3;
