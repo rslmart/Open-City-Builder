@@ -66,11 +66,13 @@ mods::Choices LoadChoices() {
 bool gChoicesCached = false;   // BuiltinModOn's copy of the choices; the Mods window's save drops it
 mods::Choices gCachedChoices;
 BuildingCheats gBuildingCheats;
+int gSpareLimit = -1;   // NativeSpareLimit's copy
 
 void SaveChoices(const mods::Choices& choices) {
     std::ofstream(ChoicesPath(), std::ios::trunc) << mods::FormatChoices(choices);
     gChoicesCached = false;
     gBuildingCheats.read = false;
+    gSpareLimit = -1;
 }
 
 // ---- the packed file of the mods that are on ------------------------------------------------------------------------
@@ -853,10 +855,11 @@ bool NativeCountLowerOn() {   // realistic.countlower=1, likewise: "Out of work"
     const auto setting = gCachedChoices.amounts.find("realistic.countlower");
     return setting != gCachedChoices.amounts.end() && setting->second == 1;
 }
-int NativeSpareLimit() {   // realistic.sparelimit=PERCENT, likewise: 25 when not given, 0 for the game's rule
-    if (!BuiltinModOn("realistic")) return 0;
+int NativeSpareLimit() {   // realistic.sparelimit=PERCENT, likewise: 25 when not given, 0 for the game's rule; asked for every lot
+    if (gSpareLimit >= 0) return gSpareLimit;
+    if (!BuiltinModOn("realistic")) return gSpareLimit = 0;
     const auto setting = gCachedChoices.amounts.find("realistic.sparelimit");
-    return setting == gCachedChoices.amounts.end() ? 25 : static_cast<int>(std::clamp(setting->second, 0.0, 100.0));
+    return gSpareLimit = setting == gCachedChoices.amounts.end() ? 25 : static_cast<int>(std::clamp(setting->second, 0.0, 100.0));
 }
 bool NativeModsReadOnce(const cGZPersistResourceKey& key) { return gReadOnce.count({key.type, key.group, key.instance}) != 0; }
 bool NativeModsChangeCapacities() {   // the slider replaces the only other mod that does

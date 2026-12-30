@@ -255,8 +255,8 @@ struct FakeGrowthDeveloper : IGrowthDeveloperApi {
 };
 
 struct FakeLotHost : ILotHost {
-    int spare = 0, spareAsks = 0;
-    int SpareLimit() override { ++spareAsks; return spare; }
+    int spare = 0;
+    int SpareLimit() override { return spare; }
     LotBuildingProfile profile;
     int day = 100;
     std::uint8_t zone = 2;
@@ -445,8 +445,7 @@ struct FakeHost : ITractDeveloperHost {
     bool FireProtectedAt(int, int) override { return true; }
     std::int16_t ParkEffectAt(int, int) override { return 1; }
     bool trip = true;
-    int tripAsks = 0;
-    bool HasTripLengthAt(int, int) override { ++tripAsks; return trip; }
+    bool HasTripLengthAt(int, int) override { return trip; }
     int demolitions = 0;
     void DemolishLots(const std::list<cRZAutoRefCount<cSC4Lot>>& lots, std::uint32_t) override {
         demolitions += static_cast<int>(lots.size());
@@ -1571,15 +1570,16 @@ void TestUpdatePopulation() {
     host.growthDeveloper.wealth = 1;
     host.growthDeveloper.desirability.cells[{1, 1}] = 46;   // the building's 5.52
     host.trip = false;
+    lotHost.spare = 25;
+    lot->AddTravelPopulation(*lot);                         // its people are of wealth 1
     developer.UpdatePopulation(grow);
     CHECK(lot->GetPopulation(0x1010) == 6);                 // no note: the game's rule
     lot->Commute().made = true;
-    lot->Commute().workers[0][CommuteNote::kJobInCity] = 80;
-    lot->Commute().workers[0][CommuteNote::kNoJob] = 20;
-    lotHost.spareAsks = host.tripAsks = 0;
-    developer.UpdatePopulation(grow);                       // the mod off: one question, the game's rule
-    CHECK(lot->GetPopulation(0x1010) == 6 && lotHost.spareAsks == 1 && host.tripAsks == 0);
-    lotHost.spare = 25;
+    lot->Commute().workers[1][CommuteNote::kJobInCity] = 80;   // noted when its people were of wealth 2
+    lot->Commute().workers[1][CommuteNote::kNoJob] = 20;
+    developer.UpdatePopulation(grow);
+    CHECK(lot->GetPopulation(0x1010) == 6);
+    std::swap(lot->Commute().workers[0], lot->Commute().workers[1]);
     for (int month = 0; month < 2; ++month) {
         developer.UpdatePopulation(grow);
         CHECK(lot->GetPopulation(0x1010) == 4);             // 5.52 x 0.8, rounded after

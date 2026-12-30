@@ -224,6 +224,9 @@ public:
     void UpdateTrafficVolume();
     std::list<cSC4TripData>& GetTripDataList() { return trips_; }
     CommuteNote& Commute() { return commute_; }   // port (mod "realistic"): not saved
+    // Port: bit w for the one wealth w + 1 of a home's people now, picked as UpdateTrafficVolume does; 0 for any other lot and
+    // for one whose people another lot counts.
+    unsigned HomeWealths() const;
     // Port: for a home whose last finished search left no more than SpareLimit percent of its workers without a job, the share
     // with one (so never under 1 - the limit); -1 for any other lot, without a note and with the limit 0.
     float SparedShare() const;

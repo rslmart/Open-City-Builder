@@ -208,11 +208,8 @@ public:
     void* TrafficSource() override { return lot_; }
     std::list<cSC4TripData>* TripList(void*) override { return &lot_->GetTripDataList(); }
     void RefreshTrafficSource(void*) override { lot_->UpdateTrafficVolume(); }
-    // a home's people are of one wealth (UpdateTrafficVolume); none in a lot whose people another lot counts
     CommuteNote* Commute(unsigned& wealths) override {
-        wealths = 0;
-        for (int w = 0; w < 3 && !wealths && lot_->IsInLivableState() && !lot_->GetTravelDesignate(); ++w)
-            if (lot_->GetTravelPopulation(0x1010u + 0x10u * unsigned(w))) wealths = 1u << w;
+        wealths = lot_->HomeWealths();
         return &lot_->Commute();
     }
     void Location(int& x, int& z) override { lot_->GetLocation(x, z); }

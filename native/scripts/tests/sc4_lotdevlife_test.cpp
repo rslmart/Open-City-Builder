@@ -47,8 +47,8 @@ public:
     bool TrafficHasJobAccess(const cSC4Lot&, int) override { return jobAccess; }
     void NeighborLots(const cSC4Lot&, int, std::vector<cSC4Lot*>&) override {}
     void GetLotOccupants(const cSC4Lot&, std::vector<cIGZUnknown*>&) override {}
-    int spare = 0, spareAsks = 0;
-    int SpareLimit() override { ++spareAsks; return spare; }
+    int spare = 0;
+    int SpareLimit() override { return spare; }
     bool jobAccess = false;
     bool road = false;
     bool RoadAccessCells(const cSC4Lot&, int) override { return road; }
@@ -369,12 +369,14 @@ int main() {
         BuildingProfile house{};
         house.purpose = 1;
         house.wealth = 1;
+        house.capacities = {{{0x1010u, std::uint16_t(30)}}};
         lotHost.profile = &house;
         lotHost.road = lotHost.jobAccess = true;
         cSC4Lot* home = MakeLot(24, 20, 1);
         home->SetBuildingType(1);
         home->UpdateRoadAccess();
         home->SetState(3, 1, 0);
+        home->SetPopulation(0x1010, 20), home->AddTravelPopulation(*home);
         daily.trip = 0;
         auto count = [&] {
             std::uint32_t value = 0;
@@ -383,8 +385,7 @@ int main() {
         };
         auto note = [&](std::uint32_t nojob) {
             CommuteNote& n = home->Commute();
-            n = {};
-            n.made = true;
+            n = {}, n.made = true;
             n.workers[0][CommuteNote::kJobInCity] = 90 - nojob;
             n.workers[0][CommuteNote::kJobOutside] = 10;
             n.workers[0][CommuteNote::kNoJob] = nojob;
@@ -397,9 +398,8 @@ int main() {
         note(26);
         CHECK(dev->TestTravel(*home, house, 24, 20) && count() == 1);
         note(25);
-        lotHost.spare = 0;                                              // the mod off: one question, then the game's rule
-        lotHost.spareAsks = 0;
-        CHECK(dev->TestTravel(*home, house, 24, 20) && count() == 2 && lotHost.spareAsks == 1);
+        lotHost.spare = 0;                                              // the mod off: the game's rule
+        CHECK(dev->TestTravel(*home, house, 24, 20) && count() == 2);
         home->Release();
         daily.trip = 1;
         lotHost.road = lotHost.jobAccess = false;

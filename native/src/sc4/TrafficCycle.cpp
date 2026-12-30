@@ -2890,15 +2890,6 @@ void cSC4TrafficSimulator::CountLower(ITrafficLot& source, const std::list<cSC4T
 }
 
 namespace {
-// The workers of a note's wealths that have a finished search, and those of them without a job.
-void SearchedAndFailed(const CommuteNote& note, unsigned wealths, std::uint32_t& searched, std::uint32_t& failed) {
-    searched = failed = 0;
-    for (int w = 0; w < 3; ++w) {
-        if (!(wealths >> w & 1)) continue;
-        searched += note.workers[w][CommuteNote::kJobInCity] + note.workers[w][CommuteNote::kJobOutside] + note.workers[w][CommuteNote::kNoJob];
-        failed += note.workers[w][CommuteNote::kNoJob];
-    }
-}
 std::string HomeLine(std::uint32_t searched, std::uint32_t failed) {
     return searched ? "Out of work: " + std::to_string(failed) + " of " + std::to_string(searched) + " workers" : "Out of work: -";
 }
