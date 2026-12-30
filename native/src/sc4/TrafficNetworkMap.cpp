@@ -6,7 +6,6 @@
 #include "platform/Unwired.h"
 #include "gz/StreamOps.h"
 #include "sc4/DBSegment.h"
-#include <array>
 #include <cmath>
 #include <bit>
 #include <cstdio>
@@ -1972,18 +1971,11 @@ bool cSC4TrafficNetworkMap::Write(cIGZOStream& stream) const {
             }
         }
     }
-    // the intersections: occupant, the +0x50 flag (i386 node +0x58), the automata, then the four approaches. The map is
-    // keyed by address, as the original's hash map is; the record lists it by position (z, x, height), so one city saves alike.
-    std::vector<std::pair<std::array<float, 3>, const IntersectionMap::value_type*>> byPosition;
-    byPosition.reserve(intersections_.size());
-    for (const auto& entry : intersections_) {
-        float xyz[3] = {0.0f, 0.0f, 0.0f};
-        entry.first->AsOccupant()->GetPosition(xyz);
-        byPosition.push_back({{xyz[2], xyz[0], xyz[1]}, &entry});
-    }
-    std::sort(byPosition.begin(), byPosition.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    stream.SetUint32(static_cast<std::uint32_t>(byPosition.size()));
-    for (const auto& [position, at] : byPosition) {
+    // the intersections: occupant, the +0x50 flag (i386 node +0x58), the automata, then the four approaches. This map and
+    // the train junctions' are keyed by address, as the original's are; the record lists both by position, so one city saves alike.
+    const auto position = [](const auto& entry) { return platform::PositionKey(entry.first->AsOccupant()); };
+    stream.SetUint32(static_cast<std::uint32_t>(intersections_.size()));
+    for (const auto* at : platform::SortedBy(intersections_, position)) {
         const auto& entry = *at;
         WriteOccupantReference(stream, entry.first);
         stream << (entry.second.flag50 != 0);
@@ -2013,7 +2005,8 @@ bool cSC4TrafficNetworkMap::Write(cIGZOStream& stream) const {
     stream << (stoplightGroupB_ != 0);
     // the train junctions: occupant, then four key lists with their cursor
     stream.SetUint32(static_cast<std::uint32_t>(trainJunctions_.size()));
-    for (const auto& entry : trainJunctions_) {
+    for (const auto* at : platform::SortedBy(trainJunctions_, position)) {
+        const auto& entry = *at;
         WriteOccupantReference(stream, entry.first);
         for (std::uint32_t type = 0; type < 4; ++type) {
             stream.SetUint32(static_cast<std::uint32_t>(entry.second.keys[type].size()));

@@ -942,7 +942,8 @@ int main() {
         }
         CHECK(!first.empty() && second == first);
 
-        // the record lists the intersections by position, whatever order the map (keyed by address) walks them in
+        // the record lists the intersections and the train junctions by position, whatever order their maps (keyed by address)
+        // walk them in
         {
             FakeOccupant junctions[6];
             host.pieces.clear();
@@ -953,9 +954,10 @@ int main() {
                 host.pieces.push_back(&junctions[i]);
                 InitStreet(junctions[i], 1 + 2 * (i % 3), 1 + 2 * (i / 3));
                 junctions[i].pathInfo.intersections[kPathTypeCar] = true;
+                junctions[i].pathInfo.junctionKeys = {11u};
                 CHECK(lights.HandleNetworkOccupantUsable(&junctions[i], false));
             }
-            CHECK(lights.GetIntersectionMap().size() == 6);
+            CHECK(lights.GetIntersectionMap().size() == 6 && lights.TrainJunctions().size() == 6);
             // positions against the map's walk: z first (falling along it), x only between equal z
             std::vector<ITrafficNetworkMapOccupant*> expectedOrder;
             float z = 6.0f;
@@ -981,8 +983,11 @@ int main() {
                 seg->Close();
                 seg->Release();
             }
-            CHECK(host.asked.size() == 12);   // the six tiles, then the six intersections
-            if (host.asked.size() == 12) CHECK(std::equal(expectedOrder.begin(), expectedOrder.end(), host.asked.begin() + 6));
+            CHECK(host.asked.size() == 18);   // the six tiles, the six intersections, the six train junctions
+            if (host.asked.size() == 18) {
+                CHECK(std::equal(expectedOrder.begin(), expectedOrder.end(), host.asked.begin() + 6));
+                CHECK(std::equal(expectedOrder.begin(), expectedOrder.end(), host.asked.begin() + 12));
+            }
             loaded.Shutdown();
             lights.Shutdown();
         }
