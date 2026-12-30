@@ -113,6 +113,10 @@ const FakePathFinder::Call* FindCall(const FakePathFinder& pf, const char* name)
 }
 
 struct Host : ITrafficHost {
+    // a lot-state message's lot: the copy the message carries, and the city's lot (null once the city deleted it)
+    FakeLot* messageLot = nullptr;
+    FakeLot* cityLot = nullptr;
+    ITrafficLot* LotFromMessage(cIGZUnknown*, bool leaving) override { return leaving ? messageLot : cityLot; }
     // the station budget items a lot's building answers for (purpose -> cost) and what the simulator did with them
     std::map<std::uint32_t, std::int64_t> budgetItems;
     std::vector<std::pair<char, std::uint32_t>> budgetCalls;
@@ -743,6 +747,42 @@ int main() {
         host.lotHolder.RemoveProperty(0xe90e25a2u, false);
         host.lotHolder.RemoveProperty(0xe90e25a3u, false);
         host.lotHasBuilding = hadBuilding;
+    }
+
+    // ==== a demolished station: the city has deleted its lot when the posted lot-state message arrives, and the switch, its
+    //      cells and the upkeep still go (the simulator works on the lot the message carries, Windows 0x007245f5)
+    {
+        struct GridCity final : sc4::ISimGridCity {
+            std::int32_t CitySizeXInCells() const override { return 8; }
+            std::int32_t CitySizeZInCells() const override { return 8; }
+            float CellSizeXMeters() const override { return 16.0f; }
+            float CellSizeZMeters() const override { return 16.0f; }
+        } gridCity;
+        sc4::SetSimGridCity(&gridCity);
+        Host town;
+        town.cellsX = town.cellsZ = 8;
+        cSC4TrafficSimulator net(&town, &random);
+        CHECK(net.Init());
+        FakeLot station;
+        station.rect = {4, 4, 4, 4};
+        cSCPropertyHelp::SetPropertyValue(&town.lotHolder, 0xe90e25a1u, std::vector<std::uint8_t>{0x81, 0x80, 0x00, 0x02});
+        town.budgetItems[kBudgetPurposeTransitStation] = 40;
+        town.messageLot = town.cityLot = &station;
+        cRZMessage2Standard changed;
+        changed.SetType(0xe8bda2e7);
+        changed.SetData1(2);   // under construction -> livable
+        changed.SetData2(3);
+        net.DoMessage(&changed);
+        CHECK(net.SwitchIdAt(4, 4) != 0 && net.TransitSwitches().size() == 1);
+        town.cityLot = nullptr;
+        changed.SetData1(3);   // livable -> reserved: the bulldozer
+        changed.SetData2(5);
+        town.budgetCalls.clear();
+        net.DoMessage(&changed);
+        CHECK(net.SwitchIdAt(4, 4) == 0 && net.TransitSwitches().empty());
+        CHECK(!town.budgetCalls.empty() && town.budgetCalls.front().first == '-');
+        CHECK(net.Shutdown());
+        sc4::SetSimGridCity(nullptr);
     }
 
     // ==== neighbour connection tables (0x1000820ac, 0x100082358, 0x1000828a2, 0x100082ae2, 0x1000884e8,

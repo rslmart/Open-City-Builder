@@ -390,8 +390,9 @@ bool cSC4TrafficSimulator::DoMessage(cIGZMessage2* raw) {
             return true;
         }
         case 0xe8bda2e7: {
-            ITrafficLot* lot = host_->LotFromMessage(message->GetIGZUnknown());
-            if (message->GetData1() == 3) DoLotDeactivated(lot);
+            const bool leaving = message->GetData1() == 3;   // Windows 0x00724613
+            ITrafficLot* lot = host_->LotFromMessage(message->GetIGZUnknown(), leaving);
+            if (leaving) DoLotDeactivated(lot);
             else if (message->GetData2() == 3) DoLotActivated(lot);
             return true;
         }
