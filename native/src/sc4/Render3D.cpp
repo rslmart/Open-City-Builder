@@ -3848,6 +3848,34 @@ void cSC43DRender::SceneModelChanged(s3d::cIS3DModelInstance* model) {
     if (const auto* element = statics_ ? static_cast<SC43DGridElement*>(model->GetCustomData()) : nullptr) statics_->Changed(*element);
 }
 
+// ---- the static view that stays on the card (port, built-in mod "modernbase": render/scene/CityBase.h) ----
+struct cSC43DRender::BaseView {
+    explicit BaseView(gd::ICityCards& cards) : blocks(cards) {}
+    scene::CityBase blocks;
+    // What they were written down with: the camera of the first picture since all of them were stale,
+    s3d::cS3DCamera camera;
+    int zoom = -1, rotation = -1;
+    scene::ViewProjection view;   // ... its view, as the patterns of materials ask for it,
+    float projection[4] = {};     // ... and its depth
+    bool missed = false;          // a thing without a record was told
+    bool off = false;             // the card has no room: as ever, until there is another
+    // The same but for where it stands; then how far the picture has moved since, of the whole frame's -1 to 1, and in depth.
+    bool Moves(const s3d::cS3DCamera& now, float (&moved)[3]) const {
+        const cS3DTransform &to = now.ViewXform(), &from = camera.ViewXform();
+        const float *const screen = now.ProjectionMatrix(), *const was = camera.ProjectionMatrix();
+        if (to.scale != from.scale) return false;
+        for (int i = 0; i < 16; ++i)
+            if ((i >= 12 || i % 4 != 3) && screen[i] != was[i]) return false;   // the others put the picture onto whole pixels: they change with each step
+        for (int i = 0; i < 9; ++i)
+            if (std::fabs(to.rotation[i / 3][i % 3] - from.rotation[i / 3][i % 3]) > 2e-6f) return false;
+        for (int a = 0; a < 3; ++a) {
+            moved[a] = screen[a * 4 + 3] - was[a * 4 + 3];
+            for (int k = 0; k < 3; ++k) moved[a] += screen[a * 4 + k] * (to.translation[k] - from.translation[k]);
+        }
+        return true;
+    }
+};
+
 void cSC43DRender::SyncStatics() {
     SC4DrawContext* const recorder = statics_->tells ? &Recorder(*drawContext_, *camera_) : StaticRecorder();
     if (!quadGrid_ || !statics_->Extract(*quadGrid_, drawContext_->LightingManager(), sceneCheck, recorder) || !AcquireStatics()) return;
@@ -3878,13 +3906,17 @@ void cSC43DRender::DrawStaticThings(int x0, int z0, int x1, int z1, const float*
         platform::ThreadCheckFail("a picture looks at the static view further than it was sent");
     }
     if (DrawBase(x0, z0, x1, z1)) return;
+    // SC4_STABLEORDER: a picture that is compared with the base's takes the depths by the same camera, and of two that are equal the same first.
+    const bool compared = scene::contentNumbers && base_ && base_->zoom == drawContext_->Zoom() && base_->rotation == drawContext_->ViewRotation();
+    if (compared) projection = base_->projection;
     std::vector<scene::StaticDrawing::Entry>& order = statics_->order;
     order.clear();
     statics_->again.clear();
     statics_->drawing.Walk(x0, z0, x1, z1, [&](std::uint32_t thing, const cS3DBoundingBox& box) {
         order.push_back({thing, scene::DepthKey(box, projection, StaticSortValue(thing))});
     });
-    scene::SortByKey(order.data(), static_cast<int>(order.size()), true);
+    if (compared) std::ranges::sort(order, [](const auto& a, const auto& b) { return a.key != b.key ? a.key > b.key : a.thing < b.thing; });
+    else scene::SortByKey(order.data(), static_cast<int>(order.size()), true);
     if (sceneCheck) {
         CollectStaticView(x0, z0, x1, z1, projection);
         const bool same = std::equal(order.begin(), order.end(), modelSortFront_.begin(), modelSortFront_.end(),
@@ -4055,32 +4087,8 @@ void cSC43DRender::CheckStaticCell(std::uint32_t thing, scene::GroundCell cell) 
     NoteStaticCheck(thing, sums[0] == sums[1] && results[0] == results[1]);
 }
 
-// ---- the static view that stays on the card (port, built-in mod "modernbase": render/scene/CityBase.h) ----
-struct cSC43DRender::BaseView {
-    explicit BaseView(gd::ICityCards& cards) : blocks(cards) {}
-    scene::CityBase blocks;
-    // What they were written down with: the camera of the first picture since all of them were stale,
-    s3d::cS3DCamera camera;
-    int zoom = -1, rotation = -1;
-    scene::ViewProjection view;   // ... its view, as the patterns of materials ask for it,
-    float projection[4] = {};     // ... and its depth
-    bool missed = false;          // a thing without a record was told
-    bool off = false;             // the card has no room: as ever, until there is another
-    // The same but for where it stands; then how far the picture has moved since, of the whole frame's -1 to 1, and in depth.
-    bool Moves(const s3d::cS3DCamera& now, float (&moved)[3]) const {
-        const cS3DTransform &to = now.ViewXform(), &from = camera.ViewXform();
-        if (std::memcmp(now.ProjectionMatrix(), camera.ProjectionMatrix(), sizeof(float) * 16) != 0 || to.scale != from.scale) return false;
-        for (int i = 0; i < 9; ++i)
-            if (std::fabs(to.rotation[i / 3][i % 3] - from.rotation[i / 3][i % 3]) > 2e-6f) return false;
-        for (int a = 0; a < 3; ++a) {
-            moved[a] = 0.0f;
-            for (int k = 0; k < 3; ++k) moved[a] += now.ProjectionMatrix()[a * 4 + k] * (to.translation[k] - from.translation[k]);
-        }
-        return true;
-    }
-};
-
-const scene::CityBase* cSC43DRender::Base() const { return base_ ? &base_->blocks : nullptr; }
+// ---- the static view that stays on the card (BaseView) ----
+scene::CityBase* cSC43DRender::Base() { return base_ ? &base_->blocks : nullptr; }
 
 void cSC43DRender::EnableBase(IMoverModels& models) {
     if (!initialized_ || base_) return;
@@ -4100,7 +4108,7 @@ void cSC43DRender::EnableBase(IMoverModels& models) {
 // Day: the light is the full one or nearly. (What the corners have in them is without it, so it could be any at which no model has its night look.)
 bool cSC43DRender::BaseDraws() const {
     constexpr float kDay = 0.98f;
-    return base_ && !base_->off && drawContext_->Zoom() <= 1 && lightingEnabled_ && drawContext_->Daylight().x >= kDay && mbBackingStoreEnabled && !preview_ && !DrawsRegionPicture() &&
+    return base_ && !base_->off && !baseRests && drawContext_->Zoom() <= 1 && lightingEnabled_ && drawContext_->Daylight().x >= kDay && mbBackingStoreEnabled && !preview_ && !DrawsRegionPicture() &&
            !drawContext_->ShowsBoundingBoxes();
 }
 
@@ -4129,6 +4137,7 @@ bool cSC43DRender::DrawBase(int x0, int z0, int x1, int z1) {
         ComputeViewportZProjection(base.projection, *DrawnView());
         std::ranges::fill(moved, 0.0f);
     }
+    const double begin = platform::PerfNowMs();
     Render3DHost()->GroundChanges(base.blocks);
     const int pass = drawContext_->RenderPass(), reason = drawContext_->ViewUpdateReason();
     s3d::cS3DCamera* const own = drawContext_->Camera();
@@ -4165,12 +4174,15 @@ bool cSC43DRender::DrawBase(int x0, int z0, int x1, int z1) {
     }
     if (drewWhole_ && !base.blocks.AllWritten()) drewWhole_ = false;   // what the next new view takes is not seen by this one
     const cS3DVector3 day = drawContext_->Daylight();
+    const double updated = platform::PerfNowMs();
     if (x0 <= x1 && z0 <= z1)
         base.blocks.Draw(moved, {day.x, day.y, day.z}, [this](std::uint32_t thing, int renderPass) {
             drawContext_->SetRenderPass(renderPass);
             DrawStaticThing(thing);
         });
     drawContext_->SetRenderPass(pass);
+    ++baseWork.draws, baseWork.written += base.blocks.written;
+    baseWork.updateMs += updated - begin, baseWork.drawMs += platform::PerfNowMs() - updated;
     return true;
 }
 

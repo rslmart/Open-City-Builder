@@ -728,7 +728,9 @@ public:
     // Port (built-in mod "modernbase", render/scene/CityBase.h): the two farthest zooms' static view stays on the card, by day. After EnableMovers, if
     // that is called at all. It stays off where the driver has nothing of the kind.
     void EnableBase(IMoverModels& models);
-    const scene::CityBase* Base() const;
+    scene::CityBase* Base();
+    static inline bool baseRests = false;               // dev, the script's word g2base: the static view is drawn as ever, while the base hears all changes
+    struct BaseWork { unsigned draws = 0; std::size_t written = 0; double updateMs = 0.0, drawMs = 0.0; } baseWork;   // for it: since it was last emptied
     static inline bool sceneCheck = std::getenv("SC4_SCENECHECK") != nullptr;   // =1: the scenes' lists against the original walks'
     void SetSceneLight(scene::GroundDrawing* ground) {   // null: the manager is asked, and no picture that needs that light is drawn again
         if (drawContext_) drawContext_->SetSceneLight(ground);
