@@ -23,7 +23,7 @@ bool NativeHasDemolition();   // SL::spDemolition is up
 sc4::cISC4Occupant* DemolitionOccupant(sc4::IDemolishable* occupant);
 sc4::cSC4NetworkManager* CityNetworkManager();   // the city's network manager, or null
 sc4::cSC4NeighborsSimulator* CityNeighborsSimulator();   // the city's neighbours simulator, or null
-void NativeLayNetworkLine(std::uint32_t type, int x1, int z1, int x2, int z2, bool lane = false);   // kit verb `netline` (NativeNetworkTool.cpp)
+void NativeLayNetworkLine(std::uint32_t type, int x1, int z1, int x2, int z2, const std::string& word = {});   // kit verb `netline` (NativeNetworkTool.cpp)
 void NativeNetworkPreview(const std::string& args);   // kit verb `netpreview` (NativeNetworkTool.cpp)
 void NativeBridgeReport(int x0, int z0, int x1, int z1);   // kit verb `bridges` (NativeNetworkTool.cpp)
 void NativeOneWayReport(int x0, int z0, int x1, int z1);   // kit verb `oneway` (NativeNetworkTool.cpp)

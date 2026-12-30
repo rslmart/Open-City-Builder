@@ -3339,12 +3339,12 @@ int RunScenario(const std::string& path) {
             const bool taken = sc4::cSC4PowerLineTool::CyclePoleStyle(back == "back");
             const native::PowerPoleStyle* style = sc4::cSC4PowerLineTool::ActivePoleStyle();
             std::printf("polestyle: %s, active %s\n", taken ? "switched" : "no SC4SIM.dll power poles", style ? style->name.c_str() : "vanilla");
-        } else if (command == "netline") {   // netline TYPE X1 Z1 X2 Z2 [lane]: a network tool lays a line as the drag's release does (neighbor connections too)
+        } else if (command == "netline") {   // netline TYPE X1 Z1 X2 Z2 [lane|tunnel]: a network tool lays a line as the drag's release does (neighbor connections too)
             std::uint32_t type = 0;
             int x1 = 0, z1 = 0, x2 = 0, z2 = 0;
-            std::string lane;
-            words >> type >> x1 >> z1 >> x2 >> z2 >> lane;
-            native::NativeLayNetworkLine(type, x1, z1, x2, z2, lane == "lane");
+            std::string word;
+            words >> type >> x1 >> z1 >> x2 >> z2 >> word;
+            native::NativeLayNetworkLine(type, x1, z1, x2, z2, word);
         } else if (command == "dynparticles") {   // dynparticles: the dynamic particle system's bodies (count, kinematic, active cells), read-only
             sc4::cSC4DynamicParticleSystem* system = sc4::cSC4DynamicParticleEffect::DynamicSystem();
             if (!system) {
@@ -3359,7 +3359,7 @@ int RunScenario(const std::string& path) {
                 std::printf("dynparticles: particles %zu bodies %d kinematic %d active cells %zu\n", system->Particles().size(), bodies, kinematic,
                             system->ActiveCellCount());
             }
-        } else if (command == "netpreview") {   // netpreview TYPE X1 Z1 X2 Z2 | clear: the drag's preview and demolition highlight, held
+        } else if (command == "netpreview") {   // netpreview TYPE X1 Z1 X2 Z2 [tunnel] | clear: the drag's preview and demolition highlight, held
             std::string rest; std::getline(words >> std::ws, rest);
             native::NativeNetworkPreview(rest);
         } else if (command == "puzzles") {   // puzzles [ID]: the intersection rules (puzzle pieces), their rings and cells (read-only)

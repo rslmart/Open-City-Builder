@@ -803,7 +803,7 @@ sc4::cSC4ViewInputControl* CreateNetworkTool(int type) {
 namespace native {
 sc4::cSC4NetworkTool* NativeManagerNetworkTool(std::uint32_t type);   // NativeNetworkManager.cpp
 
-// Kit verb `netpreview TYPE X1 Z1 X2 Z2` / `netpreview clear`: the drag before the release (PlaceAllSegments without
+// Kit verb `netpreview TYPE X1 Z1 X2 Z2 [tunnel]` / `netpreview clear`: the drag before the release (PlaceAllSegments without
 // placing): the cell previews and the highlight of what the network would demolish stay up for a screenshot until
 // `netpreview clear`. Prints the valid steps, the cost and the highlighted occupants.
 void NativeNetworkPreview(const std::string& args) {
@@ -823,21 +823,33 @@ void NativeNetworkPreview(const std::string& args) {
     }
     std::uint32_t type = 0;
     int x1 = 0, z1 = 0, x2 = 0, z2 = 0;
-    if (std::sscanf(args.c_str(), "%u %d %d %d %d", &type, &x1, &z1, &x2, &z2) != 5 || type >= 13 || type == 4 ||
+    char word[8] = "";
+    if (std::sscanf(args.c_str(), "%u %d %d %d %d %7s", &type, &x1, &z1, &x2, &z2, word) < 5 || type >= 13 || type == 4 ||
         type == sc4::kNetworkPowerLine || type == sc4::kNetworkSubway) {
-        std::printf("netpreview: usage netpreview TYPE X1 Z1 X2 Z2 (a road-like type) | clear\n");
+        std::printf("netpreview: usage netpreview TYPE X1 Z1 X2 Z2 [tunnel] (a road-like type) | clear\n");
         return;
     }
     drop();
     held = new sc4::cSC4NetworkTool(type);
     held->AddRef();
     held->Init();
+    if (std::strcmp(word, "tunnel") == 0 && !held->ChooseTunnel(true)) {
+        std::printf("netpreview: refused, no tunnel for this tool\n");
+        return drop();
+    }
     held->Reset();
     held->SetAnchorPoints({sc4::SC4PointU{static_cast<std::uint32_t>(x1), static_cast<std::uint32_t>(z1)},
                            sc4::SC4PointU{static_cast<std::uint32_t>(x2), static_cast<std::uint32_t>(z2)}});
     held->PlaceAllSegments(false, true, false, type);
     std::printf("netpreview: type %u %d,%d..%d,%d failure %d highlighted %zu\n", type, x1, z1, x2, z2, held->GetFailureState() ? 1 : 0,
                 held->HighlightedOccupants().size());
+    if (held->TunnelDrag()) {
+        sc4::tTunnelQuote quote;
+        cRZString reason;
+        held->GetFailureReasonString(reason);
+        if (held->TunnelQuote(quote)) std::printf("netpreview: tunnel cost %d\n", quote.cost);
+        else std::printf("netpreview: no tunnel, \"%s\"\n", reason.ToChar());
+    }
     for (sc4::cISC4Occupant* occupant : held->HighlightedOccupants()) {
         float p[3] = {0, 0, 0};
         occupant->GetPosition(p);
@@ -845,12 +857,13 @@ void NativeNetworkPreview(const std::string& args) {
     }
 }
 
-// Kit verb `netline TYPE X1 Z1 X2 Z2 [lane]` (lane: the tool's next road variant, as Tab gives it): a tool of TYPE made as the drag's view input control makes its own (InputHost
+// Kit verb `netline TYPE X1 Z1 X2 Z2 [lane|tunnel]` (lane: the tool's next road variant, as Tab gives it; tunnel: Tab's
+// tunnel, unpaid): a tool of TYPE made as the drag's view input control makes its own (InputHost
 // CreateNetworkTool + Init; the network manager's shared tool re-solves the demolished pieces of a placement, so it may not
 // be the one placing) lays a line as the drag's release does (cSC4NetworkToolUI::DoPlacement): a dry run with neighbour
 // connections on, the possible connection, then the placement with the connection. The player's confirmation dialog is
 // skipped (kits have no input); the neighbour connections of the city are counted before and after.
-void NativeLayNetworkLine(std::uint32_t type, int x1, int z1, int x2, int z2, bool lane) {
+void NativeLayNetworkLine(std::uint32_t type, int x1, int z1, int x2, int z2, const std::string& word) {
     if (type >= 13) {
         std::printf("netline: no network type %u\n", type);
         return;
@@ -866,7 +879,15 @@ void NativeLayNetworkLine(std::uint32_t type, int x1, int z1, int x2, int z2, bo
         tool->AddRef();
         tool->Init();
     }
-    if (lane && !(own && tool->NextRoadVariant())) std::printf("netline: refused, no road variant for this tool\n");
+    if (word == "lane" && !(own && tool->NextRoadVariant())) std::printf("netline: refused, no road variant for this tool\n");
+    if (word == "tunnel" && !(own && tool->ChooseTunnel(true))) {   // nothing is laid: a road in its place would not be asked for
+        std::printf("netline: refused, no tunnel for this tool\n");
+        if (own) {
+            tool->Shutdown();
+            tool->Release();
+        }
+        return;
+    }
     sc4::cSC4NeighborsSimulator* neighbors = CityNeighborsSimulator();
     auto count = [&] {
         sc4::ConnectionList list;
@@ -881,6 +902,8 @@ void NativeLayNetworkLine(std::uint32_t type, int x1, int z1, int x2, int z2, bo
     tool->PlaceAllSegments(false, true, true, type);
     sc4::NeighborConnectionInfo info;
     const bool possible = tool->GetPossibleNeighborConnection(info) && !tool->GetFailureState();
+    sc4::tTunnelQuote quote;
+    const bool quoted = tool->TunnelQuote(quote);
     tool->Reset();
     tool->SetAnchorPoints(anchors);
     tool->PlaceAllSegments(true, true, possible, type);
@@ -890,6 +913,8 @@ void NativeLayNetworkLine(std::uint32_t type, int x1, int z1, int x2, int z2, bo
         tool->GetFailureReasonString(reason);
         std::printf("netline: failure reason \"%s\"\n", reason.ToChar());
     }
+    if (quoted) std::printf("netline: tunnel %u,%u -> %u,%u cost %d, pair %s\n", quote.start & 0xffff, quote.start >> 16, quote.end & 0xffff,
+                            quote.end >> 16, quote.cost, tool->TunnelStands(quote) ? "stands" : "MISSING");
     for (const sc4::tBridge& bridge : tool->Bridges()) {
         cRZString name;
         tool->GetBridgeName(name, bridge.bridgeType);
