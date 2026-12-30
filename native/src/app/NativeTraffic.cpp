@@ -518,10 +518,13 @@ public:
             return;
         }
     }
-    ITrafficLot* LotFromMessage(cIGZUnknown* object) override {
+    ITrafficLot* LotFromMessage(cIGZUnknown* object, bool leaving) override {
         void* raw = nullptr;
         if (!object || !object->QueryInterface(kGZIID_PlainObject, &raw) || !raw) return nullptr;
         auto* copy = static_cast<cSC4Lot*>(raw);
+        // Windows 0x006c3449 / 0x007245f5: the simulator is handed the copy. A demolished station's lot is gone from the city
+        // when the posted message arrives, so only the copy can take its switch, jobs and upkeep away.
+        if (leaving) return View(copy);
         std::int32_t r[4];
         copy->GetBoundingRect(r);
         cSC4ZoneDeveloper* developer = ZoneDeveloper();

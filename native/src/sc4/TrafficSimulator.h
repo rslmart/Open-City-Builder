@@ -294,8 +294,9 @@ public:
     virtual void AllTrafficSources(std::vector<std::unique_ptr<ITrafficLot>>& out) { AllLots(out); }
     // A source off the map finished its trips: the connection at that cell keeps their average cost (property 0xca947077).
     virtual void SetOffMapSourceCost(int x, int z, float cost) { (void)x; (void)z; (void)cost; }
-    // The real lot behind a lot-state message's object (a copy of the lot): the lot at its corner, or null.
-    virtual ITrafficLot* LotFromMessage(cIGZUnknown* object) { (void)object; return nullptr; }
+    // The lot of a lot-state message's object, a copy of the lot. `leaving` (the lot leaves state 3): that copy itself, as the
+    // original, because the city may have deleted the lot by now. Else: the city's lot at its corner, or null.
+    virtual ITrafficLot* LotFromMessage(cIGZUnknown* object, bool leaving) { (void)object; (void)leaving; return nullptr; }
     // The network pieces (occupant type 0xc772bf98) over an inclusive cell rect, one reference each.
     virtual void NetworkOccupantsInRect(int x0, int z0, int x1, int z1, std::vector<cSC4NetworkOccupant*>& out) {
         (void)x0; (void)z0; (void)x1; (void)z1; (void)out;
