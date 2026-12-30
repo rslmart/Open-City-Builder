@@ -8,7 +8,10 @@
 
 #include <dlfcn.h>
 #if defined(__linux__)
+#include <elf.h>
 #include <link.h>
+#include <sys/mman.h>
+#include <ucontext.h>
 #endif
 #include <fcntl.h>
 #include <signal.h>
@@ -93,7 +96,70 @@ const char* SignalName(int sig) {
     }
 }
 
-void WriteReport(int fd, int sig, const siginfo_t* info) {
+// The address of the instruction the signal stopped, 0 where the context is not read.
+std::uintptr_t StoppedAt([[maybe_unused]] const void* context) {
+#if defined(__linux__) && defined(__x86_64__)
+    if (context) return static_cast<std::uintptr_t>(static_cast<const ucontext_t*>(context)->uc_mcontext.gregs[REG_RIP]);
+#elif defined(__linux__) && defined(__aarch64__)
+    if (context) return static_cast<std::uintptr_t>(static_cast<const ucontext_t*>(context)->uc_mcontext.pc);
+#endif
+    return 0;
+}
+
+#if defined(__linux__) && defined(__LP64__)
+// The function each frame is in, from the executable's own symbol table (the release keeps it; the line numbers are in the
+// separate debug file). Only system calls and reads of the mapped file; every offset is checked against the file's size.
+void WriteFunctionNames(int fd, void* const* frames, int count, std::uintptr_t stopped) {
+    const int file = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+    if (file < 0) return;
+    struct stat status {};
+    const std::size_t size = fstat(file, &status) == 0 && status.st_size > 0 ? static_cast<std::size_t>(status.st_size) : 0;
+    void* map = size >= sizeof(Elf64_Ehdr) ? mmap(nullptr, size, PROT_READ, MAP_PRIVATE, file, 0) : MAP_FAILED;
+    close(file);
+    if (map == MAP_FAILED) return;
+    const char* base = static_cast<const char*>(map);
+    const auto inside = [size](std::uint64_t offset, std::uint64_t length) { return offset <= size && length <= size - offset; };
+    const auto* header = reinterpret_cast<const Elf64_Ehdr*>(base);
+    const bool readable = std::memcmp(header->e_ident, ELFMAG, SELFMAG) == 0 && header->e_ident[EI_CLASS] == ELFCLASS64 &&
+                          header->e_shentsize == sizeof(Elf64_Shdr) &&
+                          inside(header->e_shoff, std::uint64_t{header->e_shnum} * sizeof(Elf64_Shdr));
+    const auto* sections = readable ? reinterpret_cast<const Elf64_Shdr*>(base + header->e_shoff) : nullptr;
+    for (int s = 0; sections && s < header->e_shnum; ++s) {
+        const Elf64_Shdr& table = sections[s];
+        if (table.sh_type != SHT_SYMTAB || table.sh_link >= header->e_shnum || !inside(table.sh_offset, table.sh_size)) continue;
+        const Elf64_Shdr& strings = sections[table.sh_link];
+        if (!inside(strings.sh_offset, strings.sh_size) || strings.sh_size == 0 || base[strings.sh_offset + strings.sh_size - 1] != 0) continue;
+        Put(fd, "\nfunctions (c++filt reads the names):\n");
+        const auto* symbols = reinterpret_cast<const Elf64_Sym*>(base + table.sh_offset);
+        const std::uint64_t symbolCount = table.sh_size / sizeof(Elf64_Sym);
+        for (int i = 0; i < count; ++i) {
+            const auto address = reinterpret_cast<std::uintptr_t>(frames[i]);
+            if (!gExeBase || address <= gExeBase || address >= gExeEnd) continue;
+            const std::uint64_t at = address - gExeBase - (address == stopped ? 0 : 1);   // a caller's frame holds the address after its call
+            for (std::uint64_t n = 0; n < symbolCount; ++n) {
+                const Elf64_Sym& symbol = symbols[n];
+                if (ELF64_ST_TYPE(symbol.st_info) != STT_FUNC || at < symbol.st_value || at - symbol.st_value >= symbol.st_size ||
+                    symbol.st_name >= strings.sh_size)
+                    continue;
+                char number[32];
+                Put(fd, "  #");
+                Decimal(number, i);
+                Put(fd, number);
+                Put(fd, "  ");
+                Put(fd, base + strings.sh_offset + symbol.st_name);
+                Put(fd, "\n");
+                break;
+            }
+        }
+        break;
+    }
+    munmap(map, size);
+}
+#else
+void WriteFunctionNames(int, void* const*, int, std::uintptr_t) {}   // macOS: backtrace_symbols_fd names them
+#endif
+
+void WriteReport(int fd, int sig, const siginfo_t* info, [[maybe_unused]] const void* context) {
     char number[32];
     Put(fd, "==== Open City Builder crashed ====\n");
     Put(fd, "version ");
@@ -149,16 +215,30 @@ void WriteReport(int fd, int sig, const siginfo_t* info) {
         Put(fd, line);
         Put(fd, "\n");
     }
+    const EffectNotes& effects = Effects();
+    if (const char* name = effects.updating.load(std::memory_order_relaxed)) {
+        Put(fd, "\neffect being updated: ");
+        Put(fd, name[0] ? name : "(no name)");
+        Put(fd, "\n");
+    }
+    if (effects.running[0]) {
+        Put(fd, "\nrunning effects: ");
+        Put(fd, effects.running);
+        Put(fd, "\n");
+    }
+#ifdef OCB_HAVE_BACKTRACE
+    WriteFunctionNames(fd, frames, count, StoppedAt(context));   // last: the rest is written even if the file cannot be read
+#endif
     Put(fd, "==== end of crash report ====\n");
 }
 
-void Handler(int sig, siginfo_t* info, void*) {
+void Handler(int sig, siginfo_t* info, void* context) {
     const int fd = gReportPath[0] ? open(gReportPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644) : -1;
     if (fd >= 0) {
-        WriteReport(fd, sig, info);
+        WriteReport(fd, sig, info, context);
         close(fd);
     }
-    WriteReport(STDERR_FILENO, sig, info);
+    WriteReport(STDERR_FILENO, sig, info, context);
     if (fd >= 0) {
         Put(STDERR_FILENO, "crash report written to ");
         Put(STDERR_FILENO, gReportPath);

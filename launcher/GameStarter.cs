@@ -24,6 +24,8 @@ public static class GameStarter
         if (settings.Language is { Length: > 0 } language && !GameLanguages.ChosenIn(arguments)) start.ArgumentList.Add("-l:" + language);
         if (settings.SaveFolder is { Length: > 0 } saves) start.ArgumentList.Add("-UserDir:" + saves);   // the game's own switch
         start.Environment["SC4_GAME_DIR"] = gameFolder;
+        LauncherLog.Write("start: game folder " + gameFolder + ", save folder " + Diagnostics.SaveFolder +
+                          (settings.SaveFolder is { Length: > 0 } ? "" : " (the default)") + ", game " + GameBinary);
         return Process.Start(start) ?? throw new InvalidOperationException("The game did not start: " + GameBinary);
     }
 
@@ -36,6 +38,7 @@ public static class GameStarter
             try { await game.WaitForExitAsync(timeout.Token); }
             catch (OperationCanceledException) { return null; }   // still running: started
             if (game.ExitCode == 0) return null;
+            LauncherLog.Write("the game stopped while starting, exit code " + game.ExitCode);
             string tail = Diagnostics.SessionTail(startedUtc, 8);
             return $"The game stopped while starting (exit code {game.ExitCode})." +
                    (tail.Length > 0 ? " The end of its log:\n" + tail : "") +

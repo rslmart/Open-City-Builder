@@ -48,6 +48,42 @@ inline void Breadcrumb(const char* format, ...) {
     va_end(args);
 }
 
+// A step of the session (a screen opened, a region or city read, a save): a line in the session log and a breadcrumb, so both
+// the log and a crash report say where the game was.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((format(printf, 1, 2)))
+#endif
+inline void LogStep(const char* format, ...) {
+    char text[kBreadcrumbLength * 2];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(text, sizeof text, format, args);
+    va_end(args);
+    Breadcrumb("%s", text);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - BreadcrumbEpoch()).count();
+    std::printf("[%.1f s] %s\n", seconds, text);
+}
+
+// The file name of a path, for a log line.
+inline const char* LeafName(const char* path) {
+    const char* leaf = path;
+    for (const char* c = path; *c; ++c)
+        if (*c == '/' || *c == '\\') leaf = c + 1;
+    return leaf;
+}
+
+// What the effects were doing, for the crash report. `running` is a text kept in place (the handler cannot walk the effects
+// manager); `updating` is the name of the particle effect whose particles are advancing right now, null between updates.
+struct EffectNotes {
+    char running[1024] = {};
+    std::atomic<const char*> updating{nullptr};
+};
+
+inline EffectNotes& Effects() {
+    static EffectNotes notes;
+    return notes;
+}
+
 // Installs the handler (app/linux/CrashLog.cpp; Windows: app/win/CrashLog.cpp). Call once, early in main.
 void InstallCrashHandler();
 

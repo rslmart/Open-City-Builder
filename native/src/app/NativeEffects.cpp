@@ -33,6 +33,8 @@
 #include "sc4/DrawContext.h"
 #include "sc4/PackedRenderState.h"
 #include "sc4/Render3D.h"
+#include "sc4/RegionalTerrainMap.h"
+#include "sc4/RegionalTerrainView.h"
 #include "app/NativeAnimationTicks.h"
 #include "app/NativeAudio.h"
 #include "app/NativeCity.h"
@@ -97,15 +99,40 @@ sc4::cSTETerrain* CityTerrain() {
     return terrain;
 }
 
+// SL::spTerrainMap on the region screen: its regional terrain map (Windows 0x007acdbd), which the effects read there in place of
+// a city's terrain. Null while a city runs.
+sc4::cSC4RegionalTerrainMap* RegionTerrain() { return g_regionRender ? sc4::RegionalTerrainMapService() : nullptr; }
+
+float MapCellSize() { sc4::cSC4RegionalTerrainMap* r = RegionTerrain(); return r ? r->CellWidth() : sc4::cSTETerrain::CellWidth(); }
+int MapCellsX(int none) {
+    if (sc4::cSC4RegionalTerrainMap* r = RegionTerrain()) return r->CellCountX();
+    sc4::cSTETerrain* t = CityTerrain();
+    return t ? static_cast<int>(t->CellCountX()) : none;
+}
+int MapCellsZ(int none) {
+    if (sc4::cSC4RegionalTerrainMap* r = RegionTerrain()) return r->CellCountZ();
+    sc4::cSTETerrain* t = CityTerrain();
+    return t ? static_cast<int>(t->CellCountZ()) : none;
+}
+float MapSeaLevel() {
+    if (sc4::cSC4RegionalTerrainMap* r = RegionTerrain()) return r->GetSeaLevel();
+    sc4::cSTETerrain* t = CityTerrain();
+    return t ? t->GetSeaLevel() : 0.0f;
+}
+
 // The terrain map cSC4EffectMaps reads (its +0x18, the city's cSTETerrain: vslots 0x30 CellWidth, 0x38 / 0x40 CellCountX / Z,
 // 0x70 GetAltitudeAtVertex, 0xe8 GetSeaLevel).
 class TerrainMapSource final : public sc4::ITerrainMapSource {
 public:
-    float WaterLevel() override { sc4::cSTETerrain* t = CityTerrain(); return t ? t->GetSeaLevel() : 0.0f; }
-    int CellsX() override { sc4::cSTETerrain* t = CityTerrain(); return t ? static_cast<int>(t->CellCountX()) : 0; }
-    int CellsZ() override { sc4::cSTETerrain* t = CityTerrain(); return t ? static_cast<int>(t->CellCountZ()) : 0; }
-    float CellSize() override { return sc4::cSTETerrain::CellWidth(); }
-    float VertexHeight(int x, int z) override { sc4::cSTETerrain* t = CityTerrain(); return t ? t->GetAltitudeAtVertex(x, z) : 0.0f; }
+    float WaterLevel() override { return MapSeaLevel(); }
+    int CellsX() override { return MapCellsX(0); }
+    int CellsZ() override { return MapCellsZ(0); }
+    float CellSize() override { return MapCellSize(); }
+    float VertexHeight(int x, int z) override {
+        if (sc4::cSC4RegionalTerrainMap* r = RegionTerrain()) return r->GetAltitudeAtVertex(x, z);
+        sc4::cSTETerrain* t = CityTerrain();
+        return t ? t->GetAltitudeAtVertex(x, z) : 0.0f;
+    }
 } g_terrainMapSource;
 
 class TypeFilter final : public cIGZPersistResourceKeyFilter {
@@ -262,9 +289,9 @@ sc4::cISC4OccupantManager* EffectsOccupantManager() {
 class ManagerHost final : public sc4::IEffectsManagerHost {
 public:
     std::uint32_t CurrentThreadId() override { return 0; }
-    float TerrainCellSize() override { return 16.0f; }
-    int TerrainCellsX() override { sc4::cSTETerrain* t = CityTerrain(); return t ? static_cast<int>(t->CellCountX()) : 64; }
-    int TerrainCellsZ() override { sc4::cSTETerrain* t = CityTerrain(); return t ? static_cast<int>(t->CellCountZ()) : 64; }
+    float TerrainCellSize() override { return MapCellSize(); }
+    int TerrainCellsX() override { return MapCellsX(64); }
+    int TerrainCellsZ() override { return MapCellsZ(64); }
     // SL::spRenderer, one reference (the manager keeps it until its Shutdown).
     cIGZUnknown* Renderer() override {
         cIGZUnknown* renderer = SL::spRenderer;
@@ -282,10 +309,10 @@ public:
         object->AddRef();
         return object;
     }
-    // new cSC4EffectMaps (the manager Inits it); the maps read the city's terrain.
+    // new cSC4EffectMaps (the manager Inits it); the maps read the terrain map (the city's, or the region screen's).
     sc4::cISC4OccupantManager* OccupantManager() override { return EffectsOccupantManager(); }
     sc4::cSC4EffectMaps* CreateEffectMaps() override {
-        sc4::SetTerrainMapSource(CityTerrain() ? &g_terrainMapSource : nullptr);
+        sc4::SetTerrainMapSource(RegionTerrain() || CityTerrain() ? &g_terrainMapSource : nullptr);
         auto* maps = new sc4::cSC4EffectMaps();
         maps->AddRef();
         return maps;
@@ -512,21 +539,29 @@ class ParticlesTerrainHost final : public IParticlesTerrain {
 public:
     void AddRef() override {}
     void Release() override {}
-    float CellSize() const override { return 16.0f; }
-    int CellCountX() const override { sc4::cSTETerrain* t = CityTerrain(); return t ? static_cast<int>(t->CellCountX()) : 64; }
-    int CellCountZ() const override { sc4::cSTETerrain* t = CityTerrain(); return t ? static_cast<int>(t->CellCountZ()) : 64; }
-    float TerrainHeight(float x, float z) override { sc4::cSTETerrain* t = CityTerrain(); return t ? t->GetAltitude(x, z) : 0.0f; }
-    float NearestGridHeight(float x, float z) override { sc4::cSTETerrain* t = CityTerrain(); return t ? t->GetAltitudeAtNearestGrid(x, z) : 0.0f; }
-    void TerrainNormal(float x, float z, cS3DVector3& out) override {
+    float CellSize() const override { return MapCellSize(); }
+    int CellCountX() const override { return MapCellsX(64); }
+    int CellCountZ() const override { return MapCellsZ(64); }
+    float TerrainHeight(float x, float z) override {
+        if (sc4::cSC4RegionalTerrainMap* r = RegionTerrain()) return r->GetAltitude(x, z);
         sc4::cSTETerrain* t = CityTerrain();
-        if (!t) { out = cS3DVector3{0, 1, 0}; return; }
+        return t ? t->GetAltitude(x, z) : 0.0f;
+    }
+    float NearestGridHeight(float x, float z) override {
+        if (sc4::cSC4RegionalTerrainMap* r = RegionTerrain()) return r->GetAltitudeAtNearestGrid(x, z);
+        sc4::cSTETerrain* t = CityTerrain();
+        return t ? t->GetAltitudeAtNearestGrid(x, z) : 0.0f;
+    }
+    void TerrainNormal(float x, float z, cS3DVector3& out) override {
+        sc4::cSTETerrain* t = RegionTerrain() ? nullptr : CityTerrain();
+        if (!t) { out = cS3DVector3{0, 1, 0}; return; }   // the regional map's normals are straight up
         const float h = t->GetAltitude(x, z);
         const float dx = t->GetAltitude(x + 1.0f, z) - h, dz = t->GetAltitude(x, z + 1.0f) - h;
         cS3DVector3 n{-dx, 1.0f, -dz};
         const float length = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
         out = cS3DVector3{n.x / length, n.y / length, n.z / length};
     }
-    float WaterLevel() const override { sc4::cSTETerrain* t = CityTerrain(); return t ? t->GetSeaLevel() : 0.0f; }
+    float WaterLevel() const override { return MapSeaLevel(); }
 };
 ParticlesTerrainHost g_terrain;
 

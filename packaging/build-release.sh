@@ -31,7 +31,8 @@ taskset -c "$CPUS" nice -n 10 podman run --rm --network none -e OCB_VERSION="$V"
   LIBS="$LIBS -L/opt/deps/lib -Wl,-Bstatic -ljpeg -lmpg123 -Wl,-Bdynamic -lm $(pkg-config --libs epoxy freetype2 libpng zlib)"
   JOBS='"$NCPU"' WERROR=1 OCB_LINK_LIBS="$LIBS" bash scripts/build_linux_game.sh release
   objcopy --only-keep-debug build/sc4_game_linux_release build/sc4_game_linux_release.debug
-  objcopy --strip-debug --strip-unneeded --add-gnu-debuglink=build/sc4_game_linux_release.debug build/sc4_game_linux_release build/sc4_game_linux_release.stripped'
+  # the function names stay in the game (its crash report prints them); the line numbers are in the .debug file
+  objcopy --strip-debug --add-gnu-debuglink=build/sc4_game_linux_release.debug build/sc4_game_linux_release build/sc4_game_linux_release.stripped'
 cp "$R/native/build/sc4_game_linux_release.debug" "$OUT/sc4_game_linux-$V.debug"
 
 echo "== launcher"

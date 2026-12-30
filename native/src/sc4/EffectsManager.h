@@ -419,6 +419,7 @@ public:
     std::uint32_t MaxEffectVersion() const { return maxEffectVersion_; }
     void SetMaxEffectVersion(std::uint32_t version) { maxEffectVersion_ = version; }
     const std::vector<cRZAutoRefCount<cSC4VisualEffect>>& VisualEffects() const { return visualEffects_; }
+    void NoteRunningEffects() const;   // the active effects' names for the crash report (platform/CrashLog.h)
     const std::vector<int>& ActiveVisualEffectSlots() const { return activeVisualEffectSlots_; }
     const std::vector<int>& NewVisualEffectSlots() const { return newVisualEffectSlots_; }
     const std::vector<int>& FreeVisualEffectSlots() const { return freeVisualEffectSlots_; }

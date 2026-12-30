@@ -12,6 +12,9 @@ public sealed class LauncherSettings
     /// the default (Diagnostics.DefaultSaveFolder).</summary>
     public string? SaveFolder { get; set; }
 
+    /// <summary>The chosen save folder the player started with after being told that it has none of their cities.</summary>
+    public string? AcceptedSaveFolder { get; set; }
+
     /// <summary>The language the player chose, by the name the game's -l switch knows (GameLanguages); null = the game's own choice.</summary>
     public string? Language { get; set; }
 

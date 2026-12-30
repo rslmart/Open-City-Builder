@@ -86,6 +86,7 @@ public static class Diagnostics
         var entries = new List<(string Name, FileInfo File)>();
         entries.AddRange(SessionLogs().OrderBy(f => f.Name).Select(f => ("logs/" + f.Name, f)));
         entries.AddRange(CrashReports().OrderBy(f => f.Name).Select(f => ("crashes/" + f.Name, f)));   // the .dmp memory dumps stay out
+        if (LauncherLog.File is { Exists: true } launcherLog) entries.Add((launcherLog.Name, launcherLog));
         foreach (FileInfo config in Files(UserDataFolder, "*-config-log.txt")) entries.Add(("config-log.txt", config));
 
         string temp = zipPath + ".tmp";

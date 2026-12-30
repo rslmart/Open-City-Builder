@@ -10,6 +10,7 @@
 //  * Quit and the "go to region" request flush the graphics system twice before the city is closed.
 //  * PartialCloseCity pauses the game (all but graphics) and never resumes it itself.
 #include "platform/CityLock.h"
+#include "platform/CrashLog.h"
 #include "platform/PerfLog.h"
 #include "platform/ToolEvents.h"
 #include <algorithm>
@@ -785,6 +786,12 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
     city_->SetCitySaveFilePath(savePath);
 
     bool success = false;
+    struct Report {   // (port) the session log's line for this save, on every way out
+        const bool& success;
+        const char* what;
+        const char* city;
+        ~Report() { platform::LogStep("city: %s of %s %s", what, city, success ? "written" : "FAILED"); }
+    } report{success, copyTo ? "autosave" : "save", cityName.ToChar()};
     cRZString tempPath;
     if (cRZFile::MakeTempPathName(tempPath, nullptr)) {
         cRZAutoRefCount<cRZString> tempCopy(new cRZString(tempPath.ToChar()));

@@ -1133,6 +1133,13 @@ public:
     gz::cIGZBuffer* AsScrollBarImage(IWinBuffer* image) override { return image ? reinterpret_cast<gz::cIGZBuffer*>(image->AsGZBuffer()) : nullptr; }
 } gGridHost;
 
+void OpenRegionScreen() {
+    if (!gAppWindow) return;
+    platform::LogStep("screen: region view");
+    native::LogActiveRegion();
+    gAppWindow->CreateRegionScreen();
+}
+
 struct SplashHost final : sc4::ISplashScreenHost {
     struct Unknown final : cIGZUnknown {
         bool QueryInterface(std::uint32_t, void**) override { return false; }
@@ -1155,7 +1162,7 @@ struct SplashHost final : sc4::ISplashScreenHost {
         ClearScreenToBlack();   // the frame persists between paints; the next screen draws over a clean one
         gMgr->GetMainWindow()->InvalidateSelf();
     }
-    void CreateRegionScreen() override { std::printf("splash: CreateRegionScreen\n"); if (gAppWindow) gAppWindow->CreateRegionScreen(); }
+    void CreateRegionScreen() override { std::printf("splash: CreateRegionScreen\n"); OpenRegionScreen(); }
 } gSplashHost;
 
 // The game's sound runs in the interactive game, or with SC4_AUDIO=1 (shots and scenarios stay without it): the game's own
@@ -1920,7 +1927,7 @@ bool Boot() {
         callbacks.dataDirectory = platform::GameDataDir();
         callbacks.isRegionScreenCurrent = [] { return gAppWindow && gAppWindow->CurrentScreen() && gAppWindow->CurrentScreen()->GetID() == 0xea659793; };
         callbacks.destroyCurrentScreen = [] { DestroyCurrentScreen(); };
-        callbacks.createRegionScreen = [] { if (gAppWindow) gAppWindow->CreateRegionScreen(); };
+        callbacks.createRegionScreen = [] { OpenRegionScreen(); };
         native::InstallLanguageFormatter();
         native::InstallRegionServices(*app, callbacks);
         // The app's questions (quit, save, go to the region) are nSC4UI::DoScriptedModalDialog: answered by a button id,
@@ -1941,9 +1948,10 @@ bool Boot() {
         screen.createWindowFromScript = &native::CreateWindowFromScript;
         screen.loadBitmap = [](std::uint32_t group, std::uint32_t instance) { return native::LoadBitmapResource(group, instance); };
         native::SetCityScreenCallbacks({[] { DestroyCurrentScreen(); }, [] {
+            platform::LogStep("screen: city view");
             if (!gAppWindow || !gAppWindow->CreateCityScreen()) return;
             if (sc4::cSC4View3DWin* view = gAppWindow->View3D()) native::SetCityRenderTarget(*view, gDriver.get(), static_cast<gz::cIGZDrawContext*>(gGraphics->Primary()->GetDrawContext()), gW, gH);
-        }, [] { if (gAppWindow) gAppWindow->CreateRegionScreen(); }});
+        }, [] { OpenRegionScreen(); }});
         screen.loadCity = [app](const std::string& path, cRZAutoRefCount<cISC4RegionalCity>* holder) { return native::LoadCityFile(*app, path, holder); };
         screen.newCity = [app](cRZAutoRefCount<cISC4RegionalCity>* holder) { return native::NewRegionCity(*app, holder); };
         native::InstallRegionScreenHost(screen);

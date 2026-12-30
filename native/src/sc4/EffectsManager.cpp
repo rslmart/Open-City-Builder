@@ -5,6 +5,7 @@
 #if defined(__APPLE__) || defined(__linux__)
 #include <execinfo.h>   // the SC4_FXDEBUG sender backtrace
 #endif
+#include "platform/CrashLog.h"
 #include "platform/LiveCount.h"
 #include "sc4/RenderProperties.h"
 #include "sc4/OccupantManager.h"
@@ -218,6 +219,7 @@ bool cSC4EffectsManager::Init() {
 bool cSC4EffectsManager::Shutdown() {
     if (initialised_ == 0) return true;
     initialised_ = 0;
+    platform::Effects().running[0] = '\0';
     if (host_) host_->UnregisterGameDataFunctions(this);
 
     if (atmosphericEffect_) {
@@ -796,6 +798,25 @@ void cSC4EffectsManager::GetStatsString(cRZString& out) {
                 static_cast<double>(globalParams_.rateScale));
 }
 
+// (port) "region_airport x5, region_planes x5, ...": the crash report cannot walk the manager, so the text is kept ready.
+void cSC4EffectsManager::NoteRunningEffects() const {
+    std::map<std::string, int> names;
+    for (int slot : activeVisualEffectSlots_) {
+        const cSC4VisualEffect* effect = visualEffects_[static_cast<std::size_t>(slot)].get();
+        if (!effect) continue;
+        char key[24];
+        std::snprintf(key, sizeof key, "%08x/%08x", effect->Group(), effect->Type());
+        ++names[effect->Name().empty() ? std::string(key) : effect->Name()];
+    }
+    std::string text;
+    for (const auto& [name, count] : names) {
+        if (!text.empty()) text += ", ";
+        text += name;
+        if (count > 1) text += " x" + std::to_string(count);
+    }
+    std::snprintf(platform::Effects().running, sizeof platform::Effects().running, "%s", text.c_str());
+}
+
 // @ i386 0x00407524 (PARTIAL: the effect-map overlay and the debug bounding boxes are not ported). The running particle
 // systems of the three pools are gathered first: those whose bounds are in view (or whose description sets flag 4)
 // with a depth key, the rest in a second list. The visible ones then advance and draw in ascending key order, the others
@@ -810,6 +831,12 @@ bool cSC4EffectsManager::Update(SC4DrawContext* context) {
     constexpr std::uint32_t kRenderSnapshot = 28;
     if (context && context->RenderBool(kRenderSnapshot)) return true;
     ++fxFrame_;
+    static unsigned frame = 0;
+    if (frame++ % 30 == 0) NoteRunningEffects();
+    const auto note = [](const cSC4ParticlesEffect* effect) {
+        const cSC4ParticlesDescription* description = effect->Description();
+        platform::Effects().updating.store(description ? description->name.c_str() : "", std::memory_order_release);
+    };
     const float elapsed = elapsedSeconds_;
     IParticlesDrawContext* draw = host_ ? host_->ParticlesDrawContext(context) : nullptr;
     // The depth key: the view rotation picks the world axis along which the camera looks and its sign
@@ -879,16 +906,19 @@ bool cSC4EffectsManager::Update(SC4DrawContext* context) {
     if (advance) {
         for (const auto& pair : drawn) {
             const int before = pair.second->LiveParticleCount();
+            note(pair.second);
             pair.second->Update(elapsed, draw);
             trace(pair.second, before);
             particlesDrawn_ += static_cast<std::uint32_t>(pair.second->LiveParticleCount());
         }
         for (auto it = hidden.rbegin(); it != hidden.rend(); ++it) {
             const int before = (*it)->LiveParticleCount();
+            note(*it);
             (*it)->Update(elapsed, nullptr);
             trace(*it, before);
         }
     }
+    platform::Effects().updating.store(nullptr, std::memory_order_release);
     decalCount_ = 0;
     for (int index : newDecalSlots_) {   // i386 0x00407524: every started decal advances (vslot 0x24 Update)
         cSC4DecalEffect* decal = decalEffects_[static_cast<std::size_t>(index)].get();

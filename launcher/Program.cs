@@ -18,6 +18,9 @@ public static class Program
     /// <summary>What the window says first: a crash or a failed start, else null.</summary>
     public static string? Notice { get; private set; }
 
+    /// <summary>Notice is the one about the save folder: the next press of Play starts with it anyway.</summary>
+    public static bool SaveFolderNoticeShown { get; private set; }
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -50,6 +53,11 @@ public static class Program
         }
         // A crash the player has not heard about opens the window instead of starting the game again.
         Notice = GameStarter.UnseenCrashNotice();
+        if (Notice is null && !ChooseGame && LauncherSettings.Load().GameFolder is { } last && SaveFolders.MissingCitiesNotice(last) is { } missing)
+        {
+            Notice = missing;
+            SaveFolderNoticeShown = true;
+        }
         if (Notice is null && !ChooseGame && LauncherSettings.Load().GameFolder is { } saved && GameLocator.IsGameFolder(saved))
         {
             try

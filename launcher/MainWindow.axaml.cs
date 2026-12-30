@@ -87,12 +87,23 @@ public partial class MainWindow : Window
         Status.Text = folder == path ? "" : "Found the game in " + folder;
     }
 
+    bool saveFolderNoticeShown = Program.SaveFolderNoticeShown;   // Play starts anyway once the player has read it
+
     async void OnPlay(object? sender, RoutedEventArgs e)
     {
         if (Installs.SelectedItem is not GameInstall install) return;
+        if (!saveFolderNoticeShown && await Task.Run(() => SaveFolders.MissingCitiesNotice(install.Folder)) is { } missing)   // file system: off the UI thread
+        {
+            saveFolderNoticeShown = true;
+            Status.Text = missing;
+            LauncherLog.Write("told the player that the save folder has none of their cities: " + Diagnostics.SaveFolder);
+            return;
+        }
         try
         {
             LauncherSettings settings = LauncherSettings.Load();
+            if (saveFolderNoticeShown) settings.AcceptedSaveFolder = settings.SaveFolder;
+            if (settings.GameFolder != install.Folder) LauncherLog.Write("game folder: " + (settings.GameFolder ?? "(none)") + " -> " + install.Folder);
             settings.GameFolder = install.Folder;
             settings.Save();
             DateTime started = DateTime.UtcNow;
@@ -142,7 +153,9 @@ public partial class MainWindow : Window
         settings.SaveFolder = folder is null || PathsEqual(folder, Diagnostics.DefaultSaveFolder) ? null : folder;
         settings.Save();
         ShowSaveFolder();
+        saveFolderNoticeShown = false;
         string after = Diagnostics.SaveFolder;
+        LauncherLog.Write("save folder: " + before + " -> " + after);
         bool offerCopy = !PathsEqual(before, after) && HasCities(before) && !HasCities(after);
         copyFrom = offerCopy ? before : null;
         CopySaves.IsVisible = offerCopy;
@@ -159,6 +172,7 @@ public partial class MainWindow : Window
         try
         {
             int copied = await Task.Run(() => CopyTree(from, to));   // file copies: off the UI thread
+            LauncherLog.Write($"copied {copied} files from {from} to {to}");
             Status.Text = $"Copied {copied} files to {to}. The old folder is unchanged.";
             CopySaves.IsVisible = false;
             copyFrom = null;

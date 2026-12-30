@@ -36,6 +36,9 @@ struct RegionScreenServices {
 // Installs both hosts (sc4::SetRegionScreenHost / SetRegionViewHost).
 void InstallRegionScreenHost(const RegionScreenServices& services);
 
+// Logs which region is open: its name, how many of its cities are founded, their airports and seaports (platform::LogStep).
+void LogActiveRegion();
+
 // The tutorial registry (SL::spSC4 vslot 0x178), read from tutorial_registry.lua on first use with the app's Lua; the finished
 // tutorials come from the preferences (+0xf34). Null when the script cannot be run.
 sc4::cSC4TutorialRegistry* TutorialRegistry();

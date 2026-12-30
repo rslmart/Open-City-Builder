@@ -1,4 +1,5 @@
 #include "rz/LanguageManager.h"
+#include "platform/CrashLog.h"
 #include "gz/RZServices.h"
 #include "sc4/SC4UI.h"
 #include "sc4/Region.h"
@@ -559,7 +560,9 @@ bool LoadCityFile(cSC4App& app, const std::string& path, cRZAutoRefCount<cISC4Re
     const platform::CityExclusive whole("load");   // the simulation thread does not tick until it ends (the round-trip save included)
     InstallCityServices(app);
     ForgetLotSerializables();
+    platform::LogStep("city: opening %s", platform::LeafName(path.c_str()));
     const bool loaded = app.LoadCity(cRZString(path.c_str()), holder);
+    platform::LogStep("city: %s", loaded ? "opened" : "could not be opened");
     // the weather simulator's catch-up ran on the city's "init done" message (0x26d31ec1) during the load: report it
     if (loaded) WeatherPostCityInit();
     if (loaded) ProtectionPostCityInit();
@@ -639,7 +642,7 @@ bool NewRegionCity(cSC4App& app, cRZAutoRefCount<cISC4RegionalCity>* holder) {
     ForgetLotSerializables();
     app.SetNewCityHeightImage(nullptr);
     const bool made = app.RequestNewCity(holder);
-    std::printf("city: new city on a tile without a file %s\n", made ? "made" : "FAILED");
+    platform::LogStep("city: new city on a tile without a file %s", made ? "made" : "FAILED");
     return made;
 }
 

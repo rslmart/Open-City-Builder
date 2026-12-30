@@ -3,6 +3,7 @@
 #include "app/NativeWinMgr.h"
 #include "app/NativeCity.h"
 #include "app/NativeEffects.h"
+#include "platform/CrashLog.h"
 #include "sc4/VisualEffect.h"
 #include "app/NativeHeightField.h"
 #include "app/NativeSnapshot.h"
@@ -622,7 +623,11 @@ public:
         cISC4Nation* nation = Nation();
         return nation && nation->GetIndexOfCurrentRegionSettingInPreferences(index);
     }
-    void SelectRegion(int index) override { if (Nation()) Nation()->SetActiveRegion(std::uint32_t(index)); }
+    void SelectRegion(int index) override {
+        if (!Nation()) return;
+        Nation()->SetActiveRegion(std::uint32_t(index));
+        native::LogActiveRegion();
+    }
     // cSC4NewRegionDialog's nation: the regions' names; a new region (AddNewRegion, then the region's Init,
     // SetBaseTerrainType and Shutdown, as GZOnOK does)
     struct NewRegion final : sc4::INewRegionNation {
@@ -1164,6 +1169,28 @@ cIGZWinMgr* g_winMgr = nullptr;
 }  // namespace
 
 cIGZWinMgr* ViewAdapter::mgr() { return g_winMgr; }
+
+void LogActiveRegion() {
+    cISC4Region* region = ActiveRegion();
+    if (!region) { platform::LogStep("region: none"); return; }
+    RegionCityList cities;
+    region->GetAllCities(cities);
+    int founded = 0;
+    std::size_t ports[2] = {0, 0};   // airports, seaports
+    for (auto& holder : cities) {
+        cSC4RegionalCity* city = holder.get() ? Concrete(holder.get()) : nullptr;
+        if (!city) continue;
+        if (city->GetEstablished()) ++founded;
+        for (int type = 0; type < 2; ++type) {
+            std::vector<cISC4RegionalCity::PointOfInterest> points;
+            city->GetPointsOfInterest(static_cast<cISC4RegionalCity::PointOfInterestType>(sc4::kRegionViewIconEffectType[type]), points);
+            ports[type] += points.size();
+        }
+    }
+    const cIGZString* name = region->GetName();
+    platform::LogStep("region: %s, %zu city tiles, %d founded, %zu airports, %zu seaports", name ? name->ToChar() : "?", cities.size(), founded,
+                      ports[0], ports[1]);
+}
 
 void InstallRegionScreenHost(const RegionScreenServices& services) {
     g_services = services;
