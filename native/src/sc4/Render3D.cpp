@@ -718,7 +718,7 @@ void cSC43DRender::MailTarget() {
     if (waits) scrolledTo_ = target;
     else scrolledTo_.reset();
 }
-bool cSC43DRender::ViewWaits(bool scroll) { return (scroll && !scrolled_.Empty()) || mail_.See().Asked() || cityView_ != shownView_ || held_; }
+bool cSC43DRender::ViewWaits(bool scroll) { return (scroll && !scrolled_.Empty()) || ViewIsAsked() || held_; }
 bool cSC43DRender::ScrollsFreely() const { return drawnControl_ && kept_ && stepsStatics_ && platform::CityRunsAlone(); }
 
 void cSC43DRender::TakeCameraMail() {
@@ -1560,7 +1560,7 @@ bool cSC43DRender::PutOff(bool all) {
     for (const cRZRect& r : places) pixels += static_cast<double>(r.right - r.left) * (r.bottom - r.top);
     const double ms = pixels / (viewportWidth_ * viewportHeight_) * ExpectedMs(drawnControl_->Look());
     const bool begins = !sweep_;
-    if (!(ms > (ShowsOldView() ? 0.4 : 1.0) * partsFromMs) || (begins && !BeginParts(PartsFor::Places))) return false;   // (a picture of a new view has its part to draw, too)
+    if (!(ms > (ShowsOldView() || ViewIsAsked() ? 0.25 : 1.0) * partsFromMs) || (begins && !BeginParts(PartsFor::Places))) return false;   // (a picture of a new view has its part to draw, too)
     std::vector<cRZRect>& to = begins ? sweep_->todo : sweep_->later;
     for (const cRZRect& r : places)
         if (!Covers(sweep_->todo, r) && !Covers(sweep_->later, r)) to.push_back(r);
@@ -1581,7 +1581,8 @@ bool cSC43DRender::DrawParts(double since) {
     if (sweep.far && sweep.parts == 0 && !movers_->drawing.link.Current().body.modelsIn && waited < farLateMs - 3.0 * sweep.expected) return false;   // else it would be drawn again and again as they come
     const bool late = view && waited > farLateMs;
     const bool soon = !view && begin - sweep.begun > sweepSoonMs;   // it is to be over before the next light
-    if (!view && begin - since > (soon ? 2.5 : 1.0) * sweepBusyMs) return false;   // a long picture gets no longer
+    if (sweep.what == PartsFor::Places && ViewIsAsked()) return false;   // that view is about to go, and they with it
+    if (!late && begin - since > (soon ? 2.5 : 1.0) * sweepBusyMs) return false;   // a long picture gets no longer
     ground_->HoldDaylight(&sweep.to);
     if (!drawContext_->KeepDrawnLight()) return ground_->HoldDaylight(nullptr), false;
     drawsFree_ = sweeping_ = true;

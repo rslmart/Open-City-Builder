@@ -2659,6 +2659,13 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 cSC43DRender::partsFromMs = 0.0;
                 step([&] { stands = !stands; all ? render->ForceFullRedraw() : render->RedrawPlace({{1500.0f, 0.0f, 1500.0f}, {2600.0f, 60.0f, 2600.0f}}); publish(); });
                 CHECK(takes() && picture() == old && drawn == 1 && render->ShowsCityView());
+                if (!all) {   // while another view is asked for they stand still; it is given up, and they go on
+                    render->AskView({2, 1});
+                    CHECK(picture() == old && drawn == 0);
+                    render->AskView({1, 1});
+                    step([&] { render->TakeCameraMail(); render->TakeViewMail(); publish(); });
+                    CHECK(takes() && picture() == old && drawn == 1);
+                }
                 int count = 1;
                 while (picture() == old && count < 100) ++count;
                 const std::vector<int> inParts = store.frame;
