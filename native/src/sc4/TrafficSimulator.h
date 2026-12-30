@@ -749,6 +749,8 @@ public:
     void UpdateSubnetworkInfo();
     // Output order is first-found; the original's hash-set order is unspecified.
     void GetSubnetworksForLot(const cISCPropertyHolder* lot, std::vector<std::uint32_t>& out) const;
+    // port (mod "realistic"): no number yet for a lot beside a numbered road, as one built since the last UpdateSubnetworkInfo
+    bool AwaitsNumber(const cISCPropertyHolder* lot, const TrafficCellRect& rect) const;
     void GetSubnetworksInRectangle(const TrafficCellRect& rect, std::vector<std::uint32_t>& out) const;
     void GetSubnetworksInRegion(const TrafficCellRegion& region, std::vector<std::uint32_t>& out) const;
     bool AreLotsConnected(const cISCPropertyHolder* a, const cISCPropertyHolder* b) const;

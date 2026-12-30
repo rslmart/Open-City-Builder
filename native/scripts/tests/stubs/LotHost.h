@@ -49,6 +49,8 @@ public:
     bool ExemplarProperty(const cSC4Lot&, std::uint32_t, std::int32_t&) override { return false; }
     bool PowerRequirementExceeded(const cSC4Lot&, const LotBuildingProfile&, bool& available) override { available = false; return false; }
     bool TrafficHasJobAccess(const cSC4Lot&, int) override { return false; }
+    bool awaitsNumber = false;
+    bool AwaitsNetworkNumber(const cSC4Lot&) override { return awaitsNumber; }
     void NeighborLots(const cSC4Lot&, int, std::vector<cSC4Lot*>&) override {}
     void GetLotOccupants(const cSC4Lot&, std::vector<cIGZUnknown*>&) override {}
     bool RoadAccessCells(const cSC4Lot&, int) override { ++roadCalls; return road; }

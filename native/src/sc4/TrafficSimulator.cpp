@@ -1431,6 +1431,17 @@ void cSC4TrafficSimulator::GetSubnetworksInRectangle(const TrafficCellRect& rect
             if (const NetworkInfo* info = GetNetworkInfo(1, x, z)) AppendNetworkSubnetworks(*info, out);
 }
 
+bool cSC4TrafficSimulator::AwaitsNumber(const cISCPropertyHolder* lot, const TrafficCellRect& r) const {
+    if (!lot || lot->HasProperty(kLotSubnetworksProperty)) return false;
+    std::vector<std::uint32_t> ids;   // the ring of UpdateSubnetworkInfo, without its corners
+    for (const TrafficCellRect& side : {TrafficCellRect{r.x0, r.z0 - 1, r.x1, r.z0 - 1}, TrafficCellRect{r.x0, r.z1 + 1, r.x1, r.z1 + 1},
+                                        TrafficCellRect{r.x0 - 1, r.z0, r.x0 - 1, r.z1}, TrafficCellRect{r.x1 + 1, r.z0, r.x1 + 1, r.z1}}) {
+        GetSubnetworksInRectangle(side, ids);
+        if (!ids.empty()) return true;
+    }
+    return false;
+}
+
 void cSC4TrafficSimulator::GetSubnetworksInRegion(const TrafficCellRegion& region, std::vector<std::uint32_t>& out) const {
     out.clear();
     for (int x = region.bounds.x0; x <= region.bounds.x1; ++x)

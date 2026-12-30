@@ -552,6 +552,12 @@ struct LotHost final : ILotHost {
     bool TrafficHasJobAccess(const cSC4Lot& lot, int kind) override {   // traffic vslot 0x130 (Mac i386 cSC4Lot::HasJobAccess)
         return NativeTrafficConnectedDestinationCount(&const_cast<cSC4Lot&>(lot).Properties(), kind) != 0;
     }
+    bool AwaitsNetworkNumber(const cSC4Lot& lot) override {
+        if (!(NativeSpareRules() & native::kUnnumbered)) return false;
+        std::int32_t r[4];
+        lot.GetBoundingRect(r);
+        return NativeTrafficAwaitsNumber(&const_cast<cSC4Lot&>(lot).Properties(), r);
+    }
     // lot manager vslot 0x20 GetLotsSurroundingLot(lot, list, side flag), appending (Mac i386 cSC4Lot::CalculateOrganicRoadAccess);
     // the pointers are borrowed (the zone developer keeps the lots)
     void NeighborLots(const cSC4Lot& lot, int direction, std::vector<cSC4Lot*>& out) override {

@@ -110,6 +110,8 @@ public:
     virtual bool PowerRequirementExceeded(const cSC4Lot& lot, const LotBuildingProfile& profile,
                                           bool& available) = 0;
     virtual bool TrafficHasJobAccess(const cSC4Lot& lot, int kind) = 0;     // traffic sim vslot 0x130
+    // port: the setting realistic.unnumbered, for a lot the traffic simulator has yet to give its road network
+    virtual bool AwaitsNetworkNumber(const cSC4Lot&) { return false; }
     virtual void NeighborLots(const cSC4Lot& lot, int direction, std::vector<cSC4Lot*>& out) = 0;
     virtual void GetLotOccupants(const cSC4Lot& lot, std::vector<cIGZUnknown*>& out) = 0;
     // Road access scans of the lot manager / occupant manager.

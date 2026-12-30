@@ -617,7 +617,7 @@ bool cSC4Lot::HasJobAccess() const {
     if (!g_lotHost) return false;
     for (int kind = 0; kind < 2; ++kind)
         if (g_lotHost->TrafficHasJobAccess(*this, kind)) return true;
-    return false;
+    return g_lotHost->AwaitsNetworkNumber(*this);
 }
 
 unsigned cSC4Lot::HomeWealths() const {

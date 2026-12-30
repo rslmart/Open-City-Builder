@@ -864,7 +864,8 @@ int NativeSpareLimit() {   // realistic.sparelimit=PERCENT, likewise: 25 when no
 }
 unsigned NativeSpareRules() {
     if (gSpareRules >= 0) return unsigned(gSpareRules);
-    static constexpr const char* kSettings[] = {"realistic.secondsearch", "realistic.failedfirst"};   // in the order of SpareRule's bits
+    static constexpr const char* kSettings[] = {"realistic.secondsearch", "realistic.failedfirst",
+                                                 "realistic.unnumbered"};   // in the order of SpareRule's bits
     gSpareRules = 0;
     for (int i = 0; i < int(std::size(kSettings)) && NativeSpareLimit() > 0; ++i) {
         const auto setting = gCachedChoices.amounts.find(kSettings[i]);

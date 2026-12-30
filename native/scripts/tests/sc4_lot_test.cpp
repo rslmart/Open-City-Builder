@@ -100,6 +100,12 @@ int main() {
     other.SetState(kLotStateAbandoned, 0, 0);
     CHECK(!other.Commute().made);
 
+    // job access: none, unless the lot still awaits its road network's number
+    CHECK(!lot.HasJobAccess());
+    host.awaitsNumber = true;
+    CHECK(lot.HasJobAccess());
+    host.awaitsNumber = false;
+
     // trips
     lot.SetState(kLotStateLivable, 0, 0);
     lot.UpdateTrafficVolume();

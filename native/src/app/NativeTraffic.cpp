@@ -647,6 +647,11 @@ std::uint32_t NativeTrafficConnectedDestinationCount(const sc4::cISCPropertyHold
     return traffic && traffic->IsInitialized() ? traffic->GetConnectedDestinationCount(lot, kind) : 0;
 }
 
+bool NativeTrafficAwaitsNumber(const sc4::cISCPropertyHolder* lot, const std::int32_t (&r)[4]) {
+    cSC4TrafficSimulator* traffic = Traffic();
+    return traffic && traffic->IsInitialized() && traffic->AwaitsNumber(lot, {r[0], r[1], r[2], r[3]});
+}
+
 cSC4SimGrid<std::uint8_t>* NativeTrafficCommercialMap() {
     cSC4TrafficSimulator* traffic = Traffic();
     return traffic && traffic->IsInitialized() ? traffic->GetCommercialTrafficMap() : nullptr;

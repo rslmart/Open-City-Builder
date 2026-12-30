@@ -700,6 +700,14 @@ void TestSecondSearch() {
     small.trips.front().type = 2;
     city.Round();
     CHECK(small.commute.failedRound == first + 2 && small.commute.failedWealths == 4);
+    // realistic.unnumbered: a lot beside a numbered street awaits its number until the next walk; one off the streets does not
+    FakeLot &late = city.AddLot(3, 9), &off = city.AddLot(2, 10);
+    city.sim.UpdateSubnetworks();
+    CHECK(city.sim.AwaitsNumber(&late.props, {3, 9, 3, 9}) && !city.sim.AwaitsNumber(&off.props, {2, 10, 2, 10}));
+    city.host.lots[1] = city.host.lots[0];
+    city.sim.UpdateSubnetworkInfo();
+    CHECK(!city.sim.AwaitsNumber(&late.props, {3, 9, 3, 9}) && !city.sim.AwaitsNumber(&off.props, {2, 10, 2, 10}));
+    CHECK(late.props.HasProperty(kLotSubnetworksProperty));
     small.commute.failedRound = small.commute.round = 1;   // waiting since long ago, not searched since
     for (int days = 0; city.Waiting() == 0 && days < 2000; ++days) city.sim.DoDailySimulation();
     CHECK(small.commute.failedRound == 0);

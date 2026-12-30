@@ -14,6 +14,7 @@ sc4::cSC4SimGrid<std::uint8_t>* NativeTrafficTripLengthMap();
 sc4::cSC4SimGrid<std::uint8_t>* NativeTrafficCommercialMap();
 // traffic vslot 0x130 GetConnectedDestinationCount(lot, kind): the most destinations of `kind` in any of the lot's subnetworks
 std::uint32_t NativeTrafficConnectedDestinationCount(const sc4::cISCPropertyHolder* lot, int kind);
+bool NativeTrafficAwaitsNumber(const sc4::cISCPropertyHolder* lot, const std::int32_t (&rect)[4]);   // AwaitsNumber
 
 void NativeAccidentCheck(int tries);   // kit command `accidentcheck N`
 void NativeFerryReport();              // kit command `ferries`
