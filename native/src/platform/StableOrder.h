@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "platform/SimClock.h"
@@ -46,10 +47,13 @@ private:
 // What a save lists instead of an address-ordered container's walk, fixed-step or not: its entries sorted by key(entry).
 template <class Container, class Key>
 std::vector<const typename Container::value_type*> SortedBy(const Container& container, Key key) {
+    std::vector<std::pair<decltype(key(*container.begin())), const typename Container::value_type*>> keyed;   // a key costs calls: once each
+    keyed.reserve(container.size());
+    for (const auto& entry : container) keyed.emplace_back(key(entry), &entry);
+    std::sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     std::vector<const typename Container::value_type*> entries;
-    entries.reserve(container.size());
-    for (const auto& entry : container) entries.push_back(&entry);
-    std::sort(entries.begin(), entries.end(), [&key](const auto* a, const auto* b) { return key(*a) < key(*b); });
+    entries.reserve(keyed.size());
+    for (const auto& one : keyed) entries.push_back(one.second);
     return entries;
 }
 
