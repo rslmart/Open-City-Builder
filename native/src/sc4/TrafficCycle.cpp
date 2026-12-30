@@ -1909,6 +1909,10 @@ bool cSC4TrafficSimulator::ConfirmTripsPhase(std::int64_t work) {
     while (sourceIndex_ < sources_.size()) {
         if (work <= 0) return false;
         ITrafficLot& source = *sources_[sourceIndex_++];
+        if (realisticJunctions_) {   // port: a missing note is made before the refresh, which puts those moving in into a failed group
+            unsigned wealths = 0;
+            if (CommuteNote* note = source.Commute(wealths)) *note = LastCommute(source, wealths);
+        }
         source.RefreshTrafficSource(source.TrafficSource());   // UpdateTrafficVolume
         work -= kConfirmSourceWork + ConfirmSourceTrips(source);
     }
@@ -1919,10 +1923,6 @@ std::int64_t cSC4TrafficSimulator::ConfirmSourceTrips(ITrafficLot& source) {
     std::list<cSC4TripData>* trips = source.TripList(source.TrafficSource());
     if (!trips) return 0;
     std::int64_t work = 0;
-    if (realisticJunctions_) {   // port: before the failed groups turn back to waiting
-        unsigned wealths = 0;
-        if (CommuteNote* note = source.Commute(wealths); note && !note->made) *note = TallyCommuters(*trips);
-    }
     auto walked = [&work](const std::vector<std::uint8_t>& route) { work += std::int64_t(route.size() + 1) / 2; };
     const bool reroute = ((++passCounters_[3]) & 3) == rerouteBucket_;
     for (const cSC4TripData& trip : *trips) passCounters_[7] += trip.kind == 0 ? 1 : 0;
@@ -2557,9 +2557,10 @@ bool cSC4TrafficSimulator::CreateMaps(const cSC4LimitTimer& timer) {
                     if (&level == &bridge->second[0] || level.volume * level.inverseCapacity > road.volume * road.inverseCapacity) road = level;
             const float r = road.volume * road.inverseCapacity;
             d = std::max(d, r);
-            if (n == 1 && keptCongestion_.PointCount())   // port: for RoadLoads, with the mod "realistic" only; every cell is above -1
+            if (n == 1 && keptCongestion_.PointCount()) {   // port: for RoadLoads, with the mod "realistic" only; every cell is above -1
                 for (std::size_t k = 0; const float times : {-1.0f, 1.0f, 1.5f, 2.0f, 3.0f}) roadLoadsWork_[k++] += r > times;
-            if (n == 1 && keptCongestion_.PointCount()) roadCapacityWork_ += road.inverseCapacity > 0.0f;
+                roadCapacityWork_ += road.inverseCapacity > 0.0f;
+            }
             // a road or street cell joining more than three pieces is accident prone with the chance
             // accidentByCongestion(volume / capacity) x accidentByCapacity(capacity)
             if (std::uint32_t(n - 1) < 2u && info.connectionCount > 3) {

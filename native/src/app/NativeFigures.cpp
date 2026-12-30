@@ -209,6 +209,7 @@ void Open(sc4::cSC4View3DWin& view, FiguresHost& host) {
 
 cIGZWin* FiguresHost::NewWindow(sc4::cSC4View3DWin& view) { return NewPanelWindow(view, kFiguresScript, kFiguresWindow); }
 
+// A build from before the "Out of work" lines reads at most seven ticks: once one of those is unticked, it drops the whole saved line.
 FiguresChoice ParseFigures(const std::string& line) {
     FiguresChoice choice;
     int open = 0, x = 0, y = 0, used = 0;
