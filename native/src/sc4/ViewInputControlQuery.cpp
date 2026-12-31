@@ -3551,7 +3551,9 @@ void cSC4ViewInputControlQuery::GetBuildingOccupantTipInfo(cRZString& title, cRZ
     if (!lot || !host->Routes()) return;   // port (mod "realistic"): commute and parking lines
     SC4CellRect cells{};
     lot->GetCellRect(cells);
-    for (const auto& line : {host->Routes()->OutOfWork(cells.x0, cells.z0), host->Routes()->Parking(cells.x0, cells.z0)}) {
+    // parking: at the lot's middle cell, as the parking around one corner of a large lot can differ from the rest of it
+    for (const auto& line : {host->Routes()->OutOfWork(cells.x0, cells.z0),
+                             host->Routes()->Parking((cells.x0 + cells.x1) / 2, (cells.z0 + cells.z1) / 2)}) {
         if (line.empty()) continue;
         if (text.Strlen() != 0) text.AppendString(cRZString("\n"));
         text.AppendString(cRZString(line.c_str()));
