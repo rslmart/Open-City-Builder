@@ -935,6 +935,13 @@ void TestRouteBatches() {
             CHECK(all == first && record == firstRecord);
         }
     }
+    {   // freight of 7 minutes: 297 runs over to 41 as in the game, unless a long trip has its own length
+        TrafficTunables t;
+        t.tripScale = t.longTrip = 6;
+        CHECK(FreightByte(7, t) == 41 && FreightByte(3, t) == 127);
+        t.tripScale = 15;
+        CHECK(FreightByte(7, t) == 255 && FreightByte(3, t) == 127);
+    }
     {   // a trip that counts as the longest at half the limit: the same routes, twice the figure on the map, 255 at most
         RouteCity city(true), half(true);
         half.sim.MutableTunables().longTrip = half.sim.MutableTunables().longTrip / 2;

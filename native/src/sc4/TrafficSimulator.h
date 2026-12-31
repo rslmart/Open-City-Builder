@@ -394,6 +394,12 @@ constexpr std::uint32_t kKeptCongestionCurve = 0x4f43b9b9;
 // port (likewise): the trip, in minutes, that counts as the longest where trips are judged: by homes and shops, the map, freight. In the game that
 // is the longest one allowed
 constexpr std::uint32_t kLongTrip = 0x4f43b9ba;
+// The freight trips' mean as the city keeps it, 255 for the longest. Freight has no limit, and without a long trip of its own the figure
+// runs over as the game's does.
+inline std::uint8_t FreightByte(float minutes, const TrafficTunables& t) {
+    const auto figure = std::int64_t(minutes / t.longTrip * 255.0f);
+    return std::uint8_t(t.longTrip == t.tripScale ? figure : std::min(figure, std::int64_t{255}));
+}
 
 // The traffic simulator's own interface (class id 0x6990c1aa, iid 0x68027f37). The recovered port calls
 // the concrete methods directly, so the interface carries only the COM identity.

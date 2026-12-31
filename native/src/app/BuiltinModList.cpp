@@ -450,7 +450,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "rate takes that long to count. A small one-way roundabout (2x2 to 5x5 cells; a 4x4 or 5x5 with nothing built in its middle) "
          "loses no road capacity as other junctions do. "
          "A highway ramp of one lane carries 1,200 cars instead of 4,000, and where a highway crosses a road on a bridge each has its "
-         "own traffic, for routes and jams; the figures shown there are for both. Roads filled beyond their capacity get much slower, and a trip to work or with freight may take up to 15 minutes instead of 6. "
+         "own traffic, for routes and jams; the figures shown there are for both. Roads filled beyond their capacity get much slower, and people look for work up to 15 minutes away instead of 6. "
          "An abandoned building makes the blocks around it less wanted, more so the longer it stands empty, until it is used again or demolished. "
          "Crime gathers in hot spots, and a police station helps most when it stands near one. "
          "Pointing at a road names its junction. Schools, "

@@ -3163,7 +3163,7 @@ void cSC4TrafficSimulator::FinalCalculations() {
     transitIncome_ = float(incomeAcc_);
     tollIncome_ = float(feeAcc_);
     avgCarCommute_ = carLenCount_ ? carLenSum_ / float(carLenCount_) : 0.0f;   // the original divides by zero (NaN)
-    freightByte_ = freightCount_ ? std::uint8_t(std::min(std::int64_t(freightLenSum_ / float(freightCount_) / tunables_.longTrip * 255.0f), std::int64_t{255})) : 0;
+    freightByte_ = freightCount_ ? FreightByte(freightLenSum_ / float(freightCount_), tunables_) : 0;
 }
 
 // §4.12: funding -> potholes, strikes, history.
