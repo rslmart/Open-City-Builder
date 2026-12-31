@@ -45,6 +45,7 @@ static inline int RenderRefBacktrace(void**, int) { return 0; }
 
 #include "sc4/CameraControl.h"
 #include "sc4/GeometryUtilities.h"
+#include "sc4/ModelBackgroundLoader.h"
 #include "sc4/ModernCamera.h"
 #include "sc4/Occupant.h"
 #include "sc4/OccupantManager.h"
@@ -992,6 +993,19 @@ int cSC43DRender::PictureReach() const {
     const float across = static_cast<float>(viewportWidth_) * metres + quadGrid_->CellSize();
     const float down = (static_cast<float>(viewportHeight_) * metres + quadGrid_->CellSize() + relief * std::cos(pitch)) / std::max(std::sin(pitch), 0.01f);
     return static_cast<int>(std::ceil(std::max(across * c + down * s, across * s + down * c) / 16.0f));
+}
+
+// With the city, too. Without that margin, but for the few cells that the view may stand from where the model maker counts (cSC4ModelBackgroundLoader::
+// CoversPicture); and what stands in front of it is seen in it, up to a tall building.
+PictureOutline cSC43DRender::Outline() const {
+    constexpr float kMargin = 5.0f, kTower = 16.0f;   // cells
+    const SC4ViewUtilities* view = GetViewUtilities();
+    float low = 0.0f, high = 0.0f;
+    if (!view || !Render3DHost()->TerrainHeights(low, high)) return {};
+    const scene::ViewProjection at = view->Projection();
+    const float middle = view->ViewportTerrainCenter()[1], cells = view->WorldPerViewportUnit() / 32.0f, sine = std::max(at.sinPitch, 0.01f);
+    const float up = (static_cast<float>(viewportHeight_) * cells + std::max(high - middle, middle - low) / 16.0f * at.cosPitch) / sine + kMargin;
+    return {static_cast<float>(viewportWidth_) * cells + kMargin, up, up + kTower * at.cosPitch / sine, at.cosYaw, at.sinYaw};
 }
 
 // The first picture of a view is shown where the old one has scrolled to meanwhile: the step looked at all of that place. If not, the old

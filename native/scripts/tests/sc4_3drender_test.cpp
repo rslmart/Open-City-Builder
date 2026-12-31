@@ -4143,6 +4143,20 @@ int main() {
             host.low = view.low, host.high = view.high;
             render->GetViewUtilities()->MutableTerrainCenter()[1] = 270.0f;
             CHECK(render->PictureReach() == view.cells);
+            for (int turn = 0; turn < 4 && view.low == view.high; ++turn) {   // Outline: the window's corners on the ground, with 5 cells around them and a tower below
+                control->SetZoomAndRotation(view.zoom, turn);
+                const SC4ViewUtilities& at = *render->GetViewUtilities();
+                const PictureOutline outline = render->Outline();
+                const auto shows = [&](float x, float y, float cells) {   // the place `cells` further down the screen's way than a window's
+                    float a[3] = {x, y, 0.0f}, b[3] = {x, y, 1.0f};
+                    at.UnProjectPointFromViewportCoordinatesToWorldCoordinates(a);
+                    at.UnProjectPointFromViewportCoordinatesToWorldCoordinates(b);
+                    const float t = (0.0f - a[1]) / (b[1] - a[1]);
+                    return outline.Holds((a[0] + (b[0] - a[0]) * t - 2048.0f) / 16.0f + at.Projection().sinYaw * cells, (a[2] + (b[2] - a[2]) * t - 2048.0f) / 16.0f + at.Projection().cosYaw * cells);
+                };
+                for (const float x : {0.0f, 1024.0f}) CHECK(shows(x, 0.0f, -4.5f) && !shows(x, 0.0f, -5.5f) && shows(x, 768.0f, 20.0f) && !shows(x, 768.0f, 40.0f));
+                CHECK(shows(0.0f, 400.0f, 0.0f) && !shows(-1024.0f, 400.0f, 0.0f));
+            }
         }
         cSC4CameraControl::SetDevicePixelScale(1.0f);
         CHECK(render->Shutdown());

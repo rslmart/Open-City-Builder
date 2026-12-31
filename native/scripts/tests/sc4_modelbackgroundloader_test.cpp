@@ -62,6 +62,8 @@ struct Host final : sc4::IModelBackgroundLoaderHost {
     bool CutsSlices() override { return cuts || piece != 0; }
     int reach = 0;
     int PictureReach() override { return reach; }
+    sc4::PictureOutline outline;
+    sc4::PictureOutline Outline() override { return outline; }
     bool shows = true;
     bool ShowsView() override { return shows; }
     std::uint32_t objects = 0, longObjects = 0, longCell = 0;
@@ -430,38 +432,37 @@ int main() {
         host = Host();
     }
 
-    {   // port: the models of a far view's corners, for the kept picture that stands for it (cSC43DRender::DrawParts). The view is 170 cells wide, and its
-        // picture looks 100 cells far: after a turn, and after a zoom amid its load, they are in with 105 rings around the middle, not with the 86 of progress 1
+    {   // port: after a turn of a far view, and after a zoom amid its load, the cells that the picture shows come first: it is covered when they are in, and those
+        // beside it, nearer to the middle than its corners, still wait. They come after it. Else the order is the spiral's.
         host = Host();
         host.step = 0;
         host.piece = 5000;
-        host.reach = 100;
+        host.cost = 100;
         host.objects = 1;
+        const sc4::PictureOutline outline{30.0f, 25.0f, 40.0f, 0.9238795f, 0.3826834f};
         auto* loader = new cSC4ModelBackgroundLoader();
         loader->AddRef();
         loader->Init(nullptr);
-        double longest = 0.0;   // the thread's sleep past progress 1
-        const auto cells = [&](bool all, int rotation) {   // that are done when the view is covered; all: to its corners
+        const auto load = [&](int zoom, int rotation, bool all) {   // the cells in the order they were made in, all or until the picture is covered
+            loader->StartLoadingForZoomAndRotation(zoom, rotation, SC4RectT<int>{0, 0, 99, 99}, Point{50, 50});
             host.made.clear();
-            longest = 0.0;
-            loader->StartLoadingForZoomAndRotation(0, rotation, SC4RectT<int>{0, 0, 299, 299}, Point{150, 150});
-            while (!(all ? loader->PictureCovered() : loader->ViewCovered())) {
-                if (loader->Progress() >= 1.0f) longest = std::max(longest, loader->MsUntilPass());
+            while (!(all ? loader->Idle() : loader->PictureCovered())) {
                 if (!loader->PiecesWaiting()) host.clock += 1000;
                 loader->ProcessBackgroundThreadToMainThreadCommunications();
             }
-            return host.made.size();
+            return host.made;
         };
-        const auto rings = [](std::size_t count) { return (2 * count + 1) * (2 * count + 1); };
-        host.shows = false;
-        CHECK(cells(false, 1) < rings(105) && !loader->PictureCovered());
-        CHECK(cells(true, 1) >= rings(105) && longest > 0.0 && longest < 17.0);   // the picture waits for them: a quarter of the thread's sleep
-        CHECK(cells(true, 1) < rings(105));   // what an older load left stands around this one's
-        cells(false, 2);
-        host.shows = true;
-        CHECK(cells(true, 2) >= rings(105) && longest > 60.0);   // no picture waits
-        host.reach = 1000;   // further than there are cells
-        CHECK(cells(true, 3) == 300 * 300 && loader->Idle());
+        const auto order = load(1, 1, true);   // no outline is known
+        std::vector<std::uint32_t> shown, beside;
+        for (const std::uint32_t made : order) (outline.Holds(static_cast<float>(made / 1600) - 50.0f, static_cast<float>(made / 16 % 100) - 50.0f) ? shown : beside).push_back(made);
+        host.outline = outline;
+        CHECK(shown.size() > 3500 && load(1, 2, false) == shown && !loader->Idle());
+        CHECK(!loader->StillComesTo({50, 50, 50, 50}) && loader->StillComesTo({10, 50, 10, 50}));
+        CHECK(load(0, 2, false) == shown);   // the zoom
+        shown.insert(shown.end(), beside.begin(), beside.end());
+        CHECK(load(1, 2, true) == shown);
+        CHECK(load(0, 2, true) == order);    // nothing is bare: the whole city was loaded
+        CHECK(load(2, 3, true) == order);    // a nearer view
         loader->Release();
         host = Host();
     }

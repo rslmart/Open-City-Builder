@@ -785,6 +785,7 @@ public:
     }
     bool HasViewUtilities() override { return g_render && g_render->GetViewUtilities(); }
     int PictureReach() override { return g_render ? g_render->PictureReach() : 0; }
+    sc4::PictureOutline Outline() override { return g_render ? g_render->Outline() : sc4::PictureOutline{}; }
     bool ShowsView() override { return g_render && g_render->ShowsCityView() && !(native::CityModelMaker() && native::CityModelMaker()->TurnWaits()); }
     void CitySize(int& x, int& z) override {
         sc4::cSTETerrain* terrain = Terrain();
