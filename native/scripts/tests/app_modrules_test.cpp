@@ -498,6 +498,7 @@ int main() {
         choices = {};
         choices.on = {"realistic"};
         CHECK(choices.AmountOf(*FindBuiltinMod("realistic")) == 100);   // it starts at 100
+        choices.amounts["realistic"] = 0;
         CHECK(BuildRecords(choices, zoned.Source()).empty());   // no record is touched
         choices.amounts["realistic"] = 50;
         std::map<Key, Record> half = BuildRecords(choices, zoned.Source());
