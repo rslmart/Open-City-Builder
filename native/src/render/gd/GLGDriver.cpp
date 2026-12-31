@@ -400,10 +400,9 @@ struct cGLGDriver::Impl {
     GLuint lastProgram = 0;
     ProgramInfo* lastInfo = nullptr;
     std::vector<std::uint16_t> scratchIndices;   // generated / rebased indices, reused draw to draw
-    std::vector<std::uint32_t> scratchWide;
 
     float colorMulRgba[4] = {1, 1, 1, 1};
-    dx7::StateRecorder recorder;   // transforms, texture factor, colour multiplier, texture matrices / coordinate sources
+    dx7::StateRecorder recorder{true};   // transforms, texture factor, colour multiplier, texture matrices / coordinate sources; main thread only
 
     // viewport / scissor in the game's GL-style coordinates (origin bottom-left)
     std::uint32_t vx = 0, vy = 0, vw = 0, vh = 0;
@@ -1040,14 +1039,15 @@ struct cGLGDriver::Impl {
             float frame[4];
             m->ViewportTransform(frame);
             const float *v = dc.view, *p = dc.projection;
-            tape.corners.resize(firstCorner + std::size_t(vertexCount));
+            std::uint32_t of = 0;          // the corners' own colour last seen, and what it came to: most of a mesh has one
+            std::uint16_t came[4] = {};
             for (int i = 0; i < vertexCount; ++i) {
                 const std::uint8_t* const vertex = vertices + std::size_t(i) * std::size_t(m->stride);
                 float at[3], uv[2][2] = {};
                 std::memcpy(at, vertex, 12);
                 const float eye[3] = {v[0] * at[0] + v[4] * at[1] + v[8] * at[2] + v[12], v[1] * at[0] + v[5] * at[1] + v[9] * at[2] + v[13],
                                       v[2] * at[0] + v[6] * at[1] + v[10] * at[2] + v[14]};
-                CardCorner& corner = tape.corners[firstCorner + std::size_t(i)];
+                CardCorner corner;   // every byte of it is set below
                 for (int a = 0; a < 3; ++a) corner.place[a] = p[a] * eye[0] + p[4 + a] * eye[1] + p[8 + a] * eye[2] + p[12 + a];
                 for (int a = 0; a < 2; ++a) corner.place[a] = corner.place[a] * frame[a] + frame[2 + a];
                 if (white || m->stride >= 24) std::memcpy(uv[0], vertex + (white ? 12 : 16), 8);
@@ -1055,11 +1055,18 @@ struct cGLGDriver::Impl {
                 if (camera)   // the pattern of a material: it starts at the thing, so its place is the same for this zoom and turn (SC4DrawContext::ApplyMaterial)
                     for (int a = 0; a < 2; ++a) uv[1][a] = dc.texMat1[a] * eye[0] + dc.texMat1[4 + a] * eye[1] + dc.texMat1[8 + a] * eye[2] + dc.texMat1[12 + a];
                 std::memcpy(corner.uv, uv, sizeof uv);
-                for (int c = 0; c < 4; ++c) {
-                    const float own = white || (state.isSigned && c < 3) ? 1.0f : float(vertex[12 + c]) / 255.0f;
-                    corner.colour[c] = std::uint16_t(std::lround(own * shade[c] * 32767.5f));
+                std::uint32_t mine = 0;
+                if (!white) std::memcpy(&mine, vertex + 12, 4);
+                if (i == 0 || mine != of) {
+                    of = mine;
+                    for (int c = 0; c < 4; ++c) {
+                        const float own = white || (state.isSigned && c < 3) ? 1.0f : float(vertex[12 + c]) / 255.0f;
+                        came[c] = std::uint16_t(double(own * shade[c] * 32767.5f) + 0.5);   // lround() of a number that is not below 0, without the call
+                    }
                 }
+                std::memcpy(corner.colour, came, sizeof came);
                 corner.pictures = named;
+                tape.corners.push_back(corner);   // one by one: resize() would clear them all first
             }
             const int count = list ? listCount : vertexCount;
             // With culling a back side is not written: the place is the frame's own (y up, as the card winds it), so the sign of the area is what the card
@@ -1069,7 +1076,7 @@ struct cGLGDriver::Impl {
                 for (std::uint32_t& i : at) i = std::uint32_t(firstCorner) + (list ? list[i] : i);
                 const float *o = tape.corners[at[0]].place, *q = tape.corners[at[1]].place, *r = tape.corners[at[2]].place;
                 if (mirror.cull && (double(q[0]) - o[0]) * (double(r[1]) - o[1]) - (double(q[1]) - o[1]) * (double(r[0]) - o[0]) <= 0) return;
-                tape.indices.insert(tape.indices.end(), at, at + 3);
+                for (const std::uint32_t i : at) tape.indices.push_back(i);   // not insert(): a call for three numbers
             };
             if (primitive == GL_TRIANGLES)
                 for (int i = 0; i + 2 < count; i += 3) put(i, i + 1, i + 2);
@@ -1711,22 +1718,17 @@ void cGLGDriver::DrawElements(eGDPrimType mode, int count, eGDType indexType, co
         Unsupported("DrawElements(mode/index type)");
         return;
     }
-    std::vector<std::uint32_t>& idx = s.scratchWide;
-    idx.resize(static_cast<std::size_t>(count));
-    std::uint32_t lo = 0xffffffff, hi = 0;
-    for (int i = 0; i < count; ++i) {
-        std::uint32_t v = indexType == 1 ? static_cast<const std::uint8_t*>(indices)[i]
-                          : indexType == 3 ? static_cast<const std::uint16_t*>(indices)[i]
-                                           : static_cast<const std::uint32_t*>(indices)[i];
-        idx[static_cast<std::size_t>(i)] = v;
-        lo = std::min(lo, v);
-        hi = std::max(hi, v);
-    }
-    const int vertexCount = static_cast<int>(hi - lo + 1);
     std::vector<std::uint16_t>& rebased = s.scratchIndices;
-    rebased.resize(idx.size());
-    for (std::size_t i = 0; i < idx.size(); ++i) rebased[i] = static_cast<std::uint16_t>(idx[i] - lo);
-    Encode(GL_TRIANGLES, s.base + std::size_t(lo) * s.stride, vertexCount, rebased.data(), count);
+    rebased.resize(static_cast<std::size_t>(count));
+    std::uint32_t lo = 0xffffffff, hi = 0;
+    const auto rebase = [&](const auto* from) {   // into the range that is used
+        for (int i = 0; i < count; ++i) lo = std::min<std::uint32_t>(lo, from[i]), hi = std::max<std::uint32_t>(hi, from[i]);
+        for (int i = 0; i < count; ++i) rebased[static_cast<std::size_t>(i)] = static_cast<std::uint16_t>(from[i] - lo);
+    };
+    if (indexType == 1) rebase(static_cast<const std::uint8_t*>(indices));
+    else if (indexType == 3) rebase(static_cast<const std::uint16_t*>(indices));
+    else rebase(static_cast<const std::uint32_t*>(indices));
+    Encode(GL_TRIANGLES, s.base + std::size_t(lo) * s.stride, static_cast<int>(hi - lo + 1), rebased.data(), count);
 }
 
 // Issues one draw of `vertexCount` vertices (and indices into them) with the mirrored state: the vertices, indices and shader

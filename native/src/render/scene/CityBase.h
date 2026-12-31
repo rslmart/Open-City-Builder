@@ -89,6 +89,7 @@ public:
         tape_ = {}, ground = {};
         side_ = 0;
         reach_ = {};
+        perBlock_ = {};
     }
     bool AllWritten() const { return written != 0 && written == static_cast<std::size_t>(std::ranges::count(blocks_, true, &Block::written)); }   // by the last Update
 
@@ -127,6 +128,7 @@ public:
             Want(drawing, x0, z0, x1, z1);
             if (wanted_.empty() && !leaves_ && listed_) return true;
             tape_.Clear();
+            Reserve();
             tape_.takeMs = now ? &work.takeMs : nullptr;
             cards_.Record(&tape_);
             for (const std::uint32_t at : wanted_) {
@@ -136,6 +138,7 @@ public:
             cards_.Record(nullptr);
             tape_.takeMs = nullptr;
             written = wanted_.size();
+            if (written >= kManyBlocks) perBlock_ = {tape_.corners.size() / written + 1, tape_.indices.size() / written + 1, fresh_.size() / written + 1};
             if (!cards_.Full() || anew) break;
             AllStale();   // the pictures of all that has gone since are among them
         }
@@ -206,6 +209,7 @@ private:
         int pass = 0;
     };
     static constexpr int kThingBits = 22, kDepthBits = 22;
+    static constexpr std::size_t kManyBlocks = 64;   // Reserve: fewer grow in the room that stays
     static constexpr std::uint32_t kThings = (1u << kThingBits) - 1;
     // Smaller is earlier: the pass, then DepthKey from the greatest on, of a depth that may leave its 16 bits while the view scrolls, then the number.
     static std::uint64_t OrderOf(int pass, std::uint32_t sortValue, std::uint32_t depth, std::uint32_t thing) {
@@ -325,6 +329,15 @@ private:
         block.place = end_, block.room = block.corners;
         end_ += block.corners;
     }
+    // A whole city's writing is given back once it is on the card (Lay), and the next one grows from nothing: copied again at every doubling. It gets
+    // the room at once that the last one needed for as many blocks.
+    void Reserve() {
+        const std::size_t blocks = wanted_.size();
+        if (blocks < kManyBlocks) return;
+        const auto room = [blocks](auto& list, std::size_t each) { list.reserve(blocks * (each + each / 8)); };
+        room(tape_.corners, perBlock_[0]), room(tape_.indices, perBlock_[1]), room(fresh_, perBlock_[2]);
+    }
+
     // What was written down goes onto the card, and into the list.
     bool Lay(double (*now)(), UpdateWork& work) {
         for (Block& block : blocks_) {   // what is stale and not looked at goes: its things may be elsewhere by now
@@ -445,6 +458,7 @@ private:
     UpdateWork longestUpdate_;
     int side_ = 0, across_ = 0;   // the grid's, in quadrants and in blocks
     StaticReach reach_;
+    std::array<std::size_t, 3> perBlock_{};   // corners, indices, pieces: by the last writing of many blocks
     std::vector<Block> blocks_;
     std::vector<std::uint32_t> owner_;   // by thing: its block, plus one
     std::vector<std::pair<std::uint32_t, std::uint32_t>> squares_;   // of the ground, and a block that lies on it; some twice
