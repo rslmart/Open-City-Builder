@@ -99,7 +99,7 @@ struct MoverPicture : PictureView {
     bool modelsIn = true;                            // the view's models were made
     std::int32_t x0 = 0, z0 = 0, x1 = -1, z1 = -1;   // the quadrants in view of the picture that is drawn,
     std::int32_t madeX0 = 0, madeZ0 = 0, madeX1 = -1, madeZ1 = -1;   // and those that the city's side looked at
-    StaticReach copied;                              // out of it the packet has nothing: no picture of it may look there (cSC43DRender::InReach)
+    StaticReach copied;                              // no picture of it may look further (cSC43DRender::InReach): the packet has that and what may come out of it on its way
     cS3DVector3 target;                              // of the view that it was made for
     float pitch = 1.0f;                              // a quadrant's side
     std::vector<Quadrant> quadrants;                 // by x, then z

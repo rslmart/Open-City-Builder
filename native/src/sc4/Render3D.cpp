@@ -1050,16 +1050,24 @@ std::optional<cS3DVector3> cSC43DRender::StaysInReach() {
     if (reached) return shownAt_ = at, std::nullopt;
     ++statics_->stayed;
     drawnControl_->SetViewTargetPosition(shownAt_);
-    if (!preview_ && !InReach()) drawnControl_->SetViewTargetPosition(shownAt_ = movers_->drawing.link.Current().body.target);   // it has gone far twice: a part of the way
-    return at;
+    if (InReach(true)) return at;   // always where the packet has all that moves (CopyReach)
+    // The packet is of a place far from the last one, which has nothing that moves there: a zoom shown ahead ends, and a view that looks too far all
+    // the same comes to the packet's place first.
+    drawnControl_->SetViewTargetPosition(at);
+    if (preview_) LeavePreview("a jump");
+    const cS3DVector3 further = drawnControl_->ViewTarget();
+    if (!InReach()) drawnControl_->SetViewTargetPosition(movers_->drawing.link.Current().body.target);
+    shownAt_ = drawnControl_->ViewTarget();
+    return further;
 }
 
-bool cSC43DRender::InReach() const {   // all that the drawing's view may look at was sent: of the static view, and of what moves
+// All that the drawing's view may look at was sent: of the static view, and of what moves (or of that alone).
+bool cSC43DRender::InReach(bool moving) const {
     SC4RectFloat visible;
     ContainerRectOf(drawnView_, drawnContainerY_, 0.0f, 0.0f, visible);
     int x0 = 0, z0 = 0, x1 = 0, z1 = 0;
     quadGrid_->GetQuadrantsOfScreenRect(visible, x0, z0, x1, z1);
-    return statics_->drawing.link.Current().body.reach.Holds(x0, z0, x1, z1) && movers_->drawing.link.Current().body.copied.Holds(x0, z0, x1, z1);
+    return (moving || statics_->drawing.link.Current().body.reach.Holds(x0, z0, x1, z1)) && movers_->drawing.link.Current().body.copied.Holds(x0, z0, x1, z1);
 }
 
 // What a picture that draws all of this view will take, by the last such one of the nearest zoom: one step further out sees four times as much. (More
@@ -4333,7 +4341,7 @@ void cSC43DRender::CopyMovingView(std::vector<cSC4ModelSortElement> (*serial)[3]
     const double begin = platform::PerfNowMs();
     keptShakeX_ = shakeX_;
     keptShakeY_ = shakeY_;
-    if (drawnControl_) shownAt_ = drawnControl_->ViewTarget();   // a jump that is the next thing to come goes from here (StaysInReach)
+    if (drawnControl_ && !CopiesWhole()) shownAt_ = drawnControl_->ViewTarget();   // a jump that is the next thing to come goes from here (StaysInReach)
     if (DrawsLevel()) ShakeCamera(shakeX_, shakeY_);
     const unsigned lit = SC4DrawContext::lightCount.ahead, written = movers_->keptWritten;
     turnView_ = freeDraw_ && platform::CityRunsAlone();   // it may be drawn again, and the steps go on from its view
@@ -4684,15 +4692,15 @@ scene::StaticReach cSC43DRender::StepReach(bool asked) {
     return reach;
 }
 
-// The quadrants whose moving things a picture has. It is drawn again wherever the view goes until the next one: a scroll takes 2500 m a second at
+// The quadrants that a picture may look at for what moves. It is drawn again wherever the view goes until the next one: a scroll takes 2500 m a second at
 // most in zoom 0, half of that in each further one (cSC4View3DWin::ScrollStep, a drag at full speed; the keys and the edges a fifth to two fifths),
-// so this is room for four seconds of it, and for what is drawn on its way from further out. A zoom of two steps outwards that is shown ahead looks
+// so this is room for four seconds of it. (What is drawn on its way from further out is copied besides: MoverDrawing::Walk.) A zoom of two steps outwards that is shown ahead looks
 // no further, in a window of up to some 2300 points. What does (a scroll in a longer step, a script's `look`) stays where it was for the next
 // picture, by the static view's rule (StaysInReach). The city's own jumps, the small map's too, come with the step's picture of the new place.
 scene::StaticReach cSC43DRender::CopyReach(const scene::StaticReach& looked) {
-    if (std::max(citySizeX_, citySizeZ_) <= wholeCopyMetres) return {};
+    if (CopiesWhole()) return {};   // that holds every view: there the static view's reach alone decides, as without this
     constexpr float kSeconds = 4.0f, kFastest = 2500.0f;
-    const float metres = std::ldexp(kSeconds * kFastest, -viewUtilities_->Zoom()) + scene::MovingPlaces::kJump + quadGrid_->CellSize();
+    const float metres = std::ldexp(kSeconds * kFastest, -viewUtilities_->Zoom()) + quadGrid_->CellSize();
     SC4RectFloat visible;
     GetVisibleContainerRect(visible, kFrustumView);
     visible = {visible.x0 - metres, visible.z0 - metres, visible.x1 + metres, visible.z1 + metres};
@@ -4844,12 +4852,14 @@ void cSC43DRender::ExtractMovingView(const SC4DrawContext& view, const s3d::cS3D
         const int further = scene::QuadrantsFurther(scene::MovingPlaces::kJump, picture.pitch);
         if (cameraControl_) picture.target = cameraControl_->ViewTarget();
         picture.copied = CopyReach(looked);   // a picture may be drawn again for a view that has moved
-        const int dimension = quadGrid_->Dimension(), lastX = std::min(picture.copied.x1, dimension - 1), lastZ = std::min(picture.copied.z1, dimension - 1);
+        // ... and what has gone out of that by its newest place is still drawn on its way there
+        const int dimension = quadGrid_->Dimension(), firstX = std::max(picture.copied.x0 - further, 0), firstZ = std::max(picture.copied.z0 - further, 0);
+        const int lastX = std::min(picture.copied.x1, dimension - 1 - further) + further, lastZ = std::min(picture.copied.z1, dimension - 1 - further) + further;
         std::size_t seen = 0;
         const bool turned = Render3DHost()->TurnWaits();
         dynamicElements_.resize(static_cast<std::size_t>(dimension) * static_cast<std::size_t>(dimension));
-        for (int x = picture.copied.x0; x <= lastX; ++x) {
-            for (int z = picture.copied.z0; z <= lastZ; ++z) {
+        for (int x = firstX; x <= lastX; ++x) {
+            for (int z = firstZ; z <= lastZ; ++z) {
                 SC4QuadGridQuadrant& quadrant = quadGrid_->Quadrant(x, z);
                 if ((quadrant.flags & 1) == 0) continue;
                 const bool inView = x >= x0 && x <= x1 && z >= z0 && z <= z1;
@@ -6008,7 +6018,8 @@ std::vector<scene::MovingPlace> cSC43DRender::DrawnNear(int x, int y) {
 // asked to hit the ray closer than the distance so far; the last that does is the answer (each hit shortens the
 // distance, so it is the closest).
 // Port (built-in mod "simthread"): the player clicked on an automaton where it was drawn (platform::ToolEvent::drawn), and it has gone on since,
-// perhaps out of these quadrants: it is asked all the same, with the ray moved along to where it is now.
+// perhaps out of these quadrants: it is asked all the same, with the ray moved along to where it is now. Known limit: in a city over wholeCopyMetres
+// not one that a far jump has left out of the newest picture since the click (CopyReach).
 bool cSC43DRender::Pick(int x, int y, const float* origin, const float* direction, cISC4OccupantFilter* filter,
                         s3d::cIS3DModelInstance*& out) {
     out = nullptr;

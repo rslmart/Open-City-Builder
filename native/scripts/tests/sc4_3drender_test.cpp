@@ -2223,11 +2223,12 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
                 put(cars[i], at.x);
                 cars[i].worldBox.min[2] = at.z - 4.0f, cars[i].worldBox.max[2] = at.z + 4.0f;
             }
-            const auto seen = [&](int car) {   // in the last picture
-                scene::MoverDrawing& drawing = render->Movers()->drawing;
-                drawing.Walk();
-                return std::ranges::any_of(drawing.lists[0], [&](const auto& e) { return e.model->kind == scene::Moving::Kind::Plain && e.model->box.min[0] == cars[car].worldBox.min[0] && e.model->box.min[2] == cars[car].worldBox.min[2]; });
+            scene::MoverDrawing& drawing = render->Movers()->drawing;
+            const auto sees = [&](const FakeModel& car) {   // the last picture, and as it was at its time
+                drawing.Walk(drawing.at);
+                return std::ranges::any_of(drawing.lists[0], [&](const auto& e) { return e.model->kind == scene::Moving::Kind::Plain && e.model->box.min[0] == car.worldBox.min[0] && e.model->box.min[2] == car.worldBox.min[2]; });
             };
+            const auto seen = [&](int car) { return sees(cars[car]); };
             const auto waits = [&] { return render->ViewWaits(false); };
             step([&] { for (FakeModel& car : cars) CHECK(render->InsertModel(&car)); });
             render->LookFreely(middle);
@@ -2239,6 +2240,49 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             }
             render->LookFreely(middle);
             CHECK(frame(false) == near && !waits());
+            {   // The view has gone as far as it may, and there a car is on its way out of what it may look at: its newest place is behind the edge.
+                float seconds = 4.0f;
+                while (seconds < 8.0f && (goes(0, seconds + 0.05f), frame(false), !waits())) seconds += 0.05f;
+                CHECK(seconds < 5.0f);
+                const cS3DVector3 end = goes(0, 4.0f);
+                const float length = std::hypot(end.x - middle.x, end.z - middle.z);
+                FakeModel model;
+                FakeCar car;
+                model.id = 70;
+                model.properties = 0;
+                model.SetLook(FakeModel::kPlain);
+                model.owner = &car;
+                car.model = &model;
+                const auto stands = [&](float metres) {   // so far from the middle; returns its first column
+                    const float x = middle.x + (end.x - middle.x) * metres / length, z = middle.z + (end.z - middle.z) * metres / length;
+                    put(model, x);
+                    model.worldBox.min[2] = z - 4.0f, model.worldBox.max[2] = z + 4.0f;
+                    model.transform.translation[0] = x, model.transform.translation[2] = z;
+                    SC4RectFloat rect;
+                    render->WorldToContainerRect(model.worldBox.min, model.worldBox.max, rect, 0);
+                    return static_cast<int>(rect.x0 / drawing.link.Current().body.pitch);
+                };
+                float behind = length;
+                while (behind < 2.0f * length && stands(behind) <= drawing.link.Current().body.copied.x1) behind += 1.0f;
+                const auto moves = [&](float metres, bool first) {
+                    render->LookFreely(middle);
+                    step([&] {
+                        stands(metres);
+                        CHECK(first ? render->InsertModel(&model) : render->MoveModel(&model));
+                        scene::movingTicks = {scene::movingTicks.count + 1, platform::PerfNowMs()};
+                        render->TakeCameraMail();
+                        publish();
+                    });
+                    CHECK(takes());
+                    goes(0, seconds);
+                    return frame(false);
+                };
+                CHECK(!moves(behind - 40.0f, true).empty() && sees(model) && !waits());
+                CHECK(!moves(behind, false).empty() && drawing.fraction < 1.0f && sees(model) && !waits());
+                step([&] { CHECK(render->RemoveModel(&model)); });
+                render->LookFreely(middle);
+                CHECK(comes() == near);
+            }
             const cS3DVector3 far = goes(8, 12.0f);
             CHECK(frame(false) == near && waits() && render->GetCameraControl()->ViewTarget().x == far.x);
             const std::vector<std::string> there = comes();
@@ -2253,6 +2297,24 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(takes() && frame(false) == there && seen(8) && waits());
             comes();
             CHECK(!waits());
+            // The city jumps in a step, and before that picture is taken a zoom is shown ahead at the old place: the picture has neither that nor all
+            // that the zoom looks at, so it is shown as it was made.
+            cSC43DRender::wholeCopyMetres = whole;   // (the old place's has all of it)
+            render->LookFreely(middle);
+            comes();
+            cSC43DRender::wholeCopyMetres = 0.0f;
+            step([&] { control->SetViewTargetPosition(far); render->TakeCameraMail(); render->TakeViewMail(); publish(); });
+            const double ahead = std::exchange(cSC43DRender::zoomAheadMs, 0.0);
+            render->AskView({0, 0});
+            CHECK(!frame(false).empty() && render->GetCameraControl()->Zoom() == 0 && render->GetCameraControl()->ViewTarget().x == middle.x);
+            CHECK(takes());
+            for (int i = 0; i < 2; ++i) {
+                CHECK(frame(false) == there && seen(8));
+                CHECK(render->GetCameraControl()->Zoom() == 4 && render->GetCameraControl()->ViewTarget().x == far.x);
+            }
+            cSC43DRender::zoomAheadMs = ahead;
+            comes();
+            CHECK(render->GetCameraControl()->Zoom() == 0);
             step([&] { for (FakeModel& car : cars) CHECK(render->RemoveModel(&car)); });
             cSC43DRender::wholeCopyMetres = whole;
             render->LookFreely(middle);
