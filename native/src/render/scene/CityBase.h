@@ -55,8 +55,7 @@ inline bool MoveOf(const s3d::cS3DCamera& before, const s3d::cS3DCamera& now, gd
 
 class CityBase final : public IStaticListener {
 public:
-    static constexpr int kSide = 4, kPasses = 12;   // quadrants of a block's side: 8 cells of the map; the renderer's passes
-    static_assert(gd::kCitySquareCells == 2 * kSide);
+    static constexpr int kSide = 4, kPasses = 12;   // quadrants of a block's side (32 units of the turned view each, not cells of the map); the renderer's passes
     enum : unsigned { kAgain = 1, kLate = 2 };      // what a thing says to its draw: it wants another pass; something of it was not there yet
 
     explicit CityBase(gd::ICityCards& cards) : cards_(cards), serial_(cards.Serial()) {}
@@ -302,8 +301,12 @@ private:
         block.cut = left < reach_.x0 || top < reach_.z0 || right > reach_.x1 || bottom > reach_.z1 || (reach_.x0 > 0 && left == reach_.x0) || (reach_.z0 > 0 && top == reach_.z0);
         block.stale = late;
         block.written = true;
-        for (const std::uint32_t square : tape_.squares)
-            if (const std::pair one{square, at}; std::ranges::find(squares_, one) == squares_.end()) squares_.push_back(one);
+        for (const std::uint32_t square : tape_.squares) squares_.push_back({square, at});
+        if (squares_.size() > 2 * squaresOnce_ + 4096) {   // a block written again names its squares again: that does no harm, but it adds up
+            std::ranges::sort(squares_);
+            squares_.erase(std::unique(squares_.begin(), squares_.end()), squares_.end());
+            squaresOnce_ = squares_.size();
+        }
     }
 
     void Free(Block& block) {
@@ -444,7 +447,8 @@ private:
     StaticReach reach_;
     std::vector<Block> blocks_;
     std::vector<std::uint32_t> owner_;   // by thing: its block, plus one
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> squares_;   // of the ground, and a block that lies on it
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> squares_;   // of the ground, and a block that lies on it; some twice
+    std::size_t squaresOnce_ = 0;   // how many they were without those, when last looked at
     std::vector<std::uint32_t> wanted_, list_, nextList_;
     std::vector<Piece> pieces_, next_, fresh_;   // in their order; those of the blocks under way
     std::vector<gd::CardRun> runs_;

@@ -4160,7 +4160,7 @@ bool cSC43DRender::DrawBase(int x0, int z0, int x1, int z1) {
         const bool again = DrawStaticThing(thing);
         return (again ? scene::CityBase::kAgain : 0u) | (statics_->late.size() != late ? scene::CityBase::kLate : 0u);
     };
-    const bool room = base.blocks.Update(statics_->drawing, x0, z0, x1, z1, base.projection, record, [this](std::uint32_t thing) { return StaticSortValue(thing); }, perf ? platform::PerfNowMs : nullptr);
+    const bool room = base.blocks.Update(statics_->drawing, x0, z0, x1, z1, base.projection, record, [this](std::uint32_t thing) { return StaticSortValue(thing); }, perf && proof ? platform::PerfNowMs : nullptr);
     if (writes) {
         drawContext_->SetCamera(own);
         drawContext_->SetViewUpdateReason(reason);

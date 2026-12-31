@@ -158,14 +158,14 @@ struct City {
     }
     void Step() {
         const std::uint32_t kind = elements.size() < 600 ? 0 : Random(12);
-        const auto place = [] { return static_cast<int>(Random(kSide - 3)); };
-        if (kind < 3) return void(Add(place(), place(), static_cast<int>(Random(3)), static_cast<Kind>(Random(kKinds))));
+        const auto place = [] { return static_cast<int>(Random(kSide - 7)); };
+        if (kind < 3) return void(Add(place(), place(), static_cast<int>(Random(7)), static_cast<Kind>(Random(kKinds))));
         const std::size_t i = Random(static_cast<std::uint32_t>(elements.size()));
         SC43DGridElement& e = *elements[i];
         if (kind < 6) Remove(i);
         else if (kind < 7) e.flags ^= 0x8, grid.SetQuadrantFlagsForElement(&e, 0), scene.Changed(e);   // in the static view or not
         else if (kind < 8) Ground(static_cast<int>(Random(kPoints)), static_cast<int>(Random(kPoints)));
-        else if (kind < 10) Move(e, place(), place(), static_cast<int>(Random(3)));
+        else if (kind < 10) Move(e, place(), place(), static_cast<int>(Random(7)));
         else Change(e);
     }
 
