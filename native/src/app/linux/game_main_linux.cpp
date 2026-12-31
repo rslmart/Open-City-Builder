@@ -5324,6 +5324,10 @@ int main(int argc, char** argv) {
     native::SetGameArguments(gameArguments);
     const bool interactive = shot.empty() && scenario.empty();
     gScripted = !interactive;
+#if defined(_WIN32)
+    // A script asks for no window messages, so Windows would call the game hung and lay its "not responding" picture over it.
+    if (!interactive) DisableProcessWindowsGhosting();
+#endif
     if (interactive) OpenSessionLog();
     gInteractive = interactive;
     // A scenario or a shot starts at the region screen as before unless SC4_INTRO=on asks for the intro.
