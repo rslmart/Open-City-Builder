@@ -747,6 +747,20 @@ void TestSecondSearch() {
 }
 
 void TestParking() {
+    {
+        RouteCity city(false);
+        city.AddPlace(3, 3, 30 * 81);
+        city.AddPlace(12, 3, 18 * 81);
+        city.AddPlace(12, 12, 12 * 81);
+        city.AddHome(3, 4, 30);
+        city.Parking(0.8f);
+        CHECK(city.sim.ParkingLine(3, 3) == "Parking: very hard to find");
+        CHECK(city.sim.ParkingLine(12, 3) == "Parking: hard to find");
+        CHECK(city.sim.ParkingLine(12, 12).empty());
+        CHECK(city.sim.ParkingLine(3, 4).empty());
+        city.Parking(0);
+        CHECK(city.sim.ParkingLine(3, 3).empty());
+    }
     {   // a split group: the rest starts a fresh search, so it sees the dense place the first one passed over
         RouteCity city(false);
         city.Parking(20);

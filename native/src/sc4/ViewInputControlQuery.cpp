@@ -3548,10 +3548,11 @@ void cSC4ViewInputControlQuery::GetBuildingOccupantTipInfo(cRZString& title, cRZ
         title = name;
     }
     GetBuildingOccupantHeadlines(occupant_, text);
-    if (!lot || !host->Routes()) return;   // port (mod "realistic"): a home's last line
+    if (!lot || !host->Routes()) return;   // port (mod "realistic"): commute and parking lines
     SC4CellRect cells{};
     lot->GetCellRect(cells);
-    if (const std::string line = host->Routes()->OutOfWork(cells.x0, cells.z0); !line.empty()) {
+    for (const auto& line : {host->Routes()->OutOfWork(cells.x0, cells.z0), host->Routes()->Parking(cells.x0, cells.z0)}) {
+        if (line.empty()) continue;
         if (text.Strlen() != 0) text.AppendString(cRZString("\n"));
         text.AppendString(cRZString(line.c_str()));
     }

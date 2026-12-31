@@ -1114,6 +1114,7 @@ public:
     bool OutOfWorkCounts(int x, int z, std::uint32_t& searched, std::uint32_t& failed);
     std::string OutOfWorkLine(int x, int z);   // the query's line for the home on the cell; "" for anything else
     // Kit verb `outofwork`: the counts, or with `homes` the line of every home whose lot touches the rectangle. Changes nothing.
+    std::string ParkingLine(int x, int z);
     void ReportOutOfWork(std::FILE* out, int year, const SC4RectInt32* homes);
     // The first LIMIT routed commuter trips the lots hold, each searched again with SetupTrip's commuter settings toward its own
     // destination by a separate path finder: how many come out with the same travel types and the same route. Changes nothing.

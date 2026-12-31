@@ -3251,6 +3251,18 @@ std::string cSC4TrafficSimulator::OutOfWorkLine(int x, int z) {
     return OutOfWorkCounts(x, z, searched, failed) ? HomeLine(searched, failed) : std::string();
 }
 
+std::string cSC4TrafficSimulator::ParkingLine(int x, int z) {
+    if (parkingMinutes_ <= 0.0f) return {};
+    const float minutes = parking_.Minutes(x, z, parkingMinutes_);
+    if (minutes <= 0.0f) return {};
+    ITrafficLot* lot = host_->LotAt(x, z, 0);
+    const cISCPropertyHolder* holder = lot ? lot->Properties() : nullptr;
+    for (std::uint32_t wealth = 0; holder && wealth < 3; ++wealth)
+        if (GetMaxTripCapacity(holder, wealth) > 0)
+            return minutes >= parkingMinutes_ * 0.5f ? "Parking: very hard to find" : "Parking: hard to find";
+    return {};
+}
+
 void cSC4TrafficSimulator::ReportOutOfWork(std::FILE* out, int year, const SC4RectInt32* homes) {
     if (!realisticJunctions_) {
         std::fprintf(out, "outofwork: off\n");
