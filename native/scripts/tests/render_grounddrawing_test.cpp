@@ -191,9 +191,74 @@ struct City {
         });
     }
 };
+void CheckPlacedOverlays() {
+    GroundDrawing drawing(1u << 20);
+    City city(drawing.link);
+    city.Load(12);
+    city.shadows.rows.rowEnd = city.decals.rows.rowEnd = 4;
+
+    const auto add = [&](int layer, int slot, int top, int texture) -> auto& {
+        auto& slots = city.overlays[layer];
+        if (slots.size() <= static_cast<std::size_t>(slot)) slots.resize(slot + 1);
+        auto& o = slots[slot];
+        city.Fill(o, layer, slot);
+        o.value.flags = kEnabled | kShadow | kDecal;
+        o.value.rect = {1, top, 3, top + 1};
+        o.value.alpha = 1;
+        o.value.textureId = texture;
+        city.SendOverlay(o);
+        return o;
+    };
+    const auto sameVertices = [](const auto& a, const auto& b) {
+        return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(GroundVertex)) == 0);
+    };
+    const auto compare = [&](const ViewRows& rows) {
+        ShadowArrays shadows;
+        DecalArrays decals;
+        auto shadowView = city.shadows;
+        auto decalView = city.decals;
+        shadowView.rows = decalView.rows = rows;
+        BuildShadows(shadowView, city, shadows);
+        BuildDecals(decalView, city, decals.vertices, [&](const DecalDraw& draw) { decals.draws.push_back(draw); });
+        std::erase_if(shadows.batches, [](const auto& batch) { return batch.second.empty(); });
+        CHECK(shadows.live == drawing.shadows.live && shadows.batches.size() == drawing.shadows.batches.size());
+        for (const auto& [look, verts] : shadows.batches) {
+            auto found = drawing.shadows.batches.find(look);
+            CHECK(found != drawing.shadows.batches.end() && sameVertices(verts, found->second));
+        }
+        CHECK(decals.draws == drawing.decals.draws && sameVertices(decals.vertices, drawing.decals.vertices));
+    };
+    auto& sign = add(kLandLayer, 0, 8, 0);
+    auto& water = add(kWaterLayer, 0, 2, 2);
+    city.Publish();
+    drawing.Prepare();
+    compare(city.shadows.rows);
+    CHECK(drawing.decalsUsed.size() == 2 && drawing.decalsUsed.front()->textureId == 0);
+    const Handle oldSign = std::exchange(sign.handle, {});
+    sign.value.textureId = 7;
+    city.SendOverlay(sign);
+    city.link.Remove(oldSign);   // an old handle for the same slot goes away after its replacement arrives
+    city.link.Remove(std::exchange(water.handle, {}));
+    water.alive = false;
+    add(kWaterLayer, 1, 8, 3);
+    city.Publish();
+    drawing.Prepare();
+    compare(city.shadows.rows);
+    CHECK(drawing.decalsUsed.size() == 2 && drawing.decalsUsed.front()->textureId == 7);
+    ViewRows scrolled = city.shadows.rows;
+    scrolled.rowBegin = 7;
+    scrolled.rowEnd = 12;
+    drawing.Build(&scrolled);
+    compare(scrolled);
+    CHECK(!drawing.decals.draws.empty() && drawing.decals.draws.front().texture == 7);
+    drawing.Drop();
+    city.Free();
+    CHECK(city.made == city.freed);
+}
 }  // namespace
 
 int main() {
+    CheckPlacedOverlays();
     GroundDrawing drawing(200 * 1024);
     City city(drawing.link);
     city.Load(20);

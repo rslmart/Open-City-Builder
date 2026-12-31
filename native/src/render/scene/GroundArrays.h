@@ -28,6 +28,13 @@ constexpr bool IsDynamicLayer(int layer) { return layer >= kDynamicLandLayer; }
 // cOverlay's flags (sc4/GroundScene.h checks that they are the same).
 constexpr std::uint64_t kEnabled = 0x01, kTransformed = 0x02, kShadow = 0x08, kDecal = 0x10, kHeightMap = 0x20, kSmoothDecal = 0x80;
 
+// The drawing's overlay slots have a compact copy of the fields needed for culling.
+struct OverlayPlace {
+    cRZRect rect;
+    std::uint32_t flags = 0;
+    static constexpr std::uint32_t kHasTexture = 0x100;
+};
+
 // V3F_C4UB_2T2F
 struct GroundVertex { float x, y, z; std::uint8_t rgba[4]; float u, v, u1, v1; };
 
@@ -122,15 +129,26 @@ void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out, platf
         double arrays = 0;
         const platform::GroundTimer search{perf ? &perf->search : nullptr};
         for (std::uint32_t i = 0; i < slots; ++i) {
-            const auto* there = source.Overlay(layer, i);
-            if (!there) continue;
-            const auto& overlay = *there;
-            if (overlay.flags & kShadow) ++out.live;
-            if ((overlay.flags & (kEnabled | kShadow)) != (kEnabled | kShadow) || !overlay.texture) continue;
-            if (overlay.rect.right <= overlay.rect.left || overlay.rect.bottom <= overlay.rect.top) continue;
-            const int x0 = std::max(0, overlay.rect.left), z0 = std::max(rowBegin, overlay.rect.top);
-            const int x1 = std::min(in.maxX, overlay.rect.right + 1), z1 = std::min(rowEnd, overlay.rect.bottom + 1);
+            constexpr bool compact = requires { source.Place(layer, i); };
+            const auto* place = [&] {
+                if constexpr (compact) return &source.Place(layer, i);
+                else return source.Overlay(layer, i);
+            }();
+            if (!place) continue;
+            if (place->flags & kShadow) ++out.live;
+            if ((place->flags & (kEnabled | kShadow)) != (kEnabled | kShadow)) continue;
+            if constexpr (compact) {
+                if (!(place->flags & OverlayPlace::kHasTexture)) continue;
+            } else if (!place->texture) continue;
+            const auto& rect = place->rect;
+            if (rect.right <= rect.left || rect.bottom <= rect.top) continue;
+            const int x0 = std::max(0, rect.left), z0 = std::max(rowBegin, rect.top);
+            const int x1 = std::min(in.maxX, rect.right + 1), z1 = std::min(rowEnd, rect.bottom + 1);
             if (x1 <= x0 || z1 <= z0) continue;
+            const auto& overlay = *[&] {
+                if constexpr (compact) return source.Overlay(layer, i);
+                else return place;
+            }();
             // DrawShadows: the strength falls off with the location of the rectangle's centre (land pass), and a faint shadow is skipped
             const cS3DVector2 centre{8.0f * static_cast<float>(overlay.rect.left + overlay.rect.right), 8.0f * static_cast<float>(overlay.rect.top + overlay.rect.bottom)};
             const float strengthHere = std::clamp(water || in.plain ? in.strength : in.strength * source.Falloff(centre), 0.0f, 1.0f);
@@ -238,14 +256,27 @@ void BuildDecals(const DecalView& in, Source& source, std::vector<GroundVertex>&
         double arrays = 0;
         const platform::GroundTimer search{perf ? &perf->search : nullptr};
         for (std::uint32_t i = 0; i < slots; ++i) {
+            constexpr bool compact = requires { source.Place(layer, i); };
+            if constexpr (compact) {
+                const auto& place = source.Place(layer, i);
+                if ((place.flags & mask) != mask) continue;
+                if (cull && !inView(place.rect)) {
+                    source.KeepDecal(layer, i);
+                    continue;
+                }
+            }
             const auto* there = source.Overlay(layer, i);
-            if (!there || (there->flags & mask) != mask) continue;   // DrawDecals' mask
+            if constexpr (!compact) {
+                if (!there || (there->flags & mask) != mask) continue;   // DrawDecals' mask
+            }
             const auto& overlay = *there;
             const int textureId = source.TextureId(overlay);
             if (!textureId) continue;
-            if (cull && !inView(overlay.rect)) {
-                source.OutOfView(overlay);
-                continue;
+            if constexpr (!compact) {
+                if (cull && !inView(overlay.rect)) {
+                    source.OutOfView(overlay);
+                    continue;
+                }
             }
             const int x0 = std::max(0, overlay.rect.left), z0 = std::max(0, overlay.rect.top);
             // DrawRect (0x10072b342) hands the terrain view the rect with right / bottom + 1: the stored edges are inclusive cells
