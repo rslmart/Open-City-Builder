@@ -2993,7 +2993,7 @@ void cSC4NetworkTool::InsertOccupantsForSolvedCells(std::vector<tSolvedCell>& ce
             if (!overridden) occupant->SetPathIDOverride(prebuilt ? solved.pieceType : 0);     // vslot 0xcc
             if ((cell->networkFlags & kFlagForNetworkType[kNetworkRoad]) && cSC4NetworkOccupant::RoadVariantsOn())
                 occupant->SetRoadVariantMark(RoadVariantMark(*cell));
-            occupant->AddRef();   // the cell has a bare pointer and removal releases the grid's reference
+            occupant->AddRef();   // port: the original's cell record holds one; in the game the posted message holds the piece too
             if (host) host->RemoveNetworkOccupant(occupant);                                    // occupant manager vslot 0x54
             occupant->SetUsable(false);
             if (host) host->InsertNetworkOccupant(occupant, 0);                                // occupant manager vslot 0x50
