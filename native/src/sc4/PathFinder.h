@@ -345,6 +345,7 @@ private:
     float parkingTop_ = 0.0f, goalParking_ = 0.0f;
     cISCPropertyHolder* goalHolder_ = nullptr;
     Finish best_;
+    std::vector<TripNode*> passed_;                // places looked at and not taken: for the rest of a split group (flag 4)
     bool turnedDown_ = false;
     float heuristicWeight_ = 1.0f;                 // +0x20
     SC4RectInt32 startRect_{}, endRect_{}, nearRect_{}, excludeRect_{};   // +0x24 +0x34 +0x44 +0x54

@@ -761,7 +761,7 @@ void TestParking() {
         city.Parking(0);
         CHECK(city.sim.ParkingLine(3, 3).empty());
     }
-    {   // a split group: the rest starts a fresh search, so it sees the dense place the first one passed over
+    {   // a split group: the rest goes on with the search, and still sees the dense place the first one passed over
         RouteCity city(false);
         city.Parking(20);
         FakeLot &dense = city.AddPlace(6, 5, 50), &cheap = city.AddPlace(14, 5, 12);

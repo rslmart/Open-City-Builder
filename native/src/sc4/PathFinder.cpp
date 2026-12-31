@@ -206,6 +206,7 @@ bool cSC4PathFinder::Shutdown() {
 void cSC4PathFinder::ReleasePathNodes() {
     nodes_.Clear();
     queue_.Clear();   // the original pops them one by one
+    passed_.clear();
     goal_ = nullptr;
 }
 
@@ -695,6 +696,15 @@ int cSC4PathFinder::FindPath() {
         }
         if (StartTravelTypes() == 0) return 0;
         if (!(tripFlags_ & 4) && !CreateStartNodes()) return 0;
+        // port (parking): a search that goes on for the rest of a split group looks again at the places it passed over, which
+        // may be the best ones for the rest
+        for (TripNode* n : passed_)
+            if (!n->inQueue) {
+                n->closed = 0;
+                n->inQueue = 1;
+                queue_.Push(n);
+            }
+        passed_.clear();
     }
     resume_ = false;
     expanded_ = 0;
@@ -736,10 +746,12 @@ int cSC4PathFinder::FindPath() {
         }
         if (!(here && host_->TransitSwitchId(x, z) != 0) && AtGoal(c, here ? cannotEnd : !canReach)) {
             const float price = c->cost + goalParking_;   // port: with no time to park, the cost
+            if (parking_) passed_.push_back(c);           // port: taken out below if the trip ends here at once
             if (goalParking_ > 0.0f && !(tripFlags_ & 1) && price > costLimit_[t]) {
                 turnedDown_ = true;
             } else if (goalParking_ <= 0.0f && !(best_.node && best_.price < price)) {
                 goal_ = c;
+                if (parking_) passed_.pop_back();
                 queue_.Push(c);
                 DoSuccessfulTrip();
                 turnedDown_ = false;

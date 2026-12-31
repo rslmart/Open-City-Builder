@@ -2048,8 +2048,7 @@ void cSC4TrafficSimulator::SetupTripFor(const Finders& f, const SC4RectInt32& ho
     const bool parks = parkingMinutes_ > 0.0f && trip.type <= 2 && !(trip.flags & 2);   // port: commuters have to park
     pf->SetParking(parks ? &parking_ : nullptr, parkingMinutes_);
     if (trip.type <= 2) {
-        // port (parking): the places the search passed over must be seen again, so the rest of a split group starts afresh
-        if (goOn && !parks) pf->SetFlag(4);
+        if (goOn) pf->SetFlag(4);
         pf->SetTravelTypeFlag(0x1cf, false);
         if (trip.flags & 4) {
             pf->SetTravelTypeFlag(std::uint16_t(1u << (trip.index & 0xf)), true);

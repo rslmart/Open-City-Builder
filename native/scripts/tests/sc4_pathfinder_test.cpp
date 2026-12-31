@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <map>
+#include <random>
 #include <set>
 
 #include "sc4/NamSettings.h"
@@ -55,7 +56,7 @@ struct ParkHost : IPathFinderHost {
         inverse = 0.001f; type = 0; extra = road[{x, z}];
         return true;
     }
-    std::uint8_t DestinationByte(int x, int z) override { return jobs.count({x, z}) ? 1 : 0; }
+    std::uint8_t DestinationByte(int x, int z) override { return jobs.count({x, z}) && jobs[{x, z}] ? 1 : 0; }
     std::uint32_t FreeDestinations(int k) override { return k == 0 ? std::uint32_t(jobs.size()) : 0; }
     bool LotAtCell(int x, int z, SC4RectInt32& rect, cISCPropertyHolder*& holder) override {
         rect = {x, z, x, z};
@@ -68,6 +69,18 @@ struct ParkHost : IPathFinderHost {
     float InverseMaxSpeed(int t, int) override { return t == 1 ? 0.5f : 3.4028235e38f; }
     bool AffectedByTraffic(int) override { return false; }
     float NearestDestinationAttractiveness() override { return weight; }
+};
+// ParkHost with walkers on the same streets, and garages: cells where a car going south becomes a walker.
+struct MixHost : ParkHost {
+    std::set<std::pair<int, int>> garages;
+    std::uint16_t Connections(int t, int x, int z) override { return t <= 1 && road.count({x, z}) ? 0xffff : 0; }
+    std::uint16_t Switches(int t, int x, int z) override { return t == 1 && garages.count({x, z}) ? 0x0fff : 0xffff; }
+    bool CellNetwork(int n, int x, int z, float& inverse, std::uint8_t& type, float& extra) override {
+        if (n > 1 || !road.count({x, z})) return false;
+        inverse = 0.001f; type = 0; extra = n == 1 ? road[{x, z}] : 0;
+        return true;
+    }
+    float InverseMaxSpeed(int t, int) override { return t == 0 ? 0.6f : 0.2f; }
 };
 // One search for any job from `start`; `top` 0: parking takes no time.
 struct ParkRun {
@@ -816,6 +829,76 @@ int main() {
         out.jobs = {{{-1, 4}, 40}};
         const ParkRun outOff(out, {6, 4, 6, 4}, 0), outOn(out, {6, 4, 6, 4}, 2);
         CHECK(outOff.result == 1 && outOn.result == 1 && outOn.x == -1 && outOn.length == outOff.length);
+    }
+
+    {   // the rest of a split group goes on with the search: the same end and way of travel as a fresh search, fewer nodes
+        constexpr int kSize = 40;
+        MixHost city;
+        city.w = city.d = city.table.width = city.table.depth = kSize;
+        city.table.places.assign(std::size_t(kSize) * kSize, 0.0f);
+        std::mt19937 draw(3);
+        for (int x = 0; x < kSize; ++x)
+            for (int z = 0; z < kSize; ++z) {
+                if (x % 4 == 0 || z % 4 == 0) city.road[{x, z}] = float(draw() % 4) * 0.05f;
+                const bool centre = x >= 12 && x < 28 && z >= 12 && z < 28;
+                city.Places(x, z) = centre ? 24.0f + float(draw() % 13) : float(draw() % 14);
+            }
+        for (int x = 1; x < kSize; x += 2)
+            for (int z = 1; z < kSize; z += 4)
+                if (draw() % 2 == 0) city.jobs[{x, z}] = 5 + draw() % 40;
+        for (int x = 12; x <= 28; x += 4)
+            for (int z = 14; z < 28; z += 4) city.garages.insert({x, z});
+        cSC4PathFinder* finders[2] = {new cSC4PathFinder(&city), new cSC4PathFinder(&city)};
+        for (cSC4PathFinder* pf : finders) { pf->AddRef(); pf->Init(); }
+        int trips = 0, rests = 0, paying = 0, walked = 0, differ = 0, dearer = 0;
+        std::uint64_t nodes[2] = {};   // of the rests: fresh, gone on with
+        for (int home = 0; home < 300; ++home) {
+            const int hx = 1 + int(draw() % (kSize - 2)), hz = 1 + int(draw() % (kSize - 2));
+            std::uint32_t waiting = 5 + draw() % 50;
+            for (bool rest = false; waiting > 0; rest = true) {
+                int found[2] = {}, ex[2] = {}, ez[2] = {}, type[2] = {};
+                float price[2] = {};
+                for (int i = 0; i < 2; ++i) {   // 0: a fresh search; 1: the game's, which goes on for the rest
+                    cSC4PathFinder& pf = *finders[i];
+                    pf.ClearAllFlags();
+                    if (i == 1 && rest) pf.SetFlag(4);
+                    pf.ClearAllTravelTypeFlags();
+                    pf.ClearAllDestinationFlags();
+                    pf.SetDestinationFlag(1);
+                    pf.SetTripDestinationFilter(0);
+                    pf.SetTrafficDensity(waiting);
+                    pf.SetStartRect({hx, hz, hx, hz});
+                    pf.SetTravelTypeFlag(0x3, false);
+                    pf.SetTravelTypeFlag(0x2, true);
+                    pf.SetMaxTripLength(60.0f);
+                    pf.SetParking(&city.table, 4.0f);
+                    const std::uint64_t before = pf.NodesExpandedTotal();
+                    found[i] = pf.FindPath();
+                    if (rest) nodes[i] += pf.NodesExpandedTotal() - before;
+                    if (found[i] != 1) continue;
+                    pf.GetEndCell(ex[i], ez[i]);
+                    type[i] = pf.GetLastTravelType();
+                    price[i] = pf.GetTripLength();
+                }
+                ++trips;
+                rests += rest;
+                differ += found[0] != found[1] || ex[0] != ex[1] || ez[0] != ez[1] || type[0] != type[1];
+                dearer += price[1] > price[0] + 0.001f;
+                if (found[0] != 1) break;
+                paying += city.table.Minutes(ex[0], ez[0], 4.0f) > 0;
+                walked += type[0] == 0;
+                const std::uint32_t taken = finders[0]->GetTrafficArrived();
+                CHECK(taken > 0 && taken <= waiting);
+                city.jobs[{ex[0], ez[0]}] -= taken;
+                waiting -= taken;
+            }
+        }
+        std::printf("split groups: %d trips, %d rests, %d paying, %d on foot, %d differ, %d dearer, nodes %llu fresh, %llu gone on\n", trips,
+                    rests, paying, walked, differ, dearer, (unsigned long long)nodes[0], (unsigned long long)nodes[1]);
+        CHECK(trips > 300 && rests > 50 && paying > 25 && walked > 10);
+        CHECK(differ * 100 <= trips);   // no rule of its own: going on differs this rarely without parking too
+        CHECK(nodes[1] * 2 < nodes[0]);
+        for (cSC4PathFinder* pf : finders) pf->Release();
     }
 
     // --- shutdown ---
