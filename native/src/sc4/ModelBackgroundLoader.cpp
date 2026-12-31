@@ -257,15 +257,17 @@ void cSC4ModelBackgroundLoader::LeadWithPicture() {
     laterTaken_ = 0;
 }
 
-// The next cell for the main thread. False: none is left, or (pictureWaits_) the rest waits until the picture's have their models.
-bool cSC4ModelBackgroundLoader::NextCell(int& x, int& z) {
+// The next cell for the main thread. False: none is left, the budget is spent, or (pictureWaits_) the rest waits until the picture's have their models.
+bool cSC4ModelBackgroundLoader::NextCell(int& x, int& z, float& budget) {
+    constexpr float kPassedBy = 0.01f;   // a tenth of an empty cell, which is asked for its occupants
     while (pictureWaits_) {
         if (PictureTaken()) {
             if (!pendingCells_.empty()) return false;
             pictureWaits_ = false;
         } else if (spiral_.GetNext(x, z)) {
-            if (outline_.Holds(static_cast<float>(x - focus_.x), static_cast<float>(z - focus_.z))) return true;
+            if (outline_.Holds(x, z)) return true;
             later_.push_back(SC4Point<int>{x, z});
+            if ((budget -= kPassedBy) <= 0.0f) return false;
         }
     }
     if (laterTaken_ == later_.size()) return spiral_.GetNext(x, z);
@@ -294,7 +296,7 @@ bool cSC4ModelBackgroundLoader::StillComesTo(const SC4CellRect& cells) const {
     const int outX = std::max({cells.x0 - task.focus.x, task.focus.x - cells.x1, 0});
     const int outZ = std::max({cells.z0 - task.focus.z, task.focus.z - cells.z1, 0});
     const auto passed = [&](const SC4Point<int>& cell) { return std::max(std::abs(cell.x - task.focus.x), std::abs(cell.z - task.focus.z)); };
-    return std::max(outX, outZ) > (laterTaken_ < later_.size() && !outline_.Holds(static_cast<float>(x - task.focus.x), static_cast<float>(z - task.focus.z)) ? passed(later_[laterTaken_]) : ring) + 1;
+    return std::max(outX, outZ) > (laterTaken_ < later_.size() && !outline_.Holds(x, z) ? passed(later_[laterTaken_]) : ring) + 1;
 }
 
 void cSC4ModelBackgroundLoader::CancelAllLoadTasks() {   // 0x0048cd60
@@ -370,7 +372,8 @@ bool cSC4ModelBackgroundLoader::WorkOnTask(Task& task, float& budget) {
     while (0.0f < budget) {
         if (maxPendingCells_ <= pendingCells_.size()) break;
         int x = 0, z = 0;
-        if (!NextCell(x, z)) {
+        if (!NextCell(x, z, budget)) {
+            if (budget <= 0.0f) break;
             if ((waits = pictureWaits_)) break;
             task.state = 2;
             finished = true;

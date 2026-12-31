@@ -995,17 +995,19 @@ int cSC43DRender::PictureReach() const {
     return static_cast<int>(std::ceil(std::max(across * c + down * s, across * s + down * c) / 16.0f));
 }
 
-// With the city, too. Without that margin, but for the few cells that the view may stand from where the model maker counts (cSC4ModelBackgroundLoader::
-// CoversPicture); and what stands in front of it is seen in it, up to a tall building.
+// With the city, too. By the camera itself: near the city's edge the view's terrain centre is not in the window's middle. The margin is for what the
+// view may move before the model maker's load begins anew (UpdateFocusOfBackgroundLoad). Ground is seen further down the lower it lies: so it reaches
+// from the city's lowest point at the window's top to a tall building on the highest at its bottom.
 PictureOutline cSC43DRender::Outline() const {
-    constexpr float kMargin = 5.0f, kTower = 16.0f;   // cells
+    constexpr float kMargin = 5.0f, kTower = 256.0f;   // cells; metres
     const SC4ViewUtilities* view = GetViewUtilities();
     float low = 0.0f, high = 0.0f;
     if (!view || !Render3DHost()->TerrainHeights(low, high)) return {};
     const scene::ViewProjection at = view->Projection();
-    const float middle = view->ViewportTerrainCenter()[1], cells = view->WorldPerViewportUnit() / 32.0f, sine = std::max(at.sinPitch, 0.01f);
-    const float up = (static_cast<float>(viewportHeight_) * cells + std::max(high - middle, middle - low) / 16.0f * at.cosPitch) / sine + kMargin;
-    return {static_cast<float>(viewportWidth_) * cells + kMargin, up, up + kTower * at.cosPitch / sine, at.cosYaw, at.sinYaw};
+    const float half = view->WorldPerViewportUnit() * 0.5f, sine = std::max(at.sinPitch, 0.01f), down = static_cast<float>(viewportHeight_) * half;
+    const float from = (at.cosPitch * (low - at.eye[1]) - down) / sine, to = (at.cosPitch * (high + kTower - at.eye[1]) + down) / sine, middle = (from + to) * 0.5f;
+    return {static_cast<float>(viewportWidth_) * half / 16.0f + kMargin, (to - from) / 32.0f + kMargin, (at.eye[0] + at.sinYaw * middle) / 16.0f,
+            (at.eye[2] + at.cosYaw * middle) / 16.0f, at.cosYaw, at.sinYaw};
 }
 
 // The first picture of a view is shown where the old one has scrolled to meanwhile: the step looked at all of that place. If not, the old

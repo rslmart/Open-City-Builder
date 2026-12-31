@@ -439,7 +439,7 @@ int main() {
         host.piece = 5000;
         host.cost = 100;
         host.objects = 1;
-        const sc4::PictureOutline outline{30.0f, 25.0f, 40.0f, 0.9238795f, 0.3826834f};
+        const sc4::PictureOutline outline{30.0f, 32.0f, 61.0f, 40.0f, 0.9238795f, 0.3826834f};   // over the city's edge: its middle is not the focus
         auto* loader = new cSC4ModelBackgroundLoader();
         loader->AddRef();
         loader->Init(nullptr);
@@ -454,9 +454,9 @@ int main() {
         };
         const auto order = load(1, 1, true);   // no outline is known
         std::vector<std::uint32_t> shown, beside;
-        for (const std::uint32_t made : order) (outline.Holds(static_cast<float>(made / 1600) - 50.0f, static_cast<float>(made / 16 % 100) - 50.0f) ? shown : beside).push_back(made);
+        for (const std::uint32_t made : order) (outline.Holds(static_cast<int>(made / 1600), static_cast<int>(made / 16 % 100)) ? shown : beside).push_back(made);
         host.outline = outline;
-        CHECK(shown.size() > 3500 && load(1, 2, false) == shown && !loader->Idle());
+        CHECK(shown.size() > 3000 && load(1, 2, false) == shown && !loader->Idle());
         CHECK(!loader->StillComesTo({50, 50, 50, 50}) && loader->StillComesTo({10, 50, 10, 50}));
         CHECK(load(0, 2, false) == shown);   // the zoom
         shown.insert(shown.end(), beside.begin(), beside.end());

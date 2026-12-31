@@ -23,6 +23,8 @@
 //
 // Tunables: exemplar {0x6534284a, 0x7a4a8458, 0x0b579c20 + hardware level}, properties 0x0b579c20..0x0b579c2b.
 #pragma once
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <list>
 #include <utility>
@@ -36,18 +38,17 @@ namespace sc4 {
 
 class cSC4ZoomRotationModelChangeOccupantFilter;
 
-// Port: the ground that a picture of the view shows, in cells from the view's middle: half its width, and its depth away from the viewer and towards
-// them, where the towers that reach into it from below stand. The view's yaw turns it. across 0: not known.
+// Port: the ground that a picture of the view shows, with the towers in front that reach into it: the city's cell in its middle, and half its width
+// and depth in cells. The view's yaw turns it. across 0: not known.
 struct PictureOutline {
-    float across = 0.0f, up = 0.0f, down = 0.0f, cosYaw = 1.0f, sinYaw = 0.0f;
-    bool Holds(float x, float z) const {
-        const float side = x * cosYaw - z * sinYaw, depth = x * sinYaw + z * cosYaw;
-        return -across <= side && side <= across && -up <= depth && depth <= down;
+    float across = 0.0f, deep = 0.0f, x = 0.0f, z = 0.0f, cosYaw = 1.0f, sinYaw = 0.0f;
+    bool Holds(int cellX, int cellZ) const {
+        const float dx = static_cast<float>(cellX) - x, dz = static_cast<float>(cellZ) - z;
+        return std::fabs(dx * cosYaw - dz * sinYaw) <= across && std::fabs(dx * sinYaw + dz * cosYaw) <= deep;
     }
-    int Rings() const {   // around the middle, that hold all of it
-        const float c = cosYaw < 0.0f ? -cosYaw : cosYaw, s = sinYaw < 0.0f ? -sinYaw : sinYaw, depth = up < down ? down : up;
-        const float a = across * c + depth * s, b = across * s + depth * c;
-        return static_cast<int>(a < b ? b : a) + 1;
+    int Rings(const SC4Point<int>& focus) const {   // around the focus, that hold all of it: near the city's edge that is not in its middle
+        const float c = std::fabs(cosYaw), s = std::fabs(sinYaw);
+        return static_cast<int>(std::max(across * c + deep * s + std::fabs(x - static_cast<float>(focus.x)), across * s + deep * c + std::fabs(z - static_cast<float>(focus.z)))) + 1;
     }
 };
 
@@ -186,9 +187,9 @@ private:
     bool FillsView() const { return firstSlice_ && (passOpen_ || (sliceOpen_ && !CoversPicture()) || NewLoad()); }
     bool HoldsView() const { return FillsView() && !(sliceEnded_ && ModelBackgroundLoaderHost()->ShowsView()); }
     bool CoversPicture() const;
-    bool PictureTaken() const { return spiral_.state == 2 || spiral_.turns > outline_.Rings(); }   // all its cells came off the spiral
+    bool PictureTaken() const { return spiral_.state == 2 || spiral_.turns > outline_.Rings(focus_); }   // all its cells came off the spiral
     void LeadWithPicture();                       // the spiral starts
-    bool NextCell(int& x, int& z);
+    bool NextCell(int& x, int& z, float& budget);
     void DropPieces() {
         passOpen_ = sliceOpen_ = pictureWaits_ = false;
         cellMade_.clear();
