@@ -619,9 +619,9 @@ struct RouteCity final : sc4::ISimGridCity {
 struct CountedClock {
     platform::FixedStepClock& clock = platform::FixedStepState();
     const bool wasOn = clock.on;
-    const std::uint64_t wasNs = clock.ns;
+    const std::uint64_t wasNs = clock.ns, wasStep = clock.readStepNs;
     CountedClock() { clock.on = true; clock.owner = std::this_thread::get_id(); clock.ns = 3'600'000'000'000ull; }
-    ~CountedClock() { clock.on = wasOn; clock.ns = wasNs; }
+    ~CountedClock() { clock.on = wasOn; clock.ns = wasNs; clock.readStepNs = wasStep; }
 };
 
 // Without the routebatches mod: the results, the days and the clock reads of the code before it (the numbers were taken from that code).
@@ -1069,8 +1069,12 @@ void TestRouteBatches() {
                 record.insert(record.end(), bytes.begin(), bytes.end());
             };
             counted.clock.ns = 3'600'000'000'000ull;
+            counted.clock.readStepNs = counted.wasStep;
             city.ToSearches(true);
-            all.push_back(counted.clock.ns);   // later the maps' loops read it too, at a step the whole process shares
+            all.push_back(counted.clock.ns);
+            // From here on the clock stands still. The maps' loops read it at a step of the whole process (LimitCheckSite) that every slice
+            // before this one has taught, those on the machine's clock too: where a 4 ms slice of theirs ends, the record would show.
+            counted.clock.readStepNs = 0;
             note();
             for (int round = 0; round < 3; ++round) {
                 std::vector<std::uint32_t> perDay;
@@ -1621,8 +1625,10 @@ void TestHighways() {
         city.Highway(3000), city.Road(900);
         CHECK((background > 0 && city.Levels() == std::array<float, 2>{900, 3000} && city.sim.GetVolumeMap(1)->GetCellValue(8, 8) == 3900));   // B5
         // B7: a pass in short slices; in each state, before and after the cell's turn, a road edit near by and a reload find the same cars
+        // (the third read of the clock ends a slice, so the pass stops often enough at any step the slices before it have taught the loops)
+        counted.clock.readStepNs = 400'000;
         std::set<std::pair<std::uint32_t, bool>> seen;
-        for (int slice = 0; slice < 500 && (slice == 0 || city.sim.CycleState() != 0); ++slice, city.sim.WorkOnSimCycle(cSC4LimitTimer(1))) {
+        for (int slice = 0; slice < 2000 && (slice == 0 || city.sim.CycleState() != 0); ++slice, city.sim.WorkOnSimCycle(cSC4LimitTimer(1))) {
             const std::array<float, 2> was = city.Levels();
             if (!seen.emplace(city.sim.CycleState(), was[0] == background).second) continue;
             city.sim.DoConnectionsChanged(10, 8, 10, 8);
@@ -1633,6 +1639,7 @@ void TestHighways() {
             sc4::SetCityCellCounts(16, 16);
             sc4::SetSimGridCity(&city);
         }
+        counted.clock.readStepNs = counted.wasStep;
         CHECK(seen.count({2, false}) && seen.count({2, true}) && city.sim.CycleState() == 0);
         CHECK(std::fabs(city.sim.PublishedStats()[2].max - 0.9f) < 1e-6f);   // the statistics and accidents go by the fuller level, its capacity too
         CHECK(city.sim.AccidentProneIntersections().size() == 1 && city.sim.AccidentProneIntersections()[0].chance > 0.8f);
