@@ -1497,8 +1497,8 @@ void PublishStepPicture() {
     if (!platform::PerfLogOn()) return;
     const double total = platform::PerfNowMs() - parts.began, *const ms = parts.ms;
     platform::PerfNote("publish parts: lists %.1f, pages %.1f, draws %.1f, ground %.1f, cars %.1f, free %.1f, queue %.1f, anew %.1f, rest %.1f ms, "
-                       "quadrants %zu, things %zu",
-                       ms[0], ms[1], ms[2], ms[3], ms[4], ms[5], ms[6], ms[7], parts.Rest(total), parts.count[0], parts.count[1]);
+                       "quadrants %zu, things %zu, moving: looked at %zu, copied %zu",
+                       ms[0], ms[1], ms[2], ms[3], ms[4], ms[5], ms[6], ms[7], parts.Rest(total), parts.count[0], parts.count[1], parts.count[2], parts.count[3]);
 }
 void AwaitStepPicture() {
     sc4::cSC43DRender* render = CityRenderer();

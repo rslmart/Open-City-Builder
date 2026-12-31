@@ -76,6 +76,13 @@ struct ViewKey {
     friend bool operator==(const ViewKey&, const ViewKey&) = default;
 };
 
+// Quadrants of the grid, the last ones included. By itself: all.
+struct StaticReach {
+    int x0 = 0, z0 = 0, x1 = std::numeric_limits<int>::max(), z1 = std::numeric_limits<int>::max();
+    bool Holds(int left, int top, int right, int bottom) const { return left >= x0 && top >= z0 && right <= x1 && bottom <= z1; }
+    bool Meets(int left, int top, int right, int bottom) const { return left <= x1 && top <= z1 && right >= x0 && bottom >= z0; }
+};
+
 struct PictureView {   // the city's camera when a picture was made
     float at[2] = {};               // where its view stands (cSC4CameraControl::LevelOffset), without
     std::int32_t shake[2] = {};     // the screen's shake, in pixels
@@ -92,6 +99,8 @@ struct MoverPicture : PictureView {
     bool modelsIn = true;                            // the view's models were made
     std::int32_t x0 = 0, z0 = 0, x1 = -1, z1 = -1;   // the quadrants in view of the picture that is drawn,
     std::int32_t madeX0 = 0, madeZ0 = 0, madeX1 = -1, madeZ1 = -1;   // and those that the city's side looked at
+    StaticReach copied;                              // no picture of it may look further (cSC43DRender::InReach): the packet has that and what may come out of it on its way
+    cS3DVector3 target;                              // of the view that it was made for
     float pitch = 1.0f;                              // a quadrant's side
     std::vector<Quadrant> quadrants;                 // by x, then z
     std::vector<std::uint32_t> order;                // places in `moving`, in the quadrants' own order (equal keys depend on it)
@@ -124,6 +133,7 @@ struct MoverPicture : PictureView {
 
     void Clear() {
         x1 = z1 = -1;
+        copied = {};
         quadrants.clear();
         order.clear();
         moving.clear();

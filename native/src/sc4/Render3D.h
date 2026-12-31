@@ -778,6 +778,7 @@ public:
     }
     static inline double zoomAheadMs = 150.0;           // how long a zoom that was asked for may take before it is shown so (ShowAskedZoom)
     static inline double zoomAheadCostMs = 50.0;        // ... and what its picture may cost at most: the main thread draws all of the view for it
+    static inline float wholeCopyMetres = 8192.0f;      // in a city of this size at most a picture has all that moves, however far that is (CopyReach)
     static constexpr float kTiltAhead = 0.15f;          // a tilt is shown at once, so far from the kept scene's pitch at most: a step sends that much (StepReach)
     void RedrawForLight();                              // the city's side: ForceFullRedraw for the daylight alone, which the drawing may take in parts
     bool RedrawSwept();                                 // the drawing's: the next picture draws all of the view, if parts of it were drawn for a new light
@@ -1151,7 +1152,7 @@ private:
     static void NotePreview(const Preview& p, const char* by);   // the log's line (SC4_PERFLOG)
     void EndPreview(const char* by);
     void LeavePreview(const char* by);
-    bool InReach() const;
+    bool InReach(bool moving = false) const;
     void SeeScene(const SC4ViewUtilities& view, SC4RectFloat& rect) const;
     void SeeTilted(const SC4ViewUtilities& view, float middle, std::initializer_list<float> pitches, float low, float high, SC4RectFloat& rect) const;
     void AskStep(CameraMail& mail, double now, bool made);
@@ -1177,6 +1178,8 @@ private:
     SC4RectFloat StepRect() const;
     std::optional<cS3DVector3> StaysInReach();
     scene::StaticReach StepReach(bool asked);
+    scene::StaticReach CopyReach(const scene::StaticReach& looked);
+    bool CopiesWhole() const { return std::max(citySizeX_, citySizeZ_) <= wholeCopyMetres; }
     bool tilts_ = false;                            // the city's: the view that a step sends has another pitch than the last one, the player's
     cS3DVector3 shownAt_{};                         // the drawing's: where a picture was last that was shown in its place
     std::atomic<bool> held_{false};                 // ... and the view has gone further than this one may, or shows a zoom that is not made yet
