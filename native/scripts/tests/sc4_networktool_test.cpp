@@ -1882,6 +1882,14 @@ int main() {
         CHECK((deck->marks & kCellMarkTurningLane) && bridge->RoadVariantMark() == 0);
         bridge->Release();
         A::SetPlacing(*tool, false);
+        // A lot's connection node is reused. The lines on either side close before it.
+        tool->NextRoadVariant();
+        CHECK(drag({3, 15}, {9, 15}, true) == 70);
+        auto* node = city.pieces.at(6 | (15 << 16));
+        node->SetNetworkFlag(0x200000);
+        tool->NextRoadVariant();
+        CHECK(drag({3, 15}, {9, 15}, true) == 70 && city.pieces.at(6 | (15 << 16)) == node);
+        CHECK(marks({5, 15}, {7, 15}) == "41 01 11 ");
         // The choice is the road tool's, with the mod on. With it off a road dragged along (a new game's tool: the ordinary road) keeps its mark.
         mod.variants = false;
         CHECK(!tool->NextRoadVariant());
@@ -1889,7 +1897,10 @@ int main() {
         tool = new cSC4NetworkTool(kNetworkRoad);
         tool->AddRef();
         CHECK(tool->Init() && drag({3, 5}, {9, 5}, true) == 70 && road() == "01 11 41 a1 11 01 21 ");
+        node->SetRoadVariantMark(0x11);   // even a saved transition bit must survive with the mod off
+        CHECK(drag({3, 15}, {9, 15}, true) == 70 && node->RoadVariantMark() == 0x11);
         mod.variants = true;
+        CHECK(drag({3, 15}, {9, 15}, true) == 70 && !node->RoadVariantMark());
         CHECK(drag({3, 5}, {9, 5}, true) == 70 && road() == "00 00 00 00 00 00 00 ");
         tool->Release();
         tool = laneTool;
