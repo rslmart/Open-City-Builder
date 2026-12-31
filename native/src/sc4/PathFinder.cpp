@@ -678,6 +678,7 @@ int cSC4PathFinder::FindPath() {
         goal_ = nullptr;
         best_ = {};
         turnedDown_ = false;
+        afterParking_ = {};
         std::fill(std::begin(congestion_), std::end(congestion_), 0u);
         blockedTypes_ = 0;
     }
@@ -763,6 +764,7 @@ int cSC4PathFinder::FindPath() {
         if (here && t < 9) {
             ++expanded_;
             ++expandedTotal_;
+            if (best_.node) ++afterParking_[t == 1 ? 0 : t == 0 ? 1 : 2];
             // §4.8.2 moves along the network
             TripNode* p = c->parent;
             std::uint8_t exits = std::uint8_t((host_->Connections(t, x, z) >> (4 * s)) & 0xf);

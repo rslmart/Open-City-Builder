@@ -18,6 +18,7 @@
 // mask, +0x112/+0x114 shorts + +0x116 byte (reversal point), +0x118 / +0x130 vector<int> axis distance tables (+0x148 / +0x150 point at
 // element 1), +0x158 priority queue, +0x178 hash map.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -282,6 +283,8 @@ public:
     bool ParkAndRide(int& x, int& z, std::uint8_t& side) const { x = reversalX_; z = reversalZ_; side = reversalDirection_; return x != -2; }
     void SetParkAndRide(int x, int z, std::uint8_t side) { reversalX_ = std::int16_t(x); reversalZ_ = std::int16_t(z); reversalDirection_ = side; }
     std::uint32_t NodesExpanded() const { return expanded_; }
+    // port (parkcount): the last FindPath's nodes expanded after the first finish that cost parking: by car, on foot, by transit
+    const std::array<std::uint32_t, 3>& NodesAfterParking() const { return afterParking_; }
     std::uint64_t NodesExpandedTotal() const { return expandedTotal_; }   // every FindPath's, summed (the traffic cycle's slice budget)
 
     // ---- search internals (the original's private methods)
@@ -370,6 +373,7 @@ private:
     std::int16_t reversalX_ = 0, reversalZ_ = 0;   // +0x112 / +0x114
     std::uint8_t reversalDirection_ = 0;           // +0x116
     std::uint32_t expanded_ = 0;                   // nodes expanded by the last FindPath (diagnostics)
+    std::array<std::uint32_t, 3> afterParking_{};  // NodesAfterParking
     std::uint64_t expandedTotal_ = 0;              // nodes expanded by every FindPath (port: the traffic cycle's search slice budget)
     std::vector<int> xDistance_, zDistance_;       // +0x118 / +0x130
     std::vector<IPathFinderHost::FerryHop> ferryHops_;   // scratch for the ferry edges of a departure cell
