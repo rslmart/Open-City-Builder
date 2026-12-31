@@ -984,7 +984,7 @@ private:
     std::multimap<std::uint32_t, std::pair<int, int>> strategyBuckets_;
     std::vector<std::unique_ptr<ITrafficLot>> sources_;     // the traffic-source snapshot (lots; neighbour connections: none yet)
     std::size_t sourceIndex_ = 0;
-    bool continueSearch_ = false;
+    bool continueSearch_ = false;   // known limit: not saved, so after a load between a split's halves the rest is searched anew
     std::array<TrafficStatsRow, 14> statsWork_{}, statsPublished_{};
     std::array<std::uint32_t, 5> roadLoadsWork_{}, roadLoads_{};
     std::uint32_t roadCapacityWork_ = 0, roadCapacity_ = 0;   // port: the road cells that have a capacity, counted with them
