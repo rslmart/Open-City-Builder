@@ -997,6 +997,7 @@ struct cGLGDriver::Impl {
         GLuint copy = 0, vao = 0, corners = 0, indices = 0, layers = 0, table = 0;
         std::uint32_t layerRoom = 0, mostLayers = 0;
         std::size_t cornerRoom = 0, indexBytes = 0;
+        GLsync drawn = nullptr;   // passed when the last Draw has been made; null: none reads the indices
         std::uint32_t clip[4] = {};         // the driver's, while Record has the whole frame
         bool clipped = false;
         CardMove moved;
@@ -1181,17 +1182,40 @@ struct cGLGDriver::Impl {
             glBufferSubData(GL_ARRAY_BUFFER, GLintptr(at * sizeof(CardCorner)), GLsizeiptr(count * sizeof(CardCorner)), from);
             return true;
         }
-        bool List(const std::vector<std::uint32_t>& list) override {
-            if (m->contextGone || !vao) return false;
+        // Only the changed ranges go into the store as it is, once no queued draw reads it. Else all of it goes into a new store: that waits for
+        // nothing either. Mapped, not glBufferSubData: with Apple's OpenGL that is 25 µs a call, and a changed block is hundreds of ranges.
+        std::size_t List(const std::vector<std::uint32_t>& list, const CardRanges& changed) override {
+            if (m->contextGone || !vao) return 0;
             m->Dirty();
             NoErrors();
             if (!indices) glGenBuffers(1, &indices);
             glBindVertexArray(vao);
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
-            indexBytes = list.size() * sizeof list[0];
-            glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(indexBytes), list.data(), GL_DYNAMIC_DRAW);
+            const std::size_t bytes = list.size() * sizeof list[0];
+            const auto read = [this] { const GLenum is = glClientWaitSync(drawn, 0, 0); return is == GL_ALREADY_SIGNALED || is == GL_CONDITION_SATISFIED; };
+            std::size_t sent = 0;
+            if (bytes == indexBytes && (!drawn || read())) {
+                const GLbitfield flags = GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT | GL_MAP_FLUSH_EXPLICIT_BIT;
+                if (auto* const to = static_cast<std::uint32_t*>(glMapBufferRange(GL_ELEMENT_ARRAY_BUFFER, 0, GLsizeiptr(bytes), flags))) {
+                    for (const auto& [from, end] : changed) {
+                        std::copy(list.data() + from, list.data() + end, to + from);
+                        glFlushMappedBufferRange(GL_ELEMENT_ARRAY_BUFFER, GLintptr(from * sizeof list[0]), GLsizeiptr((end - from) * sizeof list[0]));
+                        sent += (end - from) * sizeof list[0];
+                    }
+                    if (glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER) != GL_TRUE) sent = 0;   // the store was lost
+                }
+            }
+            if (sent == 0) {
+                indexBytes = sent = bytes;
+                glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(indexBytes), list.data(), GL_DYNAMIC_DRAW);
+                NotDrawn();   // no draw has read this store
+            }
             glBindVertexArray(m->vao);
-            return glGetError() == GL_NO_ERROR;
+            return glGetError() == GL_NO_ERROR ? sent : 0;
+        }
+        void NotDrawn() {
+            if (drawn) glDeleteSync(drawn);
+            drawn = nullptr;
         }
         void Look(const CardMove& by, const float (&light)[3]) override {
             moved = by;
@@ -1335,6 +1359,8 @@ struct cGLGDriver::Impl {
                 glDrawElements(GL_TRIANGLES, GLsizei(runs[i].count), GL_UNSIGNED_INT, reinterpret_cast<const void*>(std::size_t(runs[i].first) * 4));
                 ++m->draws;
             }
+            NotDrawn();
+            drawn = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
             m->Dirty();
         }
         void Drop() override {
@@ -1346,7 +1372,9 @@ struct cGLGDriver::Impl {
                 if (vao) glDeleteVertexArrays(1, &vao);
                 for (const GLuint buffer : {corners, indices}) if (buffer) glDeleteBuffers(1, &buffer);
                 for (const GLuint texture : {layers, table}) if (texture) glDeleteTextures(1, &texture);
+                NotDrawn();
             }
+            drawn = nullptr;
             programs.clear();
             copy = vao = corners = indices = layers = table = 0;
             layerRoom = mostLayers = 0;

@@ -573,7 +573,7 @@ struct CardDriver final : sc4test::FakeGDriver, gd::ICityCards {
     bool Full() const override { return false; }
     void BeginPictures() override {}
     bool Put(std::size_t, const gd::CardCorner*, std::size_t count) override { put += count; return true; }
-    bool List(const std::vector<std::uint32_t>&) override { return true; }
+    std::size_t List(const std::vector<std::uint32_t>& indices, const gd::CardRanges&) override { return indices.size() * sizeof indices[0]; }
     void Look(const gd::CardMove& m, const float (&d)[3]) override { moved[0] = m.add[0][3], moved[1] = m.add[1][3], std::copy_n(d, 3, day); }
     void Draw(const gd::CardRun*, std::size_t, const std::vector<gd::CardState>&) override { ++cardDraws; }
     void Drop() override { ++drops; }

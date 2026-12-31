@@ -67,6 +67,8 @@ struct Cards final : gd::ICityCards {
     std::vector<gd::CardCorner> corners;
     std::vector<std::uint32_t> list;
     std::vector<Drawn> drawn;
+    std::vector<std::pair<std::uint32_t, std::array<std::uint8_t, sizeof(gd::CardCorner)>>> triangles;   // of the last Draw: state, corner; to the byte
+    std::size_t sent = 0;   // indices
     int begun = 0, lists = 0;
     bool full = false;
     std::uint64_t Serial() const override { return 1; }
@@ -78,11 +80,28 @@ struct Cards final : gd::ICityCards {
         std::copy_n(from, count, corners.begin() + static_cast<std::ptrdiff_t>(at));
         return true;
     }
-    bool List(const std::vector<std::uint32_t>& indices) override { return ++lists, list = indices, true; }
+    std::size_t List(const std::vector<std::uint32_t>& indices, const gd::CardRanges& changed) override {
+        std::size_t now = 0;
+        const bool whole = changed.size() == 1 && changed[0] == std::pair<std::size_t, std::size_t>{0, indices.size()};
+        CHECK(indices.size() == list.size() || whole);
+        list.resize(indices.size());
+        for (const auto& [from, to] : changed) {
+            CHECK(from < to && to <= indices.size());
+            std::copy_n(indices.begin() + static_cast<std::ptrdiff_t>(from), to - from, list.begin() + static_cast<std::ptrdiff_t>(from));
+            now += to - from;
+        }
+        sent += now, ++lists;
+        return now * sizeof indices[0];
+    }
     void Look(const gd::CardMove&, const float (&)[3]) override {}
     void Draw(const gd::CardRun* runs, std::size_t count, const std::vector<gd::CardState>&) override {
         for (std::size_t i = 0; i < count; ++i)
             for (std::uint32_t at = runs[i].first; at < runs[i].first + runs[i].count; at += 3) {
+                if (list[at] == list[at + 1] && list[at] == list[at + 2]) {   // room: no triangle
+                    CHECK(list[at] == 0);
+                    continue;
+                }
+                for (std::uint32_t k = 0; k < 3; ++k) std::memcpy(triangles.emplace_back(runs[i].state, decltype(triangles)::value_type::second_type{}).second.data(), &corners[list[at + k]], sizeof(gd::CardCorner));
                 const gd::CardCorner& c = corners[list[at]];
                 CHECK(runs[i].state == (c.pictures & 1));
                 drawn.push_back({static_cast<int>(c.place[2]), static_cast<std::uint32_t>(c.place[0]), c.place[1]});
@@ -185,7 +204,7 @@ struct City {
         }
         return height;
     }
-    unsigned Record(std::uint32_t thing, int pass) {
+    unsigned Record(std::uint32_t thing, int pass, Cards& cards) {
         const Look& look = *dynamic_cast<Look*>(scene.Model(thing));
         const cS3DBoundingBox& box = scene.drawing.Box(thing);
         if (look.kind == kCell) cards.tape->Ground(static_cast<std::uint32_t>(box.min[0]) * 2, static_cast<std::uint32_t>(box.min[2]) * 2);
@@ -216,8 +235,8 @@ struct City {
         scene.Extract(grid, nullptr, false, &recorder, false, nullptr, reach);
         scene.drawing.Acquire();
         const auto sortValue = [this](std::uint32_t thing) { return SortValue(thing); };
-        if (!base.Update(scene.drawing, x0, z0, x1, z1, projection, [this](std::uint32_t thing, int pass) { return Record(thing, pass); }, sortValue, clock)) return false;
-        cards.drawn.clear();
+        if (!base.Update(scene.drawing, x0, z0, x1, z1, projection, [this](std::uint32_t thing, int pass) { return Record(thing, pass, cards); }, sortValue, clock)) return false;
+        cards.drawn.clear(), cards.triangles.clear();
         base.Draw({}, {1, 1, 1}, [this](std::uint32_t thing, int pass) { cards.drawn.push_back({pass, thing, Height(thing)}); });
         std::vector<std::tuple<int, std::uint32_t, std::uint32_t>> order;   // pass, the key's opposite, thing
         std::vector<bool> seen;
@@ -233,6 +252,16 @@ struct City {
             if (const std::uint32_t thing = std::get<1>(one); thing < seen.size() && seen[thing]) shown.push_back(one);
         return shown == wanted;
     }
+    // What the base draws of everything is, to the byte and in order, what one written from nothing draws (after Same() of everything).
+    bool AsFromNothing() {
+        const auto after = cards.triangles;
+        Cards other;
+        scene::CityBase anew(other);
+        const auto sortValue = [this](std::uint32_t thing) { return SortValue(thing); };
+        const bool room = anew.Update(scene.drawing, 0, 0, kSide - 1, kSide - 1, projection, [this, &other](std::uint32_t thing, int pass) { return Record(thing, pass, other); }, sortValue);
+        anew.Draw({}, {1, 1, 1}, [](std::uint32_t, int) {});
+        return room && other.triangles == after;
+    }
 };
 
 void Lives(bool records) {
@@ -244,6 +273,7 @@ void Lives(bool records) {
         for (std::uint32_t n = Random(4); n > 0; --n) city.Step();
         const int x = static_cast<int>(Random(kSide - 12)), z = static_cast<int>(Random(kSide - 12));
         CHECK(pictures % 3 == 0 ? city.Same() : city.Same(x, z, x + 11, z + 11));
+        if (pictures % 99 == 0) CHECK(city.AsFromNothing());
         written += city.base.written;
         olds = std::max(olds, city.base.Count().olds);
     }
@@ -277,7 +307,7 @@ void Reasons(bool records) {
     CHECK(written(1) && written(0) && city.cards.lists == lists);
     City::LookOf(cell).picture += 7;            // another picture has another place in the order
     city.Change(cell);
-    CHECK(written(1) && written(0) && city.cards.lists == lists + 1);
+    CHECK(written(1) && written(0) && city.cards.lists > lists);
     city.base.TakeLongestUpdate();
     city.Change(*city.elements[1]);
     CHECK(written(1) && was(scene::Stale::Record, 1) && written(0));
@@ -349,6 +379,31 @@ void Refused() {
     CHECK(work.same == 0);
 }
 
+// Of the list only what changed goes to the card; all of it when its room has run out.
+void Parts() {
+    City city(true);
+    for (int x = 1; x < kSide; x += 2)
+        for (int z = 1; z < kSide; z += 2)
+            for (int i = 0; i < 8; ++i) city.Add(x, z, 0, kPlain);
+    CHECK(city.Same());
+    const std::size_t length = city.cards.list.size(), corners = city.base.Count().corners;
+    const auto sentBy = [&city](auto&& change) {
+        city.cards.sent = 0;
+        change();
+        CHECK(city.Same() && city.AsFromNothing());
+        return city.cards.sent;
+    };
+    const std::size_t one = sentBy([&city] { city.Add(9, 9, 0, kPlain); });
+    CHECK(one > 0 && one < length / 4 && city.cards.list.size() == length);
+    const std::size_t gone = sentBy([&city] { city.Remove(100); });
+    CHECK(gone > 0 && gone < length / 4 && city.cards.list.size() == length);
+    const std::size_t many = sentBy([&city] {
+        for (int i = 0; i < 2000; ++i) city.Add(1 + i % 39, 1 + i % 37, 0, kPlain);
+    });
+    CHECK(many == city.cards.list.size() && city.cards.list.size() > length);
+    std::printf("citybase: of a list of %zu indices (%zu corners): one more thing sends %zu, one less %zu\n", length, corners, one, gone);
+}
+
 // What is out of the packet's reach is not sent: it is not taken for empty once it is there. The lists that are as they were before come without a word.
 void NotSent() {
     City city(true);
@@ -369,6 +424,7 @@ int main() {
     for (const bool records : {true, false}) Lives(records), Reasons(records);
     NotSent();
     Refused();
+    Parts();
     if (failures == 0) std::puts("sc4_citybase: all passed");
     return failures != 0;
 }

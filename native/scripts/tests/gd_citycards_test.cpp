@@ -78,8 +78,9 @@ struct Lab {
         cards.Record(&tape);
         draw();
         cards.Record(nullptr);
-        CHECK(cards.Put(0, tape.corners.data(), tape.corners.size()) && cards.List(tape.indices));
+        CHECK(cards.Put(0, tape.corners.data(), tape.corners.size()) && All(tape.indices));
     }
+    bool All(const std::vector<std::uint32_t>& indices) { return indices.empty() || cards.List(indices, {{0, indices.size()}}) != 0; }
     void Read(std::vector<std::uint8_t>& frame) {
         std::uint32_t w = 0, h = 0;
         CHECK(driver->ReadBack(frame, w, h) && w == kWide * 3 / 2 && h == kHigh * 3 / 2);
@@ -392,9 +393,21 @@ int main() {
     lab.tape.Clear(), lab.cards.Record(&lab.tape), shown(9)(), lab.cards.Record(nullptr);
     const std::vector<gd::CardCorner>& all = lab.tape.corners;
     for (std::size_t from = 0; from < all.size(); from += 4) CHECK(lab.cards.Put(from, all.data() + from, 4));
-    CHECK(lab.cards.List(lab.tape.indices) && lab.cards.Bytes().corners >= all.size() * sizeof(gd::CardCorner));
+    CHECK(lab.All(lab.tape.indices) && lab.cards.Bytes().corners >= all.size() * sizeof(gd::CardCorner));
     lab.Clear(), lab.cards.Draw(lab.tape.runs.data(), lab.tape.runs.size(), lab.tape.states), lab.Read(lab.frames[1]);
     lab.Equal("in pieces");
+
+    // A part of the list alone goes up once the card has drawn what it had. The second quad's indices become room: no triangle.
+    std::vector<std::uint32_t> less = lab.tape.indices;
+    std::fill_n(less.begin() + 6, 6, 0u);
+    glFinish();
+    CHECK(lab.cards.List(less, {{6, 12}}) == 6 * sizeof less[0]);
+    lab.Clear(), lab.cards.Draw(lab.tape.runs.data(), lab.tape.runs.size(), lab.tape.states), lab.Read(lab.frames[1]);
+    const std::vector<std::uint8_t> part = lab.frames[1];
+    CHECK(part != lab.frames[0] && glGetError() == GL_NO_ERROR);
+    CHECK(lab.All(less));
+    lab.Clear(), lab.cards.Draw(lab.tape.runs.data(), lab.tape.runs.size(), lab.tape.states), lab.Read(lab.frames[1]);
+    CHECK(part == lab.frames[1]);
 
     // The card has no memory for more layers: the pictures that are there stay, what needs another one is drawn as ever, and nothing is asked again.
     lab.cards.Drop();

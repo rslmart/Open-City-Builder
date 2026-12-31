@@ -101,6 +101,7 @@ struct CardBytes {
 struct CardMove {
     float add[3][4] = {};
 };
+using CardRanges = std::vector<std::pair<std::size_t, std::size_t>>;
 class ICityCards {
 public:
     virtual ~ICityCards() = default;
@@ -109,7 +110,8 @@ public:
     virtual bool Full() const = 0;                      // pictures were refused for want of room: BeginPictures helps if others left since
     virtual void BeginPictures() = 0;                   // no picture is there any more, nor what names one
     virtual bool Put(std::size_t at, const CardCorner* corners, std::size_t count) = 0;   // false: no memory
-    virtual bool List(const std::vector<std::uint32_t>& indices) = 0;
+    // changed: where the indices are not those put before (from, to); a list of another length is all new. The bytes sent; 0: no memory.
+    virtual std::size_t List(const std::vector<std::uint32_t>& indices, const CardRanges& changed) = 0;
     virtual void Look(const CardMove& moved, const float (&day)[3]) = 0;   // and the daylight now
     virtual void Draw(const CardRun* runs, std::size_t count, const std::vector<CardState>& states) = 0;   // within the driver's clip
     virtual void Drop() = 0;                            // all of it goes back
