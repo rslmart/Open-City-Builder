@@ -2135,19 +2135,8 @@ bool cSC4TrafficSimulator::SearchTrip(const Finders& f, const SC4RectInt32& home
                                       std::list<cSC4TripData>::iterator it, bool& goOn) {
     cSC4TripData& trip = *it;
     const bool reRoute = trip.kind == 1;
-    const bool ofSplit = goOn;
-    const std::uint64_t before = f.out.NodesExpandedTotal() + f.back.NodesExpandedTotal();
     SetupTripFor(f, home, trip, goOn);
     const bool found = PerformPathSearch(f, home, trip) != 0;
-    if (!f.own) {   // port (parkcount)
-        const auto add = [&](SearchWork& work) {
-            ++work.searches;
-            work.nodes += f.out.NodesExpandedTotal() + f.back.NodesExpandedTotal() - before;
-            for (std::size_t way = 0; way < work.afterParking.size(); ++way) work.afterParking[way] += f.out.NodesAfterParking()[way];
-        };
-        add(searchWork_[reRoute ? 0 : ofSplit ? 2 : 1]);
-        if (!found && f.out.TurnedDownForParking()) add(searchWork_[3]);
-    }
     goOn = false;
     trip.kind = found ? 3 : 5;
     if (!found) return false;
@@ -3006,18 +2995,8 @@ void cSC4TrafficSimulator::ReportParkCount(std::FILE* out, const char* label) co
     std::fprintf(out, "parkcount %s note=car ends in car mode; carwalk uses a car and ends on foot. The outbound route shows modes, "
                       "but does not identify a parking facility. Transit, walk and anycar use the modesplit round-trip mask. "
                       "Transit and anycar can overlap arrival counts. The places= rows: the outbound route alone, by the job places a cell "
-                      "over the 9x9 cells around the job. The work= rows: the searches one after "
-                      "another since the city opened (not those of Traffic on Several Cores), back to the same job, to any job, for the rest "
-                      "of a split group, and, counted in one of those too, not found because of parking; afterparking: nodes expanded "
-                      "after the first finish that cost parking.\n", label);
+                      "over the 9x9 cells around the job.\n", label);
     std::fprintf(out, "parkcount %s searchnodes=%llu\n", label, (unsigned long long)SearchNodes());
-    constexpr const char* kinds[] = {"same", "any", "rest", "turned"};
-    for (std::size_t k = 0; k < searchWork_.size(); ++k) {
-        const SearchWork& w = searchWork_[k];
-        std::fprintf(out, "parkcount %s work=%s searches=%llu nodes=%llu afterparking_car=%llu afterparking_walk=%llu afterparking_transit=%llu\n",
-                     label, kinds[k], (unsigned long long)w.searches, (unsigned long long)w.nodes, (unsigned long long)w.afterParking[0],
-                     (unsigned long long)w.afterParking[1], (unsigned long long)w.afterParking[2]);
-    }
     for (std::size_t row = 0; row < around.size(); ++row) {
         constexpr const char* groups[] = {"outside", "10+", "free", "paid"};
         const char* band = row < outside ? kPlaceBandLabels[row] : groups[row - outside];

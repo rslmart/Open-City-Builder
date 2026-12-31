@@ -772,13 +772,6 @@ void TestParking() {
         CHECK(home.trips.front().sourceX == 14 && home.trips.front().count == 12 && home.trips.front().distance < 20.0f);
         CHECK(home.trips.back().sourceX == 6 && home.trips.back().count == 18 && home.trips.back().distance > 20.0f);
         CHECK(RouteCity::Used(cheap) == 12 && RouteCity::Used(dense) == 18);
-        std::FILE* report = std::tmpfile();   // parkcount: one search to any job and one for the rest
-        city.sim.ReportParkCount(report, "t");
-        std::rewind(report);
-        std::string text;
-        for (int c; (c = std::fgetc(report)) != EOF;) text += char(c);
-        std::fclose(report);
-        CHECK(text.find("work=any searches=1 ") != std::string::npos && text.find("work=rest searches=1 ") != std::string::npos);
     }
     {   // the places an earlier home of a batch took: the next one pays for parking, as when the homes are searched one by one
         std::uint64_t print[2] = {};

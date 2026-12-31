@@ -917,13 +917,6 @@ private:
     // each graph keeps the size its largest search needed until the city closes (about 1.6 MB at 1024 before it grows)
     bool batchRightHand_ = true, batchCarpool_ = false;   // what the searches of a batch would ask live objects for
     std::uint64_t batchNodes_ = 0;
-    // port (parkcount): the one-by-one searches' work since the city opened: back to the same job, to any job, for the rest of a
-    // split group, and (also in one of those) not found because of parking
-    struct SearchWork {
-        std::uint64_t searches = 0, nodes = 0;
-        std::array<std::uint64_t, 3> afterParking{};   // of the nodes: PathFinder's NodesAfterParking
-    };
-    std::array<SearchWork, 4> searchWork_{};
     // the log of searches one after another (SC4_TRAFFICDEBUG), as the batch line has it: since the last line
     struct OneByOne { std::size_t homes = 0, searches = 0; std::int64_t work = 0; std::chrono::steady_clock::duration all{}, search{}, applied{}; };
     OneByOne oneByOne_;
