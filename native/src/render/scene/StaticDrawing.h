@@ -228,6 +228,12 @@ public:
     IStaticListener* listener = nullptr;   // the built-in mod "modernbase"
 
 private:
+    // In whatever order. By sorted copies: a dense quadrant has thousands, too many to look each up.
+    static bool SameThings(std::vector<std::uint32_t> one, std::vector<std::uint32_t> other) {
+        if (one.size() != other.size()) return false;
+        std::ranges::sort(one), std::ranges::sort(other);
+        return one == other;
+    }
     void Tell(const StaticResource* before, const StaticResource* now) {
         const StaticResource& any = now ? *now : *before;
         switch (any.kind) {
@@ -237,7 +243,7 @@ private:
                         listener->ThingChanged(any.at * kThingsPerPage + i, Stale::Box);
                 return;
             case StaticResource::Kind::Quadrant:
-                return listener->ListChanged(any.at, before && now && std::ranges::is_permutation(static_cast<const StaticQuadrant*>(before)->things, static_cast<const StaticQuadrant*>(now)->things));
+                return listener->ListChanged(any.at, before && now && SameThings(static_cast<const StaticQuadrant*>(before)->things, static_cast<const StaticQuadrant*>(now)->things));
             case StaticResource::Kind::Model:
             case StaticResource::Kind::Calls: return listener->ThingChanged(any.at);
             case StaticResource::Kind::Cells:

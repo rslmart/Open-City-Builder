@@ -33,6 +33,8 @@ struct Look final : s3d::cS3DModelInstanceBasic {
     std::uint32_t changes = 0, picture = 0;
     int passes = 1;
     bool old = false, late = false;   // it has no corners in its last pass; its picture is not there yet
+    int parts = 1;          // runs in a pass, told apart by their corners
+    bool swapped = false;   // ... that have changed places
     void GetWorldBounds(cS3DBoundingBox& out) override { out = {}; }
     void GetTransform(cS3DTransform& out) override { out = {}; out.translation[1] = height; }
     void GetSortValue(std::uint32_t& out) const override { out = picture; }
@@ -189,14 +191,17 @@ struct City {
         if (look.kind == kCell) cards.tape->Ground(static_cast<std::uint32_t>(box.min[0]) * 2, static_cast<std::uint32_t>(box.min[2]) * 2);
         const std::uint32_t state = thing % 2;
         if (cards.tape->states.empty()) cards.tape->states.resize(2);
-        const auto first = static_cast<std::uint32_t>(cards.tape->corners.size()), index = static_cast<std::uint32_t>(cards.tape->indices.size());
-        for (std::uint32_t i = 0; i < 3; ++i) {
-            gd::CardCorner c{};
-            c.place[0] = static_cast<float>(thing), c.place[1] = Height(thing), c.place[2] = static_cast<float>(pass), c.pictures = state;
-            cards.tape->corners.push_back(c);
-            cards.tape->indices.push_back(first + i);
+        for (int part = 0; part < look.parts; ++part) {
+            const auto first = static_cast<std::uint32_t>(cards.tape->corners.size()), index = static_cast<std::uint32_t>(cards.tape->indices.size());
+            for (std::uint32_t i = 0; i < 3; ++i) {
+                gd::CardCorner c{};
+                c.place[0] = static_cast<float>(thing), c.place[1] = Height(thing), c.place[2] = static_cast<float>(pass), c.pictures = state;
+                c.uv[0][0] = static_cast<float>(look.swapped ? look.parts - 1 - part : part);
+                cards.tape->corners.push_back(c);
+                cards.tape->indices.push_back(first + i);
+            }
+            cards.tape->runs.push_back({state, index, 3});
         }
-        cards.tape->runs.push_back({state, index, 3});
         const bool last = pass + 1 == look.passes;
         if (last && look.old) ++cards.tape->refused;
         return (last ? 0u : scene::CityBase::kAgain) | (look.late ? scene::CityBase::kLate : 0u);
@@ -258,11 +263,15 @@ void Reasons(bool records) {
     CHECK(written(kBlocks) && was(scene::Stale::All, kBlocks) && written(0));
     SC43DGridElement& cell = *city.elements[0];
     city.Move(cell, cell.x0, cell.z0, 1);       // out of its quadrants' lists and in again: the same things, in another order
-    CHECK(written(0));
+    CHECK(written(0));                          // an update with nothing to write: what it spared is not the next one's
     city.Change(cell);
     CHECK(written(1));
-    const scene::CityBase::UpdateWork work = city.base.TakeLongestUpdate();
-    CHECK(work.stale[static_cast<std::size_t>(records ? scene::Stale::Cell : scene::Stale::Record)] == 1 && work.same == 0 && work.reordered == 4);
+    scene::CityBase::UpdateWork work = city.base.TakeLongestUpdate();
+    CHECK(work.stale[static_cast<std::size_t>(records ? scene::Stale::Cell : scene::Stale::Record)] == 1 && work.same == 0 && work.reordered == 0);
+    city.Move(*city.elements[1], cell.x0, cell.z0, 1), city.Change(cell);   // the other one goes last now
+    CHECK(written(1));
+    work = city.base.TakeLongestUpdate();
+    CHECK(work.reordered == 4);
     city.Change(cell);                          // its record is another: other corners in their places, and the list on the card is still right
     const int lists = city.cards.lists;
     CHECK(written(1) && written(0) && city.cards.lists == lists);
@@ -284,6 +293,7 @@ void Reasons(bool records) {
     city.base.TakeLongestUpdate();
     city.Ground(kBlock, kBlock);                // the ground changes under one: the point is a corner of four cells
     CHECK(written(1) && was(scene::Stale::Ground, 1) && written(0));
+    city.LookOf(cell).old = City::LookOf(*city.elements[1]).old = false;   // or its block would never be a match
     city.LookOf(cell).late = true;              // its picture is on its way: again until it is there
     city.Change(cell);
     CHECK(written(1));
@@ -309,6 +319,36 @@ void Reasons(bool records) {
     CHECK(city.base.Count().processBytes == 0 && city.base.Count().blocks == 0);
 }
 
+// A pass that was taken and then refused leaves no corner behind, and the thing after it is whole. And what is a hash match.
+void Refused() {
+    City city(true);
+    SC43DGridElement& one = city.Add(kBlock / 2, kBlock / 2, 0, kPlain);
+    SC43DGridElement& two = city.Add(kBlock / 2, kBlock / 2, 0, kPlain);
+    Look& first = City::LookOf(one);
+    first.passes = 2, first.old = true, first.late = true;   // late: its block is written again by every Update
+    City::LookOf(two).passes = 1, City::LookOf(two).old = false;
+    city.clock = [] { static double at = 0.0; return at += 1.0; };
+    CHECK(city.Same() && city.base.Count().corners == 6 && city.cards.corners.size() >= 6);
+    for (std::size_t i = 0; i < 6 && i < city.cards.corners.size(); ++i) {   // the first thing's first pass, then the other's
+        const gd::CardCorner& c = city.cards.corners[i];
+        CHECK(c.place[0] == static_cast<float>((i < 3 ? one : two).thing - 1) && c.place[1] == city.Height((i < 3 ? one : two).thing - 1) && c.place[2] == 0.0f);
+    }
+    const auto again = [&city] {
+        city.base.TakeLongestUpdate();
+        city.Same();   // (with two runs a pass the fake driver counts a thing twice)
+        return city.base.TakeLongestUpdate();
+    };
+    scene::CityBase::UpdateWork work = again();
+    CHECK(work.same == 0 && work.refused == 1);
+    first.passes = 1, first.old = false, first.parts = 2;
+    again();
+    work = again();
+    CHECK(work.same == 1 && work.refused == 0);
+    first.swapped = true;   // the two runs change places
+    work = again();
+    CHECK(work.same == 0);
+}
+
 // What is out of the packet's reach is not sent: it is not taken for empty once it is there. The lists that are as they were before come without a word.
 void NotSent() {
     City city(true);
@@ -328,6 +368,7 @@ void NotSent() {
 int main() {
     for (const bool records : {true, false}) Lives(records), Reasons(records);
     NotSent();
+    Refused();
     if (failures == 0) std::puts("sc4_citybase: all passed");
     return failures != 0;
 }

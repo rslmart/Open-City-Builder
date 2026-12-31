@@ -197,11 +197,12 @@ int main() {
             driver.InterleavedArrays(gd::vf::V3F_C4UB_2T2F, 0, ground.data());
             driver.DrawArrays(gd::prim::Lines, 0, 2);
         };
+        const auto torn = [&] { model(pictures[1], 0.8f, 40.0f, 1), driver.DrawArrays(gd::prim::Lines, 0, 2); };   // taken, then refused
         const std::vector<std::function<void()>> things = {
             [&] { cell(pictures[0], 0.7f); }, [&] { cell(pictures[0], 0.7f); }, [&] { cell(pictures[2], 0.7f); }, [&] { cell(pictures[2], 0.2f); },
             [&] { model(pictures[0], 0.5f, 7.0f, 0); }, [&] { model(pictures[0], 0.5f, 7.0f, 1); }, [&] { model(pictures[1], 0.8f, 7.0f, 1); }, [&] { model(pictures[1], 0.8f, 40.0f, 0); },
             [&] { decal(pictures[2], false); }, [&] { decal(pictures[2], true); }, lines, [&] { cell(pictures[2], 0.2f); }, [&] { model(pictures[1], 0.8f, 40.0f, 0); },
-            [&] { decal(pictures[0], true); }, [&] { cell(pictures[0], 0.7f); },
+            [&] { decal(pictures[0], true); }, torn, [&] { cell(pictures[0], 0.7f); },
         };
         const auto spoil = [&] {
             float view[16] = {0.5f, 0, 0, 0, 0, 0.5f, 0, 0, 0, 0, 0.5f, 0, -9, 9, 0, 1};
@@ -222,7 +223,7 @@ int main() {
         const std::vector<gd::CardCorner> corners = lab.tape.corners;
         const std::vector<std::uint32_t> indices = lab.tape.indices;
         const std::vector<gd::CardRun> runs = lab.tape.runs;
-        CHECK(lab.tape.refused == 1 && runs.size() == 19);
+        CHECK(lab.tape.refused == 2 && runs.size() == 21);
         std::uint64_t hash = 14695981039346656037ull;
         const auto add = [&hash](const void* p, std::size_t n) {
             for (std::size_t i = 0; i < n; ++i) hash = (hash ^ static_cast<const std::uint8_t*>(p)[i]) * 1099511628211ull;
@@ -230,6 +231,7 @@ int main() {
         add(corners.data(), corners.size() * sizeof corners[0]), add(indices.data(), indices.size() * sizeof indices[0]);
         add(runs.data(), runs.size() * sizeof runs[0]), add(lab.tape.states.data(), lab.tape.states.size() * sizeof lab.tape.states[0]);
         std::printf("mixed: %zu corners, %zu indices, %zu runs, bytes %016llx\n", corners.size(), indices.size(), runs.size(), static_cast<unsigned long long>(hash));
+        CHECK(hash == 0x903a4f25ed85b64aull);   // of the same draws by the writing as it was before it was made cheaper (c61ca265)
         std::size_t corner0 = 0, index0 = 0, run0 = 0;
         for (const auto& thing : things) {
             spoil();
