@@ -1583,7 +1583,7 @@ bool cSC43DRender::DrawParts(double since) {
     Sweep& sweep = *sweep_;
     const bool view = ShowsOldView(), light = sweep.what == PartsFor::Light, far = DrawsFar();
     const double waited = begin - (clickedAt_ > 0.0 ? clickedAt_ : sweep.since);
-    if (sweep.far && sweep.parts == 0 && !movers_->drawing.link.Current().body.modelsIn && waited < farLateMs - 3.0 * sweep.expected) return false;   // else it would be drawn again and again as they come
+    if (sweep.far && sweep.parts == 0 && (sweep.bare = !movers_->drawing.link.Current().body.modelsIn) && waited < farLateMs - 3.0 * sweep.expected) return false;   // else it would be drawn again and again as they come
     if (BaseDraws()) return atOnce_ = storeStale_ = true, false;   // the models are in, and the next picture draws all of it
     const bool late = view && waited > farLateMs;
     const bool soon = !view && begin - sweep.begun > sweepSoonMs;   // it is to be over before the next light
@@ -1642,9 +1642,9 @@ void cSC43DRender::EndParts(double now) {
     const bool view = sweep.what == PartsFor::View;
     sweep_.reset();
     if (platform::PerfLogOn())
-        platform::PerfNote("%s: shown after %.0f ms, %d pictures, %d parts of %.1f ms together, longest part %.1f ms, all at once expected %.0f ms, zoom %d turn %d, %.0f ms after the click%s",
+        platform::PerfNote("%s: shown after %.0f ms, %d pictures, %d parts of %.1f ms together, longest part %.1f ms, all at once expected %.0f ms, zoom %d turn %d, %.0f ms after the click%s%s",
                            PartsName(view, sweep.what == PartsFor::Light), now - sweep.begun, sweep.pictures, sweep.parts, sweep.ms, sweep.longest, sweep.expected, sweep.look.zoom, sweep.look.rotation,
-                           view && clickedAt_ > 0.0 ? now - clickedAt_ : 0.0, view ? FarNote(sweep.look.zoom).c_str() : "");
+                           view && clickedAt_ > 0.0 ? now - clickedAt_ : 0.0, view ? FarNote(sweep.look.zoom).c_str() : "", sweep.far && sweep.bare ? ", not whole: some models are still to come" : "");
     if (view) wholeMs[sweep.look.zoom] = sweep.ms * sweep.look.magnification * sweep.look.magnification, clickedAt_ = -1.0;
     storeLight_ = sweep.to;
     storeLit_ = swept_ = true;

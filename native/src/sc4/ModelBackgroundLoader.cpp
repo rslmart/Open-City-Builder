@@ -180,6 +180,7 @@ void cSC4ModelBackgroundLoader::StartLoadingForZoomAndRotation(int zoom, int rot
         hardwareLevel_ = level;
         ReadTunableValues();
     }
+    turned_ = rotation != rotation_ || (turned_ && !PictureCovered());
     tasks_.clear();
     progress_ = 0.0f;
     if (g_host) g_host->ReleasePreloadedModels();
@@ -247,6 +248,11 @@ bool cSC4ModelBackgroundLoader::CoversPicture() const {
     return static_cast<std::size_t>(std::max(across, 0)) * static_cast<std::size_t>(std::max(down, 0)) <= sliceDone_;
 }
 
+// The spiral's last whole ring, against what CoversPicture asks. (Where the load ends before that, it is Idle.)
+bool cSC4ModelBackgroundLoader::Reaches() const {
+    return progress_ >= 1.0f && (!turned_ || !g_host || spiral_.turns - 1 >= g_host->PictureReach() + 4 + 1);
+}
+
 // Port (built-in mod "viewmovesim"): StartLoadingForZoomAndRotation queued a hidden pause of the simulator for the load;
 // it goes, so the city keeps running while a moving view's buildings load. The previous load's resume, if still queued,
 // stays.
@@ -286,11 +292,13 @@ std::uint32_t cSC4ModelBackgroundLoader::RunLoadThreadSlice() {
     passOpen_ = false;
     float budget = workPerRefill_.GetOutputValue(0.0f);
     bool more = true;
+    // port: a far view is not shown before its models are in; the thread slept most of that time, and past the view's width it did little between
+    const auto hurries = [&] { return pieceMicros_ && zoom_ <= 1 && (progress_ < 1.0f || !(Reaches() || g_host->ShowsView())); };
     while (!tasks_.empty()) {
         if (suspended_ || !more) break;
         Task& task = tasks_.front();
         if (budget <= 0.0f) {
-            const float limit = threadSliceMicros_.GetOutputValue(task.progress);
+            const float limit = threadSliceMicros_.GetOutputValue(hurries() ? std::min(task.progress, 1.0f) : task.progress);
             const std::uint64_t at = g_host ? g_host->NowMicroseconds() : 0;
             const std::uint64_t elapsed = passSpent_ + (at - sliceStart_);
             if (limit <= static_cast<float>(elapsed)) break;
@@ -326,7 +334,7 @@ std::uint32_t cSC4ModelBackgroundLoader::RunLoadThreadSlice() {
     if (!tasks_.empty()) {
         sleep = threadSleepMicros_.GetOutputValue(tasks_.front().progress);
         if (sleep > kSleepLongestMicros) sleep = kSleepLongestMicros;
-        if (pieceMicros_ && zoom_ <= 1 && progress_ < 1.0f) sleep *= 0.25f;   // port: the far view is not shown before its models are in; it slept most of that time
+        if (hurries()) sleep *= 0.25f;
     }
     return static_cast<std::uint32_t>(std::lround(sleep));
 }

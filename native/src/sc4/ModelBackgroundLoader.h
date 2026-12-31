@@ -118,6 +118,9 @@ public:
     float Progress() const { return progress_; }
     // The view's models are in: nothing is loading, or the load has reached the edge of the view and no cell waits.
     bool ViewCovered() const { return Idle() || (progress_ >= 1.0f && pendingCells_.empty()); }
+    // Port: ... and so are those at the corners of its picture. Progress 1 is a square of cells as wide as the view; the view stands askew over the
+    // cells and is longer than wide on the ground, so its corners are further out. After a turn they are bare until the load comes there.
+    bool PictureCovered() const { return Idle() || (Reaches() && pendingCells_.empty()); }
     // Port: the loader's two halves in turn, without the load thread's sleeps, until the view's models are in. The frames
     // after a view change do the same work a slice per tick; a caller that must draw the view before the next tick (the
     // save's thumbnail pass, when it puts the player's view back) runs it here.
@@ -166,6 +169,7 @@ private:
     bool FillsView() const { return firstSlice_ && (passOpen_ || (sliceOpen_ && !CoversPicture()) || NewLoad()); }
     bool HoldsView() const { return FillsView() && !(sliceEnded_ && ModelBackgroundLoaderHost()->ShowsView()); }
     bool CoversPicture() const;
+    bool Reaches() const;                         // PictureCovered, but for the cells that wait
     void DropPieces() { passOpen_ = sliceOpen_ = false; cellMade_.clear(); }
     bool NewLoad() const {   // started, and no pass of the thread since: the next call runs one (port)
         return firstSlice_ && nextSliceAt_ == 0 && MsUntilPass() == 0.0;
@@ -212,6 +216,7 @@ private:
     bool firstSlice_ = true;                      // no slice of this load has ended since it began or its view moved
     bool sliceEnded_ = false;                     // one has since it began
     bool zoomed_ = false;                         // this load is for a zoom, and the old zoom's models stand around the view
+    bool turned_ = true;                          // no models of an older zoom stand where this load has not come to: there was a turn, and no load since then has covered the picture
     SC4Point<int> focus_{0, 0};                   // this load's
     std::uint64_t passSpent_ = 0, sliceSpent_ = 0;   // their time so far
     std::size_t sliceDone_ = 0;                   // the slice's cells so far

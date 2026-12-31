@@ -1296,6 +1296,10 @@ bool NativeModelLoaderViewCovered() {
     sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
     return !loader || loader->ViewCovered();
 }
+bool NativeModelLoaderPictureCovered() {
+    sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
+    return !loader || loader->PictureCovered();
+}
 void NativeModelLoaderCoverView() {
     // SC4_SAVECOVER=off, a kit's control: no cover, and the loader is held until the kit's next "modelloader" command, so the
     // save's own frame shows the view before its models however fast the load threads run on a busy machine

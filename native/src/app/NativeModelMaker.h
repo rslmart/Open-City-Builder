@@ -49,6 +49,7 @@ void AuditRendererModels();
 // The city view's model maker (cSC4View3DWin +0x190; null without a city view).
 sc4::cSC4ModelMaker* CityModelMaker();
 bool NativeModelLoaderViewCovered();   // the background loader has the view's models in (or there is no loader / no load)
+bool NativeModelLoaderPictureCovered();   // ... to its corners, too (sc4::cSC4ModelBackgroundLoader::PictureCovered)
 void NativeModelLoaderCoverView();     // the loader makes the view's models now (sc4::cSC4ModelBackgroundLoader::CoverViewNow)
 bool NativeModelLoaderIdle();          // nothing left to load
 // Built-in mod "simthread", with the city: a slice in pieces waits to be gone on with; one more piece; a picture now would show

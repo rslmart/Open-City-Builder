@@ -430,6 +430,42 @@ int main() {
         host = Host();
     }
 
+    {   // port: the models of a far view's corners, for the kept picture that stands for it (cSC43DRender::DrawParts). The view is 170 cells wide, and its
+        // picture looks 100 cells far: after a turn, and after a zoom amid its load, they are in with 105 rings around the middle, not with the 86 of progress 1
+        host = Host();
+        host.step = 0;
+        host.piece = 5000;
+        host.reach = 100;
+        host.objects = 1;
+        auto* loader = new cSC4ModelBackgroundLoader();
+        loader->AddRef();
+        loader->Init(nullptr);
+        double longest = 0.0;   // the thread's sleep past progress 1
+        const auto cells = [&](bool all, int rotation) {   // that are done when the view is covered; all: to its corners
+            host.made.clear();
+            longest = 0.0;
+            loader->StartLoadingForZoomAndRotation(0, rotation, SC4RectT<int>{0, 0, 299, 299}, Point{150, 150});
+            while (!(all ? loader->PictureCovered() : loader->ViewCovered())) {
+                if (loader->Progress() >= 1.0f) longest = std::max(longest, loader->MsUntilPass());
+                if (!loader->PiecesWaiting()) host.clock += 1000;
+                loader->ProcessBackgroundThreadToMainThreadCommunications();
+            }
+            return host.made.size();
+        };
+        const auto rings = [](std::size_t count) { return (2 * count + 1) * (2 * count + 1); };
+        host.shows = false;
+        CHECK(cells(false, 1) < rings(105) && !loader->PictureCovered());
+        CHECK(cells(true, 1) >= rings(105) && longest > 0.0 && longest < 17.0);   // the picture waits for them: a quarter of the thread's sleep
+        CHECK(cells(true, 1) < rings(105));   // what an older load left stands around this one's
+        cells(false, 2);
+        host.shows = true;
+        CHECK(cells(true, 2) >= rings(105) && longest > 60.0);   // no picture waits
+        host.reach = 1000;   // further than there are cells
+        CHECK(cells(true, 3) == 300 * 300 && loader->Idle());
+        loader->Release();
+        host = Host();
+    }
+
     {   // port: a view that moves while its load runs (a scroll) holds no step's picture once a first slice has ended for this zoom and side
         host = Host();
         host.step = 0;
