@@ -161,6 +161,7 @@ public:
     // while the drawing's own view moves; drawn: its rows, in place of the packet's.
     void Build(const ViewRows* drawn = nullptr) {
         if (!ready_) return;
+        auto* perf = platform::OnMainThread() && platform::timingGroundBuild ? &platform::groundFrameStats : nullptr;
         built_ = !drawn;
         const GroundPicture& in = link.Current().body;
         ShadowView shadowView = in.shadows.view;
@@ -173,7 +174,7 @@ public:
             shadows.live = 0;
             shadowsUsed.clear();
             Source source{*this, in, shadowsUsed};
-            BuildShadows(shadowView_.view, source, shadows);
+            BuildShadows(shadowView_.view, source, shadows, perf);
             std::erase_if(shadows.batches, [](auto& batch) {
                 if (batch.second.capacity() > 4 * batch.second.size()) batch.second.shrink_to_fit();
                 return batch.second.empty();
@@ -187,7 +188,7 @@ public:
             decalsRoom_.Empty(decals.vertices);
             decalsUsed.clear();
             Source source{*this, in, decalsUsed};
-            BuildDecals(decalView_.view, source, decals.vertices, [this](const DecalDraw& draw) { decals.draws.push_back(draw); });
+            BuildDecals(decalView_.view, source, decals.vertices, [this](const DecalDraw& draw) { decals.draws.push_back(draw); }, perf);
             decalsStale_ = false;
             ++decalBuilds;
         }
@@ -288,6 +289,7 @@ public:
         shadowsUsed.clear();
         decalsUsed.clear();
         for (auto& layer : overlays_) layer.clear();
+        for (auto& layer : places_) layer.clear();
         for (auto& grid : grids_) grid = {};
         flags_ = {};
         layers_ = {};
@@ -341,6 +343,9 @@ private:
         std::vector<const OverlayResource*>& used;
         std::uint32_t Slots(int layer) const { return static_cast<std::uint32_t>(ground.overlays_[layer].size()); }
         const OverlayResource* Overlay(int layer, std::uint32_t slot) const { return ground.overlays_[layer][slot]; }
+        const OverlayPlace& Place(int layer, std::uint32_t slot) const { return ground.places_[layer][slot]; }
+        // Offscreen decals still name their textures, including those whose id is zero.
+        void KeepDecal(int layer, std::uint32_t slot) { used.push_back(Overlay(layer, slot)); }
         int TextureId(const OverlayResource& overlay) { used.push_back(&overlay); return overlay.textureId; }
         std::uint64_t ResourceId(const OverlayResource& overlay) const { return overlay.resourceId; }
         float Height(int x, int z) const { return ground.grids_[kHeights].At(x, z); }
@@ -351,7 +356,6 @@ private:
             return x < 0 || z < 0 || x >= in.vertsX || z >= in.vertsZ ? 0.0f : in.hill.Strength(ground.grids_[kCrests].At(x, z));
         }
         void Visiting(int, std::uint32_t, const OverlayResource&, int) const {}
-        void OutOfView(const OverlayResource&) const {}
     };
 
     struct LightSource {
@@ -378,9 +382,20 @@ private:
             if (r->kind == GroundResource::Kind::Overlay) {
                 const auto& overlay = *static_cast<const OverlayResource*>(r);
                 auto& slots = overlays_[overlay.layer];
-                if (overlay.slot >= slots.size()) slots.resize(overlay.slot + 1, nullptr);
-                if (r == now) slots[overlay.slot] = &overlay;
-                else if (slots[overlay.slot] == &overlay) slots[overlay.slot] = nullptr;
+                auto& places = places_[overlay.layer];
+                if (overlay.slot >= slots.size()) {
+                    slots.resize(overlay.slot + 1, nullptr);
+                    places.resize(slots.size());
+                }
+                if (r == now) {
+                    slots[overlay.slot] = &overlay;
+                    constexpr auto mask = kEnabled | kShadow | kDecal | kSmoothDecal;
+                    places[overlay.slot] = {overlay.rect, static_cast<std::uint32_t>(overlay.flags & mask) |
+                                                         (overlay.texture ? OverlayPlace::kHasTexture : 0)};
+                } else if (slots[overlay.slot] == &overlay) {
+                    slots[overlay.slot] = nullptr;
+                    places[overlay.slot] = {};
+                }
                 if (overlay.flags & kShadow) shadowsStale_ = true;
                 if (overlay.flags & kDecal) decalsStale_ = true;
             } else if (r->kind == GroundResource::Kind::Light) {
@@ -425,6 +440,7 @@ private:
     KeptView<DecalView> decalView_;
     HillShade hill_;
     std::vector<const OverlayResource*> overlays_[kGroundLayers];   // by slot: the draw order
+    std::vector<OverlayPlace> places_[kGroundLayers];   // same slots, in draw order
     enum { kHeights, kCrests, kCrestLevels, kNormals, kSplits = kNormals + 3, kWater, kGrids };   // the tiles' kinds, in their order
     GridOf<float> grids_[kGrids];
     GridOf<std::uint16_t> flags_;

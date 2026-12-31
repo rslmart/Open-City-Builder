@@ -197,6 +197,8 @@ public:
                 if (!g_groundScene || !g_managers[0]) return;
                 int drawn = 0;
                 const scene::DecalArrays& decals = g_groundScene->drawing.decals;
+                auto& perf = platform::groundFrameStats;
+                const platform::GroundTimer upload{perf.build > 0 ? &perf.upload : nullptr};
                 for (const scene::DecalDraw& decal : decals.draws) Submit(playing, decal, decals.vertices.data() + decal.first, drawn);
                 Finish(playing, drawn);
             });
