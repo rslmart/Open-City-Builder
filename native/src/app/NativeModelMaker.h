@@ -26,6 +26,11 @@ bool FshPixelsRgba(std::uint32_t group, std::uint32_t instance, std::vector<std:
 // A driver texture from 32-bit BGRA pixels (one level), and its deletion; 0 without a driver.
 unsigned int CreateBgraTexture(int width, int height, const void* pixels);
 void DeleteDriverTexture(unsigned int id);
+// A material layer's texture binding (0: none), kept by someone (by 1) or let go (by -1).
+void HoldTexture(std::uint64_t binding, int by);
+// Deletes the textures of models, networks and lots that nothing uses any more: those unused for two calls in a row, or all when the
+// city is closed. Not while something draws.
+void ReleaseUnusedTextures(bool cityClosed);
 // "zooms Z models N: [group/instance tex instance:WxH ...] ..." of an occupant's placeable models (debug probes).
 std::string DescribeOccupantModels(sc4::cISC4Occupant* occupant);
 // Debug: building models in the renderer made for another zoom, and whether their owners still hold them (scenario `audit`).

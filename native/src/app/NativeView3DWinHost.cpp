@@ -853,6 +853,10 @@ struct StubView3DWin final : IView3DWinHost {
     void SetDrawContextFrameMarker(void* drawContext, std::uint32_t frame) override {}
     void OnView3DCreate(cISC4View3DWin* view) override { rewardsUnlocked_ = false; }   // a cheat lasts as long as its city view
     void OnView3DShutdown() override { SL::OnView3DShutdown(); }
+    void OnRendererReleased() override {   // the collection at the city's close came before the view let go of its models
+        if (SL::spRM) SL::spRM->ForceGarbageCollection();
+        native::ReleaseUnusedTextures(true);
+    }
     void OnView3DInit() override { native::CityViewInit(); }   // SL::OnView3DInit with the view's objects
     void GetCityName(cIGZString& out) override { if (cSC4City* city = LoadedCity()) city->GetCityName(out); }
     bool CityEstablished() override { cSC4City* city = LoadedCity(); return city && city->GetEstablished(); }

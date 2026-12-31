@@ -88,7 +88,7 @@ bool cSC4CellTextureModel::LoadTextures(int zoom) {
         }
         found = binding != nullptr;
     }
-    binding_ = binding;
+    SetBinding(binding);
     textureHasAlpha_ = binding_ && binding_->hasAlpha;
     return found;
 }

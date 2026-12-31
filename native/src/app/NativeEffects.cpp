@@ -184,8 +184,7 @@ public:
 };
 ParticlesDraw g_draw;
 
-// The particle systems' texture bindings: the FSH of the effects' texture group (0x1abe787d), kept for the process like the
-// model textures.
+// The particle systems' texture bindings: the FSH of the effects' texture group (0x1abe787d), kept for the process.
 class ParticleTexture final : public IParticlesTextureBinding {
 public:
     explicit ParticleTexture(std::uint32_t id) : id_(id) {}

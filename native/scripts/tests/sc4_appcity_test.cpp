@@ -128,6 +128,9 @@ int main() {
     state.SetType(0xea8ae29a); app->DoMessage(&state); CHECK(app->GetAppState() == 2);
     state.SetType(0xcbb5bb45); app->DoMessage(&state); CHECK(app->GetAppState() == 1);
     state.SetType(0x26d31ec2); app->DoMessage(&state); CHECK(app->GetAppState() == 0);
+    int released = 0;   // the unused resources go: their textures too
+    app->StartupHooks().releaseUnusedTextures = [&] { ++released; };
+    state.SetType(0xba44eb51); app->DoMessage(&state); CHECK(released == 1);
 
     // post-framework set-up: the command layer (sc4/CommandSystemSupport.h) is made by PostFrameWorkInit itself, once
     std::vector<std::string> initialised;

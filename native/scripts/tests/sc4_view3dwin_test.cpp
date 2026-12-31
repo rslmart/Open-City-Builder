@@ -1135,6 +1135,9 @@ struct FakeHost final : IView3DWinHost {
     }
     void OnView3DCreate(cISC4View3DWin* view) override { ++onView3DCreate; lastView = view; }
     void OnView3DShutdown() override { ++onView3DShutdown; }
+    const FakeRenderer* watched = nullptr;
+    std::vector<int> rendererReleased;   // the watched renderer's references at each call
+    void OnRendererReleased() override { rendererReleased.push_back(watched ? watched->refs : -1); }
     void OnView3DInit() override {}
     cISC4View3DWin* lastView = nullptr;
 };
@@ -3047,7 +3050,10 @@ int main() {
         const int lotConfigBefore = host.lotConfigShutdowns;
         View3DWinTestAccess::PanelWindow(*view) = new cGZWin(&mgr);
         const int progressShutdownsBefore = host.progressShutdowns;
+        host.watched = &renderer;
+        const int rendererRefs = renderer.refs;
         CHECK(view->Shutdown());
+        CHECK(host.rendererReleased == std::vector<int>{rendererRefs - 1});   // once, and after the view's reference went
         CHECK(host.notifications.removeAll == removeAllBefore + 1);
         CHECK(host.unregisterTables == unregisterBefore + 1);
         CHECK(host.removeTargets == 1);
@@ -3065,6 +3071,7 @@ int main() {
         CHECK(View3DWinTestAccess::Renderer(*view) == nullptr);
         // A second Shutdown is a no-op.
         CHECK(view->Shutdown() && host.notifications.removeAll == removeAllBefore + 1);
+        CHECK(host.rendererReleased.size() == 1);
     }
     delete view;
 

@@ -268,7 +268,12 @@ bool cSC4View3DWin::Shutdown() {
         simulationClock_->Release();
         simulationClock_ = nullptr;
     }
-    if (renderer_) { renderer_->Shutdown(); renderer_->Release(); renderer_ = nullptr; }
+    if (renderer_) {
+        renderer_->Shutdown();
+        renderer_->Release();
+        renderer_ = nullptr;
+        if (host_) host_->OnRendererReleased();
+    }
     if (filterInfo_) { filterInfo_->Release(); filterInfo_ = nullptr; }
     if (cameraControl_) { cameraControl_->Shutdown(); cameraControl_->Release(); cameraControl_ = nullptr; }
     if (cameraObject_) {

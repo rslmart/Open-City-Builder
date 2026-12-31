@@ -138,6 +138,8 @@ struct AppStartupHooks {
     std::function<std::uint32_t(std::uint8_t r, std::uint8_t g, std::uint8_t b)> graphicSystemColor;
     // RZSpawnWait(program, program, 0) @ 0x1000274df: start a program and wait for it
     std::function<void(const std::string& path)> spawnWait;
+    // the unused resources are let go (message 0xba44eb51): their textures may go too
+    std::function<void()> releaseUnusedTextures;
 };
 
 

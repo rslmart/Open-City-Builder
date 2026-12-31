@@ -293,8 +293,8 @@ public:
     virtual bool UndergroundHiddenTriangles(cISC4Occupant* occupant, bool& even, bool& odd) { (void)occupant; even = odd = false; return false; }
     // cISC4FoundationOccupant (0xc8fce101) vslot 0x24 GetUsage; -1 = not a foundation
     virtual int FoundationUsage(cISC4Occupant* occupant) { (void)occupant; return -1; }
-    // cIS3DTextureBindingFactory (service 0x1ac0e11a): a material layer's texture binding is an opaque word here (the native
-    // bindings are cached for the process, so no reference is counted). SwappedTexture: the FSH of the binding's group and
+    // cIS3DTextureBindingFactory (service 0x1ac0e11a): a material layer's texture binding is an opaque word here (the model's
+    // resource holds the binding and its swapped one, so no reference is counted here). SwappedTexture: the FSH of the binding's group and
     // instance + delta (SwapTexturesByOffset; 0 when it does not exist). DynamicTexture: the texture `instance` of the
     // binding factory's group tinted by `argb` (RebuildDynamicTexture; each channel (p * c + 128) >> 8), 0 when missing.
     virtual std::uint64_t SwappedTexture(std::uint64_t binding, std::uint32_t delta) { (void)binding; (void)delta; return 0; }

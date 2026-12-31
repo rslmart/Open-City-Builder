@@ -31,6 +31,7 @@ struct CellTextureBinding {
     const std::uint32_t* frames = nullptr;
     std::uint32_t frameCount = 0;
     bool hasAlpha = false;   // the binding factory's texture info (vslot 0x40) flag
+    mutable int holders = 0;   // +0xc the reference count: the models that show it (no holder: the application may delete it)
 };
 
 class ICellTextureModelHost {
@@ -53,7 +54,7 @@ public:
         (void)position; (void)normal; (void)rgb;
         return false;
     }
-    // SL::spTextureBindingFactory vslot 0x20 with {0x7ab50e44, 0x0986135e, instance}; null when missing. Not owned.
+    // SL::spTextureBindingFactory vslot 0x20 with {0x7ab50e44, 0x0986135e, instance}; null when missing. Who keeps it counts it.
     virtual const CellTextureBinding* TextureBinding(std::uint32_t instance) = 0;
 };
 ICellTextureModelHost* CellTextureModelHost();
@@ -62,7 +63,7 @@ void SetCellTextureModelHost(ICellTextureModelHost* host);
 class cSC4CellTextureModel final : public s3d::cS3DModelInstanceBasic, public ILotCellTextureModel {
 public:
     cSC4CellTextureModel() = default;   // @ 0x1000b5146
-    ~cSC4CellTextureModel() override = default;
+    ~cSC4CellTextureModel() override { SetBinding(nullptr); }
 
     bool QueryInterface(std::uint32_t iid, void** out) override;   // @ 0x1000b5408
     std::uint32_t AddRef() override { return s3d::cS3DModelInstanceBasic::AddRef(); }     // @ 0x1000b5f26
@@ -98,6 +99,11 @@ private:
     void DoZoomChange(int zoom);                                    // @ 0x1000b579e
     bool LoadTextures(int zoom);                                    // @ 0x1000b5994
     void UpdateTextureRotation();                                   // @ 0x1000b5a7e
+    void SetBinding(const CellTextureBinding* binding) {
+        if (binding) ++binding->holders;
+        if (binding_) --binding_->holders;
+        binding_ = binding;
+    }
 
     bool initialized_ = false;                       // +0x3c
     LotBaseTextureSpecification spec_{};             // +0x40 (the constructor sets combine mode / frame to 0xff)

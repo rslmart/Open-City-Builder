@@ -816,6 +816,8 @@ public:
     virtual void OnView3DCreate(cISC4View3DWin* view) = 0;            // SL::OnView3DCreate  @ 0x100040fec
     virtual void OnView3DShutdown() = 0;                              // SL::OnView3DShutdown @ 0x10004107c
     virtual void OnView3DInit() = 0;                                  // SL::OnView3DInit (DoPreCityInit, after the model maker)
+    // port: a closed city's renderer is gone, and with it the last models (CloseCity ran before): what they used may go
+    virtual void OnRendererReleased() = 0;
     // --- the panel refresh functions (UpdateCityName / UpdatePopulation / UpdateDayNightButtons / RemoveGUI)
     virtual void GetCityName(cIGZString& out) = 0;                    // SL::spCity vslot 0x60 (0x100787032)
     virtual bool CityEstablished() { return false; }                  // the city's GetEstablished (Windows 0x007ed32a: SL::spCity vslot 0x58)

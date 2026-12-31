@@ -300,6 +300,10 @@ int main() {
             CHECK(drv->GetError() == 1);                           // only target 0
             drv->SetTexture(7, 1);
             CHECK(drv->GetTexture(1) == 7);
+            drv->SetTexture(2, 1);
+            const std::uint32_t bound = 2;
+            drv->DeleteTextures(1, &bound);
+            CHECK(drv->GetTexture(1) != 2);                        // the number may be another texture's now: SetTexture(2) is no repetition
             drv->TexStage(0);
             drv->BindTexture(0, 1);
             drv->TexParameter(0, 3, 9);                            // bind mode: persisted on the texture
