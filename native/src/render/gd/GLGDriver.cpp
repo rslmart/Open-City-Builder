@@ -1158,8 +1158,8 @@ struct cGLGDriver::Impl {
         bool Put(std::size_t at, const CardCorner* from, std::size_t count) override {
             if (m->contextGone) return false;
             m->Dirty();
-            NoErrors();
             if (at + count > cornerRoom) {
+                NoErrors();   // the new store's alone is looked at; asking costs, so only here
                 // What is there goes by the process, once in a while: Apple's OpenGL says that it has no copy from buffer to buffer.
                 std::vector<CardCorner> there(std::min(at, cornerRoom));   // the rest is written over
                 if (!corners) glGenBuffers(1, &corners);
