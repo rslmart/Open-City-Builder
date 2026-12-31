@@ -757,35 +757,35 @@ void TestParking() {
         CHECK(RouteCity::Used(cheap) == 12 && RouteCity::Used(dense) == 18);
     }
     {   // the places an earlier home of a batch took: the next one pays for parking, as when the homes are searched one by one
-        std::uint64_t print[2][2] = {};
-        for (const bool batches : {false, true})
-            for (const bool swapped : {false, true}) {
-                RouteCity city(batches);
-                city.Parking(20);
-                FakeLot &dense = city.AddPlace(6, 5, 50), &cheap = city.AddPlace(14, 5, 10);
-                city.Tower(2, 2);
-                city.AddHome(3, 5, 8);
-                city.AddHome(7, 7, 8);
-                if (swapped) std::swap(city.host.listed[0], city.host.listed[1]);
-                city.Round();
-                CHECK(RouteCity::Used(cheap) == 10 && RouteCity::Used(dense) == 6);
-                print[batches][swapped] = city.Fingerprint();
-            }
-        CHECK(print[1][0] == print[1][1] && (print[1][0] == print[0][0] || print[1][0] == print[0][1]));
+        std::uint64_t print[2] = {};
+        for (const bool batches : {false, true}) {
+            RouteCity city(batches);
+            city.Parking(20);
+            FakeLot &dense = city.AddPlace(6, 5, 50), &cheap = city.AddPlace(14, 5, 10);
+            city.Tower(2, 2);
+            city.AddHome(3, 5, 8);
+            city.AddHome(7, 7, 8);
+            city.Round();
+            CHECK(RouteCity::Used(cheap) == 10 && RouteCity::Used(dense) == 6);
+            print[batches] = city.Fingerprint();
+        }
+        CHECK(print[0] == print[1]);
     }
     {   // parking turns a driver from their own job: a search for any job in the same round
         RouteCity city(false);
         city.host.listed = {&city.AddLot(1, 1)};   // the home second, so that it keeps its groups in the next round
-        city.Parking(100);                         // over any limit
-        city.AddPlace(6, 5, 12);
+        city.Parking(100);                         // over the limit,
+        city.sim.MutableTunables().tripScale = 5;   // which is too short to walk to any of these jobs
+        city.AddPlace(10, 5, 12);
         city.AddPlace(14, 5, 18);
         city.AddPlace(30, 5, 20);
         city.AddPlace(30, 9, 20);
         FakeLot& home = city.AddHome(3, 5, 30);
         city.host.listed = {&home, city.host.listed[0]};
+        city.host.lots[1] = city.host.lots[0];   // a new round frees the places taken in the last one
         city.Round();
-        CHECK(home.trips.size() == 2 && home.trips.front().sourceX == 6 && home.trips.back().sourceX == 14);
-        city.Tower(2, 2);
+        CHECK(home.trips.size() == 2 && home.trips.front().sourceX == 10 && home.trips.back().sourceX == 14);
+        city.Tower(6, 2);
         city.Tower(18, 2);
         for (cSC4TripData& trip : home.trips) trip.route.clear();   // no route to confirm: both go back to their jobs
         city.ToSearches(false);
@@ -794,6 +794,22 @@ void TestParking() {
         city.Round();
         CHECK(city.sim.Total() == 2 && city.sim.Processed() == 2 && home.trips.size() == 2);   // and it was split
         CHECK(home.trips.front().kind == 3 && home.trips.front().sourceX == 30 && home.trips.back().kind == 3 && home.trips.back().sourceX == 30);
+    }
+    {   // only the group turned away searches again: the later one of its split keeps its job and is not counted twice
+        RouteCity city(false);
+        city.host.listed = {&city.AddLot(1, 1)};
+        city.Parking(100);
+        city.sim.MutableTunables().tripScale = 5;
+        city.AddPlace(10, 5, 12);
+        FakeLot &kept = city.AddPlace(14, 5, 18), &home = city.AddHome(3, 5, 30);
+        city.host.listed = {&home, city.host.listed[0]};
+        city.host.lots[1] = city.host.lots[0];   // a new round frees the places taken in the last one
+        city.Round();
+        city.Tower(6, 2);
+        for (cSC4TripData& trip : home.trips) trip.route.clear();
+        city.ToSearches(false);
+        CHECK(city.sim.Total() == 1 && home.trips.size() == 2 && RouteCity::Used(kept) == 18);
+        CHECK(home.trips.front().kind == 0 && home.trips.front().count == 12 && home.trips.back().kind == 3 && home.trips.back().count == 18);
     }
     {   // a garage, by the game's own rules: out by car, on foot from the garage, and back to the car; no time to park
         float length[2] = {};

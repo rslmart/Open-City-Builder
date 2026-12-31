@@ -2387,9 +2387,10 @@ bool cSC4TrafficSimulator::SearchPhase(bool reRoute, std::int64_t& work, const c
                 for (auto a = trips->begin(); a != trips->end(); ++a) {
                     if (a->kind != 0) continue;
                     for (auto b = std::next(a); b != trips->end();) {
-                        if (b->type == a->type && b->index == a->index) {
-                            // port (parking): the searches to come are those of the groups that are left
-                            if (parkingMinutes_ > 0.0f && b->kind == 0 && toSearch_ > 0) --toSearch_;
+                        // port (parking): only groups still waiting are merged, as a group just turned away can stand before one
+                        // that has its job and roads already; the searches to come are those of the groups that are left
+                        if (b->type == a->type && b->index == a->index && (parkingMinutes_ <= 0.0f || b->kind == 0)) {
+                            if (parkingMinutes_ > 0.0f && toSearch_ > 0) --toSearch_;
                             a->count += b->count;
                             b = trips->erase(b);
                         } else {

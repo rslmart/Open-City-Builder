@@ -774,19 +774,25 @@ int main() {
         const ParkRun later(city, start, 4);
         CHECK(later.result == 1 && later.x == 4 && later.z == 3 && later.length == 1.5f && later.arrived == 25);
     }
-    {   // the way found first is dear; a cheaper one, round by cells the estimate rates far off, reaches the same place later
+    {   // the way found first is dear; a cheaper one, round by cells the estimate rates far off, reaches the same place later.
+        // A second place, met after that, costs less than the first price of the first place but more than its new one.
         ParkHost city;
         city.weight = 10.0f;
         for (int x = 1; x <= 5; ++x) city.road[{x, 0}] = 0;
         for (int z = 1; z <= 6; ++z) city.road[{1, z}] = city.road[{3, z}] = 0;
         city.road[{2, 6}] = 0;
         city.road[{2, 0}] = 10.0f;
-        city.jobs = {{{6, 0}, 40}};
-        city.Places(6, 0) = 36;
-        const ParkRun off(city, {0, 0, 0, 0}, 0), on(city, {0, 0, 0, 0}, 100);
+        city.road[{3, 7}] = 130.5f;
+        city.jobs = {{{6, 0}, 40}, {{3, 8}, 40}};
+        city.Places(6, 0) = 36;   // 1000 to park
+        city.Places(3, 8) = 33;   // 875 to park
+        const ParkRun off(city, {0, 0, 0, 0}, 0), on(city, {0, 0, 0, 0}, 1000, 2000);
         CHECK(off.result == 1 && off.length == 12.0f);
-        CHECK(on.result == 1 && on.length == 108.0f);
+        CHECK(on.result == 1 && on.x == 6 && on.length == 1008.0f);   // not the second place at 1010
         CHECK(std::any_of(on.route.begin(), on.route.end(), [](const RouteData& c) { return c.x == 2 && c.z == 6; }));
+        city.road[{3, 7}] = 126.5f;   // the second place at 1006
+        const ParkRun cheaper(city, {0, 0, 0, 0}, 1000, 2000);
+        CHECK(cheaper.result == 1 && cheaper.x == 3 && cheaper.length == 1006.0f);
     }
     {   // the trip limit holds for the way and the parking together
         ParkHost city;
