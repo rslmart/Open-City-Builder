@@ -28,6 +28,76 @@ struct Host : IPathFinderHost {
     std::uint32_t MaxTripCapacity(cISCPropertyHolder*, std::uint32_t) override { return limit; }
 };
 
+// realistic.parking: cars on the given road cells (0.5 a cell and the cell's extra), places of work beside them, and the job
+// places around each cell set by hand.
+struct ParkHost : IPathFinderHost {
+    int w = 12, d = 12;
+    float weight = 0.75f;                               // of the distance estimate
+    std::map<std::pair<int, int>, float> road;          // the extra cost of a road cell
+    std::map<std::pair<int, int>, std::uint32_t> jobs;  // free places, by cell; off the map: a neighbour city's pool
+    ParkingTable table;
+    ParkHost() {
+        table.width = w;
+        table.depth = d;
+        table.places.assign(std::size_t(w) * d, 0.0f);
+    }
+    float& Places(int x, int z) { return table.places[std::size_t(x) * d + z]; }
+    int CityWidthInCells() override { return w; }
+    int CityDepthInCells() override { return d; }
+    float TripScaleForDisplay() override { return 1.0f; }
+    std::uint32_t TripCapacityLimit() override { return 0; }
+    std::uint32_t UsedTripCapacity(cISCPropertyHolder*, std::uint32_t) override { return 0; }
+    std::uint32_t MaxTripCapacity(cISCPropertyHolder* holder, std::uint32_t) override { return *reinterpret_cast<std::uint32_t*>(holder); }
+    bool NeighborConnectionCost(int, int, float& c) override { c = 0; return true; }
+    std::uint16_t Connections(int t, int x, int z) override { return t == 1 && road.count({x, z}) ? 0xffff : 0; }
+    bool CellNetwork(int n, int x, int z, float& inverse, std::uint8_t& type, float& extra) override {
+        if (n != 1 || !road.count({x, z})) return false;
+        inverse = 0.001f; type = 0; extra = road[{x, z}];
+        return true;
+    }
+    std::uint8_t DestinationByte(int x, int z) override { return jobs.count({x, z}) ? 1 : 0; }
+    std::uint32_t FreeDestinations(int k) override { return k == 0 ? std::uint32_t(jobs.size()) : 0; }
+    bool LotAtCell(int x, int z, SC4RectInt32& rect, cISCPropertyHolder*& holder) override {
+        rect = {x, z, x, z};
+        holder = jobs.count({x, z}) ? reinterpret_cast<cISCPropertyHolder*>(&jobs[{x, z}]) : nullptr;
+        return holder != nullptr;
+    }
+    cISCPropertyHolder* NeighborPool(int, int x, int z) override {
+        return jobs.count({x, z}) ? reinterpret_cast<cISCPropertyHolder*>(&jobs[{x, z}]) : nullptr;
+    }
+    float InverseMaxSpeed(int t, int) override { return t == 1 ? 0.5f : 3.4028235e38f; }
+    bool AffectedByTraffic(int) override { return false; }
+    float NearestDestinationAttractiveness() override { return weight; }
+};
+// One search for any job from `start`; `top` 0: parking takes no time.
+struct ParkRun {
+    int result = 0, x = 0, z = 0;
+    float length = 0;
+    std::uint32_t arrived = 0;
+    bool turnedDown = false;
+    std::deque<RouteData> route;
+    ParkRun(ParkHost& host, SC4RectInt32 start, float top, float limit = 1000.0f) {
+        cSC4PathFinder* pf = new cSC4PathFinder(&host);
+        pf->AddRef();
+        pf->Init();
+        pf->SetTrafficDensity(25);
+        pf->SetTripDestinationFilter(0);
+        pf->SetDestinationFlag(1);
+        pf->SetStartRect(start);
+        pf->SetTravelTypeFlag(0x2, true);
+        pf->SetMaxTripLength(limit);
+        pf->SetRouteInfo(&route);
+        if (top > 0) pf->SetParking(&host.table, top);
+        result = pf->FindPath();
+        turnedDown = pf->TurnedDownForParking();
+        if (result == 1) {
+            length = pf->GetTripLength();
+            pf->GetEndCell(x, z);
+            arrived = pf->GetTrafficArrived();
+        }
+        pf->Release();
+    }
+};
 // A 12 x 9 city with one east-west road on row 5 from x = 1 to 8 (car travel type 1, network type 0 Road), a start lot at
 // (0, 5) and a destination lot at (9, 5) with free capacity of type 0 (destination byte bit 0).
 struct RoadHost : IPathFinderHost {
@@ -687,6 +757,59 @@ int main() {
             pf->Release();
         }
         CHECK(fallbacks > 30 && ties > 20 && wrong == 0);
+    }
+
+    // --- realistic.parking ---
+    {   // two places of work at one road cell, the cheaper one not the first side; a still cheaper one further on
+        ParkHost city;
+        for (int x = 1; x <= 8; ++x) city.road[{x, 4}] = 0;
+        city.jobs = {{{2, 3}, 40}, {{2, 5}, 7}};
+        city.Places(2, 3) = 36;
+        city.Places(2, 5) = 24;
+        const SC4RectInt32 start{0, 4, 0, 4};
+        const ParkRun off(city, start, 0), two(city, start, 4);
+        CHECK(off.result == 1 && off.x == 2 && off.z == 3 && off.length == 0.5f);
+        CHECK(two.result == 1 && two.x == 2 && two.z == 5 && two.length == 2.5f && two.arrived == 7);
+        city.jobs[{4, 3}] = 40;
+        const ParkRun later(city, start, 4);
+        CHECK(later.result == 1 && later.x == 4 && later.z == 3 && later.length == 1.5f && later.arrived == 25);
+    }
+    {   // the way found first is dear; a cheaper one, round by cells the estimate rates far off, reaches the same place later
+        ParkHost city;
+        city.weight = 10.0f;
+        for (int x = 1; x <= 5; ++x) city.road[{x, 0}] = 0;
+        for (int z = 1; z <= 6; ++z) city.road[{1, z}] = city.road[{3, z}] = 0;
+        city.road[{2, 6}] = 0;
+        city.road[{2, 0}] = 10.0f;
+        city.jobs = {{{6, 0}, 40}};
+        city.Places(6, 0) = 36;
+        const ParkRun off(city, {0, 0, 0, 0}, 0), on(city, {0, 0, 0, 0}, 100);
+        CHECK(off.result == 1 && off.length == 12.0f);
+        CHECK(on.result == 1 && on.length == 108.0f);
+        CHECK(std::any_of(on.route.begin(), on.route.end(), [](const RouteData& c) { return c.x == 2 && c.z == 6; }));
+    }
+    {   // the trip limit holds for the way and the parking together
+        ParkHost city;
+        for (int x = 1; x <= 8; ++x) city.road[{x, 4}] = 0;
+        city.jobs = {{{2, 3}, 40}};
+        city.Places(2, 3) = 36;
+        const SC4RectInt32 start{0, 4, 0, 4};
+        const ParkRun under(city, start, 2, 2.5f), over(city, start, 2, 2.4f), off(city, start, 0, 2.4f);
+        CHECK(under.result == 1 && under.length == 2.5f && !under.turnedDown);
+        CHECK(over.result == 0 && over.turnedDown);
+        CHECK(off.result == 1 && !off.turnedDown);
+    }
+    {   // a driver in from the neighbour parks; one out to a neighbour city does not
+        ParkHost in;
+        for (int x = 0; x <= 5; ++x) in.road[{x, 4}] = 0;
+        in.table.places.assign(in.table.places.size(), 36.0f);
+        in.jobs = {{{5, 3}, 40}};
+        const ParkRun inOff(in, {-1, 4, -1, 4}, 0), inOn(in, {-1, 4, -1, 4}, 2);
+        CHECK(inOff.result == 1 && inOn.result == 1 && inOn.length == inOff.length + 2.0f);
+        ParkHost out = in;
+        out.jobs = {{{-1, 4}, 40}};
+        const ParkRun outOff(out, {6, 4, 6, 4}, 0), outOn(out, {6, 4, 6, 4}, 2);
+        CHECK(outOff.result == 1 && outOn.result == 1 && outOn.x == -1 && outOn.length == outOff.length);
     }
 
     // --- shutdown ---

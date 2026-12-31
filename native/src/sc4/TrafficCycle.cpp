@@ -1504,6 +1504,8 @@ void cSC4TrafficSimulator::DoPostCityInit() {
     realisticJunctions_ = host_->RealisticJunctions();
     countLower_ = realisticJunctions_ && host_->CountLowerJobs();
     secondSearch_ = realisticJunctions_ && host_->SecondSearch();
+    parkingMinutes_ = realisticJunctions_ ? host_->ParkingMinutes() : 0.0f;
+    if (parkingMinutes_ > 0.0f) FillParkingTable(parking_);
     shareMonth_ = ~0u;
     const auto shipped = [this](int k) { return std::fabs(tunables_.inverse_e58[std::size_t(k)] * kShippedHighwayCapacity - 1.0f) < 1e-4f; };
     highwayRules_ = realisticJunctions_ && !native::NamOn() && shipped(2) && shipped(12) && tunables_.value_bd4 == 0.0f;
@@ -1892,6 +1894,26 @@ void cSC4TrafficSimulator::StartRecalc() {
     carLenSum_ = freightLenSum_ = 0;
     carLenCount_ = freightCount_ = 0;
     RecalculateNeighborConnectionCapacities();
+    if (parkingMinutes_ > 0.0f) FillParkingTable(parking_);   // port
+}
+
+// port (mod "realistic", realistic.parking): each lot's job places, spread evenly over its cells.
+void cSC4TrafficSimulator::FillParkingTable(ParkingTable& table) const {
+    std::vector<double> places(std::size_t(cellsX_) * std::size_t(cellsZ_), 0.0);
+    std::vector<std::unique_ptr<ITrafficLot>> lots;
+    host_->AllLots(lots);
+    for (auto& lot : lots) {
+        const cISCPropertyHolder* holder = lot->Properties();
+        std::uint32_t jobs = 0;
+        for (std::uint32_t wealth = 0; holder && wealth < 3; ++wealth) jobs += GetMaxTripCapacity(holder, wealth);
+        if (jobs == 0) continue;
+        SC4RectInt32 r;
+        lot->OccupiedRect(r);
+        const double share = double(jobs) / double((r.x1 - r.x0 + 1) * (r.z1 - r.z0 + 1));
+        for (int x = std::max(r.x0, 0); x <= std::min(r.x1, cellsX_ - 1); ++x)
+            for (int z = std::max(r.z0, 0); z <= std::min(r.z1, cellsZ_ - 1); ++z) places[std::size_t(x) * cellsZ_ + z] = share;
+    }
+    table.Fill(cellsX_, cellsZ_, places);
 }
 
 // Port (pace): the original's WorkOnConfirmTrips (Mac 0x1000866ba) has no source or trip count. It walks the sources under the
@@ -2014,8 +2036,11 @@ void cSC4TrafficSimulator::SetupTripFor(const Finders& f, const SC4RectInt32& ho
     pf->ClearAllTravelTypeFlags();
     pf->SetStartingCostArray(nullptr);
     pf->SetMaxTripLength(tunables_.tripScale);
+    const bool parks = parkingMinutes_ > 0.0f && trip.type <= 2 && !(trip.flags & 2);   // port: commuters have to park
+    pf->SetParking(parks ? &parking_ : nullptr, parkingMinutes_);
     if (trip.type <= 2) {
-        if (goOn) pf->SetFlag(4);
+        // port (parking): the places the search passed over must be seen again, so the rest of a split group starts afresh
+        if (goOn && !parks) pf->SetFlag(4);
         pf->SetTravelTypeFlag(0x1cf, false);
         if (trip.flags & 4) {
             pf->SetTravelTypeFlag(std::uint16_t(1u << (trip.index & 0xf)), true);
@@ -2345,6 +2370,10 @@ bool cSC4TrafficSimulator::SearchPhase(bool reRoute, std::int64_t& work, const c
                 work -= std::int64_t(SearchNodes() - before);
                 ++processed_;
                 if (found && reRoute) ++passCounters_[1];
+                if (!found && reRoute && pf_->TurnedDownForParking()) {   // port: any job may still be had, in this round
+                    trip.kind = 0;
+                    ++toSearch_;
+                }
                 if (continueSearch_) {
                     ++toSearch_;
                     ++total_;
@@ -2356,6 +2385,8 @@ bool cSC4TrafficSimulator::SearchPhase(bool reRoute, std::int64_t& work, const c
                     if (a->kind != 0) continue;
                     for (auto b = std::next(a); b != trips->end();) {
                         if (b->type == a->type && b->index == a->index) {
+                            // port (parking): the searches to come are those of the groups that are left
+                            if (parkingMinutes_ > 0.0f && b->kind == 0 && toSearch_ > 0) --toSearch_;
                             a->count += b->count;
                             b = trips->erase(b);
                         } else {

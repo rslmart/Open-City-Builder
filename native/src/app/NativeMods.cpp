@@ -861,6 +861,11 @@ bool NativeCountLowerOn() {   // realistic.countlower=1, likewise: "Out of work"
     const auto setting = gCachedChoices.amounts.find("realistic.countlower");
     return setting != gCachedChoices.amounts.end() && setting->second == 1;
 }
+float NativeParkingMinutes() {   // realistic.parking=MINUTES, likewise: the whole time to park where jobs are dense; not given: none
+    if (!BuiltinModOn("realistic")) return 0.0f;
+    const auto setting = gCachedChoices.amounts.find("realistic.parking");
+    return setting == gCachedChoices.amounts.end() ? 0.0f : static_cast<float>(std::max(setting->second, 0.0));
+}
 int NativeSpareLimit() {   // realistic.sparelimit=PERCENT, likewise: 25 when not given, 0 for the game's rule; asked for every lot
     if (gSpareLimit >= 0) return gSpareLimit;
     if (!BuiltinModOn("realistic")) return gSpareLimit = 0;

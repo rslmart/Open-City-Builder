@@ -570,6 +570,9 @@ bool cSC4PathFinder::CreateStartNodes() {
 bool cSC4PathFinder::AtGoal(TripNode* node, bool cannotEnd) {
     const int x = node->x, z = node->z;
     auto inCity = [&](int cx, int cz) { return unsigned(cx) < unsigned(cityWidth_) && unsigned(cz) < unsigned(cityDepth_); };
+    const bool parks = parking_ && node->travelType == 1;   // port: a car that ends here has to park
+    goalParking_ = 0.0f;
+    goalHolder_ = nullptr;
     if (destinationFilter_ == 0) {
         // NAM.dll (Windows 006d79bf): a node on the west or north edge of a trip that came in from the west or north never ends
         // in that neighbor's pool, which would be a neighbor-to-neighbor route between the two.
@@ -577,6 +580,7 @@ bool cSC4PathFinder::AtGoal(TripNode* node, bool cannotEnd) {
         const bool namNorthWestLoop = nam && nam->commuteLoop && (x == -1 || z == -1) && excludeRect_.x0 == -1 && excludeRect_.z0 == -1;
         if (inCity(x, z) || InRect(startRect_, x, z) || InRect(excludeRect_, x, z) || namNorthWestLoop) {
             if (cannotEnd) return false;
+            Finish job;   // port: of the four sides' jobs, the one where parking takes least time
             for (int d = 0; d < 4; ++d) {
                 const int nx = x + kCellStepX[d], nz = z + kCellStepZ[d];
                 if (!inCity(nx, nz) || InRect(startRect_, nx, nz)) continue;
@@ -590,7 +594,10 @@ bool cSC4PathFinder::AtGoal(TripNode* node, bool cannotEnd) {
                     if (CheckDestinationCapacity(holder, std::uint8_t(k))) {
                         endCellX_ = nx;
                         endCellZ_ = nz;
-                        return true;
+                        if (!parks) return true;
+                        const float minutes = parking_->Minutes(nx, nz, parkingTop_);
+                        if (!job.holder || minutes < job.parking) job = {nullptr, nx, nz, std::uint32_t(k), holder, minutes};
+                        break;   // the next side
                     }
                     for (int lx = lot.x0; lx <= lot.x1; ++lx)
                         for (int lz = lot.z0; lz <= lot.z1; ++lz)
@@ -598,7 +605,13 @@ bool cSC4PathFinder::AtGoal(TripNode* node, bool cannotEnd) {
                     if (host_->FreeDestinations(k) != 0) host_->DecrementFreeDestinations(k);
                 }
             }
-            return false;
+            if (!job.holder) return false;
+            CheckDestinationCapacity(job.holder, std::uint8_t(job.kind));   // how many fit
+            endCellX_ = job.x;
+            endCellZ_ = job.z;
+            goalParking_ = job.parking;
+            goalHolder_ = job.holder;
+            return true;
         }
         cISCPropertyHolder* pool = host_->NeighborPool(node->travelType, x, z);
         if (!pool) return false;
@@ -619,18 +632,25 @@ bool cSC4PathFinder::AtGoal(TripNode* node, bool cannotEnd) {
             endCellX_ = x;
             endCellZ_ = z;
             trafficArrived_ = trafficDensity_;
+            if (parks) goalParking_ = parking_->Minutes(x, z, parkingTop_);
             return true;
         }
         if (inCity(endRect_.x0, endRect_.z0)) {
+            bool found = false;
             for (int d = 0; d < 4; ++d) {
                 const int nx = x + kCellStepX[d], nz = z + kCellStepZ[d];
                 if (InRect(endRect_, nx, nz) && (!cannotEnd || !inCity(nx, nz))) {
+                    const float minutes = parks ? parking_->Minutes(nx, nz, parkingTop_) : 0.0f;
+                    if (found && !(minutes < goalParking_)) continue;
+                    found = true;
+                    goalParking_ = minutes;
                     endCellX_ = nx;
                     endCellZ_ = nz;
                     trafficArrived_ = trafficDensity_;
-                    return true;
+                    if (!parks) return true;
                 }
             }
+            return found;
         }
     }
     return false;
@@ -655,6 +675,8 @@ int cSC4PathFinder::FindPath() {
             ReleasePathNodes();
         }
         goal_ = nullptr;
+        best_ = {};
+        turnedDown_ = false;
         std::fill(std::begin(congestion_), std::end(congestion_), 0u);
         blockedTypes_ = 0;
     }
@@ -696,7 +718,8 @@ int cSC4PathFinder::FindPath() {
         }
         return true;
     };
-    while (!queue_.Empty()) {
+    // port (parking): a finish kept in best_ ends the search once nothing left in the queue can come to less
+    while (!queue_.Empty() && !(best_.node && queue_.LowestScore() >= best_.score + best_.parking)) {
         TripNode* c = queue_.Pop();
         const int t = c->travelType, x = c->x, z = c->z, s = c->direction & 3;
         const bool here = inCity(x, z);
@@ -712,10 +735,18 @@ int cSC4PathFinder::FindPath() {
             }
         }
         if (!(here && host_->TransitSwitchId(x, z) != 0) && AtGoal(c, here ? cannotEnd : !canReach)) {
-            goal_ = c;
-            queue_.Push(c);
-            DoSuccessfulTrip();
-            return 1;
+            const float price = c->cost + goalParking_;   // port: with no time to park, the cost
+            if (goalParking_ > 0.0f && !(tripFlags_ & 1) && price > costLimit_[t]) {
+                turnedDown_ = true;
+            } else if (goalParking_ <= 0.0f && !(best_.node && best_.price < price)) {
+                goal_ = c;
+                queue_.Push(c);
+                DoSuccessfulTrip();
+                turnedDown_ = false;
+                return 1;
+            } else if (!best_.node || price < best_.price) {
+                best_ = {c, endCellX_, endCellZ_, capacityKind_, goalHolder_, goalParking_, price, c->score};
+            }
         }
         if (here && t < 9) {
             ++expanded_;
@@ -789,6 +820,17 @@ int cSC4PathFinder::FindPath() {
                 return 2;
             }
         }
+    }
+    if (best_.node) {   // port (parking)
+        if (best_.holder) CheckDestinationCapacity(best_.holder, std::uint8_t(best_.kind));   // how many fit
+        else trafficArrived_ = trafficDensity_;
+        endCellX_ = best_.x;
+        endCellZ_ = best_.z;
+        goal_ = best_.node;
+        DoSuccessfulTrip();
+        tripLength_ += best_.parking;
+        turnedDown_ = false;
+        return 1;
     }
     // §4.12 exhausted: with flag 2, filter 3 and a route deque, the stored node nearest the end rect
     if ((tripFlags_ & 2) && destinationFilter_ == 3 && route_) {

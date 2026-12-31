@@ -27,6 +27,7 @@
 #include "sc4/DestinationMap.h"
 #include "gz/cIGZUnknown.h"
 #include "sc4/MiscTypes.h"
+#include "sc4/Parking.h"
 
 class cISCPropertyHolder;
 
@@ -122,6 +123,7 @@ public:
     void Clear() { count_ = 0; }
     std::uint32_t Size() const { return count_; }
     bool Empty() const { return count_ == 0; }
+    float LowestScore() const { return heap_[1].score; }   // port: of a queue that is not empty
 private:
     struct Slot { float score = 0.0f; TripNode* node = nullptr; };
     template <bool Live> void SiftUp(std::uint32_t index, TripNode* node);
@@ -258,6 +260,11 @@ public:
     void SetMaxWorkTime(std::uint32_t milliseconds) override { maxWorkTime_ = milliseconds; }
     void Reset() override { resume_ = false; }
     void SetBatch(bool on) { batch_ = on; }   // port: no clock read and no trace note, so a search may run on any thread
+    // port (mod "realistic", realistic.parking): a car that ends at a job in town takes `table`'s time to park there, `top` at
+    // most; null: none. The search then ends at the cheapest finish, not the first.
+    void SetParking(const ParkingTable* table, float top) { parking_ = table; parkingTop_ = top; }
+    // The last FindPath found nothing, and a job with room was over the trip limit only with its parking time.
+    bool TurnedDownForParking() const { return turnedDown_; }
     std::uint32_t GetTrafficArrived() override { return trafficArrived_; }
     float GetTripLength() override { return tripLength_; }
     float GetTripLengthScaledForDisplay() override { return host_->TripScaleForDisplay() * tripLength_; }
@@ -326,6 +333,19 @@ private:
     bool initialized_ = false;                     // +8
     std::uint32_t refCount_ = 0;                   // +0xc
     TripNode* goal_ = nullptr;                     // +0x18
+    // port (parking): the parking time and holder of the finish AtGoal found, and the best finish kept beside the queue
+    struct Finish {
+        TripNode* node = nullptr;
+        int x = 0, z = 0;                          // the job's cell
+        std::uint32_t kind = 0;
+        cISCPropertyHolder* holder = nullptr;      // null: the job asked for (filter 3)
+        float parking = 0.0f, price = 0.0f, score = 0.0f;
+    };
+    const ParkingTable* parking_ = nullptr;
+    float parkingTop_ = 0.0f, goalParking_ = 0.0f;
+    cISCPropertyHolder* goalHolder_ = nullptr;
+    Finish best_;
+    bool turnedDown_ = false;
     float heuristicWeight_ = 1.0f;                 // +0x20
     SC4RectInt32 startRect_{}, endRect_{}, nearRect_{}, excludeRect_{};   // +0x24 +0x34 +0x44 +0x54
     int endCellX_ = 0, endCellZ_ = 0;              // +0x64 / +0x68
