@@ -1751,9 +1751,10 @@ void cGLGDriver::Encode(unsigned primitive, const std::uint8_t* vertices, int ve
         std::memcpy(key.ops[st], ops, 6);
     }
     if (CardTape* const tape = cardTape) {
-        const double began = tape->takeMs ? platform::PerfNowMs() : 0.0;
+        const bool timed = tape->takeMs && tape->takes++ % kCardTimedDraw == kCardTimedDraw / 2;   // not the first: it may bring a picture
+        const double began = timed ? platform::PerfNowMs() : 0.0;
         s.cards->Take(*tape, mirror_, key, primitive, vertices, vertexCount, indices, indexCount);
-        if (tape->takeMs) *tape->takeMs += platform::PerfNowMs() - began;
+        if (timed) *tape->takeMs += (platform::PerfNowMs() - began) * kCardTimedDraw;
         return;
     }
     if (s.lastProgram == 0 || std::memcmp(&key, &s.lastKey, sizeof key) != 0) {

@@ -132,6 +132,16 @@ int main() {
     CHECK(lab.cards.Bytes().pictures == 16u * 256 * 256 * 4 && lab.cards.Bytes().corners == 75 * sizeof(gd::CardCorner));   // and a quarter more room
     driver.Disable(gd::state::AlphaTest), driver.Disable(gd::state::CullFace);
 
+    // For the perf log one draw in kCardTimedDraw is timed.
+    double took = 0.0;
+    lab.tape.takeMs = &took, lab.tape.takes = 0;
+    lab.Write([&] {
+        lab.Stage(0, pictures[0], true, false, false);
+        for (std::uint32_t i = 0; i < gd::kCardTimedDraw; ++i) lab.Quad(2.0f * float(i), 2, 40, 0, 1);
+    });
+    lab.tape.takeMs = nullptr;
+    CHECK(took > 0.0 && lab.tape.takes == gd::kCardTimedDraw);
+
     // The clamped edge: where the coordinate is 0 and where it is 1, a smooth reading takes half of its colour from beyond the picture, and that is
     // the edge's own again; not the other edge's (repeated), not a neighbour's on the layer.
     std::uint32_t columns[64];

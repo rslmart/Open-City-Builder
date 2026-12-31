@@ -2909,8 +2909,8 @@ bool G2Wait(std::istream& words) {
     if (auto* base = render->Base(); base && platform::PerfLogOn()) {
         const auto work = base->TakeLongestUpdate();
         if (work.totalMs > 0.0)
-            platform::PerfNote("modernbase longest update: %.2f ms blocks=%zu things=%zu bytes=%zu walk=%.2f sort_merge=%.2f take=%.2f upload=%.2f",
-                               work.totalMs, work.blocks, work.things, work.bytes, work.walkMs, work.sortMs, work.takeMs, work.uploadMs);
+            platform::PerfNote("modernbase longest update: %.2f ms blocks=%zu things=%zu bytes=%zu walk=%.2f sort_merge=%.2f take=%.2f upload=%.2f (walk, take: one draw in %u timed)",
+                               work.totalMs, work.blocks, work.things, work.bytes, work.walkMs, work.sortMs, work.takeMs, work.uploadMs, gd::kCardTimedDraw);
     }
     return what != "days" || passed >= std::uint32_t(amount);
 }
