@@ -83,8 +83,9 @@ public:
     std::vector<std::uint32_t> posted;
     std::map<std::uint32_t, std::int64_t> history;
     std::int64_t generationCost = -1;
-    int CityCellsX() override { return kCells; }
-    int CityCellsZ() override { return kCells; }
+    int cells = kCells;
+    int CityCellsX() override { return cells; }
+    int CityCellsZ() override { return cells; }
     float CellSizeX() override { return 16.0f; }
     float CellSizeZ() override { return 16.0f; }
     void OccupantsInRect(const PowerRect& rect, std::vector<cISC4Occupant*>& out) override {
@@ -363,6 +364,28 @@ int main() {
     }
     CHECK(power->Shutdown());
     power->Release();
+    {
+        Host large;
+        large.cells = 512;
+        auto* grid = new cSC4PowerSimulator(&large, &random);
+        grid->AddRef();
+        CHECK(grid->Init());
+        grid->SetEnabled(true);
+
+        // The wire runs 620 steps with a single bend.
+        grid->SetWireBits({40, 40, 350, 40});
+        grid->SetWireBits({350, 40, 350, 350});
+        Building plant(40, 40, 41, 41), consumer(350, 350, 350, 350);
+        MakePlant(plant, 100);
+        MakeConsumer(consumer, 5);
+        large.occupants = {&plant, &consumer};
+        grid->DoOccupantInserted(&plant);
+        grid->DoOccupantInserted(&consumer);
+        RunPass(*grid);
+        CHECK(grid->IsPowered(350, 350));
+        CHECK(grid->Shutdown());
+        grid->Release();
+    }
     std::printf(failures ? "FAILED\n" : "sc4_powersimulator: all passed\n");
     return failures ? 1 : 0;
 }

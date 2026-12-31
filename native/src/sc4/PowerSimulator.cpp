@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 
 #include "gz/cIGZIStream.h"
 #include "gz/cIGZOStream.h"
@@ -584,7 +585,27 @@ void cSC4PowerSimulator::UpdatePowerGrid(int x, int z) {
     Bit1_Clear(markBits_, size);
     SetMarkBit(x, z);
     int zMin = z, zMax = z + 1;
-    Bit1_SelectionGrow(markBits_, wireBits_, size, 600, &zMin, &zMax);
+    if (size <= 256) {
+        Bit1_SelectionGrow(markBits_, wireBits_, size, 600, &zMin, &zMax);
+    } else {
+        // A round advances one cell along a straight wire: 600 rounds cover two sides of a 256 map, but a 512 map can take about 1000.
+        std::deque<std::pair<int, int>> queue{{x, z}};
+        const auto follow = [&](int nx, int nz) {
+            if (!IsWired(nx, nz) || IsMarked(nx, nz)) return;
+            SetMarkBit(nx, nz);
+            zMin = std::min(zMin, nz);
+            zMax = std::max(zMax, nz + 1);
+            queue.emplace_back(nx, nz);
+        };
+        while (!queue.empty()) {
+            const auto [cx, cz] = queue.front();
+            queue.pop_front();
+            if (cx > 0) follow(cx - 1, cz);
+            if (cx < size - 1) follow(cx + 1, cz);
+            if (cz > 0) follow(cx, cz - 1);
+            if (cz < size - 1) follow(cx, cz + 1);
+        }
+    }
     if (zMax < zMin) { zMin = z; zMax = z + 1; }
     if (host_->CityCellsZ() <= zMax) zMax = host_->CityCellsZ() - 1;
 
