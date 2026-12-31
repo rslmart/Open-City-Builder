@@ -1,6 +1,7 @@
 #include "rz/cRZVersion.h"
 #include "platform/SimClock.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -210,6 +211,11 @@ bool cRZVersion::GetSystemMemory(std::uint32_t& totalMB, std::uint32_t& availabl
         totalMB = 0x8000000;
         return false;
     }
+    // Match the legacy Windows call at 0x0089157c: each physical memory
+    // figure is capped at 2,047 MB before the game rounds up to 2,048 MB.
+    constexpr std::uint32_t kLegacyMaxMemoryMB = 2047;
+    physical = std::min<std::uint64_t>(physical, kLegacyMaxMemoryMB);
+    available = std::min(available, kLegacyMaxMemoryMB);
     totalMB = ((static_cast<std::uint32_t>(physical) - 1U) | 3U) + 1U;
     availableMB = ((available - 1U) | 3U) + 1U;
     return true;

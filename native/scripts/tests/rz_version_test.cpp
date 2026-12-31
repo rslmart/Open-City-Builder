@@ -10,11 +10,12 @@ static int g_failed = 0;
 
 struct FakePlatform : IRZVersionPlatform {
     bool haveBundle = true, haveMemory = true, haveUser = true;
+    std::uint32_t availableMB = 1001;
     bool BundleName(std::string& out) override { if (!haveBundle) return false; out = "SimCity 4"; return true; }
     bool BundleShortVersion(std::string& out) override { if (!haveBundle) return false; out = "1.2.1"; return true; }
     bool AppPath(std::string& out) override { out = "/Applications/SimCity 4.app"; return true; }
     std::uint64_t CPUFrequencyMax() override { return 2'800'000'000ull; }
-    bool MemoryMB(std::uint64_t& physical, std::uint32_t& available) override { if (!haveMemory) return false; physical = 8191; available = 1001; return true; }
+    bool MemoryMB(std::uint64_t& physical, std::uint32_t& available) override { if (!haveMemory) return false; physical = 8191; available = availableMB; return true; }
     bool UserName(std::string& out) override { if (!haveUser) return false; out = "mayor"; return true; }
     bool ComputerName(std::string& out) override { if (!haveUser) return false; out = "sim-mac"; return true; }
 };
@@ -31,7 +32,9 @@ int main() {
     CHECK(version.GetModuleVersion(std::uint32_t(3)) == 0xffffffffu);
     CHECK(version.GetCPUSpeed() == 2800 && version.GetCPUFlags() == 0 && !version.GetCPUName(s));
     std::uint32_t total = 0, available = 0;
-    CHECK(version.GetSystemMemory(total, available) && total == 8192 && available == 1004);   // rounded up to a multiple of 4
+    CHECK(version.GetSystemMemory(total, available) && total == 2048 && available == 1004);   // rounded up to a multiple of 4
+    fake.availableMB = 4096;
+    CHECK(version.GetSystemMemory(total, available) && total == 2048 && available == 2048);
     platform::FixedStepState().on = true;   // a counted run: always the same, with or without the platform's figure
     CHECK(version.GetSystemMemory(total, available) && total == 2048 && available == 2048);
     platform::FixedStepState().on = false;
