@@ -1588,11 +1588,17 @@ void cSC4TrafficSimulator::DoPostCityInit() {
     // makes days ~6x too large, so every day ends after one slice and state 18 never finishes; there a valid, non-zero saved days
     // is kept. A city up to 256 cells recomputes it as the original does. With route batches the count of days says when the next
     // batch is due (SearchBatches), so it is kept too. There neither the day nor the day the next batch is due is ever past the share of the
-    // round that is done; where one is, the round began at another pace (without the mod), and goes on from the day its searches are worth.
+    // round that is done, and at pace 1 no batch is taken to earn a rest of more than kLongestRest days (a rule of thumb: one that
+    // does, from a lag and costly searches together, only searches sooner after a load). A record where one of these fails
+    // was left by another way of searching (without the mod, at another pace, the mod off and on again), and goes on from the day its
+    // searches are worth.
     days_ = (WideCells() || homeGraph_) && loaded_.valid && loaded_.days != 0 ? loaded_.days : std::uint32_t(lots.size()) / 18;
-    if (homeGraph_ && cycleState_ == 18 && total_ != 0 && std::max<std::uint64_t>(dayIndex_, std::uint64_t(processed_) * days_ / total_) > BatchShare()) {
-        days_ = std::uint32_t(BatchRound());
-        dayIndex_ = std::uint32_t(BatchShare());
+    if (homeGraph_ && cycleState_ == 18 && total_ != 0) {
+        const std::uint64_t due = std::uint64_t(processed_) * days_ / total_;   // the day the next batch is due
+        if (std::max<std::uint64_t>(dayIndex_, due) > BatchShare() || (BatchPace() == 1 && due > dayIndex_ + kLongestRest)) {
+            days_ = std::uint32_t(BatchRound());
+            dayIndex_ = std::uint32_t(BatchShare());
+        }
     }
     UpdateMassTransitBudget();
     UpdateRoadsBudget();
@@ -2151,10 +2157,11 @@ std::uint64_t cSC4TrafficSimulator::SearchNodes() const {
 // Port (route batches): the day's slice as above, but in whole batches, so that a batch can take the searches of several days. The days
 // after it then search nothing: the count of days is set so that the day's quota (DayQuotaMet) stays met until as many days have
 // passed as the searches would have taken one after another, at each day's work or the day's share of the round, whichever is more. Both
-// are kBatchPace times those of a city without batches, on every machine.
-// The record holds both counts and the searches done, so a loaded city waits as long; the round's own count of days follows from it.
+// are BatchPace times those of a city without batches, on every machine.
+// The record holds both counts and the searches done, so a loaded city waits as long (up to kLongestRest); the round's own count of
+// days follows from it.
 bool cSC4TrafficSimulator::SearchBatches(std::int64_t& work) {
-    work *= kBatchPace;
+    work *= BatchPace();
     const std::int64_t day = work;
     if (processed_ > 0 && DayQuotaMet()) {
         work = 0;

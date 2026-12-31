@@ -728,7 +728,9 @@ public:
     void PhaseCell(int& x, int& z) const;                             // the source at work in states 15 - 18, as the record holds it
     // tests: a loaded record holding this cycle position, as Read would keep it for DoPostCityInit
     std::size_t LoadedDensityCapacityForTest() const { return loaded_.edgeDensities.capacity(); }
-    void SetLoadedCycleForTest(std::uint32_t state, std::uint32_t days, std::uint32_t total, std::uint32_t dayIndex, std::uint32_t processed) {
+    void SetLoadedCycleForTest(std::uint32_t state, std::uint32_t days, std::uint32_t total, std::uint32_t dayIndex, std::uint32_t processed,
+                               std::uint32_t split = 0) {
+        loaded_.passCounters[9] = split;
         loaded_.valid = true; loaded_.state = state; loaded_.days = days; loaded_.total = total; loaded_.dayIndex = dayIndex; loaded_.processed = processed;
     }
     const std::array<std::uint32_t, 3>& CommutersAttempted() const { return attempted_; }
@@ -887,9 +889,14 @@ private:
     cSC4PathFinder* pf_ = nullptr;      // outbound
     cSC4PathFinder* pf2_ = nullptr;     // return leg
     // port (route batches): homes searched against a city that stands still, then entered one after another (TrafficCycle.cpp)
-    std::size_t batchHomes_ = 256;
+    static constexpr std::size_t kBatchHomes = 256;
+    std::size_t batchHomes_ = kBatchHomes;
+    // the longest rest a load leaves standing, in days: what a batch of kBatchHomes homes is worth with 12 trips each (4 types x
+    // 3 strategies, before any split) at 18 searches a day, the slowest pace
+    static constexpr std::uint64_t kLongestRest = kBatchHomes * 12 / 18;   // 170
     static constexpr int kBatchRounds = 4;
-    static constexpr int kBatchPace = 2;   // times the searches a day of a city without batches: a round takes half as many days
+    // times the searches a day of a city without batches: up to 512 cells wide 2 (a round takes half as many days), above it 1
+    int BatchPace() const { return cellsX_ > 512 ? 1 : 2; }
     struct HomeSearch;
     struct Finders { PathGraph& graph; cSC4PathFinder& out; cSC4PathFinder& back; HomeGraph* own = nullptr; };
     HomeGraph* homeGraph_ = nullptr;   // owned; there is one while the mod is on
@@ -903,7 +910,7 @@ private:
     bool homeSearched_ = false;   // for its count of homes: the source at work had a search
     bool DayQuotaMet() const;                                         // §3.3: today's share of the phase is done
     // a round's days, from what it began with, and how many of them the searches done are worth
-    std::uint64_t BatchRound() const { return std::max<std::uint32_t>(1, (total_ - passCounters_[9]) / (18 * kBatchPace)); }
+    std::uint64_t BatchRound() const { return std::max<std::uint32_t>(1, (total_ - passCounters_[9]) / (18 * BatchPace())); }
     std::uint64_t BatchShare() const { return total_ == 0 ? 0 : processed_ * BatchRound() / total_; }
     bool SearchBatches(std::int64_t& work);                           // state 18 with the mod; false: not finished today
     std::int64_t SearchBatch();                                       // the next batch, whole; its work as without batches

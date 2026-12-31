@@ -393,8 +393,9 @@ std::vector<std::uint8_t> ThroughFile(const std::function<bool(sc4::cISC4DBSegme
 // neighbour, and homes with more commuters than there are jobs, so that a group is often split over several places of work.
 struct RouteCity final : sc4::ISimGridCity {
     static constexpr int kSize = 40;
-    std::int32_t CitySizeXInCells() const override { return kSize; }
-    std::int32_t CitySizeZInCells() const override { return kSize; }
+    int cells_ = kSize;
+    std::int32_t CitySizeXInCells() const override { return cells_; }
+    std::int32_t CitySizeZInCells() const override { return cells_; }
     float CellSizeXMeters() const override { return 16.0f; }
     float CellSizeZMeters() const override { return 16.0f; }
 
@@ -431,10 +432,12 @@ struct RouteCity final : sc4::ISimGridCity {
     static std::uint32_t Used(FakeLot& lot, std::uint32_t type = 0) { return cSC4TrafficSimulator::GetTripCapacity(&lot.props, type + 4); }
 
     // With `saved`: that city's record is read before Init, as the game does (then Load).
-    explicit RouteCity(bool batches, RouteCity* saved = nullptr) {
+    // `cells`: the city's width (the streets and lots stay within kSize).
+    explicit RouteCity(bool batches, RouteCity* saved = nullptr, int cells = kSize) {
+        cells_ = cells;
         sc4::SetSimGridCity(this);
         host.batches = batches;
-        host.cellsX = host.cellsZ = kSize;
+        host.cellsX = host.cellsZ = cells;
         sim.SetBatchHomesForTest(64);
         if (saved) ThroughFile([&](auto& os) { return saved->sim.Write(os); }, [&](auto& is) { return sim.Read(is); });
         CHECK(sim.Init());
@@ -930,6 +933,28 @@ void TestRouteBatches() {
                 firstRecord = record;
             }
             CHECK(all == first && record == firstRecord);
+        }
+    }
+    // (after the thread test: the maps' timer checks adapt their step process-wide, and cities this large would shift its snapshots)
+    // A load more than 512 cells wide (pace 1): days, searches, day, searches done, and the day of the first search after it. 17,810
+    // of the searches are split trips: the round is (38,834 - 17,810) / 18 = 1,168 days. Left without the mod, with pace 2's count
+    // of days, and with the mod off and on again, the next batch would be due hundreds of days on; the mod's own rest of 50 is kept.
+    // The last row: 512 cells wide (pace 2) a rest of any length is kept.
+    {
+        RouteCity from(false);
+        from.Fill(1);
+        for (const auto& r : std::vector<std::array<std::uint32_t, 5>>{
+                 {1168, 26, 24032, 1, 1024}, {584, 27, 24032, 1, 1024}, {1167, 27, 24033, 1, 1024}, {1132, 650, 24032, 51, 1024}, {584, 27, 24032, 335, 512}}) {
+            RouteCity city(true, nullptr, int(r[4]));
+            city.Fill(1);
+            city.sim.SetLoadedCycleForTest(18, r[0], 38834, r[1], r[2], 17810);
+            city.Load(from);
+            std::uint32_t day = 1;
+            for (; day < 1000; ++day) {
+                city.sim.DoDailySimulation();
+                if (city.sim.Processed() > r[2]) break;
+            }
+            CHECK(day == r[3]);
         }
     }
     sc4::SetSerializableFactory(nullptr);
