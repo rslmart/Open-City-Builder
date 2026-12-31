@@ -255,7 +255,7 @@ public:
     virtual void RegisterInputControlTarget(cIGZMessageTarget2* target) = 0;   // SL::ATM() 0x28(target, 0xff)
     virtual void UnregisterInputControlTarget(cIGZMessageTarget2* target) = 0; // SL::ATM() 0x30(target, 0xff)
     // --- services -------------------------------------------------------------------------------------------
-    virtual cISC4PathFinder* PathFinder() = 0;            // SL::spTrafficSim 0x30: a new finder, the caller owns it
+    virtual cISC4PathFinder* CreatePathFinder() = 0;      // SL::spTrafficSim 0x30: a new one, the caller owns its reference
     virtual int FindPath(cISC4PathFinder* pathFinder) = 0;
         // path finder vslot 0xb8 (FindPath; not recovered yet — see the PATHFINDER-* to-do rows). 1 = path found,
         // 2 = still searching / search in progress, anything else = no path.

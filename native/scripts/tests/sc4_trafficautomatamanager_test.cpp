@@ -569,7 +569,7 @@ struct FakeTrafficNetwork final : ITrafficNetworkManagerApi {
     std::vector<ITrafficNetworkMapOccupant*> responseOccupants;
     bool responseFound = true;
     int responseCalls = 0;
-    std::map<std::pair<std::uint32_t, std::uint32_t>, float> pathDensity;
+    std::map<std::uint32_t, float> typeDensity;
     std::uint32_t randomKey = 0, randomKeyType = 0;
     bool anyPath = false;   // every key has a path starting at pathStart
     int lanes = 0;
@@ -614,9 +614,7 @@ struct FakeTrafficNetwork final : ITrafficNetworkManagerApi {
         for (ITrafficNetworkMapOccupant* occupant : out) occupant->AddRef();
         return responseFound;
     }
-    float& OccupantPathDensity(ITrafficNetworkMapOccupant*, std::uint32_t layer, std::uint32_t pathType) override {
-        return pathDensity[{layer, pathType}];
-    }
+    float& OccupantAutosPerSecond(ITrafficNetworkMapOccupant*, std::uint32_t pathType) override { return typeDensity[pathType]; }
 };
 
 // ---- host ------------------------------------------------------------------------------------------------------------------
@@ -1047,17 +1045,12 @@ int main() {
         manager->AddAutomaton(follower);
         follower->AddRef();   // the test's own reference
         automaton->AddRef();
-        automaton->findLeaderResult = newLeader;
+        follower->findLeaderResult = newLeader;   // the follower looks, not the automaton it followed
         follower->leader = automaton;
         follower->leader->AddRef();
         manager->RecalculateLeaders(automaton);
         CHECK(follower->leader == newLeader);
-        follower->SetLeader(automaton);
-        automaton->followed = false;            // nothing follows: the list is not walked
-        manager->RecalculateLeaders(automaton);
-        CHECK(follower->leader == automaton);
-        automaton->followed = true;
-        automaton->findLeaderResult = nullptr;
+        follower->findLeaderResult = nullptr;
         follower->SetLeader(automaton);
         manager->RemoveAutomaton(automaton, true);
         CHECK(follower->leader == nullptr);   // RecalculateLeaders ran through the traffic view
@@ -1719,7 +1712,7 @@ int main() {
         cars[10].flags |= 0x2000000;
         cars[11].priority = 0xff;
         manager->HandlePostCityInit();
-        for (const FakeTrafficAutomaton& car : cars) CHECK(car.shutdowns == 0 || car.refsAtShutdown == 3);   // the test, the list and one held
+        for (const FakeTrafficAutomaton& car : cars) CHECK(car.shutdowns == 0 || car.refsAtShutdown == 2);   // the test and the list: it lives through its own end
         int left[2] = {0, 0};
         for (int i = 0; i < 8; ++i) left[i % 2] += cars[i].shutdowns == 0;
         CHECK(left[0] == each && left[1] == each && manager->Automata().size() == std::size_t(2 * each + 4));

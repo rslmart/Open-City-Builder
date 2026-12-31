@@ -568,10 +568,9 @@ bool cSC4TrafficSimulator::DoMessage(cIGZMessage2* raw) {
             return true;
         }
         case 0xe8bda2e7: {
-            const bool leaving = message->GetData1() == 3;   // Windows 0x00724613
-            ITrafficLot* lot = host_->LotFromMessage(message->GetIGZUnknown(), leaving);
-            if (leaving) DoLotDeactivated(lot);
-            else if (message->GetData2() == 3) DoLotActivated(lot);
+            // Windows 0x007245f5: a lot that leaves the livable state is handled on the message's copy alone (0x0071e2f0)
+            if (message->GetData1() == 3) DoLotDeactivated(host_->LotFromMessage(message->GetIGZUnknown(), true));
+            else if (message->GetData2() == 3) DoLotActivated(host_->LotFromMessage(message->GetIGZUnknown(), false));
             return true;
         }
         default: return true;

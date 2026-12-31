@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <list>
+#include <memory>
 #include <vector>
 
 #include "sc4/Render3D.h"   // first: it declares a global cISC4OccupantFilter that clashes with sc4's when included later
@@ -202,20 +203,21 @@ public:
 
 class WallTexture final : public ILotRetainingWallTextureBinding {
 public:
-    explicit WallTexture(std::uint32_t id) : id_(id) {}
-    std::uint32_t TextureId() const override { return id_; }
+    explicit WallTexture(const SC4TextureBindingKey& key) : texture_(key.group, key.instance) {}
+    std::uint32_t TextureId() const override { return texture_.Id(); }
     void Release() override { delete this; }
 private:
-    std::uint32_t id_;
+    FshTextureRef texture_;
 };
 
 class WallTextures final : public ILotRetainingWallTextures {
 public:
     // cIS3DTextureBindingFactory CreateTexture(key): the FSH texture of the key's group / instance; null when it is missing
     ILotRetainingWallTextureBinding* CreateTexture(const SC4TextureBindingKey& key) override {
-        const std::uint32_t id = FshTextureId(key.group, key.instance);
+        auto texture = std::make_unique<WallTexture>(key);
+        const std::uint32_t id = texture->TextureId();
         if (Trace()) std::fprintf(stderr, "walls: texture %08x/%08x -> %u\n", key.group, key.instance, id);
-        return id ? new WallTexture(id) : nullptr;
+        return id ? texture.release() : nullptr;
     }
 } g_wallTextures;
 
@@ -231,20 +233,21 @@ public:
 // ---- the foundation model's services (sc4::IFoundationModelHost) ------------------------------------------------------------
 class FoundationTexture final : public IFoundationTextureBinding {
 public:
-    explicit FoundationTexture(std::uint32_t id) : id_(id) {}
-    std::uint32_t TextureId() const override { return id_; }
+    explicit FoundationTexture(std::uint32_t instance) : texture_(0x1abe787d, instance) {}
+    std::uint32_t TextureId() const override { return texture_.Id(); }
     void Release() override { delete this; }
 private:
-    std::uint32_t id_;
+    FshTextureRef texture_;
 };
 
 class FoundationModelHost final : public IFoundationModelHost {
 public:
     // cS3DTextureBindingFactory::GetBinding(instance): {0x7ab50e44, 0x1abe787d, instance}
     IFoundationTextureBinding* GetBinding(std::uint32_t instance) override {
-        const std::uint32_t id = FshTextureId(0x1abe787d, instance);
+        auto texture = std::make_unique<FoundationTexture>(instance);
+        const std::uint32_t id = texture->TextureId();
         if (Trace()) std::fprintf(stderr, "foundations: texture %08x -> %u\n", instance, id);
-        return id ? new FoundationTexture(id) : nullptr;
+        return id ? texture.release() : nullptr;
     }
     void VisibleEdges(int& edgeA, int& edgeB) override {
         cSC43DRender* render = CityRenderer();

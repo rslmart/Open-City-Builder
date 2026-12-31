@@ -1446,9 +1446,9 @@ bool cSC4TrafficAutomaton::StartTrip(ITrafficAutomatonOccupant* occupant, std::u
     if (points->size() < 2) return false;
     SetPath(occupant, foundKey, points, best);
     if (map) {
-        std::uint32_t* laneTick = map->GetLaneTick(occupant, populateLayer_, type, static_cast<std::uint8_t>(key >> 8),
+        float* laneTick = map->GetLaneTick(occupant, populateLayer_, type, static_cast<std::uint8_t>(key >> 8),
                                                    static_cast<std::uint8_t>(key));
-        if (laneTick) *laneTick = 0;
+        *laneTick = 0.0f;
     }
     return true;
 }

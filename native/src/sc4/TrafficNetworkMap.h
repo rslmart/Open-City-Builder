@@ -187,7 +187,7 @@ public:
     virtual std::uint32_t Release() = 0;
     virtual bool IsRemoved() = 0;                     // 0x2e0
     virtual std::uint32_t GetLane() = 0;              // 0x478
-    virtual std::uint32_t PathTypeWord() const = 0;   // +0x308
+    virtual std::uint32_t PathTypeWord() const = 0;   // +0x308 (Windows +0x1e4): the populate layer
     virtual bool IsTrain() const { return false; }    // 0x4a0 (i386 0x250): the manager keeps trains apart when it spawns one
     // i386 vslot 0x18 cSC4Automaton::AsOccupant: the occupant a removal message names (null for map-only fakes).
     virtual cISC4Occupant* MapOccupantOfAutomaton() { return nullptr; }
@@ -262,19 +262,19 @@ void SetDefaultTrafficNetworkMapHost(ITrafficNetworkMapHost* host);
 
 // ---- data -----------------------------------------------------------------------------------------
 struct TrafficLaneTick {
-    std::uint32_t key = 0;   // +0: lane (bits 0..7) | entry edge (8..15) | path type (24..27)
-    std::uint32_t laneTick = 0;      // +4
-    std::uint32_t autosPerSecond = 0;   // +8
-    std::uint32_t automataCount = 0;    // +0xc
+    std::uint32_t key = 0;          // +0: exit edge (bits 0..7) | entry edge (8..15) | path type (24..27)
+    float laneTick = 0.0f;          // +4: seconds since the last automaton started here
+    float autosPerSecond = 0.0f;    // +8: the count, smoothed
+    std::uint16_t automataCount = 0;   // +0xc
 };
 struct TrafficFrequency {
-    std::uint32_t key = 0;   // +0
-    std::uint32_t automataCount = 0;   // +4
-    std::uint32_t autosPerSecond = 0;  // +8
+    std::uint32_t key = 0;          // +0: the path type
+    float autosPerSecond = 0.0f;    // +4: the count, smoothed
+    std::uint16_t automataCount = 0;   // +8
 };
 struct TrafficTileInfo {
     ITrafficNetworkMapOccupant* occupant = nullptr;             // +0x00 counted
-    std::vector<std::vector<TrafficLaneTick>> laneTicks;         // +0x08
+    std::vector<std::vector<TrafficLaneTick>> laneTicks;         // +0x08, one list per populate layer
     std::vector<TrafficFrequency> frequencies;                  // +0x20
     std::list<ITrafficNetworkMapAutomaton*> automata;           // +0x38 (+0x48 size)
     std::uint32_t roadMask = 0;                                 // +0x50
@@ -390,16 +390,18 @@ public:
     bool CheckCellOccupancy(int cellX, int cellZ, std::uint8_t edge, TrafficTileInfo* tile);   // 0x10029cc22
     void WalkNeighborOccupancy(ITrafficNetworkMapOccupant* occupant, std::uint8_t edge, std::uint8_t depth,
                                std::uint16_t& occupancy);   // 0x10029cdbc
-    std::uint32_t* GetLaneTick(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer, std::uint32_t pathType,
+    TrafficLaneTick* LaneRecord(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer, std::uint32_t key);
+    TrafficFrequency* TypeRecord(ITrafficNetworkMapOccupant* occupant, std::uint32_t pathType);
+    float* GetLaneTick(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer, std::uint32_t pathType,
                                std::uint8_t a, std::uint8_t b);   // 0x10029dc54
-    std::uint32_t* GetAutosPerSecond(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer, std::uint32_t pathType,
+    float* GetAutosPerSecond(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer, std::uint32_t pathType,
                                       std::uint8_t a, std::uint8_t b);   // 0x10029de12
-    std::uint32_t* GetAutomataCount(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer, std::uint32_t pathType,
+    std::uint16_t* GetAutomataCount(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer, std::uint32_t pathType,
                                     std::uint8_t a, std::uint8_t b);   // 0x10029df44
-    std::uint32_t* GetAutomataCount(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer, std::uint32_t key);   // 0x10029df60
+    std::uint16_t* GetAutomataCount(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer, std::uint32_t key);   // 0x10029df60
     std::uint32_t GetAutomataCountForLane(ITrafficNetworkMapOccupant* occupant, std::uint32_t lane);   // 0x10029e082
-    std::uint32_t* GetAutomataCount(ITrafficNetworkMapOccupant* occupant, std::uint32_t pathType);   // 0x10029e104
-    std::uint32_t* GetAutosPerSecond(ITrafficNetworkMapOccupant* occupant, std::uint32_t pathType);   // 0x10029e1a8
+    std::uint16_t* GetAutomataCount(ITrafficNetworkMapOccupant* occupant, std::uint32_t pathType);   // 0x10029e104
+    float* GetAutosPerSecond(ITrafficNetworkMapOccupant* occupant, std::uint32_t pathType);   // 0x10029e1a8
     int ChooseWeightedEdge(const float* weights, std::uint8_t* edges);   // 0x10029e24c
     bool EnterNetwork(ITrafficNetworkMapAutomaton* automaton, ITrafficNetworkMapOccupant* occupant);   // 0x10029e74a
     bool ExitNetwork(ITrafficNetworkMapAutomaton* automaton, ITrafficNetworkMapOccupant* occupant, std::uint32_t lane);   // 0x10029e862
@@ -488,7 +490,7 @@ private:
     const TrafficIntersectionArray* FindIntersection(ITrafficNetworkMapOccupant* occupant) const;
     TrafficTrainJunctionArray* FindTrainJunction(ITrafficNetworkMapOccupant* occupant);
     const TrafficTrainJunctionArray* FindTrainJunction(ITrafficNetworkMapOccupant* occupant) const;
-    static std::size_t PathTypeIndex(std::uint32_t pathType);
+    static std::size_t LayerIndex(std::uint32_t layer);
     static std::uint16_t FloatToUShort(float value);
     static void AddOccupantRef(ITrafficNetworkMapOccupant* occupant);
     static void ReleaseOccupant(ITrafficNetworkMapOccupant* occupant);

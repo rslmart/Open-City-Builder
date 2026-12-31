@@ -984,10 +984,7 @@ public:
     // SL::ATM()->AddTickableObject(target, 0xff): the animation ticks (0x86ad10ee) reach the target
     void RegisterInputControlTarget(cIGZMessageTarget2* target) override { if (cIGZMessageServer2* atm = AnimationTickServerView()) atm->AddNotification(target, 0xff); }
     void UnregisterInputControlTarget(cIGZMessageTarget2* target) override { if (cIGZMessageServer2* atm = AnimationTickServerView()) atm->RemoveNotification(target, 0xff); }
-    cISC4PathFinder* PathFinder() override {   // spTrafficSim CreatePathFinder: a new finder, one reference, the caller's
-        cSC4TrafficSimulator* traffic = Traffic();
-        return traffic ? traffic->CreatePathFinder() : nullptr;
-    }
+    cISC4PathFinder* CreatePathFinder() override { cSC4TrafficSimulator* traffic = Traffic(); return traffic ? traffic->CreatePathFinder() : nullptr; }
     int FindPath(cISC4PathFinder* pathFinder) override { return pathFinder ? pathFinder->FindPath() : 0; }
     cIGZUnknown* Clock() override { return Component(CityComponent::Clock24Hour); }
     IMySimDispatchVehicleView* DispatchVehicleView() override {   // spDispatchManager GetDispatchVehicleView

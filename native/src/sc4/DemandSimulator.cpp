@@ -298,6 +298,9 @@ bool cSC4DemandSimulator::Init() {
     DoDemandIndexLinks();
     if (std::getenv("SC4_DEMANDDEBUG")) std::fprintf(stderr, "demand: init %zu exemplar keys, %zu demands\n", keys.size(), demands_.size());
     if (std::getenv("SC4_DEMANDDEBUG")) {
+        const auto jobMix = links_.equal_range(0x4401);   // high-tech industry's links
+        for (auto it = jobMix.first; it != jobMix.second; ++it)
+            std::fprintf(stderr, "demand: link 04401 %08x -> %05x %g\n", it->second.type, it->second.targetId, it->second.percent);
         int unset = 0;
         for (const auto& [id, d] : demands_) if (d && d->QueryActiveDemandMax() > 1e30f) ++unset;
         std::fprintf(stderr, "demand: %d demands without an active maximum\n", unset);

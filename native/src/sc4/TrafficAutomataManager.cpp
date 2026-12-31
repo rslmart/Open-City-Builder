@@ -839,7 +839,7 @@ void cSC4TrafficAutomataManager::PopulateNetworkOccupant(ITrafficNetworkMapOccup
         const int travelType = kTravelTypeForPathType[pathType];
         const int networkType = ChooseNetworkTypeForPathType(occupant, pathType);
         if (travelType < 0 || networkType == -1) continue;
-        float& smoothed = network->OccupantPathDensity(occupant, 0, pathType);
+        float& smoothed = network->OccupantAutosPerSecond(occupant, pathType);
         smoothed = (static_cast<float>(network->OccupantAutomataCount(occupant, pathType)) * w + smoothed) / (w + 1.0f);
         struct LayerWeights { PopulateLayer layer; float weights[4][4]; float sum; };
         std::vector<LayerWeights> layers;
@@ -917,7 +917,7 @@ void cSC4TrafficAutomataManager::PopulateNetworkOccupant(ITrafficNetworkMapOccup
 // The train layers (4, 5, 6, 9, 10) spawn nothing while any train is on a tile within two cells of the occupant (both entry
 // points), and a train that MaybeSpawnAutomaton makes is told how many cars to pull: one per `f21a50` of the edge's density,
 // within its kind's range. SpawnAutomaton makes nothing near the automaton the camera follows. Layers 7 and 8 get a random
-// cell lifespan. The accumulator is never reset (as in the original's code).
+// cell lifespan. A trip that starts on the edge sets the accumulator back to zero (StartTrip).
 bool cSC4TrafficAutomataManager::SpawnOnEdge(ITrafficNetworkMapOccupant* occupant, PopulateLayer layer, std::uint8_t entry,
                                              std::uint8_t exit, bool gated, float elapsedSeconds, double density, float weight) {
     ITrafficAutomataManagerHost* host = TrafficHostOrGlobal();
@@ -1222,26 +1222,25 @@ void cSC4TrafficAutomataManager::ChooseRandomModel(std::uint32_t group, ITraffic
 
 // ---- automaton registry -------------------------------------------------------------------------------------------------
 void cSC4TrafficAutomataManager::RecalculateLeaders(ITrafficAutomataAutomaton* automaton) {
-    // 0x100115ac0: every automaton that followed `automaton` re-runs its FindLeader.
-    // Port: nothing to find when nothing follows it.
-    if (!automaton || !automaton->HasFollowers()) return;
+    // Windows 0x0054fbc0: every automaton that followed `automaton` looks for its own new leader. Only the address of
+    // `automaton` counts: RemoveAutomaton passes one that may be gone already.
     ITrafficAutomataManagerHost* host = TrafficHostOrGlobal();
-    if (!host) return;
+    if (!automaton || !host) return;
     for (IAutomataAutomaton* candidate : Automata()) {
         ITrafficAutomataAutomaton* traffic = host->AsTrafficAutomaton(candidate);
         if (!traffic) continue;
         if (traffic->Leader() != automaton) continue;
-        traffic->SetLeader(automaton->FindLeader());
+        traffic->SetLeader(traffic->FindLeader());
     }
 }
 
 bool cSC4TrafficAutomataManager::RemoveAutomaton(IAutomataAutomaton* automaton, bool force) {
-    // 0x1001159c4
-    if (automaton) automaton->AddRef();   // a forced removal can drop the last reference before the leaders are redone
-    const bool result = cSC4AutomataManager::RemoveAutomaton(automaton, force);
+    // Windows 0x0054d690. The removal can delete the automaton, so its traffic view is taken first.
     ITrafficAutomataManagerHost* host = TrafficHostOrGlobal();
-    if (host) RecalculateLeaders(host->AsTrafficAutomaton(automaton));
-    if (automaton) automaton->Release();
+    ITrafficAutomataAutomaton* removed = host ? host->AsTrafficAutomaton(automaton) : nullptr;
+    const bool followed = removed && removed->HasFollowers();   // port: with none, the list of automata is not walked
+    const bool result = cSC4AutomataManager::RemoveAutomaton(automaton, force);
+    if (followed) RecalculateLeaders(removed);
     return result;
 }
 

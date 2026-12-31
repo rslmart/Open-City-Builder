@@ -138,10 +138,6 @@ const FakePathFinder::Call* FindCall(const FakePathFinder& pf, const char* name)
 }
 
 struct Host : ITrafficHost {
-    // a lot-state message's lot: the copy the message carries, and the city's lot (null once the city deleted it)
-    FakeLot* messageLot = nullptr;
-    FakeLot* cityLot = nullptr;
-    ITrafficLot* LotFromMessage(cIGZUnknown*, bool leaving) override { return leaving ? messageLot : cityLot; }
     // the station budget items a lot's building answers for (purpose -> cost) and what the simulator did with them
     std::map<std::uint32_t, std::int64_t> budgetItems;
     std::vector<std::pair<char, std::uint32_t>> budgetCalls;
@@ -158,6 +154,10 @@ struct Host : ITrafficHost {
         if (it != budgetItems.end()) budgetCalls.push_back({'-', purpose});
         return it != budgetItems.end();
     }
+    // a lot state message: the lot it carries and the lot the city has there
+    ITrafficLot* messageLot = nullptr;
+    ITrafficLot* cityLot = nullptr;
+    ITrafficLot* LotFromMessage(cIGZUnknown*, bool copy) override { return copy ? messageLot : cityLot; }
     std::map<std::uint32_t, std::uint32_t> history;
     void RecordHistory(std::uint32_t id, std::uint32_t value) override { history[id] = value; }
     int cellsX = 0, cellsZ = 0;
@@ -3047,6 +3047,22 @@ int main() {
             CHECK(ferries.StrikeEligible() == before);
             CHECK(fh.budgetCalls.size() == 2 && fh.budgetCalls[0] == std::make_pair('-', sc4::kBudgetPurposeTransitStation) &&
                   fh.budgetCalls[1] == std::make_pair('-', sc4::kBudgetPurposeTransitOther));
+            // the same through the lot state message, for a lot that is gone from the city when the message arrives
+            fh.budgetCalls.clear();
+            fh.messageLot = fh.cityLot = &lotC;
+            cRZMessage2Standard state;
+            state.SetType(0xe8bda2e7);
+            state.SetData1(1);
+            state.SetData2(3);
+            ferries.DoMessage(&state);
+            CHECK(ferries.StrikeEligible() == before + 120);
+            fh.cityLot = nullptr;
+            state.SetData1(3);
+            state.SetData2(0);
+            ferries.DoMessage(&state);
+            CHECK(ferries.StrikeEligible() == before);
+            CHECK(!fh.budgetCalls.empty() && fh.budgetCalls.back().first == '-');
+            fh.messageLot = nullptr;
             fh.budgetItems.clear();
         }
         // a lot without all three markers is no terminal; a car ferry (type 1) carries Walk and Car

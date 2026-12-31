@@ -154,7 +154,7 @@ private:
 // cS3DTextureBinding: the driver texture of one FSH.
 class Texture final : public IConstructionTexture {
 public:
-    explicit Texture(std::int32_t id) : id_(id) {}
+    explicit Texture(const cGZPersistResourceKey& key) : texture_(key.group, key.instance) {}
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return ++refs_; }
     std::uint32_t Release() override {
@@ -162,9 +162,9 @@ public:
         delete this;
         return 0;
     }
-    std::int32_t TextureId() const override { return id_; }
+    std::int32_t TextureId() const override { return static_cast<std::int32_t>(texture_.Id()); }
 private:
-    std::int32_t id_;
+    FshTextureRef texture_;
     std::uint32_t refs_ = 1;
 };
 
@@ -264,7 +264,7 @@ public:
         return ok ? instance : nullptr;
     }
     IConstructionTexture* CreateTextureBinding(const cGZPersistResourceKey& key) override {
-        return new Texture(static_cast<std::int32_t>(FshTextureId(key.group, key.instance)));
+        return new Texture(key);
     }
     const sc4::PropProfile* PropProfile(std::uint32_t type) override { cSC4PropManager* p = Props(); return p ? p->GetPropProfilePtr(type) : nullptr; }
     bool CreateProp(std::uint32_t type, IConstructionProp** out) override {

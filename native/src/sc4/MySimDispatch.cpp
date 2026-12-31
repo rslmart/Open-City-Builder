@@ -184,7 +184,7 @@ bool cSC4MySimDispatch::Init() {
             server->AddNotification(this, kMySimDispatchMsgView2);
         }
         host->RegisterInputControlTarget(this);
-        pathFinder_ = host->PathFinder();   // Windows 0x00433eb0: each dispatch has a finder of its own
+        pathFinder_ = host->CreatePathFinder();   // Windows 0x00433f42: one of its own for every dispatch
     }
     if (!initPending_) {
         if (host) {

@@ -173,9 +173,9 @@ public:
     // targets); out entries are AddRef'd by the callee.
     virtual bool GetResponseOccupants(cISC4Occupant* occupant, int maxCells, int minCells,
                                       std::uint32_t mask, std::vector<ITrafficNetworkMapOccupant*>& out) = 0;
-    // 0xa0: the per-occupant rolling automata count that PopulateNetworkOccupant(0x2a0) ages and reads.
-    virtual float& OccupantPathDensity(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer,
-                                       std::uint32_t pathType) = 0;
+    // The smoothed automata count of a path type (Windows map vslot 0x50) that PopulateNetworkOccupant ages and reads. It lives in
+    // the piece's tile record.
+    virtual float& OccupantAutosPerSecond(ITrafficNetworkMapOccupant* occupant, std::uint32_t pathType) = 0;
     // MaybeSpawnAutomaton's neighbors: 0x4c the spawn accumulator (seconds) of one layer / path type / entry / exit of the
     // occupant, 0x5c the automata on one lane key; and the occupant's path info (cISC4PathInfo 0x30 lane count, 0x10 the path of
     // a key: its first point is where the automaton starts). Port seams with neutral defaults.

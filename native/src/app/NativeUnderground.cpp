@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <list>
+#include <memory>
 #include <vector>
 
 #include "app/NativeCity.h"
@@ -143,11 +144,12 @@ private:
 // cS3DTextureBinding as the pieces use it: the first word is the texture id (here the renderer's FSH texture).
 class TextureBinding final : public IUndergroundTextureBinding {
 public:
-    explicit TextureBinding(std::uint32_t id) : id_(id) {}
+    TextureBinding(std::uint32_t group, std::uint32_t instance) : texture_(group, instance), id_(texture_.Id()) {}
     const std::uint32_t* TextureIds() override { return &id_; }
     void Release() override { delete this; }
 
 private:
+    FshTextureRef texture_;
     std::uint32_t id_;
 };
 
@@ -157,8 +159,9 @@ public:
     // The texture binding factory (service 0xfac0e219) with key {0x7ab50e44, group, instance}: null when the game data
     // has no such texture.
     IUndergroundTextureBinding* CreateTextureBinding(std::uint32_t group, std::uint32_t instance) override {
-        const std::uint32_t id = instance ? FshTextureId(group, instance) : 0;
-        return id ? new TextureBinding(id) : nullptr;
+        if (!instance) return nullptr;
+        auto binding = std::make_unique<TextureBinding>(group, instance);
+        return *binding->TextureIds() ? binding.release() : nullptr;
     }
     void PositionToCell(float x, float z, int& cellX, int& cellZ) override {   // SL::spCity vslot 0x2f8
         if (cSC4City* city = HostCity()) {

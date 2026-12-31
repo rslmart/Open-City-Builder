@@ -577,22 +577,25 @@ int main() {
     CHECK(map.TrainJunctions().empty());
 
     // ---- volume / congestion counters ----
-    std::uint32_t* laneTick = map.GetLaneTick(&street, 0, 4, 2, 7);
+    float* laneTick = map.GetLaneTick(&street, 0, 4, 2, 7);
     CHECK(laneTick != nullptr);
-    CHECK(*laneTick == 0);
-    *laneTick = 5;
+    CHECK(*laneTick == 0.0f);
+    *laneTick = 0.25f;   // a fraction of a second is kept
     CHECK(map.GetLaneTick(&street, 0, 4, 2, 7) == laneTick);
     CHECK(*map.GetAutosPerSecond(&street, 0, 4, 2, 7) == 0);
-    std::uint32_t* automataCount = map.GetAutomataCount(&street, 0, 4, 2, 7);
+    std::uint16_t* automataCount = map.GetAutomataCount(&street, 0, 4, 2, 7);
     *automataCount = 3;
     CHECK(*map.GetAutomataCount(&street, 0, (4u << 24) | (2u << 8) | 7u) == 3);
+    CHECK(*map.GetAutomataCount(&street, 0, (4u << 24) | (1u << 16) | (2u << 8) | 7u) == 3);   // the lanes share one count
+    CHECK(*map.GetAutomataCount(&street, 3, (4u << 24) | (2u << 8) | 7u) == 0);                // each layer has its own
+    CHECK(*map.GetLaneTick(&street, 0, 4, 2, 7) == 0.25f);
 
     FakeAutomaton automaton;
     automaton.lane = (4u << 24) | 3u;
     automaton.pathType = 2;
     CHECK(map.EnterNetwork(&automaton, &street));
     CHECK(automaton.refs == 2);
-    CHECK(*map.GetAutomataCount(&street, 0, automaton.lane) == 1);
+    CHECK(*map.GetAutomataCount(&street, automaton.pathType, automaton.lane) == 1);
     CHECK(map.GetAutomataCountForLane(&street, automaton.lane) == 1);
     CHECK(!map.EnterNetwork(&automaton, &street));   // already in the list
     // A later arrival goes in front of the earlier one: FindLeaderInTile scans from an automaton towards the end of the
@@ -609,7 +612,7 @@ int main() {
     CHECK(map.ExitNetwork(&later, &street, later.lane));
     CHECK(map.ExitNetwork(&automaton, &street, automaton.lane));
     CHECK(automaton.refs == 1);
-    CHECK(*map.GetAutomataCount(&street, 0, automaton.lane) == 0);
+    CHECK(*map.GetAutomataCount(&street, automaton.pathType, automaton.lane) == 0);
 
     // ---- occupancy from neighbouring buildings ----
     FakeLot lot;
@@ -625,12 +628,12 @@ int main() {
     map.UpdateNetworkOccupancyInfo(&street, streetTile);
     CHECK(streetTile->edgeOccupancy[0] == 7);
 
-    // the aggregate frequency table has one slot per packed key; the two getters share the entry
-    std::uint32_t* aggregate = map.GetAutomataCount(&street, 7);
+    // the per-type table has one entry per path type; the two getters share it
+    std::uint16_t* aggregate = map.GetAutomataCount(&street, 7);
     CHECK(aggregate != nullptr && *aggregate == 0);
     *aggregate = 2;
     CHECK(map.GetAutomataCount(&street, 7) == aggregate);
-    std::uint32_t* autos = map.GetAutosPerSecond(&street, 7);
+    float* autos = map.GetAutosPerSecond(&street, 7);
     CHECK(autos != nullptr && *autos == 0);
     CHECK(map.GetAutosPerSecond(&street, 7) == autos);
     // a path type outside 1..12 is clamped to slot 0 (kept quirk)
@@ -802,9 +805,9 @@ int main() {
         CHECK(tileA && tileB);
         if (tileA && tileB) {
             tileA->laneTicks.resize(2);
-            tileA->laneTicks[1].push_back(TrafficLaneTick{0x01000102u, 37u, 0u, 0u});
-            tileA->frequencies.push_back(TrafficFrequency{0x01000001u, 5u, 3u});
-            tileB->frequencies.push_back(TrafficFrequency{0x03000002u, 2u, 9u});
+            tileA->laneTicks[1].push_back(TrafficLaneTick{0x01000102u, 37.5f, 0.0f, 0});
+            tileA->frequencies.push_back(TrafficFrequency{1u, 5.5f, 3});
+            tileB->frequencies.push_back(TrafficFrequency{3u, 2.0f, 9});
             tileB->roadMask = 0x5u;
             tileB->occupancyMask = 0xau;
             tileB->buildingMask = 0x3u;
@@ -912,9 +915,9 @@ int main() {
         CHECK(back.GetTileInfoAtCell(4, 2) && back.GetTileInfoAtCell(4, 2)->occupant == &pieceC);
         if (readA && readB) {
             CHECK(readA->laneTicks.size() == 2 && readA->laneTicks[1].size() == 1 && readA->laneTicks[1][0].key == 0x01000102u &&
-                  readA->laneTicks[1][0].laneTick == 37u);
-            CHECK(readA->frequencies.size() == 1 && readA->frequencies[0].key == 0x01000001u &&
-                  readA->frequencies[0].automataCount == 5u && readA->frequencies[0].autosPerSecond == 3u);
+                  readA->laneTicks[1][0].laneTick == 37.5f);
+            CHECK(readA->frequencies.size() == 1 && readA->frequencies[0].key == 1u &&
+                  readA->frequencies[0].autosPerSecond == 5.5f && readA->frequencies[0].automataCount == 3);
             CHECK(readB->roadMask == 0x5u && readB->occupancyMask == 0xau && readB->buildingMask == 0x3u);
             CHECK(readB->edgeOccupancy[2] == 17 && readB->distribution[1][3] == 4242);
         }

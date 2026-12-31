@@ -725,76 +725,71 @@ void cSC4TrafficNetworkMap::UpdateNetworkOccupancyInfo(ITrafficNetworkMapOccupan
     }
 }
 
-std::size_t cSC4TrafficNetworkMap::PathTypeIndex(std::uint32_t pathType) {
-    // Quirk: every path type outside 1..12 maps to slot 0.
-    return (pathType - 1u < 12u) ? pathType - 1u : 0u;
+std::size_t cSC4TrafficNetworkMap::LayerIndex(std::uint32_t layer) {
+    // Quirk: every layer outside 1..12 maps to slot 0.
+    return (layer - 1u < 12u) ? layer - 1u : 0u;
 }
 
-// 0x10029dc54
-std::uint32_t* cSC4TrafficNetworkMap::GetLaneTick(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer,
-                                                  std::uint32_t pathType, std::uint8_t a, std::uint8_t b) {
+// The shared body of Windows 0x004b4af0, 0x004b4bf0 and 0x004b4cf0: the record of an edge pair in the layer's list, made when
+// missing. A piece without a tile gets a blank record.
+TrafficLaneTick* cSC4TrafficNetworkMap::LaneRecord(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer, std::uint32_t key) {
     TrafficTileInfo* tile = GetTileInfoByNetwork(occupant);
     if (!tile) {
-        static std::uint32_t badResult = 0;
-        return &badResult;
+        static TrafficLaneTick none;
+        none = TrafficLaneTick{};
+        return &none;
     }
-    const std::size_t index = PathTypeIndex(pathType);
-    const std::uint32_t key = static_cast<std::uint32_t>(b) | (static_cast<std::uint32_t>(a) << 8) |
-                              (pathType << 24);
-    (void)layer;
+    const std::size_t index = LayerIndex(layer);
     if (tile->laneTicks.size() <= index) tile->laneTicks.resize(index + 1);
     std::vector<TrafficLaneTick>& entries = tile->laneTicks[index];
-    for (TrafficLaneTick& entry : entries) {
-        if (entry.key == key) return &entry.laneTick;
-    }
-    entries.push_back(TrafficLaneTick{key, 0, 0, 0});
-    return &entries.back().laneTick;
+    for (TrafficLaneTick& entry : entries)
+        if (entry.key == key) return &entry;
+    entries.push_back(TrafficLaneTick{key});
+    return &entries.back();
 }
 
-// 0x10029de12
-std::uint32_t* cSC4TrafficNetworkMap::GetAutosPerSecond(ITrafficNetworkMapOccupant* occupant,
-                                                        std::uint32_t layer, std::uint32_t pathType,
-                                                        std::uint8_t a, std::uint8_t b) {
+// The shared body of Windows 0x004b28c0 and 0x004b2970: the record of a path type.
+TrafficFrequency* cSC4TrafficNetworkMap::TypeRecord(ITrafficNetworkMapOccupant* occupant, std::uint32_t pathType) {
     TrafficTileInfo* tile = GetTileInfoByNetwork(occupant);
     if (!tile) {
-        static std::uint32_t badResult = 0;
-        return &badResult;
+        static TrafficFrequency none;
+        none = TrafficFrequency{};
+        return &none;
     }
-    const std::size_t index = PathTypeIndex(pathType);
-    const std::uint32_t key = static_cast<std::uint32_t>(b) | (static_cast<std::uint32_t>(a) << 8) |
-                              (pathType << 24);
-    (void)layer;
-    if (tile->laneTicks.size() <= index) tile->laneTicks.resize(index + 1);
-    std::vector<TrafficLaneTick>& entries = tile->laneTicks[index];
-    for (TrafficLaneTick& entry : entries) {
-        if (entry.key == key) return &entry.autosPerSecond;
-    }
-    entries.push_back(TrafficLaneTick{key, 0, 0, 0});
-    return &entries.back().autosPerSecond;
+    for (TrafficFrequency& entry : tile->frequencies)
+        if (entry.key == pathType) return &entry;
+    tile->frequencies.push_back(TrafficFrequency{pathType});
+    return &tile->frequencies.back();
 }
 
-// 0x10029df44 — a forwarder: key = path type << 24 | a << 8 | b, then the frequency-table lookup.
-std::uint32_t* cSC4TrafficNetworkMap::GetAutomataCount(ITrafficNetworkMapOccupant* occupant,
-                                                       std::uint32_t layer, std::uint32_t pathType,
-                                                       std::uint8_t a, std::uint8_t b) {
-    const std::uint32_t key = (pathType << 24) | (static_cast<std::uint32_t>(a) << 8) | b;
-    return GetAutomataCount(occupant, layer, key);
+namespace {
+std::uint32_t EdgeKey(std::uint32_t pathType, std::uint8_t a, std::uint8_t b) {
+    return (pathType << 24) | (static_cast<std::uint32_t>(a) << 8) | b;
+}
+}  // namespace
+
+// Windows 0x004b4af0
+float* cSC4TrafficNetworkMap::GetLaneTick(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer, std::uint32_t pathType,
+                                          std::uint8_t a, std::uint8_t b) {
+    return &LaneRecord(occupant, layer, EdgeKey(pathType, a, b))->laneTick;
 }
 
-// 0x10029df60
-std::uint32_t* cSC4TrafficNetworkMap::GetAutomataCount(ITrafficNetworkMapOccupant* occupant,
-                                                       std::uint32_t layer, std::uint32_t key) {
-    (void)layer;
-    TrafficTileInfo* tile = GetTileInfoByNetwork(occupant);
-    if (!tile) {
-        static std::uint32_t badResult = 0;
-        return &badResult;
-    }
-    for (TrafficFrequency& entry : tile->frequencies) {
-        if (entry.key == key) return &entry.automataCount;
-    }
-    tile->frequencies.push_back(TrafficFrequency{key, 0, 0});
-    return &tile->frequencies.back().automataCount;
+// Windows 0x004b4bf0
+float* cSC4TrafficNetworkMap::GetAutosPerSecond(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer,
+                                                std::uint32_t pathType, std::uint8_t a, std::uint8_t b) {
+    return &LaneRecord(occupant, layer, EdgeKey(pathType, a, b))->autosPerSecond;
+}
+
+// Windows 0x004ae1d0, a forwarder
+std::uint16_t* cSC4TrafficNetworkMap::GetAutomataCount(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer,
+                                                       std::uint32_t pathType, std::uint8_t a, std::uint8_t b) {
+    return GetAutomataCount(occupant, layer, EdgeKey(pathType, a, b));
+}
+
+// Windows 0x004b4cf0: the lanes of an edge pair share one count (the key's lane bits are dropped).
+std::uint16_t* cSC4TrafficNetworkMap::GetAutomataCount(ITrafficNetworkMapOccupant* occupant, std::uint32_t layer,
+                                                       std::uint32_t key) {
+    return &LaneRecord(occupant, layer, key & 0xff00ffffu)->automataCount;
 }
 
 // 0x10029e082
@@ -810,34 +805,14 @@ std::uint32_t cSC4TrafficNetworkMap::GetAutomataCountForLane(ITrafficNetworkMapO
     return count;
 }
 
-// 0x10029e104
-std::uint32_t* cSC4TrafficNetworkMap::GetAutomataCount(ITrafficNetworkMapOccupant* occupant,
-                                                       std::uint32_t pathType) {
-    TrafficTileInfo* tile = GetTileInfoByNetwork(occupant);
-    if (!tile) {
-        static std::uint32_t badResult = 0;
-        return &badResult;
-    }
-    for (TrafficFrequency& entry : tile->frequencies) {
-        if (entry.key == pathType) return &entry.automataCount;
-    }
-    tile->frequencies.push_back(TrafficFrequency{pathType, 0, 0});
-    return &tile->frequencies.back().automataCount;
+// Windows 0x004b28c0
+std::uint16_t* cSC4TrafficNetworkMap::GetAutomataCount(ITrafficNetworkMapOccupant* occupant, std::uint32_t pathType) {
+    return &TypeRecord(occupant, pathType)->automataCount;
 }
 
-// 0x10029e1a8
-std::uint32_t* cSC4TrafficNetworkMap::GetAutosPerSecond(ITrafficNetworkMapOccupant* occupant,
-                                                        std::uint32_t pathType) {
-    TrafficTileInfo* tile = GetTileInfoByNetwork(occupant);
-    if (!tile) {
-        static std::uint32_t badResult = 0;
-        return &badResult;
-    }
-    for (TrafficFrequency& entry : tile->frequencies) {
-        if (entry.key == pathType) return &entry.autosPerSecond;
-    }
-    tile->frequencies.push_back(TrafficFrequency{pathType, 0, 0});
-    return &tile->frequencies.back().autosPerSecond;
+// Windows 0x004b2970
+float* cSC4TrafficNetworkMap::GetAutosPerSecond(ITrafficNetworkMapOccupant* occupant, std::uint32_t pathType) {
+    return &TypeRecord(occupant, pathType)->autosPerSecond;
 }
 
 // 0x10029e24c
@@ -889,10 +864,10 @@ bool cSC4TrafficNetworkMap::EnterNetwork(ITrafficNetworkMapAutomaton* automaton,
     // from an automaton towards the end, i.e. over the ones that entered the tile before it and are ahead of it.
     tile->automata.push_front(automaton);
     const std::uint32_t lane = automaton->GetLane();
-    std::uint32_t* aggregate = GetAutomataCount(occupant, automaton->PathTypeWord(), lane);
-    *aggregate += 1;
-    std::uint32_t* byType = GetAutomataCount(occupant, (lane >> 24) & 0xf);
-    *byType += 1;
+    std::uint16_t* aggregate = GetAutomataCount(occupant, automaton->PathTypeWord(), lane);
+    if (*aggregate != 0xffff) *aggregate += 1;
+    std::uint16_t* byType = GetAutomataCount(occupant, (lane >> 24) & 0xf);
+    if (*byType != 0xffff) *byType += 1;
     return true;
 }
 
@@ -906,9 +881,9 @@ bool cSC4TrafficNetworkMap::ExitNetwork(ITrafficNetworkMapAutomaton* automaton,
     for (auto it = tile->automata.begin(); it != tile->automata.end(); ++it) {
         if (*it != automaton) continue;
         tile->automata.erase(it);
-        std::uint32_t* aggregate = GetAutomataCount(occupant, automaton->PathTypeWord(), lane);
+        std::uint16_t* aggregate = GetAutomataCount(occupant, automaton->PathTypeWord(), lane);
         if (*aggregate != 0) *aggregate -= 1;
-        std::uint32_t* byType = GetAutomataCount(occupant, (lane >> 24) & 0xf);
+        std::uint16_t* byType = GetAutomataCount(occupant, (lane >> 24) & 0xf);
         if (*byType != 0) *byType -= 1;
         automaton->Release();
         removed = true;
@@ -1950,7 +1925,7 @@ bool cSC4TrafficNetworkMap::Write(cIGZOStream& stream) const {
                 stream.SetUint32(static_cast<std::uint32_t>(entries.size()));
                 for (const TrafficLaneTick& entry : entries) {
                     stream.SetUint32(entry.key);
-                    stream.SetFloat32(static_cast<float>(entry.laneTick));
+                    stream.SetFloat32(entry.laneTick);
                 }
             }
             WriteAutomata(stream, tile->automata);
@@ -1966,8 +1941,8 @@ bool cSC4TrafficNetworkMap::Write(cIGZOStream& stream) const {
             stream.SetUint32(static_cast<std::uint32_t>(tile->frequencies.size()));
             for (const TrafficFrequency& entry : tile->frequencies) {
                 stream.SetSint32(static_cast<std::int32_t>(entry.key));
-                stream.SetFloat32(static_cast<float>(entry.automataCount));
-                stream.SetUint16(static_cast<std::uint16_t>(entry.autosPerSecond));
+                stream.SetFloat32(entry.autosPerSecond);
+                stream.SetUint16(entry.automataCount);
             }
         }
     }
@@ -2087,10 +2062,8 @@ bool cSC4TrafficNetworkMap::Read(cIGZIStream& stream) {
             if (entries > kMaxStreamedList) return fail(version);
             for (std::uint32_t e = 0; e < entries; ++e) {
                 TrafficLaneTick tick;
-                float laneTick = 0.0f;
                 stream.GetUint32(tick.key);
-                stream.GetFloat32(laneTick);
-                tick.laneTick = static_cast<std::uint32_t>(laneTick);
+                stream.GetFloat32(tick.laneTick);
                 tile->laneTicks[lane].push_back(tick);
             }
         }
@@ -2131,15 +2104,11 @@ bool cSC4TrafficNetworkMap::Read(cIGZIStream& stream) {
             tile->frequencies.reserve(frequencies);
             for (std::uint32_t f = 0; f < frequencies; ++f) {
                 TrafficFrequency entry;
-                float count = 0.0f;
-                std::uint16_t perSecond = 0;
                 std::int32_t key = 0;
                 stream.GetSint32(key);
-                stream.GetFloat32(count);
-                stream.GetUint16(perSecond);
+                stream.GetFloat32(entry.autosPerSecond);
+                stream.GetUint16(entry.automataCount);
                 entry.key = static_cast<std::uint32_t>(key);
-                entry.automataCount = static_cast<std::uint32_t>(count);
-                entry.autosPerSecond = perSecond;
                 tile->frequencies.push_back(entry);
             }
         }

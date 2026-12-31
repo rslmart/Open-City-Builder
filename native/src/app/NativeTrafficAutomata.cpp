@@ -278,21 +278,22 @@ public:
         cSC4TrafficNetworkMap* m = Map();
         return m && m->GetSurroundingRoads(out, occupant, maxCells, minCells, mask);
     }
-    float& OccupantPathDensity(ITrafficNetworkMapOccupant* o, std::uint32_t layer, std::uint32_t type) override {
-        return densities_[{o, (layer << 8) | type}];
+    // The figures are the map's own tile records: they go with the road piece and with the city.
+    float& OccupantAutosPerSecond(ITrafficNetworkMapOccupant* o, std::uint32_t type) override {
+        cSC4TrafficNetworkMap* m = Map();
+        return m ? *m->GetAutosPerSecond(o, type) : NoFigure();
     }
     float& SpawnAccumulator(ITrafficNetworkMapOccupant* o, std::uint32_t layer, std::uint32_t type, std::uint8_t entry, std::uint8_t exit) override {
-        return accumulators_[{o, (layer << 24) | (type << 16) | (std::uint32_t(entry) << 8) | exit}];
+        cSC4TrafficNetworkMap* m = Map();
+        return m ? *m->GetLaneTick(o, layer, type, entry, exit) : NoFigure();
     }
     std::uint32_t LaneAutomataCount(ITrafficNetworkMapOccupant* o, std::uint32_t layer, std::uint32_t key) override {
         cSC4TrafficNetworkMap* m = Map();
-        std::uint32_t* count = m ? m->GetAutomataCount(o, layer, key) : nullptr;
-        return count ? *count : 0;
+        return m ? *m->GetAutomataCount(o, layer, key) : 0;
     }
     std::uint32_t OccupantAutomataCount(ITrafficNetworkMapOccupant* o, std::uint32_t pathType) override {
         cSC4TrafficNetworkMap* m = Map();
-        std::uint32_t* count = m ? m->GetAutomataCount(o, pathType) : nullptr;
-        return count ? *count : 0;
+        return m ? *m->GetAutomataCount(o, pathType) : 0;
     }
     bool OccupantIsIntersection(ITrafficNetworkMapOccupant* o) override {
         cSC4TrafficNetworkMap* m = Map();
@@ -320,15 +321,17 @@ public:
     bool CrimeIncidents(std::vector<CrimeIncidentCell>& out) override { return NativeCrimeIncidents(out); }
     void SetCrimeVisualsCreated(std::uint32_t index, bool created) override { NativeSetCrimeVisualsCreated(index, created); }
     void SetVisibleCells(int x0, int z0, int x1, int z1) { visible_[0] = x0; visible_[1] = z0; visible_[2] = x1; visible_[3] = z1; }
-    void Clear() { densities_.clear(); accumulators_.clear(); }
 private:
     static cSC4TrafficNetworkMap* Map() { return Component<cSC4TrafficNetworkMap>(CityComponent::TrafficNetwork); }
     static cISC4PathInfo* Info(ITrafficNetworkMapOccupant* o) {
         auto* piece = dynamic_cast<ITrafficAutomatonOccupant*>(o);
         return piece ? piece->GetPathInfoObject() : nullptr;
     }
-    using Key = std::pair<ITrafficNetworkMapOccupant*, std::uint32_t>;
-    std::map<Key, float> densities_, accumulators_;
+    static float& NoFigure() {
+        static float none = 0.0f;
+        none = 0.0f;
+        return none;
+    }
     int visible_[4] = {0, 0, -1, -1};
 } g_networkApi;
 
@@ -394,7 +397,7 @@ public:
     bool SceneLightsOn() override { sc4::cSC4LightingManager* lighting = LightingManager(); return lighting && lighting->IsNight(); }   // SL::spLightingManager slot 0x48
     void ManagerRecalculateLeaders(cSC4Automaton* automaton) override {
         auto* manager = Component<cSC4TrafficAutomataManager>(CityComponent::VehicleManager);
-        if (manager && automaton) manager->RecalculateLeaders(TrafficAutomatonView(AutomatonView(automaton)));
+        if (manager && automaton && automaton->FollowerCount() != 0) manager->RecalculateLeaders(TrafficAutomatonView(AutomatonView(automaton)));
     }
     bool IsOccupantGroup(cISC4Occupant* occupant, std::uint32_t group) override { return occupant && occupant->IsOccupantGroup(group); }
     // The automata group chain (GetAutomataGroup, then the parents) up to the first group with player-drive parameters.
@@ -614,7 +617,6 @@ sc4::ISituationOccupant* NativeEscapeConnectionTarget(sc4::ISituationAutomaton* 
 }
 sc4::ITrafficNetworkManagerApi* NativeTrafficNetworkApi() { return &g_networkApi; }
 void NativeSetTrafficVisibleCells(int x0, int z0, int x1, int z1) { g_networkApi.SetVisibleCells(x0, z0, x1, z1); }
-void NativeClearTrafficNetworkApi() { g_networkApi.Clear(); }
 sc4::IPedestrianHost* NativePedestrianHost() { return &g_pedestrians; }
 
 // Kit command `trains [N]`: where the city has track (network types 1 rail, 8 elevated rail, 9 monorail, 7 subway), the

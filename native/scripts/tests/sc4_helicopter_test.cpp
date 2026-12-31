@@ -584,6 +584,24 @@ int main() {
         CHECK(helicopter->Release() == 0);
     }
 
+    // ---- Init on a helipad that faces -Z: the registration point is turned half way round ----------------------
+    {
+        Fixture f;
+        cSC4Helicopter* helicopter = f.Make();
+        SetGroup(helicopter, f, 0x4200);
+        f.aircraftHost.regPointFound = true;
+        const float position[3] = {100.0f, 50.0f, 200.0f};
+        const float facing[3] = {0.0f, 0.0f, -1.0f};
+        helicopter->SetPosition(position);
+        helicopter->SetOrientation(facing);
+        CHECK(helicopter->Init());
+        CHECK_NEAR(helicopter->SpawnPosition().x, 101.0f);
+        CHECK_NEAR(helicopter->SpawnPosition().y, 48.0f);
+        CHECK_NEAR(helicopter->SpawnPosition().z, 203.0f);
+        CHECK(helicopter->Shutdown());
+        CHECK(helicopter->Release() == 0);
+    }
+
     // ---- PlaceSelf and GetNewDirection ------------------------------------------------------------------------
     {
         Fixture f;
@@ -613,25 +631,6 @@ int main() {
         CHECK(direction.x > 0.0f && direction.z > 0.0f);
         CHECK_NEAR(direction.y, 120.0f / std::sqrt(100.0f * 100.0f + 120.0f * 120.0f + 200.0f * 200.0f));
         CHECK(helicopter->Shutdown());
-        CHECK(helicopter->Release() == 0);
-    }
-
-    // ---- Init on a helipad that faces -Z: the registration point is turned by half a turn about Y ---------------
-    {
-        Fixture f;
-        cSC4Helicopter* helicopter = f.Make();
-        SetGroup(helicopter, f, 0x4200);
-        f.aircraftHost.regPointFound = true;
-        const float position[3] = {100.0f, 50.0f, 200.0f};
-        const float back[3] = {0.0f, 0.0f, -1.0f};
-        helicopter->SetPosition(position);
-        helicopter->SetOrientation(back);
-        CHECK(helicopter->AddModelResourceKey({0x8df32, 1, 1}));
-        CHECK(helicopter->Init());
-        CHECK_NEAR(helicopter->SpawnPosition().x, 101.0f);
-        CHECK_NEAR(helicopter->SpawnPosition().y, 48.0f);
-        CHECK_NEAR(helicopter->SpawnPosition().z, 203.0f);
-        helicopter->Shutdown();
         CHECK(helicopter->Release() == 0);
     }
 

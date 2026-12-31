@@ -367,7 +367,7 @@ bool BuildModsScript(const std::string& options, const std::string& slider, cons
                     const int top = kLine * places[m].line;
                     const std::string visible = mod.category == 0 ? "yes" : "no";
                     std::string text = DropKey(SetKey(in[label], "caption", Quoted(Spaced(mod.name))), "captionres");
-                    text = SetKey(SetKey(SetKey(text, "id", Hex(ControlId(kModsLabelBase, m))), "area", Area(0, top, 273, top + kLine)), "winflag_visible", visible);
+                    text = SetKey(SetKey(SetKey(text, "id", Hex(ControlId(kModsLabelBase, m))), "area", Area(mod.with ? 16 : 0, top, 273, top + kLine)), "winflag_visible", visible);   // an option of the mod above is indented
                     lines.push_back(text);
                     std::string check = SetKey(in[box], "area", Area(279, top + 3, 295, top + 19));
                     check = SetKey(SetKey(check, "id", Hex(ControlId(kModsCheckBoxBase, m))), "winflag_visible", visible);

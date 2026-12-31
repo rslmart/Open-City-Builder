@@ -14,9 +14,26 @@ namespace sc4 { class cSC43DRender; class cSC4City; class cISC4Occupant; class c
 
 namespace native {
 
-// Registers the S3D model factory with the resource manager (once) and makes the driver the texture target.
+// Registers the S3D model factory with the resource manager (once) and makes the driver the texture target; null when the
+// driver goes: no texture is made or deleted after that.
 void InstallModelResources(gd::cIGZGDriver* driver);
-// The driver texture of an FSH resource {0x7ab50e44, group, instance} (0 when it is missing).
+struct TextureBinding;   // NativeModelMaker.cpp
+// A reference to the texture of an FSH resource {0x7ab50e44, group, instance}: the driver keeps the texture while one exists
+// (app/TextureHold.h). Made by the city's owner; a texture of the main thread's own cache stays for the process.
+class FshTextureRef {
+public:
+    FshTextureRef(std::uint32_t group, std::uint32_t instance);
+    ~FshTextureRef();
+    FshTextureRef(const FshTextureRef&) = delete;
+    FshTextureRef& operator=(const FshTextureRef&) = delete;
+    unsigned int Id() const;   // 0 when the resource is missing
+    int Width() const;
+    int Height() const;
+private:
+    TextureBinding* binding_;
+};
+// The driver texture of an FSH resource {0x7ab50e44, group, instance} (0 when it is missing), kept for the life of the process:
+// for who keeps the number alone.
 unsigned int FshTextureId(unsigned int group, unsigned int instance);
 // Its size in texels (false when it is missing).
 bool FshTextureSize(unsigned int group, unsigned int instance, int& width, int& height);

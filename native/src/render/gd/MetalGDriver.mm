@@ -7,7 +7,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
-#include <utility>
 #include <simd/simd.h>
 
 #include "render/GDIndexOps.h"
@@ -197,7 +196,6 @@ struct cMetalGDriver::Impl {
     sGDMode currentMode{};
     std::map<std::uint32_t, id<MTLTexture>> textures;
     nSGLDX7::cTextureStageData records[2];
-    std::uint64_t freed = 0, freedSeen[2] = {};   // the textures deleted so far, and that by stage at its last SetTexture
     StageCfg cfg[2];
     bool anyStageDirty = false, bindMode = false;
     std::uint32_t stageCount = 2;
@@ -469,8 +467,18 @@ void cMetalGDriver::GenTextures(int count, std::uint32_t* ids) {
     for (int i = 0; i < count; ++i) ids[i] = impl_->table.NewTexture();
 }
 void cMetalGDriver::DeleteTextures(int count, const std::uint32_t* ids) {
-    for (int i = 0; i < count; ++i)
-        if (ids[i] != 0) impl_->table.FreeTexture(ids[i]), ++impl_->freed;
+    for (int i = 0; i < count; ++i) {
+        if (ids[i] == 0) continue;
+        impl_->table.FreeTexture(ids[i]);
+        // the next new texture gets this id again: a stage that still has it must not take that one for already set
+        for (auto& r : impl_->records) {
+            if (r.textureId != ids[i]) continue;
+            r.textureId = 0;
+            r.textureHasAlpha = 0;
+            r.dirty = 1;
+            impl_->anyStageDirty = true;
+        }
+    }
 }
 bool cMetalGDriver::IsTexture(std::uint32_t id) { return impl_->table.IsValid(id); }
 
@@ -498,8 +506,7 @@ void cMetalGDriver::BindTexture(eGDTextureTarget target, std::uint32_t id) {
 void cMetalGDriver::SetTexture(std::uint32_t id, std::uint32_t stage) {
     Impl& m = *impl_;
     auto& r = m.records[stage & 1];
-    // port: a deleted texture's number may be another texture by now
-    if (std::exchange(m.freedSeen[stage & 1], m.freed) == m.freed && r.textureId == id) return;
+    if (r.textureId == id) return;
     m.bindMode = false;
     m.anyStageDirty = true;
     r.dirty = 1;

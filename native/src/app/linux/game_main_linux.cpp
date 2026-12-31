@@ -5635,7 +5635,12 @@ int main(int argc, char** argv) {
     if (gDriver) gDriver->SetColorBufferExtension(native::SnapshotColorBufferExtension());
     // However main returns, the driver stops touching GL before the static windows are torn down after it (their buffers
     // delete textures; through a dead context that crashed at exit on NVIDIA).
-    struct DetachAtReturn { ~DetachAtReturn() { if (gDriver) gDriver->DetachContext(); } } detachAtReturn;
+    struct DetachAtReturn {
+        ~DetachAtReturn() {
+            native::InstallModelResources(nullptr);
+            if (gDriver) gDriver->DetachContext();
+        }
+    } detachAtReturn;
     if (!gDriver) {
         const auto glText = [](GLenum name) { const auto* t = reinterpret_cast<const char*>(glGetString(name)); return std::string(t ? t : "?"); };
         return startFailed("Open City Builder needs OpenGL 3.3, and this computer's graphics driver offers " + glText(GL_VERSION) +
@@ -5925,6 +5930,7 @@ int main(int argc, char** argv) {
     // windows, the GL context and the audio output still exist; the windows are only cleared here without it
     if (!native::ShutdownApplication()) CloseWindows();
     native::AudioPreAppShutdown();   // the sound services and the output: its voices are SDL audio streams, they go before SDL_Quit
+    native::InstallModelResources(nullptr);
     if (gDriver) gDriver->DetachContext();
     if (context) SDL_GL_DestroyContext(context);
     SDL_DestroyWindow(gWindow);

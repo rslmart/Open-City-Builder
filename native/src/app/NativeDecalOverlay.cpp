@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 #include "app/NativeGroundScene.h"
@@ -30,11 +31,14 @@ cSC4City* g_city = nullptr;
 cSTEOverlayManager* g_managers[4] = {};
 bool Debug() { static const bool on = std::getenv("SC4_DECALDEBUG") != nullptr; return on; }
 
-// cS3DTextureBinding as the overlay manager holds it: a driver texture and its size. A generated texture owns its driver texture.
+// cS3DTextureBinding as the overlay manager holds it: a driver texture and its size. A generated texture owns its driver
+// texture, one from the game data holds a reference.
 class Texture final : public IOverlayTexture {
 public:
-    Texture(unsigned id, int width, int height, bool owned, std::uint64_t key = 0) : id_(id), width_(width), height_(height), owned_(owned), key_(key) {}
-    ~Texture() override { if (owned_) DeleteDriverTexture(id_); }
+    Texture(unsigned id, int width, int height) : id_(id), width_(width), height_(height) {}
+    Texture(std::unique_ptr<FshTextureRef> file, std::uint64_t key)
+        : id_(file->Id()), width_(file->Width()), height_(file->Height()), file_(std::move(file)), key_(key) {}
+    ~Texture() override { if (!file_) DeleteDriverTexture(id_); }
     void AddRef() override { ++refs_; }
     void Release() override { if (--refs_ == 0) delete this; }
     int GlTextureId() const override { return static_cast<int>(id_); }
@@ -44,12 +48,12 @@ public:
 private:
     unsigned id_;
     int width_, height_;
-    bool owned_;
-    std::uint64_t key_;
+    std::unique_ptr<FshTextureRef> file_;
+    std::uint64_t key_ = 0;
     int refs_ = 1;
 };
 
-// cIS3DTextureBindingFactory: FSH textures by key or by instance in the overlay group (the driver textures are cached for the process).
+// cIS3DTextureBindingFactory: FSH textures by key or by instance in the overlay group.
 class TextureFactory final : public IOverlayTextureFactory {
 public:
     void AddRef() override {}
@@ -64,12 +68,12 @@ public:
     std::uint32_t ShadowTextureGroup() override { return kTextureGroup; }
 private:
     static IOverlayTexture* Make(std::uint32_t group, std::uint32_t instance) {
-        int width = 0, height = 0;
-        if (!FshTextureSize(group, instance, width, height)) {
+        auto file = std::make_unique<FshTextureRef>(group, instance);
+        if (file->Id() == 0) {
             if (Debug()) std::fprintf(stderr, "decals: texture %08x/%08x missing\n", group, instance);
             return nullptr;
         }
-        return new Texture(FshTextureId(group, instance), width, height, false, std::uint64_t{group} << 32 | instance);
+        return new Texture(std::move(file), std::uint64_t{group} << 32 | instance);
     }
 } g_factory;
 
@@ -293,7 +297,7 @@ IOverlayTexture* CreateFootprintTexture(int size, int marginX, int marginZ) {
     fill(0xaaffffffu, marginX + 2, marginZ + 2, size - (marginX + 2), size - (marginZ + 2));
     const unsigned id = CreateBgraTexture(size, size, pixels.data());
     if (id == 0) return nullptr;
-    return new Texture(id, size, size, true);
+    return new Texture(id, size, size);
 }
 
 }  // namespace native

@@ -126,6 +126,7 @@ int TextureZoom() {   // -1 without a city view
 }
 
 // ---- texture bindings -------------------------------------------------------------------------------------------
+}  // namespace
 // A material layer points at a texture binding whose first word points at the texture record that starts with the
 // driver texture id; one binding per FSH, kept while something uses it (app/TextureHold.h).
 struct TextureBinding {
@@ -138,6 +139,7 @@ struct TextureBinding {
     std::size_t bytes = 0;   // of its texture
     bool own = false;        // the main thread's cache, not the city's
 };
+namespace {
 using TextureRecords = std::map<std::pair<std::uint32_t, std::uint32_t>, std::unique_ptr<TextureBinding>>;
 TextureRecords& g_textureRecords = *new TextureRecords;   // never destroyed: a model resource may end after the statics
 TextureRecords& g_ownRecords = *new TextureRecords;       // the main thread's: an advisor's head, in no picture of the city; never released
@@ -226,7 +228,7 @@ TextureBinding* TextureRecord(std::uint32_t group, std::uint32_t instance, Textu
     slot->hold.used = true;
     return slot.get();
 }
-// For who keeps the number alone (walls, foundations, signs, pylons, decals, effects, the region's clouds, previews): it stays good.
+// For who keeps the number alone (effects, the region's clouds, previews): it stays good.
 const TextureBinding* PinnedTextureRecord(std::uint32_t group, std::uint32_t instance) {
     TextureBinding* binding = TextureRecord(group, instance);
     binding->hold.pinned = true;
@@ -1575,11 +1577,19 @@ bool FshPixelsRgba(std::uint32_t group, std::uint32_t instance, std::vector<std:
     return LoadResourceBytes(kFshType, group, instance, bytes) && file.Open(bytes.data(), bytes.size()) && file.DecodeRgba8(0, rgba, width, height);
 }
 bool FshTextureSize(unsigned int group, unsigned int instance, int& width, int& height) {
-    const TextureBinding* record = PinnedTextureRecord(group, instance);
-    width = record->width;
-    height = record->height;
-    return record->id != 0;
+    const FshTextureRef texture(group, instance);
+    width = texture.Width();
+    height = texture.Height();
+    return texture.Id() != 0;
 }
+// Pictures that name the number still are asked before the texture goes, as for the models' (app/TextureRelease.h).
+FshTextureRef::FshTextureRef(std::uint32_t group, std::uint32_t instance) : binding_(TextureRecord(group, instance)) {
+    HoldModelTexture(reinterpret_cast<std::uint64_t>(binding_), 1);
+}
+FshTextureRef::~FshTextureRef() { HoldModelTexture(reinterpret_cast<std::uint64_t>(binding_), -1); }
+unsigned int FshTextureRef::Id() const { return binding_->id; }
+int FshTextureRef::Width() const { return binding_->width; }
+int FshTextureRef::Height() const { return binding_->height; }
 namespace {
 TextureCounts g_textureCounts;
 }  // namespace

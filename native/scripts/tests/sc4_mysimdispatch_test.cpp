@@ -402,7 +402,10 @@ struct FakeHost final : IMySimDispatchHost {
     cIGZMessageServer2* MessageServer() override { return &server; }
     void RegisterInputControlTarget(cIGZMessageTarget2* target) override { registered.emplace_back(target, 0xff); }
     void UnregisterInputControlTarget(cIGZMessageTarget2* target) override { unregistered.emplace_back(target, 0xff); }
-    cISC4PathFinder* PathFinder() override { pathFinder.AddRef(); return &pathFinder; }   // the caller's reference
+    cISC4PathFinder* CreatePathFinder() override {
+        pathFinder.AddRef();
+        return &pathFinder;
+    }
     int FindPath(cISC4PathFinder* finder) override {
         auto* fake = static_cast<FakePathFinder*>(finder);
         if (findPathResult == 1 && fake->route) *fake->route = findPathRoute;

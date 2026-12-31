@@ -29,7 +29,13 @@ static int failures = 0;
 // The parts of the model maker and the terrain view the overlays call: every texture exists, its driver texture is its instance.
 namespace native {
 unsigned int FshTextureId(unsigned int, unsigned int instance) { return instance; }
-bool FshTextureSize(unsigned int, unsigned int, int& width, int& height) { width = height = 64; return true; }
+int fileTextures = 0;   // references held
+struct TextureBinding { unsigned int id; };
+FshTextureRef::FshTextureRef(std::uint32_t, std::uint32_t instance) : binding_(new TextureBinding{instance}) { ++fileTextures; }
+FshTextureRef::~FshTextureRef() { --fileTextures; delete binding_; }
+unsigned int FshTextureRef::Id() const { return binding_->id; }
+int FshTextureRef::Width() const { return 64; }
+int FshTextureRef::Height() const { return 64; }
 unsigned int CreateBgraTexture(int, int, const void*) { return 0; }
 void DeleteDriverTexture(unsigned int) {}
 // The view's row tables: none (draw everything) until a test sets them. Rows outside rowBegin..rowEnd are never to be read.
@@ -598,8 +604,10 @@ int main() {
         CHECK(driver.lastTexture == 100u);
     }
 
+    CHECK(native::fileTextures > 0);
     native::DetachDecalOverlays();
     render->Release();
+    CHECK(native::fileTextures == 0);   // the decals gave their textures back
     properties.SetBoolValue(native::kRenderSnapshot, false);
     properties.SetBoolValue(native::kRenderUseOverlayCulling, true);
     TestCellsInView();
