@@ -2991,10 +2991,14 @@ void cSC4NetworkTool::InsertOccupantsForSolvedCells(std::vector<tSolvedCell>& ce
             occupant->ClearNetworkFlag(0x2000000);
             occupant->ClearNetworkFlag(0x4000000);
             if (!overridden) occupant->SetPathIDOverride(prebuilt ? solved.pieceType : 0);     // vslot 0xcc
+            if ((cell->networkFlags & kFlagForNetworkType[kNetworkRoad]) && cSC4NetworkOccupant::RoadVariantsOn())
+                occupant->SetRoadVariantMark(RoadVariantMark(*cell));
+            occupant->AddRef();   // the cell has a bare pointer and removal releases the grid's reference
             if (host) host->RemoveNetworkOccupant(occupant);                                    // occupant manager vslot 0x54
             occupant->SetUsable(false);
             if (host) host->InsertNetworkOccupant(occupant, 0);                                // occupant manager vslot 0x50
             occupant->SetUsable(usable);
+            occupant->Release();
             continue;
         }
         if (occupant && occupant->HasNetworkFlag(0x400000)) {
