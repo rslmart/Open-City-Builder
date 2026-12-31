@@ -92,11 +92,19 @@ public:
     }
     bool AllWritten() const { return written != 0 && written == static_cast<std::size_t>(std::ranges::count(blocks_, true, &Block::written)); }   // by the last Update
 
+    struct UpdateWork {
+        std::size_t blocks = 0, things = 0, bytes = 0;
+        double totalMs = 0.0, walkMs = 0.0, sortMs = 0.0, takeMs = 0.0, uploadMs = 0.0;
+    };
+    UpdateWork TakeLongestUpdate() { return std::exchange(longestUpdate_, {}); }
+
     // ---- a picture ----
     // Writes down what is stale of the blocks that the quadrants x0..x1, z0..z1 show. record(thing, pass) draws it as ever, while the driver writes; it
     // gives kAgain and kLate. sortValue(thing) is asked after that. False: the card has no room.
     template <class Record, class SortValue>
-    bool Update(const StaticDrawing& drawing, int x0, int z0, int x1, int z1, const float projection[4], Record&& record, SortValue&& sortValue) {
+    bool Update(const StaticDrawing& drawing, int x0, int z0, int x1, int z1, const float projection[4], Record&& record, SortValue&& sortValue, double (*now)() = nullptr) {
+        UpdateWork work;
+        const double began = now ? now() : 0.0;
         const StaticPicture& sent = drawing.link.Current().body;
         written = 0;
         if (static_cast<int>(sent.dimension) != side_) {
@@ -119,14 +127,28 @@ public:
             Want(drawing, x0, z0, x1, z1);
             if (wanted_.empty() && !leaves_ && listed_) return true;
             tape_.Clear();
+            tape_.takeMs = now ? &work.takeMs : nullptr;
             cards_.Record(&tape_);
-            for (const std::uint32_t at : wanted_) Write(drawing, at, projection, record, sortValue);
+            for (const std::uint32_t at : wanted_) {
+                Write(drawing, at, projection, record, sortValue);
+                if (now) ++work.blocks, work.things += blocks_[at].things;
+            }
             cards_.Record(nullptr);
+            tape_.takeMs = nullptr;
             written = wanted_.size();
             if (!cards_.Full() || anew) break;
             AllStale();   // the pictures of all that has gone since are among them
         }
-        return Lay();
+        const double layAt = now ? now() : 0.0;
+        const bool room = Lay(now, work);
+        if (now) {
+            const double end = now();
+            work.totalMs = end - began;
+            work.walkMs = layAt - began - work.takeMs;
+            work.sortMs = end - layAt - work.uploadMs;
+            if (work.totalMs > longestUpdate_.totalMs) longestUpdate_ = work;
+        }
+        return room;
     }
     // moved, day: ICityCards::Look. old(thing, pass) draws what has no corners, as ever.
     template <class Old>
@@ -296,7 +318,7 @@ private:
         end_ += block.corners;
     }
     // What was written down goes onto the card, and into the list.
-    bool Lay() {
+    bool Lay(double (*now)(), UpdateWork& work) {
         for (Block& block : blocks_) {   // what is stale and not looked at goes: its things may be elsewhere by now
             if (!block.stale || !block.written || block.renewed) continue;
             Free(block);
@@ -307,7 +329,14 @@ private:
         std::size_t from = 0, corner = 0;   // of the tape: what waits to be put, and up to where
         std::uint32_t place = 0;
         const auto put = [&] {
-            if (corner > from) room = cards_.Put(place, tape_.corners.data() + from, corner - from) && room;
+            if (corner > from) {
+                const double began = now ? now() : 0.0;
+                room = cards_.Put(place, tape_.corners.data() + from, corner - from) && room;
+                if (now) {
+                    work.uploadMs += now() - began;
+                    work.bytes += (corner - from) * sizeof(gd::CardCorner);
+                }
+            }
             from = corner;
         };
         for (const std::uint32_t at : wanted_) {
@@ -326,7 +355,14 @@ private:
         for (Block& block : blocks_) block.renewed = false;
         if (tape_.corners.capacity() > (1u << 20) && tape_.corners.size() * 4 > tape_.corners.capacity()) GiveBack(tape_.corners, tape_.indices, fresh_);   // all of a city: once
         listed_ = true;
-        return room && (stays || list_.empty() || cards_.List(list_));
+        if (!room || stays || list_.empty()) return room;
+        const double began = now ? now() : 0.0;
+        const bool listed = cards_.List(list_);
+        if (now) {
+            work.uploadMs += now() - began;
+            work.bytes += list_.size() * sizeof list_[0];
+        }
+        return listed;
     }
     // The blocks under way have the pieces that they had, at their places: a house that lit its windows has other corners and no other list.
     bool Stays() {
@@ -398,6 +434,7 @@ private:
     gd::ICityCards& cards_;
     const std::uint64_t serial_;
     gd::CardTape tape_;
+    UpdateWork longestUpdate_;
     int side_ = 0, across_ = 0;   // the grid's, in quadrants and in blocks
     StaticReach reach_;
     std::vector<Block> blocks_;

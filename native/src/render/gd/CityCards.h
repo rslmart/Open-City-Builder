@@ -71,6 +71,7 @@ struct CardTape {
     std::vector<CardRun> runs;
     std::vector<CardState> states;        // each once; they stay when the rest is cleared
     unsigned refused = 0;                 // draws that no corner can carry: whoever made them draws them as ever
+    double* takeMs = nullptr;             // present only while timing an update for the perf log
     bool selfLit = false;                 // SC4DrawContext: the colour multiplier has no daylight in it
     float day[3] = {1.0f, 1.0f, 1.0f};    // the daylight that it has in it else
     std::vector<std::uint32_t> squares;   // of the ground, whose corners were drawn: CitySquare

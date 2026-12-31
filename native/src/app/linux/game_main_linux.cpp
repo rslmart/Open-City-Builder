@@ -2857,7 +2857,15 @@ bool G2Wait(std::istream& words) {
     int amount = 0;
     words >> what;
     sc4::cSC43DRender* const render = native::CityRenderer();
-    if (what == "mark" || !render) { marked = platform::PerfNowMs(); if (render) render->baseWork = {}; return render != nullptr; }
+    const auto clearWork = [render] {
+        render->baseWork = {};
+        if (auto* base = render->Base()) base->TakeLongestUpdate();
+    };
+    if (what == "mark" || !render) {
+        marked = platform::PerfNowMs();
+        if (render) clearWork();
+        return render != nullptr;
+    }
     words >> amount >> how;
     const native::ScriptFrames free;
     const auto day = [] { return !platform::OwnsCityLock() ? native::g_shownCity.Now().dateNumber : native::NativeSimDayNumber(); };
@@ -2873,7 +2881,7 @@ bool G2Wait(std::istream& words) {
     const auto sent = [render] { return render->Statics() ? render->Statics()->drawing.link.Current().body.sentBytes : 0; };
     const std::uint64_t had = sent();
     sc4::cSC43DRender::baseRests = how == "rest";
-    if (what != "until") render->baseWork = {};
+    if (what != "until") clearWork();
     while (platform::PerfNowMs() < end && (what != "days" || day() - start < std::uint32_t(amount))) {
         const double before = platform::PerfNowMs();
         Frame(true);
@@ -2898,6 +2906,12 @@ bool G2Wait(std::istream& words) {
         std::printf("g2base: days %u of %d %s pictures %zu median %.2f p95 %.2f p99 %.2f longest %.2f seconds %.1f blocks %zu updates %zu updatemedian %.2f updatelongest %.2f drawmedian %.2f withmedian %.2f\n", passed, amount, how == "rest" ? "today" : "base", pictures.size(),
                     at(pictures, 50), at(pictures, 95), at(pictures, 99), at(pictures, 100), (platform::PerfNowMs() - begin) / 1000.0, written, updates, at(blockMs, 50), at(blockMs, 100), at(drawMs, 50), at(redrawn, 50));
     else std::printf("g2base: edit blocks %zu updates %zu first %.1f last %.1f ms came %.1f picture %.1f\n", written, updates, first, last, came, firstTook);
+    if (auto* base = render->Base(); base && platform::PerfLogOn()) {
+        const auto work = base->TakeLongestUpdate();
+        if (work.totalMs > 0.0)
+            platform::PerfNote("modernbase longest update: %.2f ms blocks=%zu things=%zu bytes=%zu walk=%.2f sort_merge=%.2f take=%.2f upload=%.2f",
+                               work.totalMs, work.blocks, work.things, work.bytes, work.walkMs, work.sortMs, work.takeMs, work.uploadMs);
+    }
     return what != "days" || passed >= std::uint32_t(amount);
 }
 

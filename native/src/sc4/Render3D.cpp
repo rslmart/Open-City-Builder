@@ -4137,7 +4137,9 @@ bool cSC43DRender::DrawBase(int x0, int z0, int x1, int z1) {
         ComputeViewportZProjection(base.projection, *DrawnView());
         moved = {};
     }
-    const double begin = platform::PerfNowMs();
+    const bool perf = platform::PerfLogOn();
+    static const bool proof = std::getenv("SC4_G2PROOF") != nullptr;
+    const double begin = proof ? platform::PerfNowMs() : 0.0;
     Render3DHost()->GroundChanges(base.blocks);
     const int pass = drawContext_->RenderPass(), reason = drawContext_->ViewUpdateReason();
     s3d::cS3DCamera* const own = drawContext_->Camera();
@@ -4158,7 +4160,7 @@ bool cSC43DRender::DrawBase(int x0, int z0, int x1, int z1) {
         const bool again = DrawStaticThing(thing);
         return (again ? scene::CityBase::kAgain : 0u) | (statics_->late.size() != late ? scene::CityBase::kLate : 0u);
     };
-    const bool room = base.blocks.Update(statics_->drawing, x0, z0, x1, z1, base.projection, record, [this](std::uint32_t thing) { return StaticSortValue(thing); });
+    const bool room = base.blocks.Update(statics_->drawing, x0, z0, x1, z1, base.projection, record, [this](std::uint32_t thing) { return StaticSortValue(thing); }, perf ? platform::PerfNowMs : nullptr);
     if (writes) {
         drawContext_->SetCamera(own);
         drawContext_->SetViewUpdateReason(reason);
@@ -4174,7 +4176,7 @@ bool cSC43DRender::DrawBase(int x0, int z0, int x1, int z1) {
     }
     if (drewWhole_ && !base.blocks.AllWritten()) drewWhole_ = false;   // what the next new view takes is not seen by this one
     const cS3DVector3 day = drawContext_->Daylight();
-    const double updated = platform::PerfNowMs();
+    const double updated = proof ? platform::PerfNowMs() : 0.0;
     if (x0 <= x1 && z0 <= z1)
         base.blocks.Draw(moved, {day.x, day.y, day.z}, [this](std::uint32_t thing, int renderPass) {
             drawContext_->SetRenderPass(renderPass);
@@ -4182,7 +4184,7 @@ bool cSC43DRender::DrawBase(int x0, int z0, int x1, int z1) {
         });
     drawContext_->SetRenderPass(pass);
     ++baseWork.draws, baseWork.written += base.blocks.written;
-    baseWork.updateMs += updated - begin, baseWork.drawMs += platform::PerfNowMs() - updated;
+    if (proof) baseWork.updateMs += updated - begin, baseWork.drawMs += platform::PerfNowMs() - updated;
     return true;
 }
 
