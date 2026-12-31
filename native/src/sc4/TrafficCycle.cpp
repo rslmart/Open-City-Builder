@@ -2915,8 +2915,9 @@ void cSC4TrafficSimulator::ReportParkCount(std::FILE* out, const char* label) co
     std::uint64_t unrouted = 0;
     std::set<std::pair<int, int>> seenLots;
     std::vector<RouteRecord> route;
-    // by the job places around the job's cell: [8] jobs outside the city, [9] 10 a cell and up; commuters, then by arrival
-    std::array<std::array<std::uint64_t, 5>, kPlaceBandLabels.size() + 2> around{};
+    // Job places around the destination, followed by the outside, 10+, and free/paid parking groups.
+    constexpr std::size_t outside = kPlaceBandLabels.size();
+    std::array<std::array<std::uint64_t, 5>, outside + 4> around{};
     ParkingTable table;
     if (host_) FillParkingTable(table);
 
@@ -2941,11 +2942,15 @@ void cSC4TrafficSimulator::ReportParkCount(std::FILE* out, const char* label) co
 
         const bool inCity = unsigned(trip.sourceX) < unsigned(cellsX_) && unsigned(trip.sourceZ) < unsigned(cellsZ_);
         const std::size_t arrival = ArrivalOf(trip.route, route);
-        const std::size_t band = inCity ? PlaceBand(table.Places(trip.sourceX, trip.sourceZ)) : kPlaceBandLabels.size();
-        for (std::size_t row : {band, kPlaceBandLabels.size() + 1}) {
-            if (row > band && !(inCity && table.Places(trip.sourceX, trip.sourceZ) >= 10.0f)) continue;
+        const auto addArrival = [&](std::size_t row) {
             around[row][0] += trip.count;
             around[row][1 + arrival] += trip.count;
+        };
+        const float places = table.Places(trip.sourceX, trip.sourceZ);
+        addArrival(inCity ? PlaceBand(places) : outside);
+        if (inCity) {
+            if (places >= 10.0f) addArrival(outside + 1);
+            addArrival(places <= ParkingTable::kFreePlaces ? outside + 2 : outside + 3);
         }
 
         ITrafficLot* lot = nullptr;
@@ -2992,8 +2997,10 @@ void cSC4TrafficSimulator::ReportParkCount(std::FILE* out, const char* label) co
                       "but does not identify a parking facility. Transit, walk and anycar use the modesplit round-trip mask. "
                       "Transit and anycar can overlap arrival counts. The places= rows: the outbound route alone, by the job places a cell "
                       "over the 9x9 cells around the job.\n", label);
+    std::fprintf(out, "parkcount %s searchnodes=%llu\n", label, (unsigned long long)SearchNodes());
     for (std::size_t row = 0; row < around.size(); ++row) {
-        const char* band = row < kPlaceBandLabels.size() ? kPlaceBandLabels[row] : row == kPlaceBandLabels.size() ? "outside" : "10+";
+        constexpr const char* groups[] = {"outside", "10+", "free", "paid"};
+        const char* band = row < outside ? kPlaceBandLabels[row] : groups[row - outside];
         std::fprintf(out, "parkcount %s places=%s commuters=%llu", label, band, (unsigned long long)around[row][0]);
         for (std::size_t a = 0; a < kArrivalLabels.size(); ++a)
             std::fprintf(out, " %s=%llu", kArrivalLabels[a], (unsigned long long)around[row][1 + a]);

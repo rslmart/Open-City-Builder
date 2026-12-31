@@ -451,6 +451,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "loses no road capacity as other junctions do. "
          "A highway ramp of one lane carries 1,200 cars instead of 4,000, and where a highway crosses a road on a bridge each has its "
          "own traffic, for routes and jams; the figures shown there are for both. Roads filled beyond their capacity get much slower, and people look for work up to 15 minutes away instead of 6. "
+         "Where jobs cluster, drivers need time to park, so garages, stations and bus stops nearby help. "
          "An abandoned building makes the blocks around it less wanted, more so the longer it stands empty, until it is used again or demolished. "
          "Crime gathers in hot spots, and a police station helps most when it stands near one. "
          "Pointing at a road names its junction. Schools, "
