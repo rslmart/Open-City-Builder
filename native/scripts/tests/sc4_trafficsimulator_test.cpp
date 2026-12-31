@@ -939,12 +939,13 @@ void TestRouteBatches() {
     // A load more than 512 cells wide (pace 1): days, searches, day, searches done, and the day of the first search after it. 17,810
     // of the searches are split trips: the round is (38,834 - 17,810) / 18 = 1,168 days. Left without the mod, with pace 2's count
     // of days, and with the mod off and on again, the next batch would be due hundreds of days on; the mod's own rest of 50 is kept.
+    // The last row: 512 cells wide (pace 2) a rest of any length is kept.
     {
         RouteCity from(false);
         from.Fill(1);
-        for (const auto& r : std::vector<std::array<std::uint32_t, 4>>{
-                 {1168, 26, 24032, 1}, {584, 27, 24032, 1}, {1167, 27, 24033, 1}, {1132, 650, 24032, 51}}) {
-            RouteCity city(true, nullptr, 1024);
+        for (const auto& r : std::vector<std::array<std::uint32_t, 5>>{
+                 {1168, 26, 24032, 1, 1024}, {584, 27, 24032, 1, 1024}, {1167, 27, 24033, 1, 1024}, {1132, 650, 24032, 51, 1024}, {584, 27, 24032, 335, 512}}) {
+            RouteCity city(true, nullptr, int(r[4]));
             city.Fill(1);
             city.sim.SetLoadedCycleForTest(18, r[0], 38834, r[1], r[2], 17810);
             city.Load(from);

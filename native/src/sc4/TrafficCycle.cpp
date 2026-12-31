@@ -1588,13 +1588,14 @@ void cSC4TrafficSimulator::DoPostCityInit() {
     // makes days ~6x too large, so every day ends after one slice and state 18 never finishes; there a valid, non-zero saved days
     // is kept. A city up to 256 cells recomputes it as the original does. With route batches the count of days says when the next
     // batch is due (SearchBatches), so it is kept too. There neither the day nor the day the next batch is due is ever past the share of the
-    // round that is done, and no batch earns a rest of more than kLongestRest days (one that does, from a lag and costly searches
-    // together, only searches sooner after a load). A record where one of these fails was left by another way of searching (without
-    // the mod, at another pace, the mod off and on again), and goes on from the day its searches are worth.
+    // round that is done, and at pace 1 no batch is taken to earn a rest of more than kLongestRest days (a rule of thumb: one that
+    // does, from a lag and costly searches together, only searches sooner after a load). A record where one of these fails
+    // was left by another way of searching (without the mod, at another pace, the mod off and on again), and goes on from the day its
+    // searches are worth.
     days_ = (WideCells() || homeGraph_) && loaded_.valid && loaded_.days != 0 ? loaded_.days : std::uint32_t(lots.size()) / 18;
     if (homeGraph_ && cycleState_ == 18 && total_ != 0) {
         const std::uint64_t due = std::uint64_t(processed_) * days_ / total_;   // the day the next batch is due
-        if (std::max<std::uint64_t>(dayIndex_, due) > BatchShare() || due > dayIndex_ + kLongestRest) {
+        if (std::max<std::uint64_t>(dayIndex_, due) > BatchShare() || (BatchPace() == 1 && due > dayIndex_ + kLongestRest)) {
             days_ = std::uint32_t(BatchRound());
             dayIndex_ = std::uint32_t(BatchShare());
         }
