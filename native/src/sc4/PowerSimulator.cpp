@@ -495,8 +495,9 @@ void cSC4PowerSimulator::UpdateWireBits(const PowerRect& rect, cISC4Occupant* ig
     std::vector<cISC4Occupant*> occupants;
     host_->OccupantsInRect(search, occupants);
     for (cISC4Occupant* occupant : occupants) {
+        if (occupant == ignore) continue;
         const std::uint32_t type = occupant->GetType();
-        if (occupant == ignore || !SetsWireBits(type)) continue;
+        if (!SetsWireBits(type)) continue;
         PowerRect footprint;
         if (type == kPowerOccupantPylon || type == kPowerOccupantNetwork || type == kPowerOccupantPole) {
             int x, z;

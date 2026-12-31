@@ -91,7 +91,6 @@ cSC4Lot* LotUnder(cISC4Occupant* occupant) {
 // port: the simulator asks for whole stretches of the city when buildings far apart went on one day, and most of what stands there is trees and
 // props. The occupant manager leaves them out by the kind its grid holds; the list is otherwise the same.
 struct WiringFilter final : cSC4OccupantFilter {
-    WiringFilter() { AddRef(); }
     bool IsOccupantTypeIncluded(std::uint32_t type) override { return SetsWireBits(type); }
     cISC4OccupantFilter* TypesFirst() const override { return const_cast<WiringFilter*>(this); }
 };
