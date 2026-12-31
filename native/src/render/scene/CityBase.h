@@ -18,7 +18,6 @@
 #include <cstdint>
 #include <cstring>
 #include <iterator>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -101,10 +100,7 @@ public:
         double totalMs = 0.0, walkMs = 0.0, sortMs = 0.0, takeMs = 0.0, uploadMs = 0.0;
         std::array<std::uint32_t, static_cast<std::size_t>(Stale::Count)> stale{};   // of the blocks, by cause; one counts under each of its own
         std::uint32_t fresh = 0;       // ... with no cause: not looked at before
-        std::uint32_t same = 0;        // ... whose hash of what they draw is the one they had
-        std::uint32_t refused = 0;     // ... with a pass drawn as ever: none of them is among those, the tape has not its draw
         std::uint32_t reordered = 0;   // lists since the Update before that only changed their order, so no block went stale
-        double hashMs = 0.0;           // for `same`: in none of the other times
         double listMs = 0.0;           // of uploadMs: the list of indices
     };
     UpdateWork TakeLongestUpdate() { return std::exchange(longestUpdate_, {}); }
@@ -161,9 +157,9 @@ public:
         const bool room = Lay(now, work);
         if (now) {
             const double end = now();
-            work.totalMs = end - began - work.hashMs;
+            work.totalMs = end - began;
             work.walkMs = layAt - began - work.takeMs;
-            work.sortMs = end - layAt - work.uploadMs - work.hashMs;
+            work.sortMs = end - layAt - work.uploadMs;
             if (work.totalMs > longestUpdate_.totalMs) longestUpdate_ = work;
         }
         return room;
@@ -213,7 +209,6 @@ private:
         std::uint32_t place = 0, room = 0, corners = 0, things = 0;   // on the card
         std::uint32_t from = 0;       // on the tape, its first corner
         std::uint32_t why = 0;        // it is stale: a bit of each Stale
-        std::size_t hash = 0;         // of what it drew, the last time that was timed
     };
     struct Piece {   // what a thing draws in one pass with one state
         std::uint64_t order = 0;      // OrderOf
@@ -244,24 +239,6 @@ private:
     static void Tally(std::uint32_t why, UpdateWork& work) {
         work.fresh += why == 0;
         for (std::size_t i = 0; i < work.stale.size(); ++i) work.stale[i] += why >> i & 1;
-    }
-    // For the log: a hash match, of each block just written, of its pieces in the order drawn (fresh_, sorted) with the one it had.
-    void Compare(UpdateWork& work) {
-        const auto mix = [](std::size_t& hash, std::uint64_t value) { hash = (hash ^ static_cast<std::size_t>(value)) * static_cast<std::size_t>(1099511628211ull); };
-        std::vector<std::size_t> hash(blocks_.size(), 1);   // 0: a pass of it is drawn as ever
-        for (const Piece& piece : fresh_) {
-            std::size_t& of = hash[piece.block];
-            if (piece.count == 0) of = 0;
-            if (of == 0) continue;
-            mix(of, piece.order), mix(of, piece.state), mix(of, piece.count);
-            for (std::uint32_t i = 0; i < piece.count; ++i)
-                mix(of, std::hash<std::string_view>{}({reinterpret_cast<const char*>(&tape_.corners[tape_.indices[piece.first + i]]), sizeof(gd::CardCorner)}));
-        }
-        for (const std::uint32_t at : wanted_) {
-            work.refused += hash[at] == 0;
-            work.same += hash[at] != 0 && hash[at] == blocks_[at].hash;
-            blocks_[at].hash = hash[at];
-        }
     }
 
     // A thing belongs to the block of its first quadrant, or the first one that is sent.
@@ -412,11 +389,6 @@ private:
         }
         put();
         std::stable_sort(fresh_.begin(), fresh_.end(), Before);
-        if (now) {
-            const double began = now();
-            Compare(work);
-            work.hashMs = now() - began;
-        }
         std::erase_if(free_, [](const auto& hole) { return hole.second == 0; });
         const bool anew = std::exchange(anew_, false);
         const bool stays = !anew && listed_ && Stays();
