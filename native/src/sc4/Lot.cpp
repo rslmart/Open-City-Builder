@@ -617,7 +617,27 @@ bool cSC4Lot::HasJobAccess() const {
     if (!g_lotHost) return false;
     for (int kind = 0; kind < 2; ++kind)
         if (g_lotHost->TrafficHasJobAccess(*this, kind)) return true;
-    return false;
+    return g_lotHost->AwaitsNetworkNumber(*this);
+}
+
+unsigned cSC4Lot::HomeWealths() const {
+    for (unsigned w = 0; w < 3 && IsInLivableState() && !travelDesignate_; ++w)
+        if (GetTravelPopulation(0x1010u + 0x10u * w)) return 1u << w;
+    return 0;
+}
+
+float cSC4Lot::SparedShare() const {
+    const int limit = g_lotHost ? g_lotHost->SpareLimit() : 0;
+    if (limit <= 0 || !commute_.made) return -1.0f;
+    std::uint32_t searched = 0, failed = 0;
+    const unsigned wealths = HomeWealths();
+    // after a takeover the travel people are still those who left until the next lot pass: their wealth must live here now
+    if (!wealths || !GetPopulation(0x1010u + 0x10u * (wealths >> 1))) return -1.0f;
+    // a home of one group whose search failed it whole for the first time holds its people until the next round's search
+    if (commute_.failedRound && commute_.failedRound == commute_.round && commute_.failedWealths == wealths) return 1.0f;
+    SearchedAndFailed(commute_, wealths, searched, failed);
+    if (!searched || std::uint64_t(failed) * 100 > std::uint64_t(searched) * std::uint64_t(limit)) return -1.0f;
+    return static_cast<float>(searched - failed) / static_cast<float>(searched);
 }
 
 void cSC4Lot::UpdateTrafficVolume() {
@@ -684,6 +704,8 @@ void cSC4Lot::UpdateTrafficVolume() {
 
     if (havePlan && static_cast<std::int16_t>(total) != 0) {
         for (auto it = trips_.begin(); it != trips_.end();) it = (it->flags & 2) ? trips_.erase(it) : std::next(it);
+        const bool failedFirst = kind < 3 && host->FailedFirst();   // a home, and mod "realistic"
+        if (failedFirst) KeepTripSplit(kind, result);
         for (int idx = 0; idx < 3; ++idx) {
             const std::uint32_t target = result[idx];
             std::uint32_t count = 0;
@@ -715,15 +737,16 @@ void cSC4Lot::UpdateTrafficVolume() {
                 }
             } else if (count > target) {
                 std::uint32_t need = (count - target) & 0xffff;
-                for (auto it = trips_.begin(); it != trips_.end() && static_cast<std::uint16_t>(need) != 0;) {
-                    if (it->index == idx && it->kind == 4) {
-                        if (it->count <= need) { need -= it->count; it = trips_.erase(it); continue; }
-                        it->count -= need;
-                        need = 0;
-                        break;
+                for (int first = failedFirst ? 5 : 4; first >= 4; --first)
+                    for (auto it = trips_.begin(); it != trips_.end() && static_cast<std::uint16_t>(need) != 0;) {
+                        if (it->index == idx && it->kind == first) {
+                            if (it->count <= need) { need -= it->count; it = trips_.erase(it); continue; }
+                            it->count -= need;
+                            need = 0;
+                            break;
+                        }
+                        ++it;
                     }
-                    ++it;
-                }
                 for (auto it = trips_.begin(); it != trips_.end() && static_cast<std::uint16_t>(need) != 0;) {
                     if (it->index == idx) {
                         if (need <= it->count && it->count - need != 0) { it->count -= need; need = 0; break; }
@@ -745,6 +768,25 @@ void cSC4Lot::UpdateTrafficVolume() {
         placeholder.flags = 2;
         trips_.push_front(std::move(placeholder));
     }
+}
+
+// port (mod "realistic"): a home that is not growing keeps each strategy's people, so none with a job is moved and set waiting,
+// and a shrinking one loses those of the failed groups first, whatever their strategy
+void cSC4Lot::KeepTripSplit(std::uint8_t kind, std::uint16_t (&target)[3]) const {
+    std::uint32_t have[3] = {}, now = 0;
+    for (const auto& trip : trips_)
+        if (trip.type == kind && trip.index < 3) have[trip.index] += trip.count, now += trip.count;
+    const std::uint32_t want = target[0] + target[1] + target[2];
+    if (now < want) return;
+    std::uint32_t excess = now - want;
+    for (const bool failed : {true, false})
+        for (const auto& trip : trips_) {
+            if (!excess) break;
+            if (trip.type != kind || trip.index >= 3 || (trip.kind == 5) != failed) continue;
+            const std::uint32_t lost = std::min<std::uint32_t>(excess, trip.count);
+            have[trip.index] -= lost, excess -= lost;
+        }
+    for (int idx = 0; idx < 3; ++idx) target[idx] = static_cast<std::uint16_t>(have[idx]);
 }
 
 // ------------------------------------------------------------------------------------- road access

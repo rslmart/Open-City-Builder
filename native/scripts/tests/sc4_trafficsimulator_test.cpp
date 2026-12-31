@@ -168,6 +168,8 @@ struct Host : ITrafficHost {
     bool RouteBatches() override { return batches; }
     bool countLower = false;   // the setting realistic.countlower
     bool CountLowerJobs() override { return countLower; }
+    bool secondSearch = false;   // the setting realistic.secondsearch
+    bool SecondSearch() override { return secondSearch; }
     std::uint32_t simDate = 0;
     std::uint32_t SimDateNumber() override { return simDate; }
     std::map<std::uint32_t, int> messages;
@@ -682,6 +684,37 @@ void TestOutOfWorkGrowth() {
         CHECK(city.sim.OutOfWorkLine(3, 5) == "Out of work: 20 of 30 workers");
     }
     SetLotHost(nullptr);
+}
+
+// realistic.secondsearch: the note keeps the round in which a home of one group was first failed whole, until a search finds it
+// work or another wealth moves in; a whole round without a search ends the wait.
+void TestSecondSearch() {
+    RouteCity city(false);
+    city.host.realistic = city.host.secondSearch = true;
+    city.sim.DoPostCityInit();
+    city.Streets();
+    FakeLot &small = city.AddHome(3, 5, 30, 1), &big = city.AddHome(5, 7, 60, 1);   // no medium places anywhere
+    city.host.listed = {&small, &big};
+    city.Round();
+    const std::uint32_t first = small.commute.round;
+    CHECK(small.commute.failedRound == first && first > 0 && big.commute.failedRound == 0);
+    city.Round();
+    CHECK(small.commute.failedRound == first && small.commute.round == first + 1);   // the second failure
+    small.wealths = 4;                                                              // another wealth moves in
+    small.trips.front().type = 2;
+    city.Round();
+    CHECK(small.commute.failedRound == first + 2 && small.commute.failedWealths == 4);
+    // realistic.unnumbered: a lot beside a numbered street awaits its number until the next walk; one off the streets does not
+    FakeLot &late = city.AddLot(3, 9), &off = city.AddLot(2, 10);
+    city.sim.UpdateSubnetworks();
+    CHECK(city.sim.AwaitsNumber(&late.props, {3, 9, 3, 9}) && !city.sim.AwaitsNumber(&off.props, {2, 10, 2, 10}));
+    city.host.lots[1] = city.host.lots[0];
+    city.sim.UpdateSubnetworkInfo();
+    CHECK(!city.sim.AwaitsNumber(&late.props, {3, 9, 3, 9}) && !city.sim.AwaitsNumber(&off.props, {2, 10, 2, 10}));
+    CHECK(late.props.HasProperty(kLotSubnetworksProperty));
+    small.commute.failedRound = small.commute.round = 1;   // waiting since long ago, not searched since
+    for (int days = 0; city.Waiting() == 0 && days < 2000; ++days) city.sim.DoDailySimulation();
+    CHECK(small.commute.failedRound == 0);
 }
 
 void TestRouteBatches() {
@@ -3405,6 +3438,7 @@ int main() {
     TestTrafficCircles();
     TestTurningLanes();
     TestRoadCurve();
+    TestSecondSearch();   // last: its city teaches the sim's clock-check sites (static), which the slicing tests depend on
 
     if (failures) return 1;
     std::printf("sc4_trafficsimulator: all passed\n");

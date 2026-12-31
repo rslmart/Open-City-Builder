@@ -225,6 +225,7 @@ public:
     // rectangle and property holder, in a call that changes nothing, after PrepareLotLookup and while the city stands still
     virtual bool RouteBatches() { return false; }
     virtual bool CountLowerJobs() { return false; }   // port: the setting realistic.countlower, asked when a city is opened
+    virtual bool SecondSearch() { return false; }     // port: realistic.secondsearch, likewise
     virtual void PrepareLotLookup() {}
     virtual bool LotRectAt(int x, int z, SC4RectInt32& rect, cISCPropertyHolder*& holder) {
         ITrafficLot* lot = LotAt(x, z, 0);
@@ -749,6 +750,8 @@ public:
     void UpdateSubnetworkInfo();
     // Output order is first-found; the original's hash-set order is unspecified.
     void GetSubnetworksForLot(const cISCPropertyHolder* lot, std::vector<std::uint32_t>& out) const;
+    // port (mod "realistic"): no number yet for a lot beside a numbered road, as one built since the last UpdateSubnetworkInfo
+    bool AwaitsNumber(const cISCPropertyHolder* lot, const TrafficCellRect& rect) const;
     void GetSubnetworksInRectangle(const TrafficCellRect& rect, std::vector<std::uint32_t>& out) const;
     void GetSubnetworksInRegion(const TrafficCellRegion& region, std::vector<std::uint32_t>& out) const;
     bool AreLotsConnected(const cISCPropertyHolder* a, const cISCPropertyHolder* b) const;
@@ -964,6 +967,7 @@ private:
     void NoteCommute(ITrafficLot& source, const std::list<cSC4TripData>& trips);
     void CountLower(ITrafficLot& source, const std::list<cSC4TripData>& trips, CommuteNote& note);
     bool countLower_ = false;
+    bool secondSearch_ = false;   // port: ITrafficHost::SecondSearch, not saved
     LowerGraph* lowerGraph_ = nullptr;   // owned
     std::uint32_t round_ = 1;            // rounds begun since the city was opened, and one
     std::uint32_t shareMonth_ = ~0u;     // the month (of 30 days) outOfWork_ was summed in

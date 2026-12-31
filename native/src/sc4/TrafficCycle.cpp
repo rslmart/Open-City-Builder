@@ -1503,6 +1503,7 @@ void cSC4TrafficSimulator::DoPostCityInit() {
     }
     realisticJunctions_ = host_->RealisticJunctions();
     countLower_ = realisticJunctions_ && host_->CountLowerJobs();
+    secondSearch_ = realisticJunctions_ && host_->SecondSearch();
     shareMonth_ = ~0u;
     const auto shipped = [this](int k) { return std::fabs(tunables_.inverse_e58[std::size_t(k)] * kShippedHighwayCapacity - 1.0f) < 1e-4f; };
     highwayRules_ = realisticJunctions_ && !native::NamOn() && shipped(2) && shipped(12) && tunables_.value_bd4 == 0.0f;
@@ -1912,7 +1913,11 @@ bool cSC4TrafficSimulator::ConfirmTripsPhase(std::int64_t work) {
         ITrafficLot& source = *sources_[sourceIndex_++];
         if (realisticJunctions_) {   // port: a missing note is made before the refresh, which puts those moving in into a failed group
             unsigned wealths = 0;
-            if (CommuteNote* note = source.Commute(wealths)) *note = LastCommute(source, wealths);
+            if (CommuteNote* note = source.Commute(wealths)) {
+                *note = LastCommute(source, wealths);
+                // a home still waiting for its second search after a whole round without one: the game's rule again
+                if (note->failedRound && note->failedRound == note->round && round_ > note->round + 1) --note->failedRound;
+            }
         }
         source.RefreshTrafficSource(source.TrafficSource());   // UpdateTrafficVolume
         work -= kConfirmSourceWork + ConfirmSourceTrips(source);
@@ -2865,8 +2870,21 @@ void cSC4TrafficSimulator::NoteCommute(ITrafficLot& source, const std::list<cSC4
     unsigned wealths = 0;
     CommuteNote* note = source.Commute(wealths);
     if (!note) return;
+    const CommuteNote before = *note;
     *note = TallyCommuters(trips);
     note->round = round_;
+    if (secondSearch_) {   // under 50 workers a home's trips are one group (cSC4Lot::UpdateTrafficVolume): failed whole or not
+        std::uint32_t workers = 0, failed = 0;
+        for (int w = 0; w < 3; ++w) {
+            if (!(wealths >> w & 1)) continue;
+            for (std::uint32_t count : note->workers[w]) workers += count;
+            failed += note->workers[w][CommuteNote::kNoJob];
+        }
+        if (failed && failed == workers && workers < 50) {
+            note->failedRound = before.failedRound && before.failedWealths == wealths ? before.failedRound : round_;
+            note->failedWealths = wealths;
+        }
+    }
     if (countLower_) CountLower(source, trips, *note);
 }
 
@@ -2891,15 +2909,6 @@ void cSC4TrafficSimulator::CountLower(ITrafficLot& source, const std::list<cSC4T
 }
 
 namespace {
-// The workers of a note's wealths that have a finished search, and those of them without a job.
-void SearchedAndFailed(const CommuteNote& note, unsigned wealths, std::uint32_t& searched, std::uint32_t& failed) {
-    searched = failed = 0;
-    for (int w = 0; w < 3; ++w) {
-        if (!(wealths >> w & 1)) continue;
-        searched += note.workers[w][CommuteNote::kJobInCity] + note.workers[w][CommuteNote::kJobOutside] + note.workers[w][CommuteNote::kNoJob];
-        failed += note.workers[w][CommuteNote::kNoJob];
-    }
-}
 std::string HomeLine(std::uint32_t searched, std::uint32_t failed) {
     return searched ? "Out of work: " + std::to_string(failed) + " of " + std::to_string(searched) + " workers" : "Out of work: -";
 }

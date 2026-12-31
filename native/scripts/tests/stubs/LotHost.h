@@ -39,6 +39,8 @@ public:
     std::int32_t TrafficJobs(const cSC4Lot&, int kind) override { return trafficJobs[std::size_t(kind)]; }
     void SetTrafficJobs(const cSC4Lot&, int kind, std::int32_t jobs) override { trafficJobs[std::size_t(kind)] = jobs; }
     bool ModsChangeJobs() override { return modsChangeJobs; }
+    bool failedFirst = false;   // the setting realistic.failedfirst
+    bool FailedFirst() override { return failedFirst; }
     float ResidentialTravelFactor(int, int) override { return 1.0f; }
     float TravelVolumeFactor() override { return 1.0f; }
     void TravelDistribution(int, float out[3]) override { out[0] = 0.5f; out[1] = 0.5f; out[2] = 0; }
@@ -47,6 +49,8 @@ public:
     bool ExemplarProperty(const cSC4Lot&, std::uint32_t, std::int32_t&) override { return false; }
     bool PowerRequirementExceeded(const cSC4Lot&, const LotBuildingProfile&, bool& available) override { available = false; return false; }
     bool TrafficHasJobAccess(const cSC4Lot&, int) override { return false; }
+    bool awaitsNumber = false;
+    bool AwaitsNetworkNumber(const cSC4Lot&) override { return awaitsNumber; }
     void NeighborLots(const cSC4Lot&, int, std::vector<cSC4Lot*>&) override {}
     void GetLotOccupants(const cSC4Lot&, std::vector<cIGZUnknown*>&) override {}
     bool RoadAccessCells(const cSC4Lot&, int) override { ++roadCalls; return road; }

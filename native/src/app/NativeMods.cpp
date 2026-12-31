@@ -67,11 +67,14 @@ mods::Choices LoadChoices() {
 bool gChoicesCached = false;   // BuiltinModOn's copy of the choices; the Mods window's save drops it
 mods::Choices gCachedChoices;
 BuildingCheats gBuildingCheats;
+int gSpareLimit = -1;   // NativeSpareLimit's copy
+int gSpareRules = -1;   // NativeSpareRules' copy
 
 void SaveChoices(const mods::Choices& choices) {
     std::ofstream(ChoicesPath(), std::ios::trunc) << mods::FormatChoices(choices);
     gChoicesCached = false;
     gBuildingCheats.read = false;
+    gSpareLimit = gSpareRules = -1;
 }
 
 // ---- the packed file of the mods that are on ------------------------------------------------------------------------
@@ -857,6 +860,23 @@ bool NativeCountLowerOn() {   // realistic.countlower=1, likewise: "Out of work"
     if (!BuiltinModOn("realistic")) return false;
     const auto setting = gCachedChoices.amounts.find("realistic.countlower");
     return setting != gCachedChoices.amounts.end() && setting->second == 1;
+}
+int NativeSpareLimit() {   // realistic.sparelimit=PERCENT, likewise: 25 when not given, 0 for the game's rule; asked for every lot
+    if (gSpareLimit >= 0) return gSpareLimit;
+    if (!BuiltinModOn("realistic")) return gSpareLimit = 0;
+    const auto setting = gCachedChoices.amounts.find("realistic.sparelimit");
+    return gSpareLimit = setting == gCachedChoices.amounts.end() ? 25 : static_cast<int>(std::clamp(setting->second, 0.0, 100.0));
+}
+unsigned NativeSpareRules() {
+    if (gSpareRules >= 0) return unsigned(gSpareRules);
+    static constexpr const char* kSettings[] = {"realistic.secondsearch", "realistic.failedfirst",
+                                                 "realistic.unnumbered"};   // in the order of SpareRule's bits
+    gSpareRules = 0;
+    for (int i = 0; i < int(std::size(kSettings)) && NativeSpareLimit() > 0; ++i) {
+        const auto setting = gCachedChoices.amounts.find(kSettings[i]);
+        if (setting == gCachedChoices.amounts.end() || setting->second != 0) gSpareRules |= 1 << i;
+    }
+    return unsigned(gSpareRules);
 }
 bool NativeModsReadOnce(const cGZPersistResourceKey& key) { return gReadOnce.count({key.type, key.group, key.instance}) != 0; }
 bool NativeModsChangeCapacities() {   // the slider replaces the only other mod that does

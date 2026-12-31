@@ -100,6 +100,12 @@ int main() {
     other.SetState(kLotStateAbandoned, 0, 0);
     CHECK(!other.Commute().made);
 
+    // job access: none, unless the lot still awaits its road network's number
+    CHECK(!lot.HasJobAccess());
+    host.awaitsNumber = true;
+    CHECK(lot.HasJobAccess());
+    host.awaitsNumber = false;
+
     // trips
     lot.SetState(kLotStateLivable, 0, 0);
     lot.UpdateTrafficVolume();
@@ -144,6 +150,33 @@ int main() {
     CHECK(refresh(false, {1400, 4550, 1050}, {0, 0, 0}) == (Jobs{0, 4550, 1050}));
     CHECK(refresh(false, {0, 0, 0}, {100, 95, 40}) == (Jobs{100, 0, 40}));
     landmark->Release();
+
+    // realistic.failedfirst: a home of 100 in two groups of 50, one with a job and one without, shrinks to 80
+    city.profile.capacities = {{{0x1020, 200}}};
+    for (const bool failedFirst : {false, true}) {
+        city.failedFirst = failedFirst;
+        auto* home = new cSC4Lot(1, 0, 1, 1, 0);   // zone type 1, residential
+        home->AddRef();
+        home->Init();
+        home->SetBuildingType(0x99);
+        home->SetState(kLotStateLivable, 2, 0);
+        const auto groups = [&](std::uint16_t people) {
+            CHECK(home->SetPopulation(0x1020, people));
+            home->ResetTravelPopulation();
+            home->AddTravelPopulation(*home);
+            home->UpdateTrafficVolume();
+            std::array<int, 2> at{};   // the people of strategies 0 and 1
+            for (const auto& trip : home->GetTripDataList()) at[trip.index != 0] += trip.count;
+            return at;
+        };
+        CHECK(groups(100) == (std::array<int, 2>{50, 50}));
+        home->GetTripDataList().front().kind = 3;
+        home->GetTripDataList().back().kind = 5;
+        CHECK(groups(80) == (failedFirst ? std::array<int, 2>{50, 30} : std::array<int, 2>{40, 40}));
+        CHECK(groups(80) == (failedFirst ? std::array<int, 2>{50, 30} : std::array<int, 2>{40, 40}));   // and nobody is moved over
+        CHECK(groups(90) == (std::array<int, 2>{45, 45}));   // growing: the game's split
+        home->Release();
+    }
     std::puts(failures ? "sc4_lot: FAILED" : "sc4_lot ok");
     return failures != 0;
 }

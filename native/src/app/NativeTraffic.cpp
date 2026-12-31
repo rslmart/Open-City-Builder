@@ -208,11 +208,8 @@ public:
     void* TrafficSource() override { return lot_; }
     std::list<cSC4TripData>* TripList(void*) override { return &lot_->GetTripDataList(); }
     void RefreshTrafficSource(void*) override { lot_->UpdateTrafficVolume(); }
-    // a home's people are of one wealth (UpdateTrafficVolume); none in a lot whose people another lot counts
     CommuteNote* Commute(unsigned& wealths) override {
-        wealths = 0;
-        for (int w = 0; w < 3 && !wealths && lot_->IsInLivableState() && !lot_->GetTravelDesignate(); ++w)
-            if (lot_->GetTravelPopulation(0x1010u + 0x10u * unsigned(w))) wealths = 1u << w;
+        wealths = lot_->HomeWealths();
         return &lot_->Commute();
     }
     void Location(int& x, int& z) override { lot_->GetLocation(x, z); }
@@ -334,6 +331,7 @@ public:
     }
     bool RouteBatches() override { return BuiltinModOn("routebatches"); }
     bool CountLowerJobs() override { return NativeCountLowerOn(); }
+    bool SecondSearch() override { return (NativeSpareRules() & native::kSecondSearch) != 0; }
     void PrepareLotLookup() override { lotLookup_ = ZoneDeveloper(); }
     bool LotRectAt(int x, int z, SC4RectInt32& rect, sc4::cISCPropertyHolder*& holder) override {   // no view, no reference: nothing changes
         cSC4Lot* lot = lotLookup_ ? lotLookup_->GetLot(x, z, false) : nullptr;
@@ -650,6 +648,11 @@ cSC4SimGrid<std::uint8_t>* NativeTrafficCongestionMap() {
 std::uint32_t NativeTrafficConnectedDestinationCount(const sc4::cISCPropertyHolder* lot, int kind) {
     cSC4TrafficSimulator* traffic = Traffic();
     return traffic && traffic->IsInitialized() ? traffic->GetConnectedDestinationCount(lot, kind) : 0;
+}
+
+bool NativeTrafficAwaitsNumber(const sc4::cISCPropertyHolder* lot, const std::int32_t (&r)[4]) {
+    cSC4TrafficSimulator* traffic = Traffic();
+    return traffic && traffic->IsInitialized() && traffic->AwaitsNumber(lot, {r[0], r[1], r[2], r[3]});
 }
 
 cSC4SimGrid<std::uint8_t>* NativeTrafficCommercialMap() {

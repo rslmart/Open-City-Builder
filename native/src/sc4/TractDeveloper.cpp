@@ -1040,10 +1040,22 @@ void cSC4TractDeveloper::UpdatePopulation(const GrowthProfile& profile) {   // @
                                                                                  static_cast<double>(declineJitterHigh_)));
         }
         // The PC rounds to nearest even (fistp) and keeps the low 16 bits; a NaN occupancy gives 0.
-        const float people = static_cast<float>(maximum) * occupancy;
+        float people = static_cast<float>(maximum) * occupancy;
+        // port (mod "realistic"): a lived-in home whose failed commute the limit spares (cSC4Lot::SparedShare) holds the share of
+        // its people with a job, of what its building would hold, and gains none while the failure stands
+        std::uint16_t most = 0xffff;
+        const float share = lot->SparedShare();
+        if (share >= 0 && lot->GetPopulation(developerType)) {
+            int x, z;
+            lot->GetLocation(x, z);
+            if (g_host && !g_host->HasTripLengthAt(x, z)) {
+                people *= share;
+                most = lot->GetPopulation(developerType);
+            }
+        }
         const auto population = std::isnan(people) ? std::uint16_t{0}
                                                    : static_cast<std::uint16_t>(static_cast<std::int32_t>(std::nearbyint(people)));
-        lot->SetPopulation(developerType, population);                             // lot vslot 0x1b8
+        lot->SetPopulation(developerType, std::min(population, most));             // lot vslot 0x1b8
     }
     lots.clear();
 }

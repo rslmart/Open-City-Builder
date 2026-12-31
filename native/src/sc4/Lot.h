@@ -93,6 +93,10 @@ public:
     // Port: whether a built-in mod changes buildings' jobs, or did in any earlier save of the loaded city (UpdateJobs): the lots are
     // gone through once in about 28 days, so a later save can still hold the mod's jobs.
     virtual bool ModsChangeJobs() { return false; }
+    // Port (mod "realistic"): percent of a home's workers that may be without a job before its failed commute counts towards
+    // leaving (the setting realistic.sparelimit); 0 with the mod off.
+    virtual int SpareLimit() { return 0; }
+    virtual bool FailedFirst() { return false; }   // port: the setting realistic.failedfirst
     virtual float ResidentialTravelFactor(int x, int z) = 0;                 // residential sim vslot 0xf0
     virtual float TravelVolumeFactor() = 0;                                  // traffic sim vslot 0xd8
     virtual void TravelDistribution(int kind, float out[3]) = 0;             // traffic sim vslot 0xd0
@@ -106,6 +110,8 @@ public:
     virtual bool PowerRequirementExceeded(const cSC4Lot& lot, const LotBuildingProfile& profile,
                                           bool& available) = 0;
     virtual bool TrafficHasJobAccess(const cSC4Lot& lot, int kind) = 0;     // traffic sim vslot 0x130
+    // port: the setting realistic.unnumbered, for a lot the traffic simulator has yet to give its road network
+    virtual bool AwaitsNetworkNumber(const cSC4Lot&) { return false; }
     virtual void NeighborLots(const cSC4Lot& lot, int direction, std::vector<cSC4Lot*>& out) = 0;
     virtual void GetLotOccupants(const cSC4Lot& lot, std::vector<cIGZUnknown*>& out) = 0;
     // Road access scans of the lot manager / occupant manager.
@@ -218,9 +224,16 @@ public:
     void GetJobs(float* jobs) const;      // jobs[1..3] by wealth (jobs[0] unused)
     void UpdateJobs();
     bool HasJobAccess() const;
-    void UpdateTrafficVolume();
+    void UpdateTrafficVolume();   // with ILotHost::FailedFirst a shrinking home loses those without a job first
     std::list<cSC4TripData>& GetTripDataList() { return trips_; }
     CommuteNote& Commute() { return commute_; }   // port (mod "realistic"): not saved
+    // Port: bit w for the one wealth w + 1 of a home's people now, picked as UpdateTrafficVolume does; 0 for any other lot and
+    // for one whose people another lot counts.
+    unsigned HomeWealths() const;
+    // Port: for a home whose last finished search left no more than SpareLimit percent of its workers without a job, the share
+    // with one (so never under 1 - the limit); 1 for one waiting for its second search (CommuteNote::failedRound); -1 for any
+    // other lot, without a note and with the limit 0.
+    float SparedShare() const;
 
     // road access
     bool HasRoadAccess() const { return HasOrganicRoadAccess(0); }
@@ -234,6 +247,7 @@ public:
 private:
     void SetFlagBit(std::uint8_t bit, bool on) { flags_ = on ? (flags_ | bit) : (flags_ & ~bit); }
     bool CalculateRoadAccess() const;
+    void KeepTripSplit(std::uint8_t kind, std::uint16_t (&target)[3]) const;   // UpdateTrafficVolume's, for FailedFirst
     bool CalculateOrganicRoadAccess(std::uint32_t purpose) const;
     bool CalculateFerryTerminalRoadAccess() const;
     std::uint32_t DeveloperTypeFor(std::uint32_t purpose, std::int32_t wealth) const;

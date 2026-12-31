@@ -2236,6 +2236,10 @@ bool cSC4LotDeveloper::TestTravel(cSC4Lot& lot, const BuildingProfile& profile, 
         if (purpose == 1) {
             road = lot.HasRoadAccess() && lot.HasJobAccess();                           // vslots 0x70 / 0x6c
             tripOk = g_daily && g_daily->TripLengthAt(x, z) != 0;
+            // port (mod "realistic"): a failed commute counts only when more than the limit of the home's workers are without a
+            // job; the mark in the trip-length map stays
+            // (a spared home passes the test, so its commute sign is cleared too)
+            if (!tripOk && lot.SparedShare() >= 0) tripOk = true;
         } else if (purpose - 5u <= 3) {
             road = lot.HasOrganicRoadAccess(purpose);                                    // vslot 0x74
         } else {
