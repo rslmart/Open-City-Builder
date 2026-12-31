@@ -2442,7 +2442,7 @@ void cSC4TrafficSimulator::CompleteTripSourceCalculations(ITrafficLot& source) {
     if (!(unsigned(rect.x0) < unsigned(cellsX_) && unsigned(rect.z0) < unsigned(cellsZ_))) return;
     std::uint8_t v = 0;
     if (!failed) {
-        const std::uint32_t r = RoundHalfEven(average / tunables_.tripScale * 255.0f);
+        const std::uint32_t r = RoundHalfEven(average / tunables_.longTrip * 255.0f);
         v = r > 255 ? 255 : (r == 0 ? 1 : std::uint8_t(r));
     }
     for (int x = rect.x0; x <= rect.x1 && x < cellsX_; ++x)
@@ -3163,7 +3163,7 @@ void cSC4TrafficSimulator::FinalCalculations() {
     transitIncome_ = float(incomeAcc_);
     tollIncome_ = float(feeAcc_);
     avgCarCommute_ = carLenCount_ ? carLenSum_ / float(carLenCount_) : 0.0f;   // the original divides by zero (NaN)
-    freightByte_ = freightCount_ ? std::uint8_t(std::int64_t(freightLenSum_ / float(freightCount_) / tunables_.tripScale * 255.0f)) : 0;
+    freightByte_ = freightCount_ ? std::uint8_t(std::min(std::int64_t(freightLenSum_ / float(freightCount_) / tunables_.longTrip * 255.0f), std::int64_t{255})) : 0;
 }
 
 // §4.12: funding -> potholes, strikes, history.

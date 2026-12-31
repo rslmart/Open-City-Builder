@@ -27,6 +27,7 @@ constexpr std::uint32_t kSimulatorGroup = 0xe7e2c2db, kTrafficTuning = 0xc913328
 constexpr std::uint32_t kRoadCurve = 0xa92356b9;       // speed by load over capacity
 constexpr std::uint32_t kKeptCurve = 0x4f43b9b9;       // our own property (sc4/TrafficSimulator.h kKeptCongestionCurve)
 constexpr std::uint32_t kCommuteLimit = 0xa92356ba;    // the longest trip to work, in minutes
+constexpr std::uint32_t kLongTrip = 0x4f43b9ba;        // our own property (sc4/TrafficSimulator.h)
 constexpr std::uint32_t kPlacementGroup = 0x084344e0;  // the networks' placement tuning exemplars
 constexpr std::uint32_t kBridgeGroup = 0xa82ca30f;
 constexpr std::uint32_t kBridgeClearance = 0x482cb441;   // deck height over water
@@ -154,7 +155,8 @@ std::vector<Rule> RealisticCity() {
     // is kept beside it for stations, rail lines and the congestion map's colours.
     rules.push_back(Fixed(Set(kSimulatorGroup, kTrafficTuning, kRoadCurve, kFloat, true, {0, 1, 0.8, 1, 1, 0.87, 1.5, 0.57, 2, 0.29, 3, 0.12})));
     rules.push_back(Fixed(Set(kSimulatorGroup, kTrafficTuning, kKeptCurve, kFloat, true, {0, 1, 1, 1, 2, 0.65, 3, 0.3})));
-    rules.push_back(Fixed(Set(kSimulatorGroup, kTrafficTuning, kCommuteLimit, kFloat, false, {7})));   // minutes, 6 as shipped: the shortest with which the slower roads leave as many commuters a way to work, within 3 of 100
+    rules.push_back(Fixed(Set(kSimulatorGroup, kTrafficTuning, kCommuteLimit, kFloat, false, {15})));   // minutes, 6 as shipped: about 20 km, most of them on a highway
+    rules.push_back(Fixed(Set(kSimulatorGroup, kTrafficTuning, kLongTrip, kFloat, false, {7})));   // and one of 7 minutes or more counts as long as can be
     for (const Group& g : groups)
         for (std::uint32_t type : {kExemplarType, kCohortType}) {
             Rule r = Scale(type, g.group, kCapacities, kCapacities, g.factor, 1, 2);
@@ -448,7 +450,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "rate takes that long to count. A small one-way roundabout (2x2 to 5x5 cells; a 4x4 or 5x5 with nothing built in its middle) "
          "loses no road capacity as other junctions do. "
          "A highway ramp of one lane carries 1,200 cars instead of 4,000, and where a highway crosses a road on a bridge each has its "
-         "own traffic, for routes and jams; the figures shown there are for both. Roads filled beyond their capacity get much slower, and a trip to work or with freight may take up to 7 minutes instead of 6. "
+         "own traffic, for routes and jams; the figures shown there are for both. Roads filled beyond their capacity get much slower, and a trip to work or with freight may take up to 15 minutes instead of 6. "
          "An abandoned building makes the blocks around it less wanted, more so the longer it stands empty, until it is used again or demolished. "
          "Crime gathers in hot spots, and a police station helps most when it stands near one. "
          "Pointing at a road names its junction. Schools, "
@@ -646,7 +648,8 @@ void TakeBox(Choices& choices, const Choices& saved, const BuiltinMod& mod, bool
 }
 
 namespace {
-// Realistic City's settings for test runs, by hand in mods.conf (the Mods window drops them when it saves): realistic.commute=MINUTES,
+// Realistic City's settings for test runs, by hand in mods.conf (the Mods window drops them when it saves): realistic.commute=MINUTES and
+// realistic.longtrip=MINUTES (kCommuteLimit, kLongTrip),
 // realistic.oldcurve=1 for the game's congestion curve on the roads too, realistic.noempty=1 (NativeEmptyBuildingsOn),
 // realistic.countlower=1 (NativeCountLowerOn), realistic.sparelimit=PERCENT (NativeSpareLimit), realistic.secondsearch=0,
 // realistic.failedfirst=0 and realistic.unnumbered=0 (NativeSpareRules).
@@ -656,6 +659,9 @@ std::vector<Rule> WithLabSettings(std::vector<Rule> rules, const Choices& choice
     if (const double minutes = setting("realistic.commute"); minutes > 0)
         for (Rule& r : rules)
             if (r.property == kCommuteLimit) r.values = {minutes};
+    if (const double minutes = setting("realistic.longtrip"); minutes > 0)
+        for (Rule& r : rules)
+            if (r.property == kLongTrip) r.values = {minutes};
     return rules;
 }
 }  // namespace

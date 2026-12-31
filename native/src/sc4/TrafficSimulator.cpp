@@ -794,6 +794,7 @@ bool cSC4TrafficSimulator::ReadSimulatorTunableValues(const cISCPropertyHolder* 
         if (!points.empty()) t.value_eb0 = 255.0f / (points.back().y - 1.0f);   // the congestion map's scale: the kept curve's, when there is one
     }
     H::GetPropertyValue(exemplar, 0xa92356ba, t.tripScale);
+    if (t.longTrip = t.tripScale; H::GetPropertyValue(exemplar, kLongTrip, t.longTrip) && !(t.longTrip > 0.0f)) t.longTrip = t.tripScale;
     if (H::GetPropertyValue(exemplar, 0xa92356bb, values)) {
         t.count_ec0 = std::uint8_t(values.size());
         t.inverse_ec8.assign(values.size() & 0xff, 0.0f);

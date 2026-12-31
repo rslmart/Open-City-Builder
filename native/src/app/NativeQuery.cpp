@@ -941,7 +941,7 @@ struct QueryDebug final : IQueryDebugReadouts {
         cSC4TrafficSimulator* traffic = QueryTraffic::Sim();
         return traffic ? CellOf(traffic->GetTripLengthMap(), x, z) : 0;
     }
-    float TripScale() override { cSC4TrafficSimulator* t = QueryTraffic::Sim(); return t ? t->GetTripScale() : 0.0f; }
+    float TripScale() override { cSC4TrafficSimulator* t = QueryTraffic::Sim(); return t ? t->GetLongTrip() : 0.0f; }
     bool LotAt(int x, int z, bool& hasTravelDesignate, std::uint32_t jobs[3]) override {
         cSC4Lot* lot = NativeLotAtCell(x, z, false);
         hasTravelDesignate = false;

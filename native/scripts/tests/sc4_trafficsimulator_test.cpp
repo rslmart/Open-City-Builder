@@ -935,6 +935,21 @@ void TestRouteBatches() {
             CHECK(all == first && record == firstRecord);
         }
     }
+    {   // a trip that counts as the longest at half the limit: the same routes, twice the figure on the map, 255 at most
+        RouteCity city(true), half(true);
+        half.sim.MutableTunables().longTrip = half.sim.MutableTunables().longTrip / 2;
+        for (RouteCity* one : {&city, &half}) one->Fill(3), one->Round(nullptr);
+        int seen = 0;
+        const auto& figures = city.sim.GetTripLengthMap()->GetGridData();
+        const auto& doubled = half.sim.GetTripLengthMap()->GetGridData();
+        for (std::size_t x = 0; x < figures.size(); ++x)
+            for (std::size_t z = 0; z < figures[x].size(); ++z) {
+                const int once = figures[x][z], twice = doubled[x][z];
+                CHECK((once == 0) == (twice == 0) && std::abs(twice - std::min(2 * once, 255)) <= 1);
+                seen += once > 1;
+            }
+        CHECK(seen > 0);
+    }
     // (after the thread test: the maps' timer checks adapt their step process-wide, and cities this large would shift its snapshots)
     // A load more than 512 cells wide (pace 1): days, searches, day, searches done, and the day of the first search after it. 17,810
     // of the searches are split trips: the round is (38,834 - 17,810) / 18 = 1,168 days. Left without the mod, with pace 2's count
@@ -1355,14 +1370,14 @@ void TestRoadCurve() {
     const CountedClock counted;
     const struct { const char* choices; double slower[5]; float limit; } arms[] = {   // times slower at 0.5, 1, 1.5, 2 and 3 times capacity
         {"realistic=0\nrealistic.commute=8\n", {1, 1, (1 + 1 / 0.65) / 2, 1 / 0.65, 1 / 0.3}, 6},
-        {"realistic=1\n", {1, 1 / 0.87, 1 / 0.57, 1 / 0.29, 1 / 0.12}, 7},
+        {"realistic=1\n", {1, 1 / 0.87, 1 / 0.57, 1 / 0.29, 1 / 0.12}, 15},
         {"realistic=1\nrealistic.commute=8\nrealistic.oldcurve=1\n", {1, 1, (1 + 1 / 0.65) / 2, 1 / 0.65, 1 / 0.3}, 8}};
     std::vector<std::vector<std::uint8_t>> maps[3];
     for (int arm = 0; arm < 3; ++arm) {
         cSCPropertyHolder holder;
         tuned(arms[arm].choices, holder);
         const auto open = [&](HighwayCity& city) {
-            CHECK(city.sim.ReadSimulatorTunableValues(&holder) && city.sim.GetTripScale() == arms[arm].limit);
+            CHECK(city.sim.ReadSimulatorTunableValues(&holder) && city.sim.GetTripScale() == arms[arm].limit && city.sim.MutableTunables().longTrip == (arm == 0 ? 6.0f : 7.0f));
             city.sim.MutableTunables().travelTypeEnabled[1] = city.sim.MutableTunables().travelTypeFlag_e95[1] = true;
         };
         for (int load = 0; load < 5; ++load) {

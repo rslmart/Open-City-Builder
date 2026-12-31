@@ -370,6 +370,7 @@ struct TrafficTunables {
     std::array<bool, 9> travelTypeFlag_e95{};          // 0xa92356b5
     std::uint32_t value_ea0 = 365, value_ea4 = 128, value_ea8 = 1;
     float tripScale = 90.0f;                           // +0xeac, 0xa92356ba
+    float longTrip = 90.0f;                            // port: kLongTrip, else tripScale
     float value_eb0 = 64.0f;                           // 255 / (last congestion value - 1)
     std::uint8_t count_ec0 = 0;
     std::vector<float> inverse_ec8;                    // 0xa92356bb reciprocals
@@ -390,6 +391,9 @@ struct TrafficTunables {
 
 // port (mod "realistic"): the game's congestion curve where the mod gives 0xa92356b9 to the roads (app/BuiltinModList.cpp); in no game file
 constexpr std::uint32_t kKeptCongestionCurve = 0x4f43b9b9;
+// port (likewise): the trip, in minutes, that counts as the longest where trips are judged: by homes and shops, the map, freight. In the game that
+// is the longest one allowed
+constexpr std::uint32_t kLongTrip = 0x4f43b9ba;
 
 // The traffic simulator's own interface (class id 0x6990c1aa, iid 0x68027f37). The recovered port calls
 // the concrete methods directly, so the interface carries only the COM identity.
@@ -773,6 +777,7 @@ public:
     // ---- accessors ----
     static constexpr std::uint32_t GetSimulatorType() { return kTrafficSimulatorType; }
     float GetTripScale() const { return tunables_.tripScale; }
+    float GetLongTrip() const { return tunables_.longTrip; }   // port: what the trip length map counts as 255
     // SetupTrip's starting costs of a travel strategy (0, 1, else)
     float* StrategyStartingCosts(int strategy) {
         return strategy == 0 ? tunables_.values_f04.data() : strategy == 1 ? tunables_.values_f28.data() : tunables_.values_ee0.data();
