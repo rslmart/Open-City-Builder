@@ -215,6 +215,8 @@ public:
     virtual void RemoveOccupantControllers(cISC4Occupant* occupant) { (void)occupant; }
     virtual ITrafficSimulatorApi* TrafficSimulator() = 0;                         // SL::spCity vslot 0x228
     virtual ITrafficNetworkManagerApi* TrafficNetworkManager() = 0;               // the same object as NetworkManager()
+    // port: the figures OccupantPathDensity / OccupantPathEdgeCount / SpawnAccumulator keep by road piece go with the city
+    virtual void ForgetSpawnFigures() {}
     // SL::spCity GetResidentialSimulator (i386 slot 0x110) -> GetPopulation (0x40): the input of the layers' density curves
     virtual int ResidentialPopulation() = 0;
     // SL::spCity Get24HourClock (0x158) -> GetTimeMagnification (0x50): how fast the city's day runs

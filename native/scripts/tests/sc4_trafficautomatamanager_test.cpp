@@ -779,6 +779,7 @@ struct FakeTrafficHost final : IVehicleManagerHost {
     std::map<IAutomataNetworkOccupant*, ITrafficNetworkOccupant*> networkOccupantViews;
     ITrafficSimulatorApi* TrafficSimulator() override { return &trafficSimulator; }
     ITrafficNetworkManagerApi* TrafficNetworkManager() override { return &trafficNetwork; }
+    void ForgetSpawnFigures() override { trafficNetwork.pathDensity.clear(); trafficNetwork.edgeCounts.clear(); }
     int ResidentialPopulation() override { return population; }
     float ClockTimeMagnification() override { return magnification; }
     float AttractionCommotion(ITrafficNetworkMapOccupant* occupant) override { commotionAsked = occupant; return commotion; }
@@ -1570,6 +1571,20 @@ int main() {
         host.cityOccupants.erase(&occupant);
         holder->Release();
         delete cityOccupant;
+    }
+
+    // ---- a closed city's spawn figures are gone in the next one --------------------------------------------------------
+    {
+        FakeTrafficNetwork& network = host.trafficNetwork;
+        network.OccupantPathDensity(nullptr, 0, 1) = 3.0f;
+        network.OccupantPathEdgeCount(nullptr, 0, 1, 0, 2) = 4;
+        auto* manager = new cSC4TrafficAutomataManager(&host);
+        manager->AddRef();
+        CHECK(manager->Init());
+        CHECK(manager->Shutdown());
+        manager->Release();
+        CHECK(network.OccupantPathDensity(nullptr, 0, 1) == 0.0f);
+        CHECK(network.OccupantPathEdgeCount(nullptr, 0, 1, 0, 2) == 0);
     }
 
     host.tuningHolder->Release();   // the test's own reference taken at the start

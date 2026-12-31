@@ -86,6 +86,7 @@ sc4::ITrafficNetworkMapLot* NativeTrafficLotAt(int cellX, int cellZ);   // app/N
 namespace native {
 sc4::ITrafficSimulatorApi* NativeTrafficSimulatorApi();          // app/NativeTrafficAutomata.cpp
 sc4::ITrafficNetworkManagerApi* NativeTrafficNetworkApi();
+void NativeClearTrafficNetworkApi();
 void NativeSetTrafficVisibleCells(int x0, int z0, int x1, int z1);
 bool NativeSituationUsesAutomataGroup(std::uint32_t group);   // app/NativeCitySituations.cpp
 std::uint32_t NativeSituationTrackedAutomataCount();
@@ -500,6 +501,7 @@ public:
     }
     // ---- ITrafficAutomataManagerHost
     ITrafficSimulatorApi* TrafficSimulator() override { return NativeTrafficSimulatorApi(); }
+    void ForgetSpawnFigures() override { NativeClearTrafficNetworkApi(); }
     ITrafficNetworkManagerApi* TrafficNetworkManager() override {
         // the population pass walks the view's cells: the view rectangle in cells, clamped to the city
         float rect[4] = {};

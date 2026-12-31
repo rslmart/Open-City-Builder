@@ -94,6 +94,7 @@ bool cSC4TrafficAutomataManager::Shutdown() {
         }
         responses_.clear();
         effectManager_.Shutdown();
+        if (ITrafficAutomataManagerHost* host = TrafficHostOrGlobal()) host->ForgetSpawnFigures();
     }
     return cSC4AutomataManager::Shutdown();
 }
