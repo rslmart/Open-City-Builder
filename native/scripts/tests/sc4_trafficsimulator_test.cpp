@@ -753,7 +753,7 @@ void TestParking() {
         city.AddPlace(12, 3, 18 * 81);
         city.AddPlace(12, 12, 12 * 81);
         city.AddHome(3, 4, 30);
-        city.Parking(0.8f);
+        city.Parking(sc4::ParkingTable::kDefaultMinutes);
         CHECK(city.sim.ParkingLine(3, 3) == "Parking: very hard to find");
         CHECK(city.sim.ParkingLine(12, 3) == "Parking: hard to find");
         CHECK(city.sim.ParkingLine(12, 12).empty());

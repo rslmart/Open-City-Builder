@@ -10,7 +10,7 @@ namespace sc4 {
 // places (low, medium and high; not freight) in the 9x9 cells around the job's cell, divided by 81. None of it is saved: the table
 // is made from the lots when a city is opened and when a traffic round begins, and the searches only read it.
 struct ParkingTable {
-    static constexpr float kDefaultMinutes = 0.8f;
+    static constexpr float kDefaultMinutes = 1.2f;
     static constexpr float kFreePlaces = 12.0f, kFullPlaces = 36.0f;   // none up to the first, the whole time from the second on
     int width = 0, depth = 0;
     std::vector<float> places;   // [x * depth + z]: job places per cell over the 9x9 cells around (x, z)
