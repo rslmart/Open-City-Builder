@@ -21,6 +21,7 @@
 #include "app/NativeAutoSave.h"
 #include "app/NativeBoot.h"
 #include "app/NativeCheetahSpeed.h"
+#include "app/NativeCity.h"
 #include "app/NativeTutorial.h"
 #include "app/NativeUi.h"
 #include "app/NativeWinMgr.h"
@@ -37,6 +38,7 @@
 #include "rz/cRZString.h"
 #include "sc4/AppResources.h"
 #include "sc4/AutomataManager.h"
+#include "sc4/cSC4City.h"
 #include "sc4/BudgetUIWinProc.h"
 #include "sc4/Exemplar.h"
 #include "sc4/SCProperty.h"
@@ -638,6 +640,12 @@ bool ScriptSource(std::uint32_t type, std::uint32_t group, std::uint32_t instanc
     return UiLookScript(text) || placed || patched;
 }
 
+// The open city's width in cells; 0 without one (the region screen).
+int OpenCityCells() {
+    const sc4::cSC4City* city = HostCity();
+    return city ? city->CellCountX() : 0;
+}
+
 // ---- the Mods window ------------------------------------------------------------------------------------------------
 class ModsWinProc final : public gz::cIGZWinProc {
 public:
@@ -666,10 +674,11 @@ public:
             SelectCategory(static_cast<int>(id - kModsCategoryBase));
         } else if (id == kModsOk) {
             mods::Choices choices;
+            const mods::Choices saved = LoadChoices();
             for (std::size_t m = 0; m < BuiltinMods().size(); ++m) {
                 const BuiltinMod& mod = BuiltinMods()[m];
-                if (gz::cIGZWinBtn* box = Child<gz::cIGZWinBtn>(ControlId(kModsCheckBoxBase, m), gz::kGZIID_cIGZWinBtn); box && box->IsOn())
-                    choices.on.insert(mod.key);
+                if (gz::cIGZWinBtn* box = Child<gz::cIGZWinBtn>(ControlId(kModsCheckBoxBase, m), gz::kGZIID_cIGZWinBtn))
+                    mods::TakeBox(choices, saved, mod, box->IsOn(), OpenCityCells());
                 if (gz::cIGZWinSlider* slider = Child<gz::cIGZWinSlider>(ControlId(kModsSliderBase, m), gz::kGZIID_cIGZWinSlider))
                     choices.amounts[mod.key] = AmountFromSlider(mod, slider->GetValue());
             }
@@ -698,7 +707,7 @@ public:
         for (std::size_t m = 0; m < BuiltinMods().size(); ++m) {
             const BuiltinMod& mod = BuiltinMods()[m];
             if (gz::cIGZWinBtn* box = Child<gz::cIGZWinBtn>(ControlId(kModsCheckBoxBase, m), gz::kGZIID_cIGZWinBtn)) {
-                if (choices.on.count(mod.key)) box->ToggleOn(); else box->ToggleOff();
+                if (mods::ModOnIn(choices, mod, OpenCityCells())) box->ToggleOn(); else box->ToggleOff();
             }
             if (gz::cIGZWinSlider* slider = Child<gz::cIGZWinSlider>(ControlId(kModsSliderBase, m), gz::kGZIID_cIGZWinSlider)) {
                 slider->SetValue(SliderValue(mod, choices.AmountOf(mod)));
@@ -828,13 +837,13 @@ void RunModsDialog() {
 
 bool ModernBaseOn() { return gModernBaseOn; }
 
-bool BuiltinModOn(const char* key) {
+bool BuiltinModOn(const char* key, int cells) {
     if (!gChoicesCached) {
         gCachedChoices = LoadChoices();
         gChoicesCached = true;
     }
     const mods::BuiltinMod* mod = mods::FindBuiltinMod(key);
-    if (!mod || !gCachedChoices.on.count(key)) return false;
+    if (!mod || !mods::ModOnIn(gCachedChoices, *mod, cells)) return false;
     return !mod->with || gCachedChoices.on.count(mod->with) != 0;
 }
 

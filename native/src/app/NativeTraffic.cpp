@@ -329,7 +329,11 @@ public:
         cSC4ZoneDeveloper* developer = ZoneDeveloper();
         return developer && developer->GetLot(x, z, false);
     }
-    bool RouteBatches() override { return BuiltinModOn("routebatches"); }
+    bool RouteBatches() override {
+        int x = 0, z = 0;
+        CityCellCount(x, z);
+        return BuiltinModOn("routebatches", x);
+    }
     bool CountLowerJobs() override { return NativeCountLowerOn(); }
     bool SecondSearch() override { return (NativeSpareRules() & native::kSecondSearch) != 0; }
     void PrepareLotLookup() override { lotLookup_ = ZoneDeveloper(); }

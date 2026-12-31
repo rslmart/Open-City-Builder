@@ -321,6 +321,20 @@ int main() {
         CHECK(FormatChoices(back) == FormatChoices(c));
     }
 
+    // ---- a mod on by itself in the largest cities: by the city's width and the player's choice, which the window keeps apart
+    if (const BuiltinMod* traffic = FindBuiltinMod("routebatches")) {
+        const Choices none, on = ParseChoices("routebatches=1\n"), off = ParseChoices("routebatches=0\n");
+        CHECK(!ModOnIn(none, *traffic, 512) && ModOnIn(none, *traffic, 1024) && !ModOnIn(none, *traffic, 0));
+        CHECK(ModOnIn(on, *traffic, 256) && !ModOnIn(off, *traffic, 1024));
+        Choices left, unticked;
+        TakeBox(left, none, *traffic, true, 1024);   // shown on in a large city and left so
+        CHECK(FormatChoices(left).find("routebatches") == std::string::npos);
+        TakeBox(unticked, none, *traffic, false, 1024);
+        CHECK(FormatChoices(unticked).find("routebatches=0\n") != std::string::npos);
+    } else {
+        CHECK(false);
+    }
+
     // ---- the list: unique keys, an amount whose default is in range, a "with" mod that needs its partner
     {
         std::map<std::string, int> keys;

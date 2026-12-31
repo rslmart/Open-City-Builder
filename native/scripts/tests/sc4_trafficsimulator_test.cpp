@@ -393,8 +393,9 @@ std::vector<std::uint8_t> ThroughFile(const std::function<bool(sc4::cISC4DBSegme
 // neighbour, and homes with more commuters than there are jobs, so that a group is often split over several places of work.
 struct RouteCity final : sc4::ISimGridCity {
     static constexpr int kSize = 40;
-    std::int32_t CitySizeXInCells() const override { return kSize; }
-    std::int32_t CitySizeZInCells() const override { return kSize; }
+    int cells_ = kSize;
+    std::int32_t CitySizeXInCells() const override { return cells_; }
+    std::int32_t CitySizeZInCells() const override { return cells_; }
     float CellSizeXMeters() const override { return 16.0f; }
     float CellSizeZMeters() const override { return 16.0f; }
 
@@ -431,10 +432,12 @@ struct RouteCity final : sc4::ISimGridCity {
     static std::uint32_t Used(FakeLot& lot, std::uint32_t type = 0) { return cSC4TrafficSimulator::GetTripCapacity(&lot.props, type + 4); }
 
     // With `saved`: that city's record is read before Init, as the game does (then Load).
-    explicit RouteCity(bool batches, RouteCity* saved = nullptr) {
+    // `cells`: the city's width (the streets and lots stay within kSize).
+    explicit RouteCity(bool batches, RouteCity* saved = nullptr, int cells = kSize) {
+        cells_ = cells;
         sc4::SetSimGridCity(this);
         host.batches = batches;
-        host.cellsX = host.cellsZ = kSize;
+        host.cellsX = host.cellsZ = cells;
         sim.SetBatchHomesForTest(64);
         if (saved) ThroughFile([&](auto& os) { return saved->sim.Write(os); }, [&](auto& is) { return sim.Read(is); });
         CHECK(sim.Init());
@@ -896,6 +899,29 @@ void TestRouteBatches() {
         std::vector<std::uint32_t> perDay;
         city.Round(&perDay);
         CHECK(perDay.size() == 5 && *std::max_element(perDay.begin(), perDay.end()) < 60);   // else one day of 213
+    }
+    {   // more than 512 cells wide the pace is 1: a round begun without the mod, its searches 50 days ahead of its day, goes on at once
+        RouteCity from(false), city(true, nullptr, 1024);
+        from.Fill(1);
+        city.Fill(1);
+        city.sim.SetLoadedCycleForTest(18, 36000 / 18, 36000, 1, 900);
+        city.Load(from);
+        for (int days = 0; days < 3; ++days) city.sim.DoDailySimulation();
+        CHECK(city.sim.Processed() > 900);
+    }
+    {   // and no round of the mod's own has the count of days that marks one without it, which a load would move forward
+        RouteCity city(true, nullptr, 1024);
+        city.Fill(1);
+        city.sim.SetUnitsPerSlice(2);
+        city.sim.SetBatchHomesForTest(8);
+        city.ToSearches(false);
+        const std::uint32_t round = city.sim.Total() / 18;
+        CHECK(city.sim.Days() == round && round > 1);
+        for (int days = 0; days < 1000 && city.sim.CycleState() == 18; ++days) {
+            city.sim.DoDailySimulation();
+            if (city.sim.CycleState() == 18 && city.sim.Processed() != 0) CHECK(city.sim.Days() != round);
+        }
+        CHECK(city.sim.CycleState() != 18);
     }
     {   // any number of threads: the same routes, jobs taken, cars, record and days, in mid-round and over the rounds after it
         std::vector<std::uint64_t> first;

@@ -461,12 +461,13 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "and brown for what is bad, blue for what is good, light in between. Takes effect when the game starts.",
          kCity, {}, MapColours()},
         {"routebatches", "Traffic on Several Cores",
-         "Finds the routes of up to 256 homes together, on several processor cores, instead of one home after another, and aims to "
-         "finish the route searches in about half as many game days: new roads and workplaces are taken up in little more than half "
-         "the time. All homes of a group see the roads and jobs as they were before it, so traffic comes out a little different from "
-         "the shipped game's. The game does not run faster for it, and a large city can stop for a moment while it searches. Takes "
-         "effect when a city is opened.",
-         kCity, {}, {}, nullptr, true},
+         "Finds the routes of up to 256 homes together, on several processor cores, instead of one home after another. All homes of "
+         "a group see the roads and jobs as they were before it, so traffic comes out a little different from the shipped game's. In "
+         "cities up to 512x512 it aims to finish the route searches in about half as many game days: new roads and workplaces are "
+         "taken up in little more than half the time, but the game does not run faster for it. In 1024x1024 cities it searches at "
+         "the usual rate instead, so that game days pass faster, and there it is on unless you turn it off. A large city can stop "
+         "for a moment while it searches. Takes effect when a city is opened.",
+         kCity, {}, {}, nullptr, true, false, 512},
         {"lotfill", "Lots Filled In",
          "Narrow open strips between lots and the edge of built-up land get lawns, trees, bushes and fences in the style of the "
          "lots beside them. Only the picture changes: the city, its saves and your clicks know nothing of them. "
@@ -610,6 +611,7 @@ Choices ParseChoices(const std::string& text) {
         const auto dot = name.find('.');
         if (dot == std::string::npos) {
             if (value == "1") choices.on.insert(name);
+            if (value == "0") choices.off.insert(name);
         } else {   // KEY.amount; any other word is a lab setting, under its whole name (WithLabSettings)
             char* end = nullptr;
             const double v = std::strtod(value.c_str(), &end);
@@ -623,13 +625,24 @@ std::string FormatChoices(const Choices& choices) {
     std::string out;
     char text[64];
     for (const BuiltinMod& mod : BuiltinMods()) {
-        out += std::string(mod.key) + "=" + (choices.on.count(mod.key) ? "1" : "0") + "\n";
+        const bool on = choices.on.count(mod.key) != 0;
+        if (on || choices.off.count(mod.key) || !mod.onAbove) out += std::string(mod.key) + "=" + (on ? "1" : "0") + "\n";
         if (mod.amount.Present()) {
             std::snprintf(text, sizeof text, "%g", choices.AmountOf(mod));
             out += std::string(mod.key) + ".amount=" + text + "\n";
         }
     }
     return out;
+}
+
+bool ModOnIn(const Choices& choices, const BuiltinMod& mod, int cells) {
+    if (choices.on.count(mod.key)) return true;
+    return mod.onAbove != 0 && cells > mod.onAbove && !choices.off.count(mod.key);
+}
+
+void TakeBox(Choices& choices, const Choices& saved, const BuiltinMod& mod, bool checked, int cells) {
+    if (mod.onAbove && !saved.on.count(mod.key) && !saved.off.count(mod.key) && checked == ModOnIn(saved, mod, cells)) return;
+    (checked ? choices.on : choices.off).insert(mod.key);
 }
 
 namespace {

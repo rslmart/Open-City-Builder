@@ -1,5 +1,6 @@
 // BuiltinModList — the built-in mods (phase 11): each one our own rules (app/ModRules.h) for a change the community made
-// as a plugin file, grouped by the Mods window's categories. Retail is the default: every mod starts off.
+// as a plugin file, grouped by the Mods window's categories. Retail is the default: every mod starts off,
+// but for one that is on by itself in the largest cities (onAbove).
 #pragma once
 
 #include <map>
@@ -24,6 +25,7 @@ struct BuiltinMod {
     const char* with = nullptr;   // another mod this one shares the amount of, and needs on to have any effect
     bool code = false;            // changes the game's code rather than exemplars (no rules; a mod with both has rules and no flag)
     bool counted = false;         // a city's saved totals follow the switch: they count buildings by pairs it changes (PairChanges)
+    int onAbove = 0;              // with no choice made, on in cities more than this many cells wide (0: never)
 };
 
 const std::vector<BuiltinMod>& BuiltinMods();
@@ -33,14 +35,21 @@ const BuiltinMod* FindBuiltinMod(const std::string& key);
 // keeps every other row's ids); -1 for an unknown key.
 int ModSlot(const std::string& key);
 
-// The player's choices: the mods that are on, and the amounts picked on the sliders.
+// The player's choices: the mods turned on and off, and the amounts picked on the sliders. A mod in neither was never chosen.
 struct Choices {
-    std::set<std::string> on;
+    std::set<std::string> on, off;
     std::map<std::string, double> amounts;
     double AmountOf(const BuiltinMod& mod) const;   // the saved amount, clamped, or the mod's default
 };
 Choices ParseChoices(const std::string& text);
 std::string FormatChoices(const Choices& choices);
+
+// Whether `mod` is on in a city `cells` wide (0: no city open): as the player chose, else by its default for that size. Also what
+// the Mods window's check box shows.
+bool ModOnIn(const Choices& choices, const BuiltinMod& mod, int cells);
+// Takes that check box into `choices` when the window is accepted. A mod with a default by size stays unchosen when it was, and
+// its box is left as it was shown.
+void TakeBox(Choices& choices, const Choices& saved, const BuiltinMod& mod, bool checked, int cells);
 
 // The records the mods that are on change, patched in the list's order.
 std::map<Key, Record> BuildRecords(const Choices& choices, const RecordSource& source, std::vector<std::string>* log = nullptr);

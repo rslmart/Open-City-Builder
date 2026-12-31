@@ -889,7 +889,8 @@ private:
     // port (route batches): homes searched against a city that stands still, then entered one after another (TrafficCycle.cpp)
     std::size_t batchHomes_ = 256;
     static constexpr int kBatchRounds = 4;
-    static constexpr int kBatchPace = 2;   // times the searches a day of a city without batches: a round takes half as many days
+    // times the searches a day of a city without batches: up to 512 cells wide 2 (a round takes half as many days), above it 1
+    int BatchPace() const { return cellsX_ > 512 ? 1 : 2; }
     struct HomeSearch;
     struct Finders { PathGraph& graph; cSC4PathFinder& out; cSC4PathFinder& back; HomeGraph* own = nullptr; };
     HomeGraph* homeGraph_ = nullptr;   // owned; there is one while the mod is on
@@ -903,7 +904,7 @@ private:
     bool homeSearched_ = false;   // for its count of homes: the source at work had a search
     bool DayQuotaMet() const;                                         // §3.3: today's share of the phase is done
     // a round's days, from what it began with, and how many of them the searches done are worth
-    std::uint64_t BatchRound() const { return std::max<std::uint32_t>(1, (total_ - passCounters_[9]) / (18 * kBatchPace)); }
+    std::uint64_t BatchRound() const { return std::max<std::uint32_t>(1, (total_ - passCounters_[9]) / (18 * BatchPace())); }
     std::uint64_t BatchShare() const { return total_ == 0 ? 0 : processed_ * BatchRound() / total_; }
     bool SearchBatches(std::int64_t& work);                           // state 18 with the mod; false: not finished today
     std::int64_t SearchBatch();                                       // the next batch, whole; its work as without batches
