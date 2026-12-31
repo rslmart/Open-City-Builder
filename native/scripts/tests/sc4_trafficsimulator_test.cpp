@@ -900,29 +900,6 @@ void TestRouteBatches() {
         city.Round(&perDay);
         CHECK(perDay.size() == 5 && *std::max_element(perDay.begin(), perDay.end()) < 60);   // else one day of 213
     }
-    {   // more than 512 cells wide the pace is 1: a round begun without the mod, its searches 50 days ahead of its day, goes on at once
-        RouteCity from(false), city(true, nullptr, 1024);
-        from.Fill(1);
-        city.Fill(1);
-        city.sim.SetLoadedCycleForTest(18, 36000 / 18, 36000, 1, 900);
-        city.Load(from);
-        for (int days = 0; days < 3; ++days) city.sim.DoDailySimulation();
-        CHECK(city.sim.Processed() > 900);
-    }
-    {   // and no round of the mod's own has the count of days that marks one without it, which a load would move forward
-        RouteCity city(true, nullptr, 1024);
-        city.Fill(1);
-        city.sim.SetUnitsPerSlice(2);
-        city.sim.SetBatchHomesForTest(8);
-        city.ToSearches(false);
-        const std::uint32_t round = city.sim.Total() / 18;
-        CHECK(city.sim.Days() == round && round > 1);
-        for (int days = 0; days < 1000 && city.sim.CycleState() == 18; ++days) {
-            city.sim.DoDailySimulation();
-            if (city.sim.CycleState() == 18 && city.sim.Processed() != 0) CHECK(city.sim.Days() != round);
-        }
-        CHECK(city.sim.CycleState() != 18);
-    }
     {   // any number of threads: the same routes, jobs taken, cars, record and days, in mid-round and over the rounds after it
         std::vector<std::uint64_t> first;
         std::vector<std::uint8_t> firstRecord;
@@ -956,6 +933,27 @@ void TestRouteBatches() {
                 firstRecord = record;
             }
             CHECK(all == first && record == firstRecord);
+        }
+    }
+    // (after the thread test: the maps' timer checks adapt their step process-wide, and cities this large would shift its snapshots)
+    // A load more than 512 cells wide (pace 1): days, searches, day, searches done, and the day of the first search after it. 17,810
+    // of the searches are split trips: the round is (38,834 - 17,810) / 18 = 1,168 days. Left without the mod, with pace 2's count
+    // of days, and with the mod off and on again, the next batch would be due hundreds of days on; the mod's own rest of 50 is kept.
+    {
+        RouteCity from(false);
+        from.Fill(1);
+        for (const auto& r : std::vector<std::array<std::uint32_t, 4>>{
+                 {1168, 26, 24032, 1}, {584, 27, 24032, 1}, {1167, 27, 24033, 1}, {1132, 650, 24032, 51}}) {
+            RouteCity city(true, nullptr, 1024);
+            city.Fill(1);
+            city.sim.SetLoadedCycleForTest(18, r[0], 38834, r[1], r[2], 17810);
+            city.Load(from);
+            std::uint32_t day = 1;
+            for (; day < 1000; ++day) {
+                city.sim.DoDailySimulation();
+                if (city.sim.Processed() > r[2]) break;
+            }
+            CHECK(day == r[3]);
         }
     }
     sc4::SetSerializableFactory(nullptr);
