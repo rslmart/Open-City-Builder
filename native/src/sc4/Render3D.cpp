@@ -4450,7 +4450,12 @@ bool cSC43DRender::DrawKeptStatics(bool takes) {
 }
 
 void cSC43DRender::BuildGround() {
-    Render3DHost()->BuildDrawnGround();
+    platform::timingGroundBuild = platform::PerfLogOn();
+    {
+        const platform::GroundTimer timer{platform::timingGroundBuild ? &platform::groundFrameStats.build : nullptr};
+        Render3DHost()->BuildDrawnGround();
+    }
+    platform::timingGroundBuild = false;
     groundLook_ = drawnControl_->Look();
 }
 

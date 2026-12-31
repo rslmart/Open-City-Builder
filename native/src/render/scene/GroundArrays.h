@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "gz/StreamOps.h"
+#include "platform/PerfLog.h"
 
 namespace scene {
 
@@ -105,7 +106,7 @@ struct ShadowArrays {
 };
 
 template <class Source>
-void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out) {
+void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out, platform::GroundFrameStats* perf = nullptr) {
     out.plain = in.plain;
     if (!in.shown) return;
     // The model shadows, then the shadow decals of the terrain view's static land and water managers (where the pre-built network
@@ -117,6 +118,9 @@ void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out) {
         const bool decals = layer != kShadowLayer, water = IsWaterLayer(layer);
         if (decals && !in.pieces) continue;
         const std::uint32_t slots = source.Slots(layer);
+        if (perf) perf->shadows += slots;
+        double arrays = 0;
+        const platform::GroundTimer search{perf ? &perf->search : nullptr};
         for (std::uint32_t i = 0; i < slots; ++i) {
             const auto* there = source.Overlay(layer, i);
             if (!there) continue;
@@ -131,6 +135,7 @@ void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out) {
             const cS3DVector2 centre{8.0f * static_cast<float>(overlay.rect.left + overlay.rect.right), 8.0f * static_cast<float>(overlay.rect.top + overlay.rect.bottom)};
             const float strengthHere = std::clamp(water || in.plain ? in.strength : in.strength * source.Falloff(centre), 0.0f, 1.0f);
             if (!in.plain && strengthHere < 0.05f) continue;
+            const platform::GroundTimer build{perf ? &arrays : nullptr};
             const std::uint8_t overlayAlpha = static_cast<std::uint8_t>(strengthHere * 255.0f);
             const int textureId = source.TextureId(overlay);
             const bool oneTexture = in.untextured || in.plain;
@@ -156,6 +161,7 @@ void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out) {
                     AddCell(triangles, a, b, c, d, source.Flipped(x, z));
                 }
         }
+        if (perf) perf->search -= arrays;
     }
 }
 
@@ -185,7 +191,7 @@ struct DecalArrays {
 // Appends each decal's triangles and calls draw(DecalDraw), which may empty them again. Two more members of the source hear what
 // happens: Visiting(layer, slot, overlay, textureId) and OutOfView(overlay).
 template <class Source, class Draw>
-void BuildDecals(const DecalView& in, Source& source, std::vector<GroundVertex>& triangles, Draw&& draw) {
+void BuildDecals(const DecalView& in, Source& source, std::vector<GroundVertex>& triangles, Draw&& draw, platform::GroundFrameStats* perf = nullptr) {
     const int maxX = in.maxX, maxZ = in.maxZ;
     const bool cull = in.rows.known;
     const int rowBegin = in.rows.rowBegin, rowEnd = in.rows.rowEnd;
@@ -228,6 +234,9 @@ void BuildDecals(const DecalView& in, Source& source, std::vector<GroundVertex>&
         if (in.snapshot && IsDynamicLayer(layer)) continue;
         const bool water = IsWaterLayer(layer);
         const std::uint32_t slots = source.Slots(layer);
+        if (perf) perf->decals += slots;
+        double arrays = 0;
+        const platform::GroundTimer search{perf ? &perf->search : nullptr};
         for (std::uint32_t i = 0; i < slots; ++i) {
             const auto* there = source.Overlay(layer, i);
             if (!there || (there->flags & mask) != mask) continue;   // DrawDecals' mask
@@ -245,6 +254,7 @@ void BuildDecals(const DecalView& in, Source& source, std::vector<GroundVertex>&
             // (DrawWaterSurfaceSubsetInViewFrustum 0x10074c446): a decal over the whole city costs what the view holds.
             // The same margin as inView, so every decal it lets through keeps at least one cell.
             const int zBegin = cull ? std::max(z0, rowBegin) : z0, zEnd = cull ? std::min(z1, rowEnd) : z1;
+            const platform::GroundTimer build{perf ? &arrays : nullptr};
             source.Visiting(layer, i, overlay, textureId);
             if (x1 <= x0 || z1 <= z0) continue;
             const std::uint8_t rgba[4] = {byte(overlay.color[0]), byte(overlay.color[1]), byte(overlay.color[2]), byte(overlay.alpha)};
@@ -281,6 +291,7 @@ void BuildDecals(const DecalView& in, Source& source, std::vector<GroundVertex>&
             const int wrap = (overlay.flags & (kHeightMap | kTransformed)) ? 3 : 2;   // GD 2 clamp, 3 repeat
             draw(DecalDraw{layer, overlay.drawMode < 5 ? overlay.drawMode : 0, textureId, wrap, (overlay.flags & kHeightMap) ? 2 : wrap, first, triangles.size() - first});
         }
+        if (perf) perf->search -= arrays;
     }
 }
 

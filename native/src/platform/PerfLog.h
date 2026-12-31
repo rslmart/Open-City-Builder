@@ -83,6 +83,20 @@ inline double PerfNowMs() {
     return duration<double, std::milli>(steady_clock::now() - start).count();
 }
 
+// Main-thread timings for the moving view's ground arrays and their later submission.
+struct GroundFrameStats {
+    double build = 0, search = 0, upload = 0;
+    std::size_t shadows = 0, decals = 0;
+};
+inline GroundFrameStats groundFrameStats;
+inline bool timingGroundBuild = false;
+
+struct GroundTimer {
+    double* result;
+    double begin = result ? PerfNowMs() : 0;
+    ~GroundTimer() { if (result) *result += PerfNowMs() - begin; }
+};
+
 // What is waited for. City: the other side's hold of the city, by no name. The four behind it are accepted (platform/CityLock.h): the main
 // thread has the city by a name (CityExclusive), the game's end, lockstep, a test script's wait for a day. Then the small locks. A new one: an entry at the end
 // and its name below, the mutex declared as CountedMutex<std::mutex, CountedLockId::X> and taken with `std::lock_guard lock(mutex)`.

@@ -1190,6 +1190,7 @@ struct FrameLaps {
         if (platform::PerfLogOn()) {
             if (const std::string longOne = parts.Start(); !longOne.empty()) platform::PerfNote("%s", longOne.c_str());
         }
+        platform::groundFrameStats = {};
         previousBegin = begin;
         begin = last = NowMs();
         line.clear();
@@ -1231,6 +1232,11 @@ struct FrameLaps {
         }
         if (!native::g_moveHeld.empty()) scene += " moveheld=" + std::exchange(native::g_moveHeld, {});
         if (platform::CityWorkerExists() && platform::NoCity()) scene += " state=nocity";
+        const auto& ground = platform::groundFrameStats;
+        char groundText[160];
+        std::snprintf(groundText, sizeof groundText, " ground=%.2f groundsearch=%.2f groundarrays=%.2f groundupload=%.2f groundslots=%zu/%zu",
+                      ground.build, ground.search, ground.build - ground.search, ground.upload, ground.shadows, ground.decals);
+        scene += groundText;
         const std::string waits = platform::CityWaitFields();   // last: the fields above take locks that are counted
         platform::PerfNote("frame %6.1f ms%s |%s draws %u%s rbutton %d%s%s%s", interval, interval > 25 ? " SLOW" : "", line.c_str(),
                            total - draws, state, int(rightButton), lock, waits.c_str(), scene.c_str());

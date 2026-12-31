@@ -161,6 +161,7 @@ public:
     // while the drawing's own view moves; drawn: its rows, in place of the packet's.
     void Build(const ViewRows* drawn = nullptr) {
         if (!ready_) return;
+        auto* perf = platform::OnMainThread() && platform::timingGroundBuild ? &platform::groundFrameStats : nullptr;
         built_ = !drawn;
         const GroundPicture& in = link.Current().body;
         ShadowView shadowView = in.shadows.view;
@@ -173,7 +174,7 @@ public:
             shadows.live = 0;
             shadowsUsed.clear();
             Source source{*this, in, shadowsUsed};
-            BuildShadows(shadowView_.view, source, shadows);
+            BuildShadows(shadowView_.view, source, shadows, perf);
             std::erase_if(shadows.batches, [](auto& batch) {
                 if (batch.second.capacity() > 4 * batch.second.size()) batch.second.shrink_to_fit();
                 return batch.second.empty();
@@ -187,7 +188,7 @@ public:
             decalsRoom_.Empty(decals.vertices);
             decalsUsed.clear();
             Source source{*this, in, decalsUsed};
-            BuildDecals(decalView_.view, source, decals.vertices, [this](const DecalDraw& draw) { decals.draws.push_back(draw); });
+            BuildDecals(decalView_.view, source, decals.vertices, [this](const DecalDraw& draw) { decals.draws.push_back(draw); }, perf);
             decalsStale_ = false;
             ++decalBuilds;
         }
