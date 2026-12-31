@@ -858,7 +858,8 @@ void cSC4FloraSimulator::DoMonthlySimulation() {
     if (!enabled_) return;
     cISC4OccupantManager* occupants = g_host ? g_host->OccupantManager() : nullptr;
     OccupantList found;
-    std::uint32_t visited = 0, changed = 0;   // for the perf log
+    static const bool lab = std::getenv("SC4_G2PROOF") != nullptr;   // the modern renderer's lab runs
+    std::uint32_t visited = 0, changed = 0;                          // for their perf log
     for (std::uint32_t blocks = blocksPerMonth_; blocks != 0;) {
         int bx = 0, bz = 0;
         if (!blockWalk_.Next(bx, bz)) {
@@ -871,8 +872,8 @@ void cSC4FloraSimulator::DoMonthlySimulation() {
             void* raw = nullptr;
             if (occupant->IsFlagSet(1) && occupant->QueryInterface(kGZIID_cISC4FloraOccupantOriginal, &raw) && raw) {
                 auto* flora = static_cast<cISC4FloraOccupant*>(raw);
-                ++visited;
-                changed += SimulateExistingFloraOccupant(flora);
+                const bool differs = SimulateExistingFloraOccupant(flora);
+                if (lab) ++visited, changed += differs;
                 flora->Release();
             }
             occupant->Release();
@@ -880,7 +881,7 @@ void cSC4FloraSimulator::DoMonthlySimulation() {
         found.clear();
         --blocks;
     }
-    if (platform::PerfLogOn()) platform::PerfNote("flora: month: day %u, trees visited %u, changed %u", today_, visited, changed);
+    if (lab) platform::PerfNote("flora: month: day %u, trees visited %u, changed %u", today_, visited, changed);
     if (!propagation_ || !g_host || !g_host->TerrainInitialized()) return;
     // Wild seeds (6.7.3): a random registered type (drawn again, at no cost, when it has flag bit 0), a random spot. The
     // original loops forever when no type is eligible and reads past an empty type array; the port then plants nothing.
