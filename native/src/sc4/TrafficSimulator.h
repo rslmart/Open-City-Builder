@@ -38,6 +38,7 @@
 #include "sc4/DestinationMap.h"
 #include "sc4/LimitTimer.h"
 #include "sc4/MiscTypes.h"
+#include "sc4/Parking.h"
 #include "sc4/RetainedReference.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/SimStreamOps.h"
@@ -226,6 +227,7 @@ public:
     virtual bool RouteBatches() { return false; }
     virtual bool CountLowerJobs() { return false; }   // port: the setting realistic.countlower, asked when a city is opened
     virtual bool SecondSearch() { return false; }     // port: realistic.secondsearch, likewise
+    virtual float ParkingMinutes() { return 0.0f; }    // port: realistic.parking=MINUTES, likewise; 0: parking takes no time
     virtual void PrepareLotLookup() {}
     virtual bool LotRectAt(int x, int z, SC4RectInt32& rect, cISCPropertyHolder*& holder) {
         ITrafficLot* lot = LotAt(x, z, 0);
@@ -986,6 +988,9 @@ private:
     void CountLower(ITrafficLot& source, const std::list<cSC4TripData>& trips, CommuteNote& note);
     bool countLower_ = false;
     bool secondSearch_ = false;   // port: ITrafficHost::SecondSearch, not saved
+    float parkingMinutes_ = 0.0f;   // port: ITrafficHost::ParkingMinutes, not saved
+    ParkingTable parking_;          // made from the lots while parking takes time (FillParkingTable)
+    void FillParkingTable(ParkingTable& table) const;
     LowerGraph* lowerGraph_ = nullptr;   // owned
     std::uint32_t round_ = 1;            // rounds begun since the city was opened, and one
     std::uint32_t shareMonth_ = ~0u;     // the month (of 30 days) outOfWork_ was summed in
@@ -1099,6 +1104,10 @@ public:
         std::array<std::array<std::uint64_t, 3>, 3> byStrategy{};   // [strategy][0 routed, 1 any transit, 2 car]
     };
     ModeSplit CommuteModeSplit() const;
+    // Kit verb parkcount: group the same routed commuters by destination job density and outbound arrival mode. Read-only.
+    void ReportParkCount(std::FILE* out, const char* label) const;
+    // Kit verb parkprobe: the commuters' jobs searched again without parking and with it (see the definition). The city stays.
+    void ReportParkProbe(std::FILE* out, const char* label, bool walkCar, bool exact);
     // port (mod "realistic"): who has no job, from each home's last finished search (sc4/CommuteNote.h); nothing with the mod off.
     // The share's sums are made anew once a month, after a round's searches, or with `renew`.
     const OutOfWork& OutOfWorkShare(bool renew = false);

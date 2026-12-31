@@ -652,7 +652,7 @@ namespace {
 // realistic.longtrip=MINUTES (kCommuteLimit, kLongTrip),
 // realistic.oldcurve=1 for the game's congestion curve on the roads too, realistic.noempty=1 (NativeEmptyBuildingsOn),
 // realistic.countlower=1 (NativeCountLowerOn), realistic.sparelimit=PERCENT (NativeSpareLimit), realistic.secondsearch=0,
-// realistic.failedfirst=0 and realistic.unnumbered=0 (NativeSpareRules).
+// realistic.failedfirst=0 and realistic.unnumbered=0 (NativeSpareRules), realistic.parking=MINUTES (NativeParkingMinutes).
 std::vector<Rule> WithLabSettings(std::vector<Rule> rules, const Choices& choices) {
     const auto setting = [&](const char* name) { const auto it = choices.amounts.find(name); return it == choices.amounts.end() ? 0.0 : it->second; };
     if (setting("realistic.oldcurve") == 1) std::erase_if(rules, [](const Rule& r) { return r.property == kRoadCurve; });
