@@ -58,7 +58,9 @@ struct MetalFixedState {
 
 class StateRecorder {
 public:
-    StateRecorder();
+    StateRecorder() : StateRecorder(false) {}
+    // oneThread: every call comes from the same thread (the GL driver's, GL_ON_MAIN), so none locks.
+    explicit StateRecorder(bool oneThread);
     bool SetTransform(std::uint32_t state, const float* matrix16);
     bool SetRenderState(std::uint32_t state, std::uint32_t value);
     bool SetLight(const float direction3[3], const float diffuse4[4]);
@@ -75,6 +77,9 @@ public:
     std::uint32_t UnmappedCount() const;
 
 private:
+    std::unique_lock<std::mutex> Lock() const { return oneThread_ ? std::unique_lock<std::mutex>() : std::unique_lock<std::mutex>(mutex_); }
+
+    const bool oneThread_;
     mutable std::mutex mutex_;
     MetalRenderState state_;
     MetalFixedState fixed_;

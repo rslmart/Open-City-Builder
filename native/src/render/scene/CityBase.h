@@ -55,18 +55,20 @@ inline bool MoveOf(const s3d::cS3DCamera& before, const s3d::cS3DCamera& now, gd
 
 class CityBase final : public IStaticListener {
 public:
-    static constexpr int kSide = 8, kPasses = 12;   // quadrants of a block's side: 16 cells of the map; the renderer's passes
+    static constexpr int kSide = 4, kPasses = 12;   // quadrants of a block's side (32 units of the turned view each, not cells of the map); the renderer's passes
     enum : unsigned { kAgain = 1, kLate = 2 };      // what a thing says to its draw: it wants another pass; something of it was not there yet
 
     explicit CityBase(gd::ICityCards& cards) : cards_(cards), serial_(cards.Serial()) {}
     bool Has(const gd::ICityCards& cards) const { return &cards == &cards_ && cards.Serial() == serial_; }
 
     // ---- what makes a block stale ----
-    void ThingChanged(std::uint32_t thing) override {
-        if (thing < owner_.size() && owner_[thing] != 0) blocks_[owner_[thing] - 1].stale = true;
+    void ThingChanged(std::uint32_t thing, Stale by = Stale::Record) override {
+        if (thing < owner_.size() && owner_[thing] != 0) Mark(blocks_[owner_[thing] - 1], by);
     }
-    void ListChanged(std::uint32_t quadrant) override {
-        if (side_ != 0) BlockAt(static_cast<int>(quadrant) / side_, static_cast<int>(quadrant) % side_).stale = true;
+    // A list that only changed its order draws the same: what is kept is in an order of its own (OrderOf).
+    void ListChanged(std::uint32_t quadrant, bool sameThings = false) override {
+        if (sameThings) return void(reordered_ += counts_);
+        if (side_ != 0) Mark(BlockAt(static_cast<int>(quadrant) / side_, static_cast<int>(quadrant) % side_), Stale::List);
     }
     void GroundChanged(int x, int z) {   // a point of it: up to four cells have it
         for (const int cellZ : {std::max(0, z - 1), z})
@@ -74,7 +76,7 @@ public:
         groundChanged_ = true;
     }
     void AllStale() {
-        for (Block& block : blocks_) block = {};
+        for (Block& block : blocks_) block = {}, Mark(block, Stale::All);
         std::ranges::fill(owner_, 0u);
         pieces_.clear(), fresh_.clear(), list_.clear(), runs_.clear(), olds_.clear(), free_.clear(), squares_.clear();
         end_ = loose_ = 0;
@@ -85,18 +87,33 @@ public:
     BaseGround ground;   // whoever compares it tells GroundChanged
     void Forget() {      // the city goes: nothing of it stays in the process either
         AllStale();
-        GiveBack(blocks_, owner_, squares_, pieces_, next_, fresh_, runs_, list_, nextList_);
+        GiveBack(blocks_, owner_, squares_, pieces_, next_, fresh_, runs_, list_, wait_, changed_);
         tape_ = {}, ground = {};
         side_ = 0;
         reach_ = {};
+        perBlock_ = {};
     }
     bool AllWritten() const { return written != 0 && written == static_cast<std::size_t>(std::ranges::count(blocks_, true, &Block::written)); }   // by the last Update
+
+    struct UpdateWork {
+        std::size_t blocks = 0, things = 0, bytes = 0;
+        double totalMs = 0.0, walkMs = 0.0, sortMs = 0.0, takeMs = 0.0, uploadMs = 0.0;
+        std::array<std::uint32_t, static_cast<std::size_t>(Stale::Count)> stale{};   // of the blocks, by cause; one counts under each of its own
+        std::uint32_t fresh = 0;       // ... with no cause: not looked at before
+        std::uint32_t reordered = 0;   // lists since the Update before that only changed their order, so no block went stale
+        double listMs = 0.0;           // of uploadMs: the list of indices
+    };
+    UpdateWork TakeLongestUpdate() { return std::exchange(longestUpdate_, {}); }
 
     // ---- a picture ----
     // Writes down what is stale of the blocks that the quadrants x0..x1, z0..z1 show. record(thing, pass) draws it as ever, while the driver writes; it
     // gives kAgain and kLate. sortValue(thing) is asked after that. False: the card has no room.
     template <class Record, class SortValue>
-    bool Update(const StaticDrawing& drawing, int x0, int z0, int x1, int z1, const float projection[4], Record&& record, SortValue&& sortValue) {
+    bool Update(const StaticDrawing& drawing, int x0, int z0, int x1, int z1, const float projection[4], Record&& record, SortValue&& sortValue, double (*now)() = nullptr) {
+        UpdateWork work;
+        counts_ = now != nullptr;
+        work.reordered = std::exchange(reordered_, 0);
+        const double began = now ? now() : 0.0;
         const StaticPicture& sent = drawing.link.Current().body;
         written = 0;
         if (static_cast<int>(sent.dimension) != side_) {
@@ -107,10 +124,12 @@ public:
         }
         const StaticReach& reach = sent.reach;
         if (reach.x0 != reach_.x0 || reach.z0 != reach_.z0 || reach.x1 != reach_.x1 || reach.z1 != reach_.z1)
-            for (Block& block : blocks_) block.stale |= block.cut;   // more of it may be here now, or less
+            for (Block& block : blocks_)
+                if (block.cut) Mark(block, Stale::Reach);   // more of it may be here now, or less
         reach_ = reach;
         if (std::exchange(groundChanged_, false)) {
-            for (const auto& [square, block] : squares_) blocks_[block].stale |= ground_[Square(square)];
+            for (const auto& [square, block] : squares_)
+                if (ground_[Square(square)]) Mark(blocks_[block], Stale::Ground);
             ground_.fill(false);
         }
         if (loose_ > end_ / 2 && loose_ > (1u << 18)) AllStale();   // more holes than corners
@@ -119,14 +138,31 @@ public:
             Want(drawing, x0, z0, x1, z1);
             if (wanted_.empty() && !leaves_ && listed_) return true;
             tape_.Clear();
+            Reserve();
+            tape_.takeMs = now ? &work.takeMs : nullptr;
             cards_.Record(&tape_);
-            for (const std::uint32_t at : wanted_) Write(drawing, at, projection, record, sortValue);
+            for (const std::uint32_t at : wanted_) {
+                if (now) Tally(blocks_[at].why, work);
+                Write(drawing, at, projection, record, sortValue);
+                if (now) ++work.blocks, work.things += blocks_[at].things;
+            }
             cards_.Record(nullptr);
+            tape_.takeMs = nullptr;
             written = wanted_.size();
+            if (written >= kManyBlocks) perBlock_ = {tape_.corners.size() / written + 1, tape_.indices.size() / written + 1, fresh_.size() / written + 1};
             if (!cards_.Full() || anew) break;
             AllStale();   // the pictures of all that has gone since are among them
         }
-        return Lay();
+        const double layAt = now ? now() : 0.0;
+        const bool room = Lay(now, work);
+        if (now) {
+            const double end = now();
+            work.totalMs = end - began;
+            work.walkMs = layAt - began - work.takeMs;
+            work.sortMs = end - layAt - work.uploadMs;
+            if (work.totalMs > longestUpdate_.totalMs) longestUpdate_ = work;
+        }
+        return room;
     }
     // moved, day: ICityCards::Look. old(thing, pass) draws what has no corners, as ever.
     template <class Old>
@@ -159,7 +195,7 @@ public:
         counts.olds = olds_.size(), counts.runs = runs_.size();
         for (const gd::CardRun& run : runs_) counts.indices += run.count;
         counts.processBytes += blocks_.capacity() * sizeof(Block) + owner_.capacity() * sizeof owner_[0] + (pieces_.capacity() + next_.capacity() + fresh_.capacity()) * sizeof(Piece) +
-                               (list_.capacity() + nextList_.capacity()) * sizeof list_[0] + tape_.corners.capacity() * sizeof(gd::CardCorner) + tape_.indices.capacity() * sizeof(std::uint32_t) +
+                               (list_.capacity() + wait_.capacity()) * sizeof list_[0] + tape_.corners.capacity() * sizeof(gd::CardCorner) + tape_.indices.capacity() * sizeof(std::uint32_t) +
                                squares_.capacity() * sizeof squares_[0];
         counts.card = cards_.Bytes();
         return counts;
@@ -172,6 +208,7 @@ private:
         bool renewed = false;         // by the Update under way
         std::uint32_t place = 0, room = 0, corners = 0, things = 0;   // on the card
         std::uint32_t from = 0;       // on the tape, its first corner
+        std::uint32_t why = 0;        // it is stale: a bit of each Stale
     };
     struct Piece {   // what a thing draws in one pass with one state
         std::uint64_t order = 0;      // OrderOf
@@ -184,6 +221,9 @@ private:
         int pass = 0;
     };
     static constexpr int kThingBits = 22, kDepthBits = 22;
+    static constexpr std::size_t kManyBlocks = 64;   // Reserve: fewer grow in the room that stays
+    // Of the list, in indices: room for kGap (both in threes) behind every kEvery; changes closer than kJoin go up as one.
+    static constexpr std::size_t kEvery = 768, kGap = 96, kJoin = 64, kFar = 64 * kEvery;
     static constexpr std::uint32_t kThings = (1u << kThingBits) - 1;
     // Smaller is earlier: the pass, then DepthKey from the greatest on, of a depth that may leave its 16 bits while the view scrolls, then the number.
     static std::uint64_t OrderOf(int pass, std::uint32_t sortValue, std::uint32_t depth, std::uint32_t thing) {
@@ -195,6 +235,11 @@ private:
     }
     std::size_t Number(int x, int z) const { return static_cast<std::size_t>(x / kSide) * static_cast<std::size_t>(across_) + static_cast<std::size_t>(z / kSide); }
     Block& BlockAt(int x, int z) { return blocks_[Number(x, z)]; }
+    void Mark(Block& block, Stale by) const { block.stale = true, block.why |= std::uint32_t{counts_} << static_cast<int>(by); }
+    static void Tally(std::uint32_t why, UpdateWork& work) {
+        work.fresh += why == 0;
+        for (std::size_t i = 0; i < work.stale.size(); ++i) work.stale[i] += why >> i & 1;
+    }
 
     // A thing belongs to the block of its first quadrant, or the first one that is sent.
     bool Leads(std::uint32_t entry, int x, int z) const { return ((entry & 1) != 0 || x == reach_.x0) && ((entry & 2) != 0 || z == reach_.z0); }
@@ -229,7 +274,11 @@ private:
         leaves_ = false;
         for (Block& block : blocks_) leaves_ |= block.stale && block.written && !block.renewed;   // it is not looked at, and no longer right
     }
-    static std::size_t Square(std::uint32_t square) { return (square >> 16 & 63) * 64 + (square & 63); }   // CitySquare
+    static constexpr std::uint32_t kGroundSide = 1024 / gd::kCitySquareCells;
+    static std::size_t Square(std::uint32_t square) {
+        constexpr std::uint32_t mask = kGroundSide - 1;
+        return (square >> 16 & mask) * kGroundSide + (square & mask);
+    }
     std::size_t At(int x, int z) const { return static_cast<std::size_t>(x) * static_cast<std::size_t>(side_) + static_cast<std::size_t>(z); }
 
     template <class Record, class SortValue>
@@ -273,10 +322,15 @@ private:
         block.from = static_cast<std::uint32_t>(firstCorner);
         block.corners = static_cast<std::uint32_t>(tape_.corners.size() - firstCorner);
         block.cut = left < reach_.x0 || top < reach_.z0 || right > reach_.x1 || bottom > reach_.z1 || (reach_.x0 > 0 && left == reach_.x0) || (reach_.z0 > 0 && top == reach_.z0);
-        block.stale = late;
+        block.stale = false, block.why = 0;
+        if (late) Mark(block, Stale::Late);
         block.written = true;
-        for (const std::uint32_t square : tape_.squares)
-            if (const std::pair one{square, at}; std::ranges::find(squares_, one) == squares_.end()) squares_.push_back(one);
+        for (const std::uint32_t square : tape_.squares) squares_.push_back({square, at});
+        if (squares_.size() > 2 * squaresOnce_ + 4096) {   // a block written again names its squares again: that does no harm, but it adds up
+            std::ranges::sort(squares_);
+            squares_.erase(std::unique(squares_.begin(), squares_.end()), squares_.end());
+            squaresOnce_ = squares_.size();
+        }
     }
 
     void Free(Block& block) {
@@ -295,8 +349,17 @@ private:
         block.place = end_, block.room = block.corners;
         end_ += block.corners;
     }
+    // A whole city's writing is given back once it is on the card (Lay), and the next one grows from nothing: copied again at every doubling. It gets
+    // the room at once that the last one needed for as many blocks.
+    void Reserve() {
+        const std::size_t blocks = wanted_.size();
+        if (blocks < kManyBlocks) return;
+        const auto room = [blocks](auto& list, std::size_t each) { list.reserve(blocks * (each + each / 8)); };
+        room(tape_.corners, perBlock_[0]), room(tape_.indices, perBlock_[1]), room(fresh_, perBlock_[2]);
+    }
+
     // What was written down goes onto the card, and into the list.
-    bool Lay() {
+    bool Lay(double (*now)(), UpdateWork& work) {
         for (Block& block : blocks_) {   // what is stale and not looked at goes: its things may be elsewhere by now
             if (!block.stale || !block.written || block.renewed) continue;
             Free(block);
@@ -307,7 +370,14 @@ private:
         std::size_t from = 0, corner = 0;   // of the tape: what waits to be put, and up to where
         std::uint32_t place = 0;
         const auto put = [&] {
-            if (corner > from) room = cards_.Put(place, tape_.corners.data() + from, corner - from) && room;
+            if (corner > from) {
+                const double began = now ? now() : 0.0;
+                room = cards_.Put(place, tape_.corners.data() + from, corner - from) && room;
+                if (now) {
+                    work.uploadMs += now() - began;
+                    work.bytes += (corner - from) * sizeof(gd::CardCorner);
+                }
+            }
             from = corner;
         };
         for (const std::uint32_t at : wanted_) {
@@ -320,17 +390,25 @@ private:
         put();
         std::stable_sort(fresh_.begin(), fresh_.end(), Before);
         std::erase_if(free_, [](const auto& hole) { return hole.second == 0; });
-        const bool stays = Stays();
+        const bool anew = std::exchange(anew_, false);
+        const bool stays = !anew && listed_ && Stays();
         if (stays) fresh_.clear();
-        else Merge();
+        else Merge(anew);
         for (Block& block : blocks_) block.renewed = false;
         if (tape_.corners.capacity() > (1u << 20) && tape_.corners.size() * 4 > tape_.corners.capacity()) GiveBack(tape_.corners, tape_.indices, fresh_);   // all of a city: once
         listed_ = true;
-        return room && (stays || list_.empty() || cards_.List(list_));
+        if (!room || stays || changed_.empty() || list_.empty()) return room;
+        const double began = now ? now() : 0.0;
+        const std::size_t sent = cards_.List(list_, changed_);
+        if (now) {
+            work.listMs = now() - began;
+            work.uploadMs += work.listMs;
+            work.bytes += sent;
+        }
+        return sent != 0;
     }
     // The blocks under way have the pieces that they had, at their places: a house that lit its windows has other corners and no other list.
     bool Stays() {
-        if (std::exchange(anew_, false) || !listed_) return false;
         auto one = fresh_.cbegin();
         for (const Piece& piece : pieces_) {
             const Block& block = blocks_[piece.block];
@@ -343,24 +421,35 @@ private:
         }
         return one == fresh_.cend();
     }
-    // The pieces that stay and the fresh ones, in their order, and the list for the card. Of hundreds of thousands a few change: what stays goes over in stretches.
-    void Merge() {
+    // The pieces that stay and the fresh ones, in their order, and the list. The list is as the card has it: what stays keeps its place there, and
+    // between pieces is room (indices 0, 0, 0 are no triangle, so the runs draw what they would without it). A fresh piece goes where its order has
+    // it and pushes what follows, as far as the next room takes that up. anew: what is laid counts as changed, whatever was there.
+    void Merge(bool anew) {
         const bool all = pieces_.empty();
-        runs_.clear(), olds_.clear();
+        runs_.clear(), olds_.clear(), changed_.clear(), wait_.clear();
         Fit(next_, pieces_.size() + fresh_.size());
-        Fit(nextList_, list_.size() + tape_.indices.size());
+        const std::size_t length = list_.size();
         Piece* to = next_.data();
-        std::uint32_t at = 0;   // in the new list
-        const auto put = [&](const Piece& piece) {
-            *to = piece;
-            if (piece.count == 0) olds_.push_back({runs_.size(), piece.first, static_cast<int>(piece.order >> 60)});
-            else {
-                const bool joins = !runs_.empty() && runs_.back().state == piece.state && (olds_.empty() || olds_.back().at < runs_.size());
-                if (!joins) runs_.push_back({piece.state, at, 0});
-                runs_.back().count += piece.count;
-                to->first = at, at += piece.count;
+        std::size_t at = 0, indices = 0, furthest = 0;   // where wait_ goes; of all pieces; the most that had to wait
+        bool left = false;                               // a piece went since the last that stayed
+        const auto lay = [&](std::size_t upto) {         // what waits goes to its place, and from its end to `upto` is room
+            const std::size_t end = at + wait_.size();
+            furthest = std::max(furthest, wait_.size());
+            const bool same = !anew && upto <= list_.size() && std::equal(wait_.begin(), wait_.end(), list_.begin() + static_cast<std::ptrdiff_t>(at)) &&
+                              std::all_of(list_.begin() + static_cast<std::ptrdiff_t>(end), list_.begin() + static_cast<std::ptrdiff_t>(upto), [](std::uint32_t i) { return i == 0; });
+            if (!same) {
+                if (upto > list_.size()) list_.resize(upto);
+                std::ranges::copy(wait_, list_.begin() + static_cast<std::ptrdiff_t>(at));
+                std::fill(list_.begin() + static_cast<std::ptrdiff_t>(end), list_.begin() + static_cast<std::ptrdiff_t>(upto), 0u);
+                if (!changed_.empty() && at <= changed_.back().second + kJoin) changed_.back().second = upto;
+                else changed_.push_back({at, upto});
             }
-            ++to;
+            wait_.clear();
+        };
+        const auto put = [&](const Piece& piece, std::size_t first) {
+            *to = piece;
+            if (piece.count != 0) to->first = static_cast<std::uint32_t>(first), indices += piece.count;
+            Note(*to++);
         };
         const Piece* now = pieces_.data();
         const Piece* const end = now + pieces_.size();
@@ -368,22 +457,57 @@ private:
         while (now != end || one != fresh_.cend()) {
             for (; one != fresh_.cend() && (now == end || Before(*one, *now)); ++one) {
                 const std::uint32_t shift = blocks_[one->block].place - blocks_[one->block].from;
-                for (std::uint32_t i = 0; i < one->count; ++i) nextList_[at + i] = tape_.indices[one->first + i] + shift;
-                put(*one);
+                put(*one, at + wait_.size());
+                for (std::uint32_t i = 0; i < one->count; ++i) wait_.push_back(tape_.indices[one->first + i] + shift);
             }
-            for (; now != end && blocks_[now->block].renewed; ++now) {}
-            const std::uint32_t begin = at;
-            std::uint32_t from = 0;
+            for (; now != end && blocks_[now->block].renewed; ++now) left = true;
             for (; now != end && !blocks_[now->block].renewed && !(one != fresh_.cend() && Before(*one, *now)); ++now) {
-                if (at == begin) from = now->first;
-                put(*now);
+                if (now->count == 0) {
+                    put(*now, 0);
+                } else if (now->first >= at + wait_.size()) {   // it stays where it is
+                    if (left || !wait_.empty()) lay(now->first), left = false;
+                    at = now->first + now->count;
+                    put(*now, now->first);
+                } else {   // pushed: read before anything is laid over it
+                    const auto from = list_.begin() + static_cast<std::ptrdiff_t>(now->first);
+                    put(*now, at + wait_.size());
+                    wait_.insert(wait_.end(), from, from + now->count);
+                }
             }
-            std::copy_n(list_.data() + from, at - begin, nextList_.data() + begin);   // they are together there too
         }
-        next_.resize(static_cast<std::size_t>(to - next_.data())), nextList_.resize(at);
-        pieces_.swap(next_), list_.swap(nextList_);
-        if (all) Fit(next_, pieces_.size()), Fit(nextList_, list_.size());   // or the first edit would wait for them
+        if (!wait_.empty()) lay(at + wait_.size());
+        next_.resize(static_cast<std::size_t>(to - next_.data()));
+        // The room has run out (at the end, or here: far was pushed), or too much of the list is room: it is spread anew.
+        if (list_.size() != length || furthest > kFar || list_.size() > indices + indices * 3 / 10) Spread(indices);
+        pieces_.swap(next_);
+        if (all) Fit(next_, pieces_.size());   // or the first edit would wait for it
+        if (wait_.capacity() > (1u << 20)) GiveBack(wait_);
         fresh_.clear();
+    }
+    void Note(const Piece& piece) {   // in the runs, or in what is drawn as ever between them
+        if (piece.count == 0) return void(olds_.push_back({runs_.size(), piece.first, static_cast<int>(piece.order >> 60)}));
+        const bool joins = !runs_.empty() && runs_.back().state == piece.state && (olds_.empty() || olds_.back().at < runs_.size());
+        if (!joins) runs_.push_back({piece.state, piece.first, 0});
+        runs_.back().count = piece.first + piece.count - runs_.back().first;
+    }
+    // All of the list anew, with room behind every kEvery indices and at the end.
+    void Spread(std::size_t indices) {
+        std::vector<std::uint32_t> list;
+        list.reserve(indices + indices / kEvery * kGap + indices / 8);
+        std::size_t since = 0;
+        runs_.clear(), olds_.clear();
+        for (Piece& piece : next_) {
+            if (piece.count != 0) {
+                if (since >= kEvery) list.resize(list.size() + kGap), since = 0;
+                const auto from = list_.begin() + static_cast<std::ptrdiff_t>(piece.first);
+                piece.first = static_cast<std::uint32_t>(list.size()), since += piece.count;
+                list.insert(list.end(), from, from + piece.count);
+            }
+            Note(piece);
+        }
+        list.resize(list.size() + list.size() / 16);
+        list_.swap(list);
+        changed_.assign(1, {0, list_.size()});
     }
     // Room for that many, and for what the next edits add: a new place for megabytes costs more than all the rest of an edit.
     template <class T>
@@ -398,19 +522,25 @@ private:
     gd::ICityCards& cards_;
     const std::uint64_t serial_;
     gd::CardTape tape_;
+    UpdateWork longestUpdate_;
     int side_ = 0, across_ = 0;   // the grid's, in quadrants and in blocks
     StaticReach reach_;
+    std::array<std::size_t, 3> perBlock_{};   // corners, indices, pieces: by the last writing of many blocks
     std::vector<Block> blocks_;
     std::vector<std::uint32_t> owner_;   // by thing: its block, plus one
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> squares_;   // of the ground, and a block that lies on it
-    std::vector<std::uint32_t> wanted_, list_, nextList_;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> squares_;   // of the ground, and a block that lies on it; some twice
+    std::size_t squaresOnce_ = 0;   // how many they were without those, when last looked at
+    std::vector<std::uint32_t> wanted_, list_, wait_;   // list_: as the card has it; wait_: Merge's, to be laid
+    gd::CardRanges changed_;                              // of list_
     std::vector<Piece> pieces_, next_, fresh_;   // in their order; those of the blocks under way
     std::vector<gd::CardRun> runs_;
     std::vector<Old_> olds_;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> free_;   // places on the card, and their rooms
     std::uint32_t end_ = 0, loose_ = 0;
+    std::uint32_t reordered_ = 0;   // since the last Update
+    bool counts_ = false;           // the last Update was timed: for the log, the causes are kept
     bool listed_ = false, leaves_ = false, groundChanged_ = false, anew_ = false;
-    std::array<bool, 64 * 64> ground_{};   // the squares of it that changed; a city has 32 x 32 at most
+    std::array<bool, kGroundSide * kGroundSide> ground_{};   // the squares of it that changed
 };
 
 }  // namespace scene

@@ -71,6 +71,8 @@ struct CardTape {
     std::vector<CardRun> runs;
     std::vector<CardState> states;        // each once; they stay when the rest is cleared
     unsigned refused = 0;                 // draws that no corner can carry: whoever made them draws them as ever
+    double* takeMs = nullptr;             // present only while timing an update for the perf log
+    std::uint32_t takes = 0;              // ... of its draws: one in kCardTimedDraw is timed, and counts for all of them
     bool selfLit = false;                 // SC4DrawContext: the colour multiplier has no daylight in it
     float day[3] = {1.0f, 1.0f, 1.0f};    // the daylight that it has in it else
     std::vector<std::uint32_t> squares;   // of the ground, whose corners were drawn: CitySquare
@@ -78,7 +80,11 @@ struct CardTape {
     void Clear() { corners.clear(), indices.clear(), runs.clear(), squares.clear(), refused = 0; }
 };
 inline CardTape* cardTape = nullptr;
-constexpr std::uint32_t CitySquare(std::uint32_t cellX, std::uint32_t cellZ) { return cellZ / 16 << 16 | cellX / 16; }
+// Two clock reads a draw were a sixth of the writing they measured. A prime, so that a block's draws of the same kind, one in two or four, are not all
+// that is timed.
+constexpr std::uint32_t kCardTimedDraw = 17;
+constexpr std::uint32_t kCitySquareCells = 8;
+constexpr std::uint32_t CitySquare(std::uint32_t cellX, std::uint32_t cellZ) { return cellZ / kCitySquareCells << 16 | cellX / kCitySquareCells; }
 inline void CardTape::Ground(std::uint32_t cellX, std::uint32_t cellZ) {
     const std::uint32_t square = CitySquare(cellX, cellZ);
     for (std::size_t i = squares.size(); i-- > 0;)
@@ -95,6 +101,7 @@ struct CardBytes {
 struct CardMove {
     float add[3][4] = {};
 };
+using CardRanges = std::vector<std::pair<std::size_t, std::size_t>>;
 class ICityCards {
 public:
     virtual ~ICityCards() = default;
@@ -103,7 +110,8 @@ public:
     virtual bool Full() const = 0;                      // pictures were refused for want of room: BeginPictures helps if others left since
     virtual void BeginPictures() = 0;                   // no picture is there any more, nor what names one
     virtual bool Put(std::size_t at, const CardCorner* corners, std::size_t count) = 0;   // false: no memory
-    virtual bool List(const std::vector<std::uint32_t>& indices) = 0;
+    // changed: where the indices are not those put before (from, to); a list of another length is all new. The bytes sent; 0: no memory.
+    virtual std::size_t List(const std::vector<std::uint32_t>& indices, const CardRanges& changed) = 0;
     virtual void Look(const CardMove& moved, const float (&day)[3]) = 0;   // and the daylight now
     virtual void Draw(const CardRun* runs, std::size_t count, const std::vector<CardState>& states) = 0;   // within the driver's clip
     virtual void Drop() = 0;                            // all of it goes back

@@ -9,6 +9,8 @@ int main() { std::puts("gd_citycards: skipped (it needs a context without a wind
 
 #include <OpenGL/OpenGL.h>
 
+#include <array>
+#include <cstring>
 #include <functional>
 #include <random>
 #include <vector>
@@ -76,8 +78,9 @@ struct Lab {
         cards.Record(&tape);
         draw();
         cards.Record(nullptr);
-        CHECK(cards.Put(0, tape.corners.data(), tape.corners.size()) && cards.List(tape.indices));
+        CHECK(cards.Put(0, tape.corners.data(), tape.corners.size()) && All(tape.indices));
     }
+    bool All(const std::vector<std::uint32_t>& indices) { return indices.empty() || cards.List(indices, {{0, indices.size()}}) != 0; }
     void Read(std::vector<std::uint8_t>& frame) {
         std::uint32_t w = 0, h = 0;
         CHECK(driver->ReadBack(frame, w, h) && w == kWide * 3 / 2 && h == kHigh * 3 / 2);
@@ -131,6 +134,123 @@ int main() {
     CHECK(lab.tape.indices.size() == 90 && lab.tape.states.size() == 1);   // the back is left out
     CHECK(lab.cards.Bytes().pictures == 16u * 256 * 256 * 4 && lab.cards.Bytes().corners == 75 * sizeof(gd::CardCorner));   // and a quarter more room
     driver.Disable(gd::state::AlphaTest), driver.Disable(gd::state::CullFace);
+
+    // For the perf log one draw in kCardTimedDraw is timed.
+    double took = 0.0;
+    lab.tape.takeMs = &took, lab.tape.takes = 0;
+    lab.Write([&] {
+        lab.Stage(0, pictures[0], true, false, false);
+        for (std::uint32_t i = 0; i < gd::kCardTimedDraw; ++i) lab.Quad(2.0f * float(i), 2, 40, 0, 1);
+    });
+    lab.tape.takeMs = nullptr;
+    CHECK(took > 0.0 && lab.tape.takes == gd::kCardTimedDraw);
+
+    // A mixed set of things written in one go, where much of the state stays or goes back to what it was, gives to the byte what each of them gives
+    // alone, after a state in which nothing is as it needs it (the slow way: every state is sent and applied anew).
+    {
+        const auto corner = [](float x, float y, float u, float v) { return Corner{x, y, 0.0f, {255, 180, 90, 230}, {u, v, v, u}}; };   // (and some of another colour, below)
+        std::array<Corner, 12> ground;
+        for (int i = 0; i < 12; ++i) ground[std::size_t(i)] = corner(20.0f * float(i % 4) + 30.0f * float(i / 4), 30.0f * float(i / 2 % 2) + 20.0f * float(i / 4), float(i % 2), float(i / 2 % 2));
+        ground[2].color[1] = 40, ground[5].color[2] = 250, ground[6].color[2] = 250, ground[9].color[3] = 100;
+        const std::uint16_t cellIndices[6] = {4, 6, 5, 5, 6, 7};   // not from the first corner on
+        const std::uint8_t byteIndices[3] = {8, 10, 9};
+        const std::uint32_t wideIndices[6] = {0, 2, 1, 1, 2, 3};
+        const auto wrap = [&](std::uint32_t u, std::uint32_t v, std::uint32_t smooth) {
+            driver.TexParameter(0, 0, smooth), driver.TexParameter(0, 1, smooth), driver.TexParameter(0, 2, u), driver.TexParameter(0, 3, v);
+        };
+        const auto plain = [&](float shade, float x) {   // the whole state that a thing of this kind sets
+            float view[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1};
+            driver.MatrixMode(0), driver.LoadMatrix(view);
+            driver.ColorMultiplier(shade, shade, shade), driver.AlphaMultiplier(1.0f);
+            driver.TexStage(1), driver.Disable(gd::state::Texturing), driver.TexStage(0);
+        };
+        const auto cell = [&](std::uint32_t picture, float red) {   // a lot's ground: its combiner, and repeated for a moment as after every render state
+            plain(1.0f, 0.0f);
+            driver.SetTexture(picture, 0), driver.Enable(gd::state::Texturing);
+            wrap(3, 3, 1), driver.TexStageCoord(0), driver.TexStageMatrix(nullptr, 0, 0, 0);
+            wrap(2, 2, 1);
+            const float factor[4] = {red, 0.5f, 0.6f, 0.9f};
+            driver.TexEnv(0, 0, factor), driver.SetCombiner(gd::cGDCombiner{{3, 0, 2, 0, 1, 0, 3, 0}}, 0);
+            driver.InterleavedArrays(gd::vf::V3F_C4UB_2T2F, 0, ground.data());
+            driver.DrawElements(gd::prim::Triangles, 6, 3, cellIndices);
+        };
+        const auto model = [&](std::uint32_t picture, float shade, float x, int kind) {
+            plain(shade, x);
+            driver.SetTexture(picture, 0), driver.Enable(gd::state::Texturing), driver.TexEnv(0, 0, 1u);
+            wrap(3, 3, 0), driver.TexStageCoord(0), driver.TexStageMatrix(nullptr, 0, 0, 0);
+            driver.InterleavedArrays(gd::vf::V3F_C4UB_2T2F, 0, ground.data());
+            if (kind == 0) driver.DrawElements(gd::prim::Triangles, 3, 1, byteIndices);
+            else driver.DrawElements(gd::prim::Triangles, 6, 5, wideIndices);
+            driver.DrawArrays(gd::prim::TriangleStrip, 4, 4);
+        };
+        const auto decal = [&](std::uint32_t picture, bool camera) {
+            const float material[16] = {0.03f, 0, 0, 0, 0, -0.03f, 0, 0, 0, 0, 1, 0, 0.37f, 0.21f, 0, 1};
+            plain(0.9f, 3.0f);
+            driver.SetTexture(picture, 0), driver.Enable(gd::state::Texturing), driver.TexEnv(0, 0, 1u);
+            wrap(3, 3, 1), driver.TexStageCoord(0), driver.TexStageMatrix(nullptr, 0, 0, 0);
+            driver.TexStage(1), driver.SetTexture(pictures[1], 1), driver.Enable(gd::state::Texturing), driver.TexEnv(0, 0, 2u), wrap(3, 2, 1);
+            driver.TexStageCoord(camera ? 0x10u : 1u), driver.TexStageMatrix(camera ? material : nullptr, 0, 0, 0), driver.TexStage(0);
+            driver.InterleavedArrays(gd::vf::V3F_C4UB_2T2F, 0, ground.data());
+            driver.DrawArrays(gd::prim::TriangleStrip, 0, 4);
+        };
+        const auto lines = [&] {   // refused
+            plain(1.0f, 0.0f);
+            driver.InterleavedArrays(gd::vf::V3F_C4UB_2T2F, 0, ground.data());
+            driver.DrawArrays(gd::prim::Lines, 0, 2);
+        };
+        const auto torn = [&] { model(pictures[1], 0.8f, 40.0f, 1), driver.DrawArrays(gd::prim::Lines, 0, 2); };   // taken, then refused
+        const std::vector<std::function<void()>> things = {
+            [&] { cell(pictures[0], 0.7f); }, [&] { cell(pictures[0], 0.7f); }, [&] { cell(pictures[2], 0.7f); }, [&] { cell(pictures[2], 0.2f); },
+            [&] { model(pictures[0], 0.5f, 7.0f, 0); }, [&] { model(pictures[0], 0.5f, 7.0f, 1); }, [&] { model(pictures[1], 0.8f, 7.0f, 1); }, [&] { model(pictures[1], 0.8f, 40.0f, 0); },
+            [&] { decal(pictures[2], false); }, [&] { decal(pictures[2], true); }, lines, [&] { cell(pictures[2], 0.2f); }, [&] { model(pictures[1], 0.8f, 40.0f, 0); },
+            [&] { decal(pictures[0], true); }, torn, [&] { cell(pictures[0], 0.7f); },
+        };
+        const auto spoil = [&] {
+            float view[16] = {0.5f, 0, 0, 0, 0, 0.5f, 0, 0, 0, 0, 0.5f, 0, -9, 9, 0, 1};
+            const float factor[4] = {0.1f, 0.2f, 0.3f, 0.4f};
+            driver.MatrixMode(0), driver.LoadMatrix(view);
+            driver.ColorMultiplier(0.13f, 0.14f, 0.15f), driver.AlphaMultiplier(0.25f);
+            for (std::uint32_t stage = 2; stage-- > 0;) {
+                driver.TexStage(stage), driver.SetTexture(pictures[3], stage), driver.Enable(gd::state::Texturing), driver.TexEnv(0, 0, 0u);
+                wrap(2, 3, 0), driver.TexStageCoord(1), driver.TexStageMatrix(view, 0, 0, 0);
+                driver.TexEnv(0, 0, factor);
+                driver.Disable(gd::state::Texturing);
+            }
+            lab.Quad(0, 0, 5, 0, 1);   // applied, so the next state is a change
+        };
+        lab.Write([&] {
+            for (const auto& thing : things) thing();
+        });
+        const std::vector<gd::CardCorner> corners = lab.tape.corners;
+        const std::vector<std::uint32_t> indices = lab.tape.indices;
+        const std::vector<gd::CardRun> runs = lab.tape.runs;
+        CHECK(lab.tape.refused == 2 && runs.size() == 21);
+        std::uint64_t hash = 14695981039346656037ull;
+        const auto add = [&hash](const void* p, std::size_t n) {
+            for (std::size_t i = 0; i < n; ++i) hash = (hash ^ static_cast<const std::uint8_t*>(p)[i]) * 1099511628211ull;
+        };
+        add(corners.data(), corners.size() * sizeof corners[0]), add(indices.data(), indices.size() * sizeof indices[0]);
+        add(runs.data(), runs.size() * sizeof runs[0]), add(lab.tape.states.data(), lab.tape.states.size() * sizeof lab.tape.states[0]);
+        std::printf("mixed: %zu corners, %zu indices, %zu runs, bytes %016llx\n", corners.size(), indices.size(), runs.size(), static_cast<unsigned long long>(hash));
+        CHECK(hash == 0x903a4f25ed85b64aull);   // of the same draws by the writing as it was before it was made cheaper (c61ca265)
+        std::size_t corner0 = 0, index0 = 0, run0 = 0;
+        for (const auto& thing : things) {
+            spoil();
+            lab.Write(thing);
+            const gd::CardTape& alone = lab.tape;
+            const bool fits = corner0 + alone.corners.size() <= corners.size() && index0 + alone.indices.size() <= indices.size() && run0 + alone.runs.size() <= runs.size();
+            CHECK(fits);
+            if (!fits) break;
+            CHECK(std::memcmp(alone.corners.data(), corners.data() + corner0, alone.corners.size() * sizeof corners[0]) == 0);
+            for (std::size_t i = 0; i < alone.indices.size(); ++i) CHECK(alone.indices[i] + corner0 == indices[index0 + i]);
+            for (std::size_t i = 0; i < alone.runs.size(); ++i)
+                CHECK(alone.runs[i].state == runs[run0 + i].state && alone.runs[i].first + index0 == runs[run0 + i].first && alone.runs[i].count == runs[run0 + i].count);
+            corner0 += alone.corners.size(), index0 += alone.indices.size(), run0 += alone.runs.size();
+        }
+        CHECK(corner0 == corners.size() && index0 == indices.size() && run0 == runs.size());
+        driver.MatrixMode(0), driver.LoadIdentity(), driver.ColorMultiplier(1, 1, 1), driver.AlphaMultiplier(1);
+        driver.TexStage(1), driver.Disable(gd::state::Texturing), driver.TexStage(0);
+    }
 
     // The clamped edge: where the coordinate is 0 and where it is 1, a smooth reading takes half of its colour from beyond the picture, and that is
     // the edge's own again; not the other edge's (repeated), not a neighbour's on the layer.
@@ -273,9 +393,35 @@ int main() {
     lab.tape.Clear(), lab.cards.Record(&lab.tape), shown(9)(), lab.cards.Record(nullptr);
     const std::vector<gd::CardCorner>& all = lab.tape.corners;
     for (std::size_t from = 0; from < all.size(); from += 4) CHECK(lab.cards.Put(from, all.data() + from, 4));
-    CHECK(lab.cards.List(lab.tape.indices) && lab.cards.Bytes().corners >= all.size() * sizeof(gd::CardCorner));
+    CHECK(lab.All(lab.tape.indices) && lab.cards.Bytes().corners >= all.size() * sizeof(gd::CardCorner));
     lab.Clear(), lab.cards.Draw(lab.tape.runs.data(), lab.tape.runs.size(), lab.tape.states), lab.Read(lab.frames[1]);
     lab.Equal("in pieces");
+
+    // A part of the list alone goes up once the card has drawn what it had. The second quad's indices become room: no triangle.
+    std::vector<std::uint32_t> less = lab.tape.indices;
+    std::fill_n(less.begin() + 6, 6, 0u);
+    glFinish();
+    CHECK(lab.cards.List(less, {{6, 12}}) == 6 * sizeof less[0]);
+    lab.Clear(), lab.cards.Draw(lab.tape.runs.data(), lab.tape.runs.size(), lab.tape.states), lab.Read(lab.frames[1]);
+    const std::vector<std::uint8_t> part = lab.frames[1];
+    CHECK(part != lab.frames[0] && glGetError() == GL_NO_ERROR);
+    CHECK(lab.All(less));
+    lab.Clear(), lab.cards.Draw(lab.tape.runs.data(), lab.tape.runs.size(), lab.tape.states), lab.Read(lab.frames[1]);
+    CHECK(part == lab.frames[1]);
+
+    // Without a fence for what was drawn, and when the store cannot be mapped, all of the list goes into a new store. The map's error is not the new one's.
+    const std::size_t whole = less.size() * sizeof less[0];
+    const auto fence = epoxy_glFenceSync;
+    epoxy_glFenceSync = [](GLenum, GLbitfield) -> GLsync { return nullptr; };
+    lab.cards.Draw(lab.tape.runs.data(), lab.tape.runs.size(), lab.tape.states);
+    epoxy_glFenceSync = fence;
+    glFinish();
+    CHECK(lab.cards.List(less, {{6, 12}}) == whole);
+    const auto map = epoxy_glMapBufferRange;
+    epoxy_glMapBufferRange = [](GLenum, GLintptr, GLsizeiptr, GLbitfield) -> void* { return glEnable(GL_NONE), nullptr; };
+    CHECK(lab.cards.List(less, {{6, 12}}) == whole);
+    epoxy_glMapBufferRange = map;
+    CHECK(lab.cards.List(less, {{6, 12}}) == 6 * sizeof less[0] && glGetError() == GL_NO_ERROR);
 
     // The card has no memory for more layers: the pictures that are there stay, what needs another one is drawn as ever, and nothing is asked again.
     lab.cards.Drop();

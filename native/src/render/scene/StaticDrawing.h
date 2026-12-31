@@ -5,6 +5,7 @@
 // (sc4/KeptDraw.h) also have a record here, which is all their draw needs.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -121,12 +122,14 @@ struct StaticPicture {
 };
 using StaticLink = SceneLink<StaticResource, StaticPicture>;
 
+// Why a block of the kept view is written down again, for the perf log. The listener is told the first three; the last is their number.
+enum class Stale { Box, Record, Cell, List, Ground, Reach, Late, All, Count };
 // Hears what a packet brings that is another than before (CityBase.h).
 class IStaticListener {
 public:
     virtual ~IStaticListener() = default;
-    virtual void ThingChanged(std::uint32_t thing) = 0;   // its box or what it draws
-    virtual void ListChanged(std::uint32_t quadrant) = 0;
+    virtual void ThingChanged(std::uint32_t thing, Stale by = Stale::Record) = 0;   // its box or what it draws
+    virtual void ListChanged(std::uint32_t quadrant, bool sameThings = false) = 0;   // sameThings: in another order, at most
 };
 
 class StaticDrawing {
@@ -225,20 +228,27 @@ public:
     IStaticListener* listener = nullptr;   // the built-in mod "modernbase"
 
 private:
+    // In whatever order. By sorted copies: a dense quadrant has thousands, too many to look each up.
+    static bool SameThings(std::vector<std::uint32_t> one, std::vector<std::uint32_t> other) {
+        if (one.size() != other.size()) return false;
+        std::ranges::sort(one), std::ranges::sort(other);
+        return one == other;
+    }
     void Tell(const StaticResource* before, const StaticResource* now) {
         const StaticResource& any = now ? *now : *before;
         switch (any.kind) {
             case StaticResource::Kind::Page:
                 for (std::uint32_t i = 0; i < kThingsPerPage; ++i)
                     if (!before || !now || std::memcmp(&static_cast<const StaticPage*>(before)->boxes[i], &static_cast<const StaticPage*>(now)->boxes[i], sizeof(cS3DBoundingBox)) != 0)
-                        listener->ThingChanged(any.at * kThingsPerPage + i);
+                        listener->ThingChanged(any.at * kThingsPerPage + i, Stale::Box);
                 return;
-            case StaticResource::Kind::Quadrant: return listener->ListChanged(any.at);
+            case StaticResource::Kind::Quadrant:
+                return listener->ListChanged(any.at, before && now && SameThings(static_cast<const StaticQuadrant*>(before)->things, static_cast<const StaticQuadrant*>(now)->things));
             case StaticResource::Kind::Model:
             case StaticResource::Kind::Calls: return listener->ThingChanged(any.at);
             case StaticResource::Kind::Cells:
                 if (now)
-                    for (const auto& [thing, cell] : static_cast<const StaticCells*>(now)->cells) listener->ThingChanged(thing);
+                    for (const auto& [thing, cell] : static_cast<const StaticCells*>(now)->cells) listener->ThingChanged(thing, Stale::Cell);
                 return;
             case StaticResource::Kind::Redraws: return;
         }

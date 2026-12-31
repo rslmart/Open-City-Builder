@@ -400,10 +400,9 @@ struct cGLGDriver::Impl {
     GLuint lastProgram = 0;
     ProgramInfo* lastInfo = nullptr;
     std::vector<std::uint16_t> scratchIndices;   // generated / rebased indices, reused draw to draw
-    std::vector<std::uint32_t> scratchWide;
 
     float colorMulRgba[4] = {1, 1, 1, 1};
-    dx7::StateRecorder recorder;   // transforms, texture factor, colour multiplier, texture matrices / coordinate sources
+    dx7::StateRecorder recorder{true};   // transforms, texture factor, colour multiplier, texture matrices / coordinate sources; main thread only
 
     // viewport / scissor in the game's GL-style coordinates (origin bottom-left)
     std::uint32_t vx = 0, vy = 0, vw = 0, vh = 0;
@@ -998,6 +997,8 @@ struct cGLGDriver::Impl {
         GLuint copy = 0, vao = 0, corners = 0, indices = 0, layers = 0, table = 0;
         std::uint32_t layerRoom = 0, mostLayers = 0;
         std::size_t cornerRoom = 0, indexBytes = 0;
+        GLsync drawn = nullptr;   // passed when the last Draw has been made; null: none reads the indices, unless `unfenced`
+        bool unfenced = false;    // drawn, and no fence to be had: the indices may be read at any time until they have a new store
         std::uint32_t clip[4] = {};         // the driver's, while Record has the whole frame
         bool clipped = false;
         CardMove moved;
@@ -1040,14 +1041,15 @@ struct cGLGDriver::Impl {
             float frame[4];
             m->ViewportTransform(frame);
             const float *v = dc.view, *p = dc.projection;
-            tape.corners.resize(firstCorner + std::size_t(vertexCount));
+            std::uint32_t of = 0;          // the corners' own colour last seen, and what it came to: most of a mesh has one
+            std::uint16_t came[4] = {};
             for (int i = 0; i < vertexCount; ++i) {
                 const std::uint8_t* const vertex = vertices + std::size_t(i) * std::size_t(m->stride);
                 float at[3], uv[2][2] = {};
                 std::memcpy(at, vertex, 12);
                 const float eye[3] = {v[0] * at[0] + v[4] * at[1] + v[8] * at[2] + v[12], v[1] * at[0] + v[5] * at[1] + v[9] * at[2] + v[13],
                                       v[2] * at[0] + v[6] * at[1] + v[10] * at[2] + v[14]};
-                CardCorner& corner = tape.corners[firstCorner + std::size_t(i)];
+                CardCorner corner;   // every byte of it is set below
                 for (int a = 0; a < 3; ++a) corner.place[a] = p[a] * eye[0] + p[4 + a] * eye[1] + p[8 + a] * eye[2] + p[12 + a];
                 for (int a = 0; a < 2; ++a) corner.place[a] = corner.place[a] * frame[a] + frame[2 + a];
                 if (white || m->stride >= 24) std::memcpy(uv[0], vertex + (white ? 12 : 16), 8);
@@ -1055,11 +1057,18 @@ struct cGLGDriver::Impl {
                 if (camera)   // the pattern of a material: it starts at the thing, so its place is the same for this zoom and turn (SC4DrawContext::ApplyMaterial)
                     for (int a = 0; a < 2; ++a) uv[1][a] = dc.texMat1[a] * eye[0] + dc.texMat1[4 + a] * eye[1] + dc.texMat1[8 + a] * eye[2] + dc.texMat1[12 + a];
                 std::memcpy(corner.uv, uv, sizeof uv);
-                for (int c = 0; c < 4; ++c) {
-                    const float own = white || (state.isSigned && c < 3) ? 1.0f : float(vertex[12 + c]) / 255.0f;
-                    corner.colour[c] = std::uint16_t(std::lround(own * shade[c] * 32767.5f));
+                std::uint32_t mine = 0;
+                if (!white) std::memcpy(&mine, vertex + 12, 4);
+                if (i == 0 || mine != of) {
+                    of = mine;
+                    for (int c = 0; c < 4; ++c) {
+                        const float own = white || (state.isSigned && c < 3) ? 1.0f : float(vertex[12 + c]) / 255.0f;
+                        came[c] = std::uint16_t(double(own * shade[c] * 32767.5f) + 0.5);   // lround() of a number that is not below 0, without the call
+                    }
                 }
+                std::memcpy(corner.colour, came, sizeof came);
                 corner.pictures = named;
+                tape.corners.push_back(corner);   // one by one: resize() would clear them all first
             }
             const int count = list ? listCount : vertexCount;
             // With culling a back side is not written: the place is the frame's own (y up, as the card winds it), so the sign of the area is what the card
@@ -1069,7 +1078,7 @@ struct cGLGDriver::Impl {
                 for (std::uint32_t& i : at) i = std::uint32_t(firstCorner) + (list ? list[i] : i);
                 const float *o = tape.corners[at[0]].place, *q = tape.corners[at[1]].place, *r = tape.corners[at[2]].place;
                 if (mirror.cull && (double(q[0]) - o[0]) * (double(r[1]) - o[1]) - (double(q[1]) - o[1]) * (double(r[0]) - o[0]) <= 0) return;
-                tape.indices.insert(tape.indices.end(), at, at + 3);
+                for (const std::uint32_t i : at) tape.indices.push_back(i);   // not insert(): a call for three numbers
             };
             if (primitive == GL_TRIANGLES)
                 for (int i = 0; i + 2 < count; i += 3) put(i, i + 1, i + 2);
@@ -1174,17 +1183,42 @@ struct cGLGDriver::Impl {
             glBufferSubData(GL_ARRAY_BUFFER, GLintptr(at * sizeof(CardCorner)), GLsizeiptr(count * sizeof(CardCorner)), from);
             return true;
         }
-        bool List(const std::vector<std::uint32_t>& list) override {
-            if (m->contextGone || !vao) return false;
+        // Only the changed ranges go into the store as it is, once no queued draw reads it. Else all of it goes into a new store: that waits for
+        // nothing either. Mapped, not glBufferSubData: with Apple's OpenGL that is 25 µs a call, and a changed block is hundreds of ranges.
+        std::size_t List(const std::vector<std::uint32_t>& list, const CardRanges& changed) override {
+            if (m->contextGone || !vao) return 0;
             m->Dirty();
             NoErrors();
             if (!indices) glGenBuffers(1, &indices);
             glBindVertexArray(vao);
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
-            indexBytes = list.size() * sizeof list[0];
-            glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(indexBytes), list.data(), GL_DYNAMIC_DRAW);
+            const std::size_t bytes = list.size() * sizeof list[0];
+            const auto read = [this] { const GLenum is = glClientWaitSync(drawn, 0, 0); return is == GL_ALREADY_SIGNALED || is == GL_CONDITION_SATISFIED; };
+            std::size_t sent = 0;
+            if (bytes == indexBytes && !unfenced && (!drawn || read())) {
+                const GLbitfield flags = GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT | GL_MAP_FLUSH_EXPLICIT_BIT;
+                if (auto* const to = static_cast<std::uint32_t*>(glMapBufferRange(GL_ELEMENT_ARRAY_BUFFER, 0, GLsizeiptr(bytes), flags))) {
+                    for (const auto& [from, end] : changed) {
+                        std::copy(list.data() + from, list.data() + end, to + from);
+                        glFlushMappedBufferRange(GL_ELEMENT_ARRAY_BUFFER, GLintptr(from * sizeof list[0]), GLsizeiptr((end - from) * sizeof list[0]));
+                        sent += (end - from) * sizeof list[0];
+                    }
+                    if (glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER) != GL_TRUE || glGetError() != GL_NO_ERROR) sent = 0;   // the store was lost, or a range refused
+                }
+            }
+            if (sent == 0) {
+                NoErrors();   // a failed map's error is not the new store's
+                glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(bytes), list.data(), GL_DYNAMIC_DRAW);
+                if (glGetError() == GL_NO_ERROR) indexBytes = sent = bytes, NotDrawn();   // no draw has read this store
+                else indexBytes = 0;   // the next list wants a new store too
+            }
             glBindVertexArray(m->vao);
-            return glGetError() == GL_NO_ERROR;
+            return sent;
+        }
+        void NotDrawn() {
+            if (drawn) glDeleteSync(drawn);
+            drawn = nullptr;
+            unfenced = false;
         }
         void Look(const CardMove& by, const float (&light)[3]) override {
             moved = by;
@@ -1328,6 +1362,9 @@ struct cGLGDriver::Impl {
                 glDrawElements(GL_TRIANGLES, GLsizei(runs[i].count), GL_UNSIGNED_INT, reinterpret_cast<const void*>(std::size_t(runs[i].first) * 4));
                 ++m->draws;
             }
+            NotDrawn();
+            drawn = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            unfenced = !drawn;
             m->Dirty();
         }
         void Drop() override {
@@ -1339,7 +1376,9 @@ struct cGLGDriver::Impl {
                 if (vao) glDeleteVertexArrays(1, &vao);
                 for (const GLuint buffer : {corners, indices}) if (buffer) glDeleteBuffers(1, &buffer);
                 for (const GLuint texture : {layers, table}) if (texture) glDeleteTextures(1, &texture);
+                NotDrawn();
             }
+            drawn = nullptr;
             programs.clear();
             copy = vao = corners = indices = layers = table = 0;
             layerRoom = mostLayers = 0;
@@ -1711,22 +1750,17 @@ void cGLGDriver::DrawElements(eGDPrimType mode, int count, eGDType indexType, co
         Unsupported("DrawElements(mode/index type)");
         return;
     }
-    std::vector<std::uint32_t>& idx = s.scratchWide;
-    idx.resize(static_cast<std::size_t>(count));
-    std::uint32_t lo = 0xffffffff, hi = 0;
-    for (int i = 0; i < count; ++i) {
-        std::uint32_t v = indexType == 1 ? static_cast<const std::uint8_t*>(indices)[i]
-                          : indexType == 3 ? static_cast<const std::uint16_t*>(indices)[i]
-                                           : static_cast<const std::uint32_t*>(indices)[i];
-        idx[static_cast<std::size_t>(i)] = v;
-        lo = std::min(lo, v);
-        hi = std::max(hi, v);
-    }
-    const int vertexCount = static_cast<int>(hi - lo + 1);
     std::vector<std::uint16_t>& rebased = s.scratchIndices;
-    rebased.resize(idx.size());
-    for (std::size_t i = 0; i < idx.size(); ++i) rebased[i] = static_cast<std::uint16_t>(idx[i] - lo);
-    Encode(GL_TRIANGLES, s.base + std::size_t(lo) * s.stride, vertexCount, rebased.data(), count);
+    rebased.resize(static_cast<std::size_t>(count));
+    std::uint32_t lo = 0xffffffff, hi = 0;
+    const auto rebase = [&](const auto* from) {   // into the range that is used
+        for (int i = 0; i < count; ++i) lo = std::min<std::uint32_t>(lo, from[i]), hi = std::max<std::uint32_t>(hi, from[i]);
+        for (int i = 0; i < count; ++i) rebased[static_cast<std::size_t>(i)] = static_cast<std::uint16_t>(from[i] - lo);
+    };
+    if (indexType == 1) rebase(static_cast<const std::uint8_t*>(indices));
+    else if (indexType == 3) rebase(static_cast<const std::uint16_t*>(indices));
+    else rebase(static_cast<const std::uint32_t*>(indices));
+    Encode(GL_TRIANGLES, s.base + std::size_t(lo) * s.stride, static_cast<int>(hi - lo + 1), rebased.data(), count);
 }
 
 // Issues one draw of `vertexCount` vertices (and indices into them) with the mirrored state: the vertices, indices and shader
@@ -1750,7 +1784,13 @@ void cGLGDriver::Encode(unsigned primitive, const std::uint8_t* vertices, int ve
                                      std::uint8_t(c.alphaOp), std::uint8_t(c.alphaArg1), std::uint8_t(c.alphaArg2)};
         std::memcpy(key.ops[st], ops, 6);
     }
-    if (cardTape) return s.cards->Take(*cardTape, mirror_, key, primitive, vertices, vertexCount, indices, indexCount);
+    if (CardTape* const tape = cardTape) {
+        const bool timed = tape->takeMs && tape->takes++ % kCardTimedDraw == kCardTimedDraw / 2;   // not the first: it may bring a picture
+        const double began = timed ? platform::PerfNowMs() : 0.0;
+        s.cards->Take(*tape, mirror_, key, primitive, vertices, vertexCount, indices, indexCount);
+        if (timed) *tape->takeMs += (platform::PerfNowMs() - began) * kCardTimedDraw;
+        return;
+    }
     if (s.lastProgram == 0 || std::memcmp(&key, &s.lastKey, sizeof key) != 0) {
         s.lastProgram = s.Program(key);
         s.lastInfo = &s.programInfo[s.lastProgram];

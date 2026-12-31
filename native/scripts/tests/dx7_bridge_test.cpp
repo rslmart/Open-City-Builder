@@ -38,6 +38,11 @@ int main() {
     CHECK((r.Snapshot().flags & kFlagHasNormal) && (r.Snapshot().flags & kFlagHasDiffuse));
     CHECK(!r.SetFVF(kFvfXyzRhw | kFvfDiffuse) && !r.SetFVF(0x1002 | kFvfXyz));
 
+    StateRecorder alone(true);   // one thread's own: nothing locks, and nothing else differs
+    const float colour[4] = {0.5f, 0.25f, 1.0f, 0.75f};
+    alone.SetColorMultiplier(colour);
+    CHECK(alone.Snapshot().colorMul[1] == 0.25f && alone.SetRenderState(kRenderCullMode, 1) && alone.SnapshotFixed().cullMode == 1 && alone.UnmappedCount() == 0);
+
     StateRecorder shared;
     std::vector<std::thread> threads;
     for (int t = 0; t < 4; ++t)
