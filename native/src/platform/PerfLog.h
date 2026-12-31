@@ -253,7 +253,7 @@ template <class Part>
 struct PerfParts {
     static inline PerfParts* open = nullptr;
     double began = 0, at = 0, ms[static_cast<int>(Part::Count)] = {};
-    std::size_t count[2] = {};   // the job's own two numbers
+    std::size_t count[4] = {};   // the job's own numbers
     PerfParts() {
         if (!PerfLogOn()) return;
         open = this;

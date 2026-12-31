@@ -2198,6 +2198,68 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             step([&] { render->TakeCameraMail(); publish(); });
             CHECK(takes() && !frame(false).empty() && !render->ViewWaits());
         }
+        {   // In a city larger than the game's largest a picture has what moves as far as a scroll comes in four seconds (CopyReach): all of that is
+            // there on the way. A view that goes further stays where it was for the next picture; what has left comes back as it was.
+            const float whole = std::exchange(cSC43DRender::wholeCopyMetres, 0.0f);
+            const cS3DVector3 middle = control->ViewTarget();
+            const auto comes = [&] {
+                step([&] { render->TakeCameraMail(); render->TakeViewMail(); publish(); });
+                CHECK(takes());
+                return frame(false);
+            };
+            const auto goes = [&](int way, float seconds) {   // at full speed (cSC4View3DWin::ScrollStep), from the middle, in one of eight directions
+                render->LookFreely(middle);
+                render->ScrollView(static_cast<float>(way) * 0.7853982f, seconds * 25.0f);
+                return render->GetCameraControl()->ViewTarget();
+            };
+            render->AskView({4, 0});
+            comes();
+            std::vector<FakeModel> cars(9);   // where the scrolls end, and one far away
+            for (int i = 0; i < 9; ++i) {
+                const cS3DVector3 at = goes(i % 8, i < 8 ? 4.0f : 12.0f);
+                cars[i].id = 60 + i;
+                cars[i].properties = 0;
+                cars[i].SetLook(FakeModel::kPlain);
+                put(cars[i], at.x);
+                cars[i].worldBox.min[2] = at.z - 4.0f, cars[i].worldBox.max[2] = at.z + 4.0f;
+            }
+            const auto seen = [&](int car) {   // in the last picture
+                scene::MoverDrawing& drawing = render->Movers()->drawing;
+                drawing.Walk();
+                return std::ranges::any_of(drawing.lists[0], [&](const auto& e) { return e.model->kind == scene::Moving::Kind::Plain && e.model->box.min[0] == cars[car].worldBox.min[0] && e.model->box.min[2] == cars[car].worldBox.min[2]; });
+            };
+            const auto waits = [&] { return render->ViewWaits(false); };
+            step([&] { for (FakeModel& car : cars) CHECK(render->InsertModel(&car)); });
+            render->LookFreely(middle);
+            const std::vector<std::string> near = comes();
+            const std::size_t count = render->Movers()->Count();
+            for (int i = 0; i < 8; ++i) {
+                goes(i, 4.0f);
+                CHECK(!frame(false).empty() && seen(i) && !seen((i + 4) % 8) && !waits());
+            }
+            render->LookFreely(middle);
+            CHECK(frame(false) == near && !waits());
+            const cS3DVector3 far = goes(8, 12.0f);
+            CHECK(frame(false) == near && waits() && render->GetCameraControl()->ViewTarget().x == far.x);
+            const std::vector<std::string> there = comes();
+            CHECK(there != near && seen(8) && !waits() && render->Movers()->Count() == 1 && count > 8);   // the eight and what the middle has; now the last one
+            render->LookFreely(middle);
+            CHECK(frame(false) == there && waits());
+            CHECK(comes() == near && !waits() && render->Movers()->Count() == count);
+            // it jumps on before the picture of the first jump comes: that shows the first place, never one without what moves there
+            goes(8, 12.0f);
+            step([&] { render->TakeCameraMail(); publish(); });
+            goes(4, 12.0f);
+            CHECK(takes() && frame(false) == there && seen(8) && waits());
+            comes();
+            CHECK(!waits());
+            step([&] { for (FakeModel& car : cars) CHECK(render->RemoveModel(&car)); });
+            cSC43DRender::wholeCopyMetres = whole;
+            render->LookFreely(middle);
+            comes();
+            render->AskView({2, 0});
+            comes();
+        }
         {   // The city moves its camera itself, in a step or a tick: the drawing follows with the step's picture.
             const cS3DVector3 from = control->ViewTarget();
             const auto shown = [&] { return render->GetCameraControl()->ViewTarget().x - from.x; };
@@ -3173,6 +3235,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
         {   // The first picture of a view is sent with what it may look at of the static view; the rest follows in pieces, for the next one. Until
             // that is taken a view that goes further is shown where it was, and nothing is ever drawn as for the view before.
             cStaticScene& statics = *render->Statics();
+            const unsigned stayed = statics.stayed;
             step([&] { CHECK(render->RemoveModel(&fixed)); publish(); });   // its calls are written down each time: then a packet has always something
             CHECK(takes());
             frame(false);
@@ -3306,7 +3369,7 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             wanted = all(14, 24, 4);
             wanted.insert({125, 4});
             CHECK(things(frame(false)) == wanted && !held());
-            CHECK(statics.unsent == 0 && statics.missing == 0 && statics.stayed == 4);
+            CHECK(statics.unsent == 0 && statics.missing == 0 && statics.stayed == stayed + 4);
             // A view scrolls too far for its first picture, which is left out, and more of the rest than may wait is sent behind it, before the
             // drawing comes for that picture or after: the next step makes one all the same.
             for (const bool after : {false, true}) {
