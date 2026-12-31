@@ -455,7 +455,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "hospitals, landmarks, power plants and other placed buildings offer jobs in realistic numbers, and every building's jobs of each wealth reach the commute. The slider does the same for zoned "
          "buildings by their size: fewer people in low- and medium-wealth homes, more jobs in offices and industry; above 0% it "
          "replaces the Industry Jobs Multiplier. A city founded without the slider, or saved once with it at 0%, keeps the game's numbers in its zoned buildings, new ones too; there the slider changes demand only. Not made to go with CAM Demand, which sets some of the same demand. Takes effect when the game starts.",
-         kCity, MakeAmount("People and jobs", "%.0f%%", 0, 100, 10, 0, 0, 100), RealisticCity(), nullptr, false, true},
+         kCity, MakeAmount("People and jobs", "%.0f%%", 0, 100, 10, 100, 0, 100), RealisticCity(), nullptr, false, true},
         {"mapcolours", "Clearer Map Colours",
          "The data maps use blue to orange instead of red to green, so that they can also be read with colour blindness: orange "
          "and brown for what is bad, blue for what is good, light in between. Takes effect when the game starts.",
