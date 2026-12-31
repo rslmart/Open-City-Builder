@@ -55,7 +55,7 @@ inline bool MoveOf(const s3d::cS3DCamera& before, const s3d::cS3DCamera& now, gd
 
 class CityBase final : public IStaticListener {
 public:
-    static constexpr int kSide = 4, kPasses = 12;   // quadrants of a block's side (32 units of the turned view each, not cells of the map); the renderer's passes
+    static constexpr int kSide = 2, kPasses = 12;   // quadrants of a block's side (32 units of the turned view each, not cells of the map); the renderer's passes
     enum : unsigned { kAgain = 1, kLate = 2 };      // what a thing says to its draw: it wants another pass; something of it was not there yet
 
     explicit CityBase(gd::ICityCards& cards) : cards_(cards), serial_(cards.Serial()) {}

@@ -273,7 +273,7 @@ void Lives(bool records) {
         olds = std::max(olds, city.base.Count().olds);
     }
     std::printf("citybase: %s: %zu pictures, %.2f of %d blocks written down for each, %zu draws as ever\n", records ? "records" : "models", pictures, static_cast<double>(written) / static_cast<double>(pictures), kBlocks, olds);
-    CHECK(written > pictures && written < pictures * 8 && olds > 10);
+    CHECK(written > pictures && written < pictures * 32 / kBlock && olds > 10);
 }
 
 // Each reason alone. The things are in the middle of their blocks.
@@ -317,7 +317,8 @@ void Reasons(bool records) {
     CHECK(written(1) && written(0));
     city.base.TakeLongestUpdate();
     city.Ground(kBlock, kBlock);                // the ground changes under one: the point is a corner of four cells
-    CHECK(written(1) && was(scene::Stale::Ground, 1) && written(0));
+    constexpr std::size_t kUnder = (gd::kCitySquareCells / 2 / kBlock) * (gd::kCitySquareCells / 2 / kBlock);   // blocks under a square of the ground
+    CHECK(written(kUnder) && was(scene::Stale::Ground, kUnder) && written(0));
     city.LookOf(cell).late = true;              // its picture is on its way: again until it is there
     city.Change(cell);
     CHECK(written(1));
@@ -331,7 +332,7 @@ void Reasons(bool records) {
     CHECK(city.Same(20, 20, 30, 30) && city.base.written == 0 && city.base.Count().blocks == kBlocks - 1);
     CHECK(written(1));
     city.Add(27, 12, 2, kPlain);                // it reaches into a view that does not show its own block
-    CHECK(city.Same(28, 12, 31, 15) && city.base.written == 2);
+    CHECK(city.Same(28, 12, 31, 15) && city.base.written == 8 / kBlock);
     CHECK(written(0));
     city.base.AllStale();                       // the pictures have no room any more: all of them anew, once
     CHECK(written(kBlocks));
@@ -389,9 +390,10 @@ void NotSent() {
     const scene::StaticReach near{0, 0, 19, 21};
     CHECK(city.Same(0, 0, 19, 21, near));
     const std::size_t blocks = city.base.Count().blocks;
-    CHECK(blocks == 30);
+    CHECK(blocks == std::size_t{(20 + kBlock - 1) / kBlock} * ((22 + kBlock - 1) / kBlock));
     CHECK(city.Same(4, 4, 30, 30));             // the next packet has the rest
-    CHECK(city.base.written >= 33 && city.base.written < 49);
+    constexpr std::size_t kShown = 30 / kBlock - 4 / kBlock + 1, kAll = kShown * kShown;
+    CHECK(city.base.written * 3 >= kAll * 2 && city.base.written < kAll);
     CHECK(city.Same());
 }
 }  // namespace
