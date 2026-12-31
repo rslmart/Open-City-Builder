@@ -102,6 +102,7 @@ public:
         std::uint32_t fresh = 0;       // ... with no cause: not looked at before
         std::uint32_t reordered = 0;   // lists since the Update before that only changed their order, so no block went stale
         double listMs = 0.0;           // of uploadMs: the list of indices
+        std::size_t puts = 0, growths = 0, reread = 0;   // calls that sent corners; and the store's growths under them, with their bytes (CardBytes)
     };
     UpdateWork TakeLongestUpdate() { return std::exchange(longestUpdate_, {}); }
 
@@ -366,6 +367,7 @@ private:
             block = {};
             block.renewed = true;
         }
+        const gd::CardBytes had = now ? cards_.Bytes() : gd::CardBytes{};
         bool room = true;
         std::size_t from = 0, corner = 0;   // of the tape: what waits to be put, and up to where
         std::uint32_t place = 0;
@@ -375,6 +377,7 @@ private:
                 room = cards_.Put(place, tape_.corners.data() + from, corner - from) && room;
                 if (now) {
                     work.uploadMs += now() - began;
+                    ++work.puts;
                     work.bytes += (corner - from) * sizeof(gd::CardCorner);
                 }
             }
@@ -388,6 +391,10 @@ private:
             corner += block.corners;
         }
         put();
+        if (now) {
+            const gd::CardBytes has = cards_.Bytes();
+            work.growths += has.growths - had.growths, work.reread += has.reread - had.reread;
+        }
         std::stable_sort(fresh_.begin(), fresh_.end(), Before);
         std::erase_if(free_, [](const auto& hole) { return hole.second == 0; });
         const bool anew = std::exchange(anew_, false);

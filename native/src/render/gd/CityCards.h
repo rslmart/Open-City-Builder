@@ -95,6 +95,7 @@ inline void CardTape::Ground(std::uint32_t cellX, std::uint32_t cellZ) {
 // ---- the driver's side ----
 struct CardBytes {
     std::size_t corners = 0, indices = 0, pictures = 0;
+    std::size_t growths = 0, reread = 0;   // ever, for the perf log: the times the corners' store grew, and what was read back and sent again
 };
 // From a corner's place, as it was written down, to where it is now: what is added to it, by row, of its x, y, z and 1. The numbers are small, so that
 // the sum is as exact as the place. All zero: it has not moved.

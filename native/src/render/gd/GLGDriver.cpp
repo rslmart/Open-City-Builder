@@ -997,6 +997,7 @@ struct cGLGDriver::Impl {
         GLuint copy = 0, vao = 0, corners = 0, indices = 0, layers = 0, table = 0;
         std::uint32_t layerRoom = 0, mostLayers = 0;
         std::size_t cornerRoom = 0, indexBytes = 0;
+        std::size_t growths = 0, reread = 0;   // of the corners' store (CardBytes)
         GLsync drawn = nullptr;   // passed when the last Draw has been made; null: none reads the indices, unless `unfenced`
         bool unfenced = false;    // drawn, and no fence to be had: the indices may be read at any time until they have a new store
         std::uint32_t clip[4] = {};         // the driver's, while Record has the whole frame
@@ -1169,6 +1170,7 @@ struct cGLGDriver::Impl {
                 if (glGetError() != GL_NO_ERROR) return false;
                 if (!there.empty()) glBufferSubData(GL_ARRAY_BUFFER, 0, GLsizeiptr(there.size() * sizeof(CardCorner)), there.data());
                 cornerRoom = room;
+                ++growths, reread += there.size() * sizeof(CardCorner);
                 if (!vao) glGenVertexArrays(1, &vao);
                 glBindVertexArray(vao);
                 const auto place = [](std::size_t offset) { return reinterpret_cast<const void*>(offset); };
@@ -1384,7 +1386,7 @@ struct cGLGDriver::Impl {
             layerRoom = mostLayers = 0;
             cornerRoom = indexBytes = 0;
         }
-        CardBytes Bytes() const override { return {cornerRoom * sizeof(CardCorner), indexBytes, std::size_t(layerRoom) * kCardLayer * kCardLayer * 4}; }
+        CardBytes Bytes() const override { return {cornerRoom * sizeof(CardCorner), indexBytes, std::size_t(layerRoom) * kCardLayer * kCardLayer * 4, growths, reread}; }
     };
 };
 
