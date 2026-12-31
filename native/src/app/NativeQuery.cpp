@@ -878,6 +878,10 @@ public:
         cSC4TrafficSimulator* traffic = Serializable<cSC4TrafficSimulator>(CityComponent::TrafficSimulator, kGZCLSID_cSC4TrafficSimulator);
         return traffic ? traffic->OutOfWorkLine(x, z) : std::string();
     }
+    std::string Parking(int x, int z) override {
+        cSC4TrafficSimulator* traffic = Serializable<cSC4TrafficSimulator>(CityComponent::TrafficSimulator, kGZCLSID_cSC4TrafficSimulator);
+        return traffic ? traffic->ParkingLine(x, z) : std::string();
+    }
     std::string JunctionKind(int x, int z) override {
         cSC4TrafficSimulator* traffic = Serializable<cSC4TrafficSimulator>(CityComponent::TrafficSimulator, kGZCLSID_cSC4TrafficSimulator);
         std::string kind = traffic && traffic->RealisticJunctions() ? NativeJunctionKind(x, z) : std::string();
@@ -941,7 +945,7 @@ struct QueryDebug final : IQueryDebugReadouts {
         cSC4TrafficSimulator* traffic = QueryTraffic::Sim();
         return traffic ? CellOf(traffic->GetTripLengthMap(), x, z) : 0;
     }
-    float TripScale() override { cSC4TrafficSimulator* t = QueryTraffic::Sim(); return t ? t->GetTripScale() : 0.0f; }
+    float TripScale() override { cSC4TrafficSimulator* t = QueryTraffic::Sim(); return t ? t->GetLongTrip() : 0.0f; }
     bool LotAt(int x, int z, bool& hasTravelDesignate, std::uint32_t jobs[3]) override {
         cSC4Lot* lot = NativeLotAtCell(x, z, false);
         hasTravelDesignate = false;

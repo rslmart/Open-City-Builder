@@ -170,6 +170,8 @@ struct Host : ITrafficHost {
     bool CountLowerJobs() override { return countLower; }
     bool secondSearch = false;   // the setting realistic.secondsearch
     bool SecondSearch() override { return secondSearch; }
+    float parking = 0;   // the setting realistic.parking
+    float ParkingMinutes() override { return parking; }
     std::uint32_t simDate = 0;
     std::uint32_t SimDateNumber() override { return simDate; }
     std::map<std::uint32_t, int> messages;
@@ -312,7 +314,12 @@ struct Host : ITrafficHost {
     IWaterPathFinderHost* WaterPathFinderHost() override { return waterHost; }
     void PostFerryRoutesDone() override { ++ferryDone; }
     std::vector<FakeLot*> listed;
+    std::vector<FakeLot*> places;   // lots that are not homes: in AllLots, but no traffic source
     void AllLots(std::vector<std::unique_ptr<ITrafficLot>>& out) override {
+        AllTrafficSources(out);
+        for (FakeLot* l : places) out.push_back(std::make_unique<LotView>(l));
+    }
+    void AllTrafficSources(std::vector<std::unique_ptr<ITrafficLot>>& out) override {
         out.clear();
         for (FakeLot* l : listed) out.push_back(std::make_unique<LotView>(l));
     }
@@ -430,6 +437,25 @@ struct RouteCity final : sc4::ISimGridCity {
         return lot;
     }
     static std::uint32_t Used(FakeLot& lot, std::uint32_t type = 0) { return cSC4TrafficSimulator::GetTripCapacity(&lot.props, type + 4); }
+    // realistic.parking: the whole time to park is `minutes`, and the commuters come by car.
+    void Parking(float minutes) {
+        host.realistic = true;
+        host.parking = minutes;
+        if (minutes > 0) sim.MutableTunables().values_f28[0] = 1000.0f;   // they drive: the walk from home is out of the question
+        sim.DoPostCityInit();
+        Streets();
+    }
+    // A place of work that the parking table counts.
+    FakeLot& AddPlace(int x, int z, std::uint32_t jobs) {
+        host.places.push_back(&AddJobs(x, z, jobs));
+        return *host.places.back();
+    }
+    // Job places nobody can go to: they only make the cells around them dense.
+    void Tower(int x, int z) {
+        FakeLot& lot = AddLot(x, z);
+        cSC4TrafficSimulator::SetTripCapacity(&lot.props, 0, 3000);
+        host.places.push_back(&lot);
+    }
 
     // With `saved`: that city's record is read before Init, as the game does (then Load).
     // `cells`: the city's width (the streets and lots stay within kSize).
@@ -720,6 +746,124 @@ void TestSecondSearch() {
     CHECK(small.commute.failedRound == 0);
 }
 
+void TestParking() {
+    {
+        RouteCity city(false);
+        city.AddPlace(3, 3, 30 * 81);
+        city.AddPlace(12, 3, 18 * 81);
+        city.AddPlace(12, 12, 12 * 81);
+        city.AddHome(3, 4, 30);
+        city.Parking(sc4::ParkingTable::kDefaultMinutes);
+        CHECK(city.sim.ParkingLine(3, 3) == "Parking: very hard to find");
+        CHECK(city.sim.ParkingLine(12, 3) == "Parking: hard to find");
+        CHECK(city.sim.ParkingLine(12, 12).empty());
+        CHECK(city.sim.ParkingLine(3, 4).empty());
+        city.Parking(0);
+        CHECK(city.sim.ParkingLine(3, 3).empty());
+    }
+    {   // a split group: the rest goes on with the search, and still sees the dense place the first one passed over
+        RouteCity city(false);
+        city.Parking(20);
+        FakeLot &dense = city.AddPlace(6, 5, 50), &cheap = city.AddPlace(14, 5, 12);
+        city.Tower(2, 2);
+        FakeLot& home = city.AddHome(3, 5, 30);
+        city.Round();
+        CHECK(home.trips.size() == 2 && home.trips.front().kind == 3 && home.trips.back().kind == 3);
+        CHECK(home.trips.front().sourceX == 14 && home.trips.front().count == 12 && home.trips.front().distance < 20.0f);
+        CHECK(home.trips.back().sourceX == 6 && home.trips.back().count == 18 && home.trips.back().distance > 20.0f);
+        CHECK(RouteCity::Used(cheap) == 12 && RouteCity::Used(dense) == 18);
+    }
+    {   // the places an earlier home of a batch took: the next one pays for parking, as when the homes are searched one by one
+        std::uint64_t print[2] = {};
+        for (const bool batches : {false, true}) {
+            RouteCity city(batches);
+            city.Parking(20);
+            FakeLot &dense = city.AddPlace(6, 5, 50), &cheap = city.AddPlace(14, 5, 10);
+            city.Tower(2, 2);
+            city.AddHome(3, 5, 8);
+            city.AddHome(7, 7, 8);
+            city.Round();
+            CHECK(RouteCity::Used(cheap) == 10 && RouteCity::Used(dense) == 6);
+            print[batches] = city.Fingerprint();
+        }
+        CHECK(print[0] == print[1]);
+    }
+    {   // parking turns a driver from their own job: a search for any job in the same round
+        RouteCity city(false);
+        city.host.listed = {&city.AddLot(1, 1)};   // the home second, so that it keeps its groups in the next round
+        city.Parking(100);                         // over the limit,
+        city.sim.MutableTunables().tripScale = 5;   // which is too short to walk to any of these jobs
+        city.AddPlace(10, 5, 12);
+        city.AddPlace(14, 5, 18);
+        city.AddPlace(30, 5, 20);
+        city.AddPlace(30, 9, 20);
+        FakeLot& home = city.AddHome(3, 5, 30);
+        city.host.listed = {&home, city.host.listed[0]};
+        city.host.lots[1] = city.host.lots[0];   // a new round frees the places taken in the last one
+        city.Round();
+        CHECK(home.trips.size() == 2 && home.trips.front().sourceX == 10 && home.trips.back().sourceX == 14);
+        city.Tower(6, 2);
+        city.Tower(18, 2);
+        for (cSC4TripData& trip : home.trips) trip.route.clear();   // no route to confirm: both go back to their jobs
+        city.ToSearches(false);
+        // two groups turned down and merged into one: one search to come
+        CHECK(city.sim.Total() == 1 && home.trips.size() == 1 && home.trips.front().kind == 0 && home.trips.front().count == 30);
+        city.Round();
+        CHECK(city.sim.Total() == 2 && city.sim.Processed() == 2 && home.trips.size() == 2);   // and it was split
+        CHECK(home.trips.front().kind == 3 && home.trips.front().sourceX == 30 && home.trips.back().kind == 3 && home.trips.back().sourceX == 30);
+    }
+    {   // only the group turned away searches again: the later one of its split keeps its job and is not counted twice
+        RouteCity city(false);
+        city.host.listed = {&city.AddLot(1, 1)};
+        city.Parking(100);
+        city.sim.MutableTunables().tripScale = 5;
+        city.AddPlace(10, 5, 12);
+        FakeLot &kept = city.AddPlace(14, 5, 18), &home = city.AddHome(3, 5, 30);
+        city.host.listed = {&home, city.host.listed[0]};
+        city.host.lots[1] = city.host.lots[0];   // a new round frees the places taken in the last one
+        city.Round();
+        city.Tower(6, 2);
+        for (cSC4TripData& trip : home.trips) trip.route.clear();
+        city.ToSearches(false);
+        CHECK(city.sim.Total() == 1 && home.trips.size() == 2 && RouteCity::Used(kept) == 18);
+        CHECK(home.trips.front().kind == 0 && home.trips.front().count == 12 && home.trips.back().kind == 3 && home.trips.back().count == 18);
+    }
+    {   // a garage, by the game's own rules: out by car, on foot from the garage, and back to the car; no time to park
+        float length[2] = {};
+        for (const float entry : {0.0f, 0.2f}) {
+            RouteCity city(false);
+            city.Parking(4);
+            city.AddPlace(14, 5, 50);
+            city.Tower(18, 2);
+            city.sim.SetSwitchIdAt(15, 5, 9);
+            auto& garage = city.sim.TransitSwitchEntry(9);
+            garage.cost = entry;
+            garage.capacity = 5000.0f;
+            city.sim.transitSwitchCostScale = 1.0f;
+            city.sim.CellConnections(15, 4).switches[1] = 0x0fff;   // southward a car becomes a walker
+            city.sim.CellConnections(15, 5).switches[0] = 0xff1f;   // northward a walker takes the car again
+            city.sim.CellConnections(15, 5).masks[0] = 0xffff;
+            FakeLot& home = city.AddHome(3, 5, 8);
+            city.Round();
+            const cSC4TripData& trip = home.trips.front();
+            CHECK(trip.kind == 3 && (trip.extra & 3) == 3 && trip.distance < 4.0f);
+            length[entry > 0] = trip.distance;
+        }
+        CHECK(std::fabs(length[1] - length[0] - 0.2f) < 0.001f);
+    }
+    {   // Realistic City without the setting: the results and days of the code before it (the numbers were taken from that code)
+        const CountedClock counted;
+        RouteCity city(false);
+        city.Parking(0);
+        city.Fill(1);
+        city.Tower(2, 2);
+        city.sim.SetUnitsPerSlice(8);
+        std::vector<std::uint32_t> perDay;
+        city.Round(&perDay);
+        CHECK(perDay.size() == 12 && city.Fingerprint() == 0xc44c69912d0cd6ffull);
+    }
+}
+
 void TestRouteBatches() {
     const CountedClock counted;
     // One home alone: its note stands for the city's roads, toll booth, jobs and border pool as its own earlier trips left them, so
@@ -938,6 +1082,28 @@ void TestRouteBatches() {
             }
             CHECK(all == first && record == firstRecord);
         }
+    }
+    {   // freight of 7 minutes: 297 runs over to 41 as in the game, unless a long trip has its own length
+        TrafficTunables t;
+        t.tripScale = t.longTrip = 6;
+        CHECK(FreightByte(7, t) == 41 && FreightByte(3, t) == 127);
+        t.tripScale = 15;
+        CHECK(FreightByte(7, t) == 255 && FreightByte(3, t) == 127);
+    }
+    {   // a trip that counts as the longest at half the limit: the same routes, twice the figure on the map, 255 at most
+        RouteCity city(true), half(true);
+        half.sim.MutableTunables().longTrip = half.sim.MutableTunables().longTrip / 2;
+        for (RouteCity* one : {&city, &half}) one->Fill(3), one->Round(nullptr);
+        int seen = 0;
+        const auto& figures = city.sim.GetTripLengthMap()->GetGridData();
+        const auto& doubled = half.sim.GetTripLengthMap()->GetGridData();
+        for (std::size_t x = 0; x < figures.size(); ++x)
+            for (std::size_t z = 0; z < figures[x].size(); ++z) {
+                const int once = figures[x][z], twice = doubled[x][z];
+                CHECK((once == 0) == (twice == 0) && std::abs(twice - std::min(2 * once, 255)) <= 1);
+                seen += once > 1;
+            }
+        CHECK(seen > 0);
     }
     // (after the thread test: the maps' timer checks adapt their step process-wide, and cities this large would shift its snapshots)
     // A load more than 512 cells wide (pace 1): days, searches, day, searches done, and the day of the first search after it. 17,810
@@ -1359,14 +1525,14 @@ void TestRoadCurve() {
     const CountedClock counted;
     const struct { const char* choices; double slower[5]; float limit; } arms[] = {   // times slower at 0.5, 1, 1.5, 2 and 3 times capacity
         {"realistic=0\nrealistic.commute=8\n", {1, 1, (1 + 1 / 0.65) / 2, 1 / 0.65, 1 / 0.3}, 6},
-        {"realistic=1\n", {1, 1 / 0.87, 1 / 0.57, 1 / 0.29, 1 / 0.12}, 7},
+        {"realistic=1\n", {1, 1 / 0.87, 1 / 0.57, 1 / 0.29, 1 / 0.12}, 15},
         {"realistic=1\nrealistic.commute=8\nrealistic.oldcurve=1\n", {1, 1, (1 + 1 / 0.65) / 2, 1 / 0.65, 1 / 0.3}, 8}};
     std::vector<std::vector<std::uint8_t>> maps[3];
     for (int arm = 0; arm < 3; ++arm) {
         cSCPropertyHolder holder;
         tuned(arms[arm].choices, holder);
         const auto open = [&](HighwayCity& city) {
-            CHECK(city.sim.ReadSimulatorTunableValues(&holder) && city.sim.GetTripScale() == arms[arm].limit);
+            CHECK(city.sim.ReadSimulatorTunableValues(&holder) && city.sim.GetTripScale() == arms[arm].limit && city.sim.MutableTunables().longTrip == (arm == 0 ? 6.0f : 7.0f));
             city.sim.MutableTunables().travelTypeEnabled[1] = city.sim.MutableTunables().travelTypeFlag_e95[1] = true;
         };
         for (int load = 0; load < 5; ++load) {
@@ -1516,6 +1682,7 @@ void TestHighways() {
 
 int main() {
     TestRouteSearches();
+    TestParking();
     Host host;
     cRZRandom random(12345);
     cSC4TrafficSimulator sim(&host, &random);

@@ -42,6 +42,7 @@
 #include "sc4/BudgetUIWinProc.h"
 #include "sc4/Exemplar.h"
 #include "sc4/SCProperty.h"
+#include "sc4/Parking.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/DialogWinProcs.h"
 #include "sc4/ServiceLocator.h"
@@ -869,6 +870,13 @@ bool NativeCountLowerOn() {   // realistic.countlower=1, likewise: "Out of work"
     if (!BuiltinModOn("realistic")) return false;
     const auto setting = gCachedChoices.amounts.find("realistic.countlower");
     return setting != gCachedChoices.amounts.end() && setting->second == 1;
+}
+float NativeParkingMinutes() {   // realistic.parking=MINUTES, likewise: the whole time to park where jobs are dense
+    if (!BuiltinModOn("realistic")) return 0.0f;
+    const auto setting = gCachedChoices.amounts.find("realistic.parking");
+    const float minutes = setting == gCachedChoices.amounts.end() ? sc4::ParkingTable::kDefaultMinutes
+                                                             : static_cast<float>(std::max(setting->second, 0.0));
+    return std::isfinite(minutes) ? minutes : 0.0f;   // inf x 0 would be no number
 }
 int NativeSpareLimit() {   // realistic.sparelimit=PERCENT, likewise: 25 when not given, 0 for the game's rule; asked for every lot
     if (gSpareLimit >= 0) return gSpareLimit;

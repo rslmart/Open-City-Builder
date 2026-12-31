@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <map>
+#include <random>
 #include <set>
 
 #include "sc4/NamSettings.h"
@@ -28,6 +29,88 @@ struct Host : IPathFinderHost {
     std::uint32_t MaxTripCapacity(cISCPropertyHolder*, std::uint32_t) override { return limit; }
 };
 
+// realistic.parking: cars on the given road cells (0.5 a cell and the cell's extra), places of work beside them, and the job
+// places around each cell set by hand.
+struct ParkHost : IPathFinderHost {
+    int w = 12, d = 12;
+    float weight = 0.75f;                               // of the distance estimate
+    std::map<std::pair<int, int>, float> road;          // the extra cost of a road cell
+    std::map<std::pair<int, int>, std::uint32_t> jobs;  // free places, by cell; off the map: a neighbour city's pool
+    ParkingTable table;
+    ParkHost() {
+        table.width = w;
+        table.depth = d;
+        table.places.assign(std::size_t(w) * d, 0.0f);
+    }
+    float& Places(int x, int z) { return table.places[std::size_t(x) * d + z]; }
+    int CityWidthInCells() override { return w; }
+    int CityDepthInCells() override { return d; }
+    float TripScaleForDisplay() override { return 1.0f; }
+    std::uint32_t TripCapacityLimit() override { return 0; }
+    std::uint32_t UsedTripCapacity(cISCPropertyHolder*, std::uint32_t) override { return 0; }
+    std::uint32_t MaxTripCapacity(cISCPropertyHolder* holder, std::uint32_t) override { return *reinterpret_cast<std::uint32_t*>(holder); }
+    bool NeighborConnectionCost(int, int, float& c) override { c = 0; return true; }
+    std::uint16_t Connections(int t, int x, int z) override { return t == 1 && road.count({x, z}) ? 0xffff : 0; }
+    bool CellNetwork(int n, int x, int z, float& inverse, std::uint8_t& type, float& extra) override {
+        if (n != 1 || !road.count({x, z})) return false;
+        inverse = 0.001f; type = 0; extra = road[{x, z}];
+        return true;
+    }
+    std::uint8_t DestinationByte(int x, int z) override { return jobs.count({x, z}) && jobs[{x, z}] ? 1 : 0; }
+    std::uint32_t FreeDestinations(int k) override { return k == 0 ? std::uint32_t(jobs.size()) : 0; }
+    bool LotAtCell(int x, int z, SC4RectInt32& rect, cISCPropertyHolder*& holder) override {
+        rect = {x, z, x, z};
+        holder = jobs.count({x, z}) ? reinterpret_cast<cISCPropertyHolder*>(&jobs[{x, z}]) : nullptr;
+        return holder != nullptr;
+    }
+    cISCPropertyHolder* NeighborPool(int, int x, int z) override {
+        return jobs.count({x, z}) ? reinterpret_cast<cISCPropertyHolder*>(&jobs[{x, z}]) : nullptr;
+    }
+    float InverseMaxSpeed(int t, int) override { return t == 1 ? 0.5f : 3.4028235e38f; }
+    bool AffectedByTraffic(int) override { return false; }
+    float NearestDestinationAttractiveness() override { return weight; }
+};
+// ParkHost with walkers on the same streets, and garages: cells where a car going south becomes a walker.
+struct MixHost : ParkHost {
+    std::set<std::pair<int, int>> garages;
+    std::uint16_t Connections(int t, int x, int z) override { return t <= 1 && road.count({x, z}) ? 0xffff : 0; }
+    std::uint16_t Switches(int t, int x, int z) override { return t == 1 && garages.count({x, z}) ? 0x0fff : 0xffff; }
+    bool CellNetwork(int n, int x, int z, float& inverse, std::uint8_t& type, float& extra) override {
+        if (n > 1 || !road.count({x, z})) return false;
+        inverse = 0.001f; type = 0; extra = n == 1 ? road[{x, z}] : 0;
+        return true;
+    }
+    float InverseMaxSpeed(int t, int) override { return t == 0 ? 0.6f : 0.2f; }
+};
+// One search for any job from `start`; `top` 0: parking takes no time.
+struct ParkRun {
+    int result = 0, x = 0, z = 0;
+    float length = 0;
+    std::uint32_t arrived = 0;
+    bool turnedDown = false;
+    std::deque<RouteData> route;
+    ParkRun(ParkHost& host, SC4RectInt32 start, float top, float limit = 1000.0f) {
+        cSC4PathFinder* pf = new cSC4PathFinder(&host);
+        pf->AddRef();
+        pf->Init();
+        pf->SetTrafficDensity(25);
+        pf->SetTripDestinationFilter(0);
+        pf->SetDestinationFlag(1);
+        pf->SetStartRect(start);
+        pf->SetTravelTypeFlag(0x2, true);
+        pf->SetMaxTripLength(limit);
+        pf->SetRouteInfo(&route);
+        if (top > 0) pf->SetParking(&host.table, top);
+        result = pf->FindPath();
+        turnedDown = pf->TurnedDownForParking();
+        if (result == 1) {
+            length = pf->GetTripLength();
+            pf->GetEndCell(x, z);
+            arrived = pf->GetTrafficArrived();
+        }
+        pf->Release();
+    }
+};
 // A 12 x 9 city with one east-west road on row 5 from x = 1 to 8 (car travel type 1, network type 0 Road), a start lot at
 // (0, 5) and a destination lot at (9, 5) with free capacity of type 0 (destination byte bit 0).
 struct RoadHost : IPathFinderHost {
@@ -687,6 +770,177 @@ int main() {
             pf->Release();
         }
         CHECK(fallbacks > 30 && ties > 20 && wrong == 0);
+    }
+
+    // --- realistic.parking ---
+    {   // two places of work at one road cell, the cheaper one not the first side; a still cheaper one further on
+        ParkHost city;
+        for (int x = 1; x <= 8; ++x) city.road[{x, 4}] = 0;
+        city.jobs = {{{2, 3}, 40}, {{2, 5}, 7}};
+        city.Places(2, 3) = 36;
+        city.Places(2, 5) = 24;
+        const SC4RectInt32 start{0, 4, 0, 4};
+        const ParkRun off(city, start, 0), two(city, start, 4);
+        CHECK(off.result == 1 && off.x == 2 && off.z == 3 && off.length == 0.5f);
+        CHECK(two.result == 1 && two.x == 2 && two.z == 5 && two.length == 2.5f && two.arrived == 7);
+        city.jobs[{4, 3}] = 40;
+        const ParkRun later(city, start, 4);
+        CHECK(later.result == 1 && later.x == 4 && later.z == 3 && later.length == 1.5f && later.arrived == 25);
+    }
+    {   // the way found first is dear; a cheaper one, round by cells the estimate rates far off, reaches the same place later.
+        // A second place, met after that, costs less than the first price of the first place but more than its new one.
+        ParkHost city;
+        city.weight = 10.0f;
+        for (int x = 1; x <= 5; ++x) city.road[{x, 0}] = 0;
+        for (int z = 1; z <= 6; ++z) city.road[{1, z}] = city.road[{3, z}] = 0;
+        city.road[{2, 6}] = 0;
+        city.road[{2, 0}] = 10.0f;
+        city.road[{3, 7}] = 130.5f;
+        city.jobs = {{{6, 0}, 40}, {{3, 8}, 40}};
+        city.Places(6, 0) = 36;   // 1000 to park
+        city.Places(3, 8) = 33;   // 875 to park
+        const ParkRun off(city, {0, 0, 0, 0}, 0), on(city, {0, 0, 0, 0}, 1000, 2000);
+        CHECK(off.result == 1 && off.length == 12.0f);
+        CHECK(on.result == 1 && on.x == 6 && on.length == 1008.0f);   // not the second place at 1010
+        CHECK(std::any_of(on.route.begin(), on.route.end(), [](const RouteData& c) { return c.x == 2 && c.z == 6; }));
+        city.road[{3, 7}] = 126.5f;   // the second place at 1006
+        const ParkRun cheaper(city, {0, 0, 0, 0}, 1000, 2000);
+        CHECK(cheaper.result == 1 && cheaper.x == 3 && cheaper.length == 1006.0f);
+    }
+    {   // the trip limit holds for the way and the parking together
+        ParkHost city;
+        for (int x = 1; x <= 8; ++x) city.road[{x, 4}] = 0;
+        city.jobs = {{{2, 3}, 40}};
+        city.Places(2, 3) = 36;
+        const SC4RectInt32 start{0, 4, 0, 4};
+        const ParkRun under(city, start, 2, 2.5f), over(city, start, 2, 2.4f), off(city, start, 0, 2.4f);
+        CHECK(under.result == 1 && under.length == 2.5f && !under.turnedDown);
+        CHECK(over.result == 0 && over.turnedDown);
+        CHECK(off.result == 1 && !off.turnedDown);
+    }
+    {   // a driver in from the neighbour parks; one out to a neighbour city does not
+        ParkHost in;
+        for (int x = 0; x <= 5; ++x) in.road[{x, 4}] = 0;
+        in.table.places.assign(in.table.places.size(), 36.0f);
+        in.jobs = {{{5, 3}, 40}};
+        const ParkRun inOff(in, {-1, 4, -1, 4}, 0), inOn(in, {-1, 4, -1, 4}, 2);
+        CHECK(inOff.result == 1 && inOn.result == 1 && inOn.length == inOff.length + 2.0f);
+        ParkHost out = in;
+        out.jobs = {{{-1, 4}, 40}};
+        const ParkRun outOff(out, {6, 4, 6, 4}, 0), outOn(out, {6, 4, 6, 4}, 2);
+        CHECK(outOff.result == 1 && outOn.result == 1 && outOn.x == -1 && outOn.length == outOff.length);
+    }
+
+    {   // the rest of a split group goes on with the search: the same end and way of travel as a fresh search, fewer nodes
+        constexpr int kSize = 40;
+        MixHost city;
+        city.w = city.d = city.table.width = city.table.depth = kSize;
+        city.table.places.assign(std::size_t(kSize) * kSize, 0.0f);
+        std::mt19937 draw(3);
+        for (int x = 0; x < kSize; ++x)
+            for (int z = 0; z < kSize; ++z) {
+                if (x % 4 == 0 || z % 4 == 0) city.road[{x, z}] = float(draw() % 4) * 0.05f;
+                const bool centre = x >= 12 && x < 28 && z >= 12 && z < 28;
+                city.Places(x, z) = centre ? 24.0f + float(draw() % 13) : float(draw() % 14);
+            }
+        for (int x = 1; x < kSize; x += 2)
+            for (int z = 1; z < kSize; z += 4)
+                if (draw() % 2 == 0) city.jobs[{x, z}] = 5 + draw() % 40;
+        for (int x = 12; x <= 28; x += 4)
+            for (int z = 14; z < 28; z += 4) city.garages.insert({x, z});
+        cSC4PathFinder* finders[2] = {new cSC4PathFinder(&city), new cSC4PathFinder(&city)};
+        for (cSC4PathFinder* pf : finders) { pf->AddRef(); pf->Init(); }
+        int trips = 0, rests = 0, paying = 0, walked = 0, differ = 0, dearer = 0;
+        std::uint64_t nodes[2] = {};   // of the rests: fresh, gone on with
+        for (int home = 0; home < 300; ++home) {
+            const int hx = 1 + int(draw() % (kSize - 2)), hz = 1 + int(draw() % (kSize - 2));
+            std::uint32_t waiting = 5 + draw() % 50;
+            for (bool rest = false; waiting > 0; rest = true) {
+                int found[2] = {}, ex[2] = {}, ez[2] = {}, type[2] = {};
+                float price[2] = {};
+                for (int i = 0; i < 2; ++i) {   // 0: a fresh search; 1: the game's, which goes on for the rest
+                    cSC4PathFinder& pf = *finders[i];
+                    pf.ClearAllFlags();
+                    if (i == 1 && rest) pf.SetFlag(4);
+                    pf.ClearAllTravelTypeFlags();
+                    pf.ClearAllDestinationFlags();
+                    pf.SetDestinationFlag(1);
+                    pf.SetTripDestinationFilter(0);
+                    pf.SetTrafficDensity(waiting);
+                    pf.SetStartRect({hx, hz, hx, hz});
+                    pf.SetTravelTypeFlag(0x3, false);
+                    pf.SetTravelTypeFlag(0x2, true);
+                    pf.SetMaxTripLength(60.0f);
+                    pf.SetParking(&city.table, 4.0f);
+                    const std::uint64_t before = pf.NodesExpandedTotal();
+                    found[i] = pf.FindPath();
+                    if (rest) nodes[i] += pf.NodesExpandedTotal() - before;
+                    if (found[i] != 1) continue;
+                    pf.GetEndCell(ex[i], ez[i]);
+                    type[i] = pf.GetLastTravelType();
+                    price[i] = pf.GetTripLength();
+                }
+                ++trips;
+                rests += rest;
+                differ += found[0] != found[1] || ex[0] != ex[1] || ez[0] != ez[1] || type[0] != type[1];
+                dearer += price[1] > price[0] + 0.001f;
+                if (found[0] != 1) break;
+                paying += city.table.Minutes(ex[0], ez[0], 4.0f) > 0;
+                walked += type[0] == 0;
+                const std::uint32_t taken = finders[0]->GetTrafficArrived();
+                CHECK(taken > 0 && taken <= waiting);
+                city.jobs[{ex[0], ez[0]}] -= taken;
+                waiting -= taken;
+            }
+        }
+        std::printf("split groups: %d trips, %d rests, %d paying, %d on foot, %d differ, %d dearer, nodes %llu fresh, %llu gone on\n", trips,
+                    rests, paying, walked, differ, dearer, (unsigned long long)nodes[0], (unsigned long long)nodes[1]);
+        CHECK(trips > 300 && rests > 50 && paying > 25 && walked > 10);
+        CHECK(differ * 100 <= trips);   // no rule of its own: going on differs this rarely without parking too
+        CHECK(nodes[1] * 2 < nodes[0]);
+        for (cSC4PathFinder* pf : finders) pf->Release();
+    }
+
+    {   // a new target raises scores in the queue: a parking search still sees the lowest one; without parking, the original's order
+        ParkHost city;
+        for (const auto& cell : {std::pair{2, 2}, {7, 7}, {4, 2}, {2, 7}, {7, 2}}) city.road[cell] = 0;
+        city.jobs = {{{2, 1}, 40}, {{7, 6}, 40}};
+        city.Places(2, 1) = 36;   // 2.5 to park
+        const auto build = [&](bool parks) {
+            auto* pf = new cSC4PathFinder(&city);
+            pf->AddRef();
+            pf->Init();
+            pf->SetNearRect({1, 1, 9, 9});   // no estimate: a node's score is its cost
+            auto node = [&](int x, int z, float cost) {
+                TripNode* n = pf->Nodes().GetNode(TripKey(1u << 16, x, z));
+                n->cost = cost;
+                n->score = 2.0f;
+                n->inQueue = 1;
+                return n;
+            };
+            TripNode *paying = node(2, 2, 1), *free = node(7, 7, 3), *parent = node(4, 2, 4), *b = node(2, 7, 5), *e = node(7, 2, 6);
+            for (TripNode* n : {paying, parent, b, free, e}) pf->Queue().Push(n);   // `free` under `parent`
+            if (parks) pf->SetParking(&city.table, 2.5f);
+            return pf;
+        };
+        cSC4PathFinder* off = build(false);
+        off->SetupDistanceTables();
+        off->RecalculateNodeScores();
+        for (const float score : {1.0f, 4.0f, 3.0f}) CHECK(off->Queue().Pop()->score == score);
+        off->Release();
+        cSC4PathFinder* on = build(true);   // the search goes on: the dear place first, then the free one, which is cheaper
+        on->SetFlag(4);
+        on->SetTrafficDensity(25);
+        on->SetTripDestinationFilter(0);
+        on->SetDestinationFlag(1);
+        on->SetStartRect({5, 5, 5, 5});
+        on->SetTravelTypeFlag(0x2, true);
+        on->SetMaxTripLength(100.0f);
+        int x = 0, z = 0;
+        CHECK(on->FindPath() == 1);
+        on->GetEndCell(x, z);
+        CHECK(x == 7 && z == 6);
+        on->Release();
     }
 
     // --- shutdown ---

@@ -947,7 +947,7 @@ struct Paths final : IQueryPathView {
     void NewPath(std::uint32_t, float, std::uint32_t) override { CHECK(platform::OnSimThread() == platform::CityHasSteps()); ++shown; }
     void AddPathVertex(const float*) override {}
 };
-struct RoutesFake final : IQueryRoutes {   // two trips of one cell, by travel types of two of the legend's buttons
+struct RoutesFake : IQueryRoutes {   // two trips of one cell, by travel types of two of the legend's buttons
     std::list<cSC4TripData> trips = std::list<cSC4TripData>(2);
     std::vector<std::uint32_t> asked;
     RoutesFake() {
@@ -2573,6 +2573,18 @@ int main() {
         for (auto v : host.strings) if (v == 0x0a5fbdf2) abandoned = true;
         CHECK(abandoned && text.Strlen() != 0);
         lot.state = 0;
+        // realistic.parking: the parking line is asked for at the lot's middle cell, "Out of work" at its corner
+        struct Lines final : RoutesFake {
+            std::string OutOfWork(int x, int z) override { return std::to_string(x) + "," + std::to_string(z); }
+            std::string Parking(int x, int z) override { return std::to_string(x) + "," + std::to_string(z); }
+        } lines;
+        lot.rect = {2, 4, 5, 9};
+        host.hasDeveloper = false;
+        host.routes = &lines;
+        tip({0x1006}, icon, meter, value, title, text);
+        CHECK(std::string(text.ToChar()) == "2,4\n3,6");
+        host.routes = nullptr;
+        host.hasDeveloper = true;
         // the tail: an icon goes to the callout (12, 10) with the meter image (5, value); no meter clears it
         Callout box;
         auto* boxWin = new cGZWin(&host.mgr);   // its own window (the main tool's callout window is gone by now)

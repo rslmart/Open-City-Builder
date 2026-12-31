@@ -38,6 +38,7 @@
 #include "sc4/DestinationMap.h"
 #include "sc4/LimitTimer.h"
 #include "sc4/MiscTypes.h"
+#include "sc4/Parking.h"
 #include "sc4/RetainedReference.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/SimStreamOps.h"
@@ -226,6 +227,7 @@ public:
     virtual bool RouteBatches() { return false; }
     virtual bool CountLowerJobs() { return false; }   // port: the setting realistic.countlower, asked when a city is opened
     virtual bool SecondSearch() { return false; }     // port: realistic.secondsearch, likewise
+    virtual float ParkingMinutes() { return 0.0f; }    // port: realistic.parking=MINUTES, likewise; 0: parking takes no time
     virtual void PrepareLotLookup() {}
     virtual bool LotRectAt(int x, int z, SC4RectInt32& rect, cISCPropertyHolder*& holder) {
         ITrafficLot* lot = LotAt(x, z, 0);
@@ -370,6 +372,7 @@ struct TrafficTunables {
     std::array<bool, 9> travelTypeFlag_e95{};          // 0xa92356b5
     std::uint32_t value_ea0 = 365, value_ea4 = 128, value_ea8 = 1;
     float tripScale = 90.0f;                           // +0xeac, 0xa92356ba
+    float longTrip = 90.0f;                            // port: kLongTrip, else tripScale
     float value_eb0 = 64.0f;                           // 255 / (last congestion value - 1)
     std::uint8_t count_ec0 = 0;
     std::vector<float> inverse_ec8;                    // 0xa92356bb reciprocals
@@ -390,6 +393,15 @@ struct TrafficTunables {
 
 // port (mod "realistic"): the game's congestion curve where the mod gives 0xa92356b9 to the roads (app/BuiltinModList.cpp); in no game file
 constexpr std::uint32_t kKeptCongestionCurve = 0x4f43b9b9;
+// port (likewise): the trip, in minutes, that counts as the longest where trips are judged: by homes and shops, the map, freight. In the game that
+// is the longest one allowed
+constexpr std::uint32_t kLongTrip = 0x4f43b9ba;
+// The freight trips' mean as the city keeps it, 255 for the longest. Freight has no limit, and without a long trip of its own the figure
+// runs over as the game's does.
+inline std::uint8_t FreightByte(float minutes, const TrafficTunables& t) {
+    const auto figure = std::int64_t(minutes / t.longTrip * 255.0f);
+    return std::uint8_t(t.longTrip == t.tripScale ? figure : std::min(figure, std::int64_t{255}));
+}
 
 // The traffic simulator's own interface (class id 0x6990c1aa, iid 0x68027f37). The recovered port calls
 // the concrete methods directly, so the interface carries only the COM identity.
@@ -773,6 +785,7 @@ public:
     // ---- accessors ----
     static constexpr std::uint32_t GetSimulatorType() { return kTrafficSimulatorType; }
     float GetTripScale() const { return tunables_.tripScale; }
+    float GetLongTrip() const { return tunables_.longTrip; }   // port: what the trip length map counts as 255
     // SetupTrip's starting costs of a travel strategy (0, 1, else)
     float* StrategyStartingCosts(int strategy) {
         return strategy == 0 ? tunables_.values_f04.data() : strategy == 1 ? tunables_.values_f28.data() : tunables_.values_ee0.data();
@@ -964,7 +977,7 @@ private:
     std::multimap<std::uint32_t, std::pair<int, int>> strategyBuckets_;
     std::vector<std::unique_ptr<ITrafficLot>> sources_;     // the traffic-source snapshot (lots; neighbour connections: none yet)
     std::size_t sourceIndex_ = 0;
-    bool continueSearch_ = false;
+    bool continueSearch_ = false;   // known limit: not saved, so after a load between a split's halves the rest is searched anew
     std::array<TrafficStatsRow, 14> statsWork_{}, statsPublished_{};
     std::array<std::uint32_t, 5> roadLoadsWork_{}, roadLoads_{};
     std::uint32_t roadCapacityWork_ = 0, roadCapacity_ = 0;   // port: the road cells that have a capacity, counted with them
@@ -975,6 +988,9 @@ private:
     void CountLower(ITrafficLot& source, const std::list<cSC4TripData>& trips, CommuteNote& note);
     bool countLower_ = false;
     bool secondSearch_ = false;   // port: ITrafficHost::SecondSearch, not saved
+    float parkingMinutes_ = 0.0f;   // port: ITrafficHost::ParkingMinutes, not saved
+    ParkingTable parking_;          // made from the lots while parking takes time (FillParkingTable)
+    void FillParkingTable(ParkingTable& table) const;
     LowerGraph* lowerGraph_ = nullptr;   // owned
     std::uint32_t round_ = 1;            // rounds begun since the city was opened, and one
     std::uint32_t shareMonth_ = ~0u;     // the month (of 30 days) outOfWork_ was summed in
@@ -1088,11 +1104,16 @@ public:
         std::array<std::array<std::uint64_t, 3>, 3> byStrategy{};   // [strategy][0 routed, 1 any transit, 2 car]
     };
     ModeSplit CommuteModeSplit() const;
+    // Kit verb parkcount: group the same routed commuters by destination job density and outbound arrival mode. Read-only.
+    void ReportParkCount(std::FILE* out, const char* label) const;
+    // Kit verb parkprobe: the commuters' jobs searched again without parking and with it (see the definition). The city stays.
+    void ReportParkProbe(std::FILE* out, const char* label, bool walkCar, bool exact);
     // port (mod "realistic"): who has no job, from each home's last finished search (sc4/CommuteNote.h); nothing with the mod off.
     // The share's sums are made anew once a month, after a round's searches, or with `renew`.
     const OutOfWork& OutOfWorkShare(bool renew = false);
     bool OutOfWorkCounts(int x, int z, std::uint32_t& searched, std::uint32_t& failed);
     std::string OutOfWorkLine(int x, int z);   // the query's line for the home on the cell; "" for anything else
+    std::string ParkingLine(int x, int z);     // likewise for a place of work: how hard parking is there; "" where it takes no time
     // Kit verb `outofwork`: the counts, or with `homes` the line of every home whose lot touches the rectangle. Changes nothing.
     void ReportOutOfWork(std::FILE* out, int year, const SC4RectInt32* homes);
     // The first LIMIT routed commuter trips the lots hold, each searched again with SetupTrip's commuter settings toward its own

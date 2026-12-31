@@ -19,12 +19,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <set>
 
 #include "jobs/ParallelFor.h"
 #include "sc4/Lot.h"
 #include "sc4/NetworkOccupant.h"
 #include "sc4/NetworkTunnelOccupant.h"
 #include "sc4/PathFinder.h"
+#include "sc4/ParkCount.h"
 #include "sc4/PathInfo.h"
 #include "sc4/SCProperty.h"
 #include "sc4/cSC4SimGrid.h"
@@ -257,6 +259,7 @@ public:
     float CongestionSpeedFactor(int network, float ratio) override { return s_.CongestionCurve(network == 1).GetOutputValue(ratio); }
     bool StrikeOn() override { return s_.strikeState_ == kStrikeOn; }
     virtual bool RightHandTraffic() { return s_.host_->IsRightHandTraffic(); }
+    virtual bool TakesTrips() { return true; }   // port: false while trips are only tried (parkprobe)
 protected:
     cSC4TrafficSimulator& s_;
 };
@@ -1504,6 +1507,8 @@ void cSC4TrafficSimulator::DoPostCityInit() {
     realisticJunctions_ = host_->RealisticJunctions();
     countLower_ = realisticJunctions_ && host_->CountLowerJobs();
     secondSearch_ = realisticJunctions_ && host_->SecondSearch();
+    parkingMinutes_ = realisticJunctions_ ? host_->ParkingMinutes() : 0.0f;
+    if (parkingMinutes_ > 0.0f) FillParkingTable(parking_);
     shareMonth_ = ~0u;
     const auto shipped = [this](int k) { return std::fabs(tunables_.inverse_e58[std::size_t(k)] * kShippedHighwayCapacity - 1.0f) < 1e-4f; };
     highwayRules_ = realisticJunctions_ && !native::NamOn() && shipped(2) && shipped(12) && tunables_.value_bd4 == 0.0f;
@@ -1898,6 +1903,26 @@ void cSC4TrafficSimulator::StartRecalc() {
     carLenSum_ = freightLenSum_ = 0;
     carLenCount_ = freightCount_ = 0;
     RecalculateNeighborConnectionCapacities();
+    if (parkingMinutes_ > 0.0f) FillParkingTable(parking_);   // port
+}
+
+// port (mod "realistic", realistic.parking): each lot's job places, spread evenly over its cells.
+void cSC4TrafficSimulator::FillParkingTable(ParkingTable& table) const {
+    std::vector<double> places(std::size_t(cellsX_) * std::size_t(cellsZ_), 0.0);
+    std::vector<std::unique_ptr<ITrafficLot>> lots;
+    host_->AllLots(lots);
+    for (auto& lot : lots) {
+        const cISCPropertyHolder* holder = lot->Properties();
+        std::uint32_t jobs = 0;
+        for (std::uint32_t wealth = 0; holder && wealth < 3; ++wealth) jobs += GetMaxTripCapacity(holder, wealth);
+        if (jobs == 0) continue;
+        SC4RectInt32 r;
+        lot->OccupiedRect(r);
+        const double share = double(jobs) / double((r.x1 - r.x0 + 1) * (r.z1 - r.z0 + 1));
+        for (int x = std::max(r.x0, 0); x <= std::min(r.x1, cellsX_ - 1); ++x)
+            for (int z = std::max(r.z0, 0); z <= std::min(r.z1, cellsZ_ - 1); ++z) places[std::size_t(x) * cellsZ_ + z] = share;
+    }
+    table.Fill(cellsX_, cellsZ_, places);
 }
 
 // Port (pace): the original's WorkOnConfirmTrips (Mac 0x1000866ba) has no source or trip count. It walks the sources under the
@@ -2020,6 +2045,8 @@ void cSC4TrafficSimulator::SetupTripFor(const Finders& f, const SC4RectInt32& ho
     pf->ClearAllTravelTypeFlags();
     pf->SetStartingCostArray(nullptr);
     pf->SetMaxTripLength(tunables_.tripScale);
+    const bool parks = parkingMinutes_ > 0.0f && trip.type <= 2 && !(trip.flags & 2);   // port: commuters have to park
+    pf->SetParking(parks ? &parking_ : nullptr, parkingMinutes_);
     if (trip.type <= 2) {
         if (goOn) pf->SetFlag(4);
         pf->SetTravelTypeFlag(0x1cf, false);
@@ -2048,7 +2075,7 @@ int cSC4TrafficSimulator::PerformPathSearch(const Finders& f, const SC4RectInt32
     if (trip.type == 3 || pf_->WasTripReversible()) {
         if (trip.type != 3) trip.flags |= 1;
         pf_->GetCompressedRoute(trip.route, trip.extra);
-        ApplyTrip(trip, pf_->GetTrafficArrived(), home, f.own);
+        if (f.graph.TakesTrips()) ApplyTrip(trip, pf_->GetTrafficArrived(), home, f.own);
         return 1;
     }
     trip.flags &= std::uint8_t(~1u);
@@ -2091,7 +2118,7 @@ int cSC4TrafficSimulator::PerformPathSearch(const Finders& f, const SC4RectInt32
     pf_->GetCompressedRoute(trip.route, trip.extra);
     pf2_->GetCompressedRoute(trip.routeReversed, backTypes);
     trip.extra |= backTypes;
-    ApplyTrip(trip, pf_->GetTrafficArrived(), home, f.own);
+    if (f.graph.TakesTrips()) ApplyTrip(trip, pf_->GetTrafficArrived(), home, f.own);
     return 1;
 }
 
@@ -2352,6 +2379,10 @@ bool cSC4TrafficSimulator::SearchPhase(bool reRoute, std::int64_t& work, const c
                 work -= std::int64_t(SearchNodes() - before);
                 ++processed_;
                 if (found && reRoute) ++passCounters_[1];
+                if (!found && reRoute && pf_->TurnedDownForParking()) {   // port: any job may still be had, in this round
+                    trip.kind = 0;
+                    ++toSearch_;
+                }
                 if (continueSearch_) {
                     ++toSearch_;
                     ++total_;
@@ -2362,7 +2393,10 @@ bool cSC4TrafficSimulator::SearchPhase(bool reRoute, std::int64_t& work, const c
                 for (auto a = trips->begin(); a != trips->end(); ++a) {
                     if (a->kind != 0) continue;
                     for (auto b = std::next(a); b != trips->end();) {
-                        if (b->type == a->type && b->index == a->index) {
+                        // port (parking): only groups still waiting are merged, as a group just turned away can stand before one
+                        // that has its job and roads already; the searches to come are those of the groups that are left
+                        if (b->type == a->type && b->index == a->index && (parkingMinutes_ <= 0.0f || b->kind == 0)) {
+                            if (parkingMinutes_ > 0.0f && toSearch_ > 0) --toSearch_;
                             a->count += b->count;
                             b = trips->erase(b);
                         } else {
@@ -2442,7 +2476,7 @@ void cSC4TrafficSimulator::CompleteTripSourceCalculations(ITrafficLot& source) {
     if (!(unsigned(rect.x0) < unsigned(cellsX_) && unsigned(rect.z0) < unsigned(cellsZ_))) return;
     std::uint8_t v = 0;
     if (!failed) {
-        const std::uint32_t r = RoundHalfEven(average / tunables_.tripScale * 255.0f);
+        const std::uint32_t r = RoundHalfEven(average / tunables_.longTrip * 255.0f);
         v = r > 255 ? 255 : (r == 0 ? 1 : std::uint8_t(r));
     }
     for (int x = rect.x0; x <= rect.x1 && x < cellsX_; ++x)
@@ -2813,40 +2847,308 @@ void cSC4TrafficSimulator::DumpTrips(const char* path) {
     std::fclose(f);
 }
 
+namespace {
+constexpr unsigned kCommuteTransitMask = 0x1cc;   // bus, passenger train, subway, el-train, monorail
+constexpr unsigned kCommuteModeMask = 0x1ff;
+
+// The way out by how it ends, an index of kArrivalLabels: by car, from a garage or station on foot, with transit, on foot.
+std::size_t ArrivalOf(const std::vector<std::uint8_t>& route, std::vector<RouteRecord>& cells) {
+    if (!ReadRoute(route, cells) || cells.empty()) return 3;
+    unsigned used = 0;
+    for (const RouteRecord& cell : cells) used |= 1u << cell.type;
+    if (cells.back().type == 1) return 0;
+    if (used & 2) return 1;
+    return used & kCommuteTransitMask ? 2 : 3;
+}
+
+bool HasCommuteRoute(const cSC4TripData& trip) {
+    // A trip waiting for a search (0, 1) can still hold its last route.
+    return trip.kind != 4 && trip.kind != 5 && !trip.route.empty();
+}
+
+template <class Visitor>
+void VisitReportedTrips(ITrafficHost& host, Visitor visit) {
+    std::vector<std::unique_ptr<ITrafficLot>> lots;
+    host.AllLots(lots);
+    for (auto& lot : lots) {
+        const auto* trips = lot->TripList(lot->TrafficSource());
+        if (!trips) continue;
+        for (const cSC4TripData& trip : *trips)
+            if (!(trip.flags & 2)) visit(trip);   // reachability probes carry no commuters
+    }
+}
+}  // namespace
+
 cSC4TrafficSimulator::ModeSplit cSC4TrafficSimulator::CommuteModeSplit() const {
     ModeSplit out;
     if (!host_) return out;
+    VisitReportedTrips(*host_, [&](const cSC4TripData& t) {
+        if (t.type == 3) {
+            out.freight += t.count;
+            return;
+        }
+        out.commuters += t.count;
+        if (!HasCommuteRoute(t)) {
+            out.unrouted += t.count;
+            return;
+        }
+        out.routed += t.count;
+        out.minutes += double(t.count) * double(t.distance);
+        for (int k = 0; k < 9; ++k)
+            if ((t.extra >> k) & 1) out.byType[std::size_t(k)] += t.count;
+        const bool transit = (t.extra & kCommuteTransitMask) != 0;
+        if ((t.extra & kCommuteModeMask) == 1) out.walkOnly += t.count;
+        if (transit) out.transit += t.count;
+        if (t.index < 3) {
+            out.byStrategy[t.index][0] += t.count;
+            if (transit) out.byStrategy[t.index][1] += t.count;
+            if (t.extra & 2) out.byStrategy[t.index][2] += t.count;
+        }
+    });
+    return out;
+}
+
+void cSC4TrafficSimulator::ReportParkCount(std::FILE* out, const char* label) const {
+    std::array<ParkCounts, kParkBandLabels.size()> bands{};
+    ParkCounts outsideOrNoBuilding;
+    std::uint64_t unrouted = 0;
+    std::set<std::pair<int, int>> seenLots;
+    std::vector<RouteRecord> route;
+    // Job places around the destination, followed by the outside, 10+, and free/paid parking groups.
+    constexpr std::size_t outside = kPlaceBandLabels.size();
+    std::array<std::array<std::uint64_t, 5>, outside + 4> around{};
+    ParkingTable table;
+    if (host_) FillParkingTable(table);
+
+    if (host_) VisitReportedTrips(*host_, [&](const cSC4TripData& trip) {
+        if (trip.type == 3) return;
+        if (!HasCommuteRoute(trip)) {
+            unrouted += trip.count;
+            return;
+        }
+
+        ParkCounts counts;
+        counts.commuters = trip.count;
+        if (trip.extra & 2) counts.anycar = trip.count;
+        if (trip.extra & kCommuteTransitMask) counts.transit = trip.count;
+        if ((trip.extra & kCommuteModeMask) == 1) counts.walk = trip.count;
+        if (ReadRoute(trip.route, route)) {
+            if (route.back().type == 1) counts.car = trip.count;
+            if (route.back().type == 0 &&
+                std::any_of(route.begin(), route.end(), [](const RouteRecord& cell) { return cell.type == 1; }))
+                counts.carwalk = trip.count;
+        }
+
+        const bool inCity = unsigned(trip.sourceX) < unsigned(cellsX_) && unsigned(trip.sourceZ) < unsigned(cellsZ_);
+        const std::size_t arrival = ArrivalOf(trip.route, route);
+        const auto addArrival = [&](std::size_t row) {
+            around[row][0] += trip.count;
+            around[row][1 + arrival] += trip.count;
+        };
+        const float places = table.Places(trip.sourceX, trip.sourceZ);
+        addArrival(inCity ? PlaceBand(places) : outside);
+        if (inCity) {
+            if (places >= 10.0f) addArrival(outside + 1);
+            addArrival(places <= ParkingTable::kFreePlaces ? outside + 2 : outside + 3);
+        }
+
+        ITrafficLot* lot = nullptr;
+        if (inCity) lot = host_->LotAt(trip.sourceX, trip.sourceZ, 0);
+        if (!lot || !lot->Building()) {
+            outsideOrNoBuilding += counts;
+            return;
+        }
+
+        SC4RectInt32 rect;
+        lot->OccupiedRect(rect);
+        const auto width = std::max(0, rect.x1 - rect.x0 + 1);
+        const auto depth = std::max(0, rect.z1 - rect.z0 + 1);
+        const auto* holder = lot->Properties();
+        std::uint64_t jobs = 0;
+        // Capacity lanes 0–2 are jobs by wealth; lane 3 is freight.
+        if (holder)
+            for (unsigned wealth = 0; wealth < 3; ++wealth) jobs += GetMaxTripCapacity(holder, wealth);
+        if (seenLots.emplace(rect.x0, rect.z0).second) {
+            counts.lots = 1;
+            counts.jobs = jobs;
+        }
+        bands[ParkBand(jobs, std::uint64_t(width) * std::uint64_t(depth))] += counts;
+    });
+
+    const auto print = [&](const char* band, const ParkCounts& counts) {
+        std::fprintf(out, "parkcount %s band=%s lots=%llu jobs=%llu commuters=%llu car=%llu carwalk=%llu transit=%llu walk=%llu anycar=%llu",
+                     label, band, (unsigned long long)counts.lots, (unsigned long long)counts.jobs,
+                     (unsigned long long)counts.commuters, (unsigned long long)counts.car, (unsigned long long)counts.carwalk,
+                     (unsigned long long)counts.transit, (unsigned long long)counts.walk, (unsigned long long)counts.anycar);
+    };
+    ParkCounts total = outsideOrNoBuilding;
+    for (std::size_t i = 0; i < bands.size(); ++i) {
+        print(kParkBandLabels[i], bands[i]);
+        std::fputc('\n', out);
+        total += bands[i];
+    }
+    print("outside-or-no-building", outsideOrNoBuilding);
+    std::fputc('\n', out);
+    print("total", total);
+    std::fprintf(out, " unrouted=%llu allcommuters=%llu\n", (unsigned long long)unrouted,
+                 (unsigned long long)(total.commuters + unrouted));
+    std::fprintf(out, "parkcount %s note=car ends in car mode; carwalk uses a car and ends on foot. The outbound route shows modes, "
+                      "but does not identify a parking facility. Transit, walk and anycar use the modesplit round-trip mask. "
+                      "Transit and anycar can overlap arrival counts. The places= rows: the outbound route alone, by the job places a cell "
+                      "over the 9x9 cells around the job.\n", label);
+    std::fprintf(out, "parkcount %s searchnodes=%llu\n", label, (unsigned long long)SearchNodes());
+    for (std::size_t row = 0; row < around.size(); ++row) {
+        constexpr const char* groups[] = {"outside", "10+", "free", "paid"};
+        const char* band = row < outside ? kPlaceBandLabels[row] : groups[row - outside];
+        std::fprintf(out, "parkcount %s places=%s commuters=%llu", label, band, (unsigned long long)around[row][0]);
+        for (std::size_t a = 0; a < kArrivalLabels.size(); ++a)
+            std::fprintf(out, " %s=%llu", kArrivalLabels[a], (unsigned long long)around[row][1 + a]);
+        std::fputc('\n', out);
+    }
+}
+
+// Kit verb parkprobe (realistic.parking's measurement, PARKING_PLAN P1): every stored commuter group with a job, workers as weight,
+// searched again to that job against the city as it stands, without parking and with each whole time. The game's setup and way
+// back are used; no road or job is taken and the group is not changed. `walkCar`: no transit, with and without parking.
+// `exact`: each search with parking once more without the estimate of the way left, and how many end differently.
+void cSC4TrafficSimulator::ReportParkProbe(std::FILE* out, const char* label, bool walkCar, bool exact) {
+    if (!host_ || !graph_) {
+        std::fprintf(out, "parkprobe %s: no city\n", label);
+        return;
+    }
+    static constexpr std::array<float, 3> kTops{0.4f, 0.6f, 0.8f};
+    struct Probe final : PathGraph {
+        using PathGraph::PathGraph;
+        bool noEstimate = false;
+        bool TakesTrips() override { return false; }
+        void SetDestinationByte(int, int, std::uint8_t) override {}
+        void DecrementFreeDestinations(int) override {}
+        float NearestDestinationAttractiveness() override { return noEstimate ? 0.0f : PathGraph::NearestDestinationAttractiveness(); }
+    } graph(*this);
+    cSC4PathFinder there(&graph), back(&graph);
+    for (cSC4PathFinder* finder : {&there, &back}) {
+        finder->Init();
+        finder->SetBatch(true);   // no clock read, no trace note
+    }
+    const Finders finders{graph, there, back};
+    ParkingTable table;
+    FillParkingTable(table);
+
+    struct Row {
+        std::uint64_t workers = 0, noReach = 0, paying = 0, changed = 0, payingChanged = 0, lost = 0, payingLost = 0, differ = 0, payingDiffer = 0;
+        std::array<std::array<std::uint64_t, 5>, 4> moves{};   // by arrival without parking, then with it ([4]: out of reach)
+    };
+    // by top, then: 0 all, 1 job places around the job, 2 jobs per cell of the job's building; the band; wealth 0..2, 3 all
+    std::map<std::array<int, 4>, Row> rows;
+    struct Way { bool found = false; std::size_t arrival = 3; int x = 0, z = 0; };
+    std::vector<RouteRecord> cells;
+    std::uint64_t groups = 0, all = 0, withJob = 0, noReach = 0;
+
     std::vector<std::unique_ptr<ITrafficLot>> lots;
     host_->AllLots(lots);
-    for (auto& lot : lots) {
-        std::list<cSC4TripData>* trips = lot->TripList(lot->TrafficSource());
+    for (auto& source : lots) {
+        std::list<cSC4TripData>* trips = source->TripList(source->TrafficSource());
         if (!trips) continue;
-        for (const cSC4TripData& t : *trips) {
-            if (t.flags & 2) continue;   // reachability probes carry no commuters
-            if (t.type == 3) {
-                out.freight += t.count;
-                continue;
+        SC4RectInt32 home;
+        source->OccupiedRect(home);
+        for (const cSC4TripData& group : *trips) {
+            if ((group.flags & 2) || group.type > 2) continue;   // probes and freight
+            all += group.count;
+            if (group.kind != 1 && group.kind != 3) continue;   // no job
+            ++groups;
+            withJob += group.count;
+            const auto search = [&](float top, bool noEstimate) {
+                cSC4TripData trip = group;
+                trip.kind = 1;   // back to the same job
+                graph.noEstimate = noEstimate;
+                SetupTripFor(finders, home, trip, false);
+                there.SetParking(top > 0.0f ? &table : nullptr, top);
+                if (walkCar) {
+                    const std::uint16_t start = there.StartTravelTypes() & 0x3;
+                    there.SetTravelTypeMasks(there.AllowedTravelTypes() & 0x3, start ? start : 0x3);
+                }
+                Way way;
+                way.found = PerformPathSearch(finders, home, trip) != 0;
+                if (way.found) way = {true, ArrivalOf(trip.route, cells), trip.sourceX, trip.sourceZ};
+                return way;
+            };
+            const Way base = search(0.0f, false);
+            const int x = base.found ? base.x : group.sourceX, z = base.found ? base.z : group.sourceZ;
+            const bool inCity = unsigned(x) < unsigned(cellsX_) && unsigned(z) < unsigned(cellsZ_);
+            const int places = inCity ? int(PlaceBand(table.Places(x, z))) : int(kPlaceBandLabels.size());
+            int lotBand = int(kParkBandLabels.size());
+            if (ITrafficLot* job = inCity ? host_->LotAt(x, z, 0) : nullptr; job && job->Building()) {
+                SC4RectInt32 r;
+                job->OccupiedRect(r);
+                std::uint64_t jobs = 0;
+                for (unsigned w = 0; job->Properties() && w < 3; ++w) jobs += GetMaxTripCapacity(job->Properties(), w);
+                lotBand = int(ParkBand(jobs, std::uint64_t(r.x1 - r.x0 + 1) * std::uint64_t(r.z1 - r.z0 + 1)));
             }
-            out.commuters += t.count;
-            if (t.kind == 4 || t.kind == 5 || t.route.empty()) {   // a trip waiting for a search (0, 1) still holds its last route
-                out.unrouted += t.count;
-                continue;
-            }
-            out.routed += t.count;
-            out.minutes += double(t.count) * double(t.distance);
-            for (int k = 0; k < 9; ++k)
-                if ((t.extra >> k) & 1) out.byType[std::size_t(k)] += t.count;
-            const bool transit = (t.extra & 0x1cc) != 0;   // bus, passenger train, subway, el-train, monorail
-            if ((t.extra & 0x1ff) == 1) out.walkOnly += t.count;
-            if (transit) out.transit += t.count;
-            if (t.index < 3) {
-                out.byStrategy[t.index][0] += t.count;
-                if (transit) out.byStrategy[t.index][1] += t.count;
-                if (t.extra & 2) out.byStrategy[t.index][2] += t.count;
+            if (!base.found) noReach += group.count;
+            for (int t = 0; t < int(kTops.size()); ++t) {
+                const float top = kTops[std::size_t(t)];
+                Way with, sure;
+                bool differs = false;
+                if (base.found) {
+                    with = search(top, false);
+                    if (exact) {
+                        sure = search(top, true);
+                        differs = sure.found != with.found ||
+                                  (with.found && (sure.arrival != with.arrival || sure.x != with.x || sure.z != with.z));
+                    }
+                }
+                const bool pays = base.found && base.arrival == 0 && table.Minutes(base.x, base.z, top) > 0.0f;
+                const int wealth = group.type;
+                for (const std::array<int, 4>& key : {std::array{t, 0, 0, 3}, std::array{t, 0, 0, wealth}, std::array{t, 1, places, 3},
+                                                      std::array{t, 1, places, wealth}, std::array{t, 2, lotBand, 3}, std::array{t, 2, lotBand, wealth}}) {
+                    Row& row = rows[key];
+                    const std::uint32_t n = group.count;
+                    if (!base.found) {
+                        row.noReach += n;
+                        continue;
+                    }
+                    row.workers += n;
+                    row.moves[base.arrival][with.found ? with.arrival : 4] += n;
+                    if (pays) row.paying += n;
+                    const std::uint32_t paid = pays ? n : 0;
+                    if (!with.found) {
+                        row.lost += n;
+                        row.payingLost += paid;
+                    } else if (with.arrival != base.arrival) {
+                        row.changed += n;
+                        row.payingChanged += paid;
+                    }
+                    if (differs) {
+                        row.differ += n;
+                        row.payingDiffer += paid;
+                    }
+                }
             }
         }
     }
-    return out;
+
+    const auto u = [](std::uint64_t v) { return static_cast<unsigned long long>(v); };
+    std::fprintf(out, "parkprobe %s travel=%s exact=%d groups=%llu allcommuters=%llu withjob=%llu noreach=%llu\n", label,
+                 walkCar ? "walkcar" : "all", exact ? 1 : 0, u(groups), u(all), u(withJob), u(noReach));
+    for (const auto& [key, row] : rows) {
+        const auto [t, by, band, wealth] = key;
+        const char* byName = by == 0 ? "all" : by == 1 ? "places" : "lot";
+        const char* bandName = by == 0 ? "all"
+                             : by == 1 ? (band < int(kPlaceBandLabels.size()) ? kPlaceBandLabels[std::size_t(band)] : "outside")
+                                       : (band < int(kParkBandLabels.size()) ? kParkBandLabels[std::size_t(band)] : "none");
+        static constexpr const char* kWealths[] = {"1", "2", "3", "all"};
+        std::fprintf(out, "parkprobe %s top=%.1f by=%s band=%s wealth=%s workers=%llu noreach=%llu paying=%llu changed=%llu payingchanged=%llu "
+                          "lost=%llu payinglost=%llu differ=%llu payingdiffer=%llu",
+                     label, double(kTops[std::size_t(t)]), byName, bandName, kWealths[wealth], u(row.workers), u(row.noReach), u(row.paying),
+                     u(row.changed), u(row.payingChanged), u(row.lost), u(row.payingLost), u(row.differ), u(row.payingDiffer));
+        for (std::size_t from = 0; from < kArrivalLabels.size(); ++from)
+            for (std::size_t to = 0; to <= kArrivalLabels.size(); ++to)
+                if (row.moves[from][to])
+                    std::fprintf(out, " %s>%s=%llu", kArrivalLabels[from], to < kArrivalLabels.size() ? kArrivalLabels[to] : "lost",
+                                 u(row.moves[from][to]));
+        std::fputc('\n', out);
+    }
+    std::fflush(out);
 }
 
 // ---- port (mod "realistic"): who has no job -----------------------------------------------------------------------------------
@@ -2953,6 +3255,18 @@ bool cSC4TrafficSimulator::OutOfWorkCounts(int x, int z, std::uint32_t& searched
 std::string cSC4TrafficSimulator::OutOfWorkLine(int x, int z) {
     std::uint32_t searched, failed;
     return OutOfWorkCounts(x, z, searched, failed) ? HomeLine(searched, failed) : std::string();
+}
+
+std::string cSC4TrafficSimulator::ParkingLine(int x, int z) {
+    if (parkingMinutes_ <= 0.0f) return {};
+    const float minutes = parking_.Minutes(x, z, parkingMinutes_);
+    if (minutes <= 0.0f) return {};
+    ITrafficLot* lot = host_->LotAt(x, z, 0);
+    const cISCPropertyHolder* holder = lot ? lot->Properties() : nullptr;
+    for (std::uint32_t wealth = 0; holder && wealth < 3; ++wealth)
+        if (GetMaxTripCapacity(holder, wealth) > 0)
+            return minutes >= parkingMinutes_ * 0.5f ? "Parking: very hard to find" : "Parking: hard to find";
+    return {};
 }
 
 void cSC4TrafficSimulator::ReportOutOfWork(std::FILE* out, int year, const SC4RectInt32* homes) {
@@ -3163,7 +3477,7 @@ void cSC4TrafficSimulator::FinalCalculations() {
     transitIncome_ = float(incomeAcc_);
     tollIncome_ = float(feeAcc_);
     avgCarCommute_ = carLenCount_ ? carLenSum_ / float(carLenCount_) : 0.0f;   // the original divides by zero (NaN)
-    freightByte_ = freightCount_ ? std::uint8_t(std::int64_t(freightLenSum_ / float(freightCount_) / tunables_.tripScale * 255.0f)) : 0;
+    freightByte_ = freightCount_ ? FreightByte(freightLenSum_ / float(freightCount_), tunables_) : 0;
 }
 
 // §4.12: funding -> potholes, strikes, history.
