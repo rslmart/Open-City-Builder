@@ -378,7 +378,11 @@ bool cSC4Helicopter::Init() {
             const float qy = 0.0f;
             const float invLength = 1.0f / std::sqrt(qx * qx + qz * qz);
             float half = 0.0f, qw = 1.0f;
-            if (direction.z < 0.9999f) {
+            if (direction.z <= -0.9999f) {   // Windows 0x0053a562: facing -Z is a half turn about Y (`qx` is the turn's Y part)
+                qx = 1.0f;
+                qz = 0.0f;
+                qw = -4.37113883e-08f;
+            } else if (direction.z < 0.9999f) {
                 half = std::sqrt((1.0f - direction.z) * 0.5f);
                 qw = std::sqrt((direction.z + 1.0f) * 0.5f);
             } else {
