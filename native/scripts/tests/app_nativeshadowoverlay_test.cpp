@@ -53,7 +53,7 @@ bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& col
     return true;
 }
 cSTEOverlayManager* DecalOverlayManager(int index) { return index == 0 ? g_landDecals : index == 1 ? g_waterDecals : nullptr; }
-bool BuiltinModOn(const char* key) { return g_keptShadows && std::strcmp(key, "keptshadows") == 0; }
+bool BuiltinModOn(const char* key, int) { return g_keptShadows && std::strcmp(key, "keptshadows") == 0; }
 }  // namespace native
 
 namespace {
