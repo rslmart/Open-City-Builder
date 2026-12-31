@@ -62,6 +62,8 @@ struct Host final : sc4::IModelBackgroundLoaderHost {
     bool CutsSlices() override { return cuts || piece != 0; }
     int reach = 0;
     int PictureReach() override { return reach; }
+    sc4::PictureOutline outline;
+    sc4::PictureOutline Outline() override { return outline; }
     bool shows = true;
     bool ShowsView() override { return shows; }
     std::uint32_t objects = 0, longObjects = 0, longCell = 0;
@@ -426,6 +428,41 @@ int main() {
         loader->CancelAllLoadTasks();   // whole-city loads follow, in any rotation
         load(4, 1);
         CHECK(held() == 801);
+        loader->Release();
+        host = Host();
+    }
+
+    {   // port: after a turn of a far view, and after a zoom amid its load, the cells that the picture shows come first: it is covered when they are in, and those
+        // beside it, nearer to the middle than its corners, still wait. They come after it. Else the order is the spiral's.
+        host = Host();
+        host.step = 0;
+        host.piece = 5000;
+        host.cost = 100;
+        host.objects = 1;
+        const sc4::PictureOutline outline{30.0f, 32.0f, 61.0f, 40.0f, 0.9238795f, 0.3826834f};   // over the city's edge: its middle is not the focus
+        auto* loader = new cSC4ModelBackgroundLoader();
+        loader->AddRef();
+        loader->Init(nullptr);
+        const auto load = [&](int zoom, int rotation, bool all) {   // the cells in the order they were made in, all or until the picture is covered
+            loader->StartLoadingForZoomAndRotation(zoom, rotation, SC4RectT<int>{0, 0, 99, 99}, Point{50, 50});
+            host.made.clear();
+            while (!(all ? loader->Idle() : loader->PictureCovered())) {
+                if (!loader->PiecesWaiting()) host.clock += 1000;
+                loader->ProcessBackgroundThreadToMainThreadCommunications();
+            }
+            return host.made;
+        };
+        const auto order = load(1, 1, true);   // no outline is known
+        std::vector<std::uint32_t> shown, beside;
+        for (const std::uint32_t made : order) (outline.Holds(static_cast<int>(made / 1600), static_cast<int>(made / 16 % 100)) ? shown : beside).push_back(made);
+        host.outline = outline;
+        CHECK(shown.size() > 3000 && load(1, 2, false) == shown && !loader->Idle());
+        CHECK(!loader->StillComesTo({50, 50, 50, 50}) && loader->StillComesTo({10, 50, 10, 50}));
+        CHECK(load(0, 2, false) == shown);   // the zoom
+        shown.insert(shown.end(), beside.begin(), beside.end());
+        CHECK(load(1, 2, true) == shown);
+        CHECK(load(0, 2, true) == order);    // nothing is bare: the whole city was loaded
+        CHECK(load(2, 3, true) == order);    // a nearer view
         loader->Release();
         host = Host();
     }

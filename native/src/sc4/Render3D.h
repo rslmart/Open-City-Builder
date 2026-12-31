@@ -152,6 +152,7 @@
 #include "sc4/ViewUtilities.h"
 
 namespace sc4 { class cISC4OccupantFilter; }   // sc4/OccupantManager.h
+namespace sc4 { struct PictureOutline; }        // sc4/ModelBackgroundLoader.h
 // SC4_PERFLOG (port): what a step's publish is made of (platform::PerfParts).
 namespace sc4 { enum class PublishPart { Lists, Pages, Draws, Ground, Cars, Free, Queue, Anew, Count }; }
 class cISC4ViewObject3D;
@@ -247,7 +248,7 @@ public:
     virtual void FinishModelWalks() {}
     // With the city: the old models of a turn are still being taken away in pieces; whether this is one of them.
     virtual bool TurnWaits() { return false; }
-    virtual bool ViewModelsIn() { return true; }   // ... whether the view's models are made
+    virtual bool ViewModelsIn() { return true; }   // ... whether all models that its picture may show are made
     virtual bool IsOldModel(s3d::cIS3DModelInstance*) { return false; }
     // Without the city, before every picture: what is drawn in it within the rows in view goes by the drawing's own view as it is now.
     virtual void FollowDrawnView(sc4::cSC43DRender&) {}
@@ -756,6 +757,7 @@ public:
     // drawing takes that there is nothing to draw (AwaitsStep). False: no step can (a debugging switch, no lighting yet).
     bool AwaitStep(scene::GroundDrawing& ground);
     int PictureReach() const;   // how far from the view's middle its next picture may look, in cells, wherever it has scrolled to when it is shown (not what StepReach adds for a tilt)
+    PictureOutline Outline() const;   // which cells a picture of the view as it is shows (sc4/ModelBackgroundLoader.h)
     bool RestWaits() const;     // the city's side: a part of the static view that the first picture of a view does not look at is not sent yet
     void SendRest(double ms, std::size_t most = ~std::size_t{0});   // a piece of it: so long, and so many things and lists, at most
     bool AwaitsStep() const { return awaitsStep_ && stepsStatics_ && turnView_; }   // (a picture with the city, or the city's end, ends it)
@@ -1088,6 +1090,7 @@ private:
         double begun = 0.0, since = 0.0;            // the second: since when the old view stands still
         int far = 0;                                // a new view's: the far picture that stands for it meanwhile; 0: the second store's
         bool old = true;                            // that one has the old view's picture
+        bool bare = false;                          // it was begun at the limit (farLateMs), before all models were in: for the log
         double expected = 0.0, most = 0.0;          // what all of the view would take at once; what one picture may take
         double pace = 0.0;                          // pixels in a ms, for the size of the next part
         std::vector<cRZRect> todo;                  // of the view, for the second store

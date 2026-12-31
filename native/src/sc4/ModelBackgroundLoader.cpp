@@ -180,6 +180,7 @@ void cSC4ModelBackgroundLoader::StartLoadingForZoomAndRotation(int zoom, int rot
         hardwareLevel_ = level;
         ReadTunableValues();
     }
+    turned_ = rotation != rotation_ || (turned_ && !Idle());
     tasks_.clear();
     progress_ = 0.0f;
     if (g_host) g_host->ReleasePreloadedModels();
@@ -230,6 +231,7 @@ void cSC4ModelBackgroundLoader::RefocusLoadToNewViewLocation(const SC4RectT<int>
         focus_ = focus;
         spiral_.SetClipRect(rect.x0, rect.z0, rect.x1, rect.z1);
         spiral_.Reset(focus.x, focus.z);
+        LeadWithPicture();
         return;
     }
 }
@@ -245,6 +247,33 @@ bool cSC4ModelBackgroundLoader::CoversPicture() const {
     const int across = std::min(spiral_.maxX, focus_.x + reach) - std::max(spiral_.minX, focus_.x - reach) + 1;   // the spiral leaves out what is not in the load
     const int down = std::min(spiral_.maxZ, focus_.z + reach) - std::max(spiral_.minZ, focus_.z - reach) + 1;
     return static_cast<std::size_t>(std::max(across, 0)) * static_cast<std::size_t>(std::max(down, 0)) <= sliceDone_;
+}
+
+// Not for a nearer view: its first slice is shown at once, and holds what the picture may be scrolled to.
+void cSC4ModelBackgroundLoader::LeadWithPicture() {
+    outline_ = turned_ && pieceMicros_ && zoom_ <= 1 ? g_host->Outline() : PictureOutline{};
+    pictureWaits_ = outline_.across > 0.0f;
+    later_.clear();
+    laterTaken_ = 0;
+}
+
+// The next cell for the main thread. False: none is left, the budget is spent, or (pictureWaits_) the rest waits until the picture's have their models.
+bool cSC4ModelBackgroundLoader::NextCell(int& x, int& z, float& budget) {
+    constexpr float kPassedBy = 0.01f;   // a tenth of an empty cell, which is asked for its occupants
+    while (pictureWaits_) {
+        if (PictureTaken()) {
+            if (!pendingCells_.empty()) return false;
+            pictureWaits_ = false;
+        } else if (spiral_.GetNext(x, z)) {
+            if (outline_.Holds(x, z)) return true;
+            later_.push_back(SC4Point<int>{x, z});
+            if ((budget -= kPassedBy) <= 0.0f) return false;
+        }
+    }
+    if (laterTaken_ == later_.size()) return spiral_.GetNext(x, z);
+    x = later_[laterTaken_].x;
+    z = later_[laterTaken_++].z;
+    return true;
 }
 
 // Port (built-in mod "viewmovesim"): StartLoadingForZoomAndRotation queued a hidden pause of the simulator for the load;
@@ -266,7 +295,8 @@ bool cSC4ModelBackgroundLoader::StillComesTo(const SC4CellRect& cells) const {
     const int ring = task.state == 0 ? 0 : std::max(std::abs(spiral_.x - task.focus.x), std::abs(spiral_.z - task.focus.z));
     const int outX = std::max({cells.x0 - task.focus.x, task.focus.x - cells.x1, 0});
     const int outZ = std::max({cells.z0 - task.focus.z, task.focus.z - cells.z1, 0});
-    return std::max(outX, outZ) > ring + 1;
+    const auto passed = [&](const SC4Point<int>& cell) { return std::max(std::abs(cell.x - task.focus.x), std::abs(cell.z - task.focus.z)); };
+    return std::max(outX, outZ) > (laterTaken_ < later_.size() && !outline_.Holds(x, z) ? passed(later_[laterTaken_]) : ring) + 1;
 }
 
 void cSC4ModelBackgroundLoader::CancelAllLoadTasks() {   // 0x0048cd60
@@ -286,11 +316,13 @@ std::uint32_t cSC4ModelBackgroundLoader::RunLoadThreadSlice() {
     passOpen_ = false;
     float budget = workPerRefill_.GetOutputValue(0.0f);
     bool more = true;
+    // port: a far view is not shown before its models are in; the thread slept most of that time, and past the view's width it did little between
+    const auto hurries = [&] { return pieceMicros_ && zoom_ <= 1 && (progress_ < 1.0f || (pictureWaits_ && !g_host->ShowsView())); };
     while (!tasks_.empty()) {
         if (suspended_ || !more) break;
         Task& task = tasks_.front();
         if (budget <= 0.0f) {
-            const float limit = threadSliceMicros_.GetOutputValue(task.progress);
+            const float limit = threadSliceMicros_.GetOutputValue(hurries() ? std::min(task.progress, 1.0f) : task.progress);
             const std::uint64_t at = g_host ? g_host->NowMicroseconds() : 0;
             const std::uint64_t elapsed = passSpent_ + (at - sliceStart_);
             if (limit <= static_cast<float>(elapsed)) break;
@@ -305,12 +337,13 @@ std::uint32_t cSC4ModelBackgroundLoader::RunLoadThreadSlice() {
             if (task.state == 0) {   // the spiral starts over the task's rectangle at its focus
                 spiral_.SetClipRect(task.rect.x0, task.rect.z0, task.rect.x1, task.rect.z1);
                 spiral_.Reset(task.focus.x, task.focus.z);
+                LeadWithPicture();
                 task.state = 1;
             }
             more = WorkOnTask(task, budget);
             // the spiral's reach less the cells still waiting, against the view's width
             const int reach = spiral_.turns * 2;
-            const int loaded = reach * reach - static_cast<int>(pendingCells_.size());
+            const int loaded = reach * reach - static_cast<int>(pendingCells_.size() + (later_.size() - laterTaken_));
             const int side = loaded > 0 ? static_cast<int>(std::lround(std::sqrt(static_cast<float>(loaded)))) : 0;
             task.progress = static_cast<float>(side) / static_cast<float>(viewCells_ + 1);
             progress_ = task.progress;
@@ -326,7 +359,7 @@ std::uint32_t cSC4ModelBackgroundLoader::RunLoadThreadSlice() {
     if (!tasks_.empty()) {
         sleep = threadSleepMicros_.GetOutputValue(tasks_.front().progress);
         if (sleep > kSleepLongestMicros) sleep = kSleepLongestMicros;
-        if (pieceMicros_ && zoom_ <= 1 && progress_ < 1.0f) sleep *= 0.25f;   // port: the far view is not shown before its models are in; it slept most of that time
+        if (hurries()) sleep *= 0.25f;
     }
     return static_cast<std::uint32_t>(std::lround(sleep));
 }
@@ -334,12 +367,14 @@ std::uint32_t cSC4ModelBackgroundLoader::RunLoadThreadSlice() {
 // 0x0048dcd0: cells come off the spiral until the budget is spent or enough cells wait for the main thread. A cell with
 // occupants costs more than an empty one. False: the waiting list is full.
 bool cSC4ModelBackgroundLoader::WorkOnTask(Task& task, float& budget) {
-    bool took = false, finished = false;
+    bool took = false, finished = false, waits = false;
     cISC4OccupantManager* occupants = owner_ ? owner_->OccupantManager() : nullptr;
     while (0.0f < budget) {
         if (maxPendingCells_ <= pendingCells_.size()) break;
         int x = 0, z = 0;
-        if (!spiral_.GetNext(x, z)) {
+        if (!NextCell(x, z, budget)) {
+            if (budget <= 0.0f) break;
+            if ((waits = pictureWaits_)) break;
             task.state = 2;
             finished = true;
             break;
@@ -366,7 +401,7 @@ bool cSC4ModelBackgroundLoader::WorkOnTask(Task& task, float& budget) {
         PushCommand(kZoomLevelLoaded);
         PushCommand(kResumeSimulator);
     }
-    return pendingCells_.size() < maxPendingCells_;
+    return !waits && pendingCells_.size() < maxPendingCells_;
 }
 
 // ---- the main thread (0x0048e170) ---------------------------------------------------------------------------------------------
@@ -526,6 +561,7 @@ bool cSC4ModelBackgroundLoader::MakeModelsForPendingCells() {
         pieceStats_.cells += static_cast<std::uint32_t>(done);
         if (pendingCells_.empty()) sliceOpen_ = false;
     }
+    if (pictureWaits_ && pendingCells_.empty() && PictureTaken()) pictureWaits_ = false;
     if (!sliceOpen_) firstSlice_ = false, sliceEnded_ = true;
     return pendingCells_.empty();
 }

@@ -785,6 +785,7 @@ public:
     }
     bool HasViewUtilities() override { return g_render && g_render->GetViewUtilities(); }
     int PictureReach() override { return g_render ? g_render->PictureReach() : 0; }
+    sc4::PictureOutline Outline() override { return g_render ? g_render->Outline() : sc4::PictureOutline{}; }
     bool ShowsView() override { return g_render && g_render->ShowsCityView() && !(native::CityModelMaker() && native::CityModelMaker()->TurnWaits()); }
     void CitySize(int& x, int& z) override {
         sc4::cSTETerrain* terrain = Terrain();
@@ -1295,6 +1296,10 @@ static sc4::cSC4ModelBackgroundLoader* CityModelLoader() {
 bool NativeModelLoaderViewCovered() {
     sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
     return !loader || loader->ViewCovered();
+}
+bool NativeModelLoaderPictureCovered() {
+    sc4::cSC4ModelBackgroundLoader* loader = CityModelLoader();
+    return !loader || loader->PictureCovered();
 }
 void NativeModelLoaderCoverView() {
     // SC4_SAVECOVER=off, a kit's control: no cover, and the loader is held until the kit's next "modelloader" command, so the

@@ -45,6 +45,7 @@ static inline int RenderRefBacktrace(void**, int) { return 0; }
 
 #include "sc4/CameraControl.h"
 #include "sc4/GeometryUtilities.h"
+#include "sc4/ModelBackgroundLoader.h"
 #include "sc4/ModernCamera.h"
 #include "sc4/Occupant.h"
 #include "sc4/OccupantManager.h"
@@ -994,6 +995,21 @@ int cSC43DRender::PictureReach() const {
     return static_cast<int>(std::ceil(std::max(across * c + down * s, across * s + down * c) / 16.0f));
 }
 
+// With the city, too. By the camera itself: near the city's edge the view's terrain centre is not in the window's middle. The margin is for what the
+// view may move before the model maker's load begins anew (UpdateFocusOfBackgroundLoad). Ground is seen further down the lower it lies: so it reaches
+// from the city's lowest point at the window's top to a tall building on the highest at its bottom.
+PictureOutline cSC43DRender::Outline() const {
+    constexpr float kMargin = 5.0f, kTower = 256.0f;   // cells; metres
+    const SC4ViewUtilities* view = GetViewUtilities();
+    float low = 0.0f, high = 0.0f;
+    if (!view || !Render3DHost()->TerrainHeights(low, high)) return {};
+    const scene::ViewProjection at = view->Projection();
+    const float half = view->WorldPerViewportUnit() * 0.5f, sine = std::max(at.sinPitch, 0.01f), down = static_cast<float>(viewportHeight_) * half;
+    const float from = (at.cosPitch * (low - at.eye[1]) - down) / sine, to = (at.cosPitch * (high + kTower - at.eye[1]) + down) / sine, middle = (from + to) * 0.5f;
+    return {static_cast<float>(viewportWidth_) * half / 16.0f + kMargin, (to - from) / 32.0f + kMargin, (at.eye[0] + at.sinYaw * middle) / 16.0f,
+            (at.eye[2] + at.cosYaw * middle) / 16.0f, at.cosYaw, at.sinYaw};
+}
+
 // The first picture of a view is shown where the old one has scrolled to meanwhile: the step looked at all of that place. If not, the old
 // view stays, and scrolls on, for the next step's, which is made there: a step later, as the slow part of the view is done. The margin
 // is more than a step's scroll, but for one that runs on while the view zooms in from the farthest stage to the nearest; for that the
@@ -1592,7 +1608,7 @@ bool cSC43DRender::DrawParts(double since) {
     Sweep& sweep = *sweep_;
     const bool view = ShowsOldView(), light = sweep.what == PartsFor::Light, far = DrawsFar();
     const double waited = begin - (clickedAt_ > 0.0 ? clickedAt_ : sweep.since);
-    if (sweep.far && sweep.parts == 0 && !movers_->drawing.link.Current().body.modelsIn && waited < farLateMs - 3.0 * sweep.expected) return false;   // else it would be drawn again and again as they come
+    if (sweep.far && sweep.parts == 0 && (sweep.bare = !movers_->drawing.link.Current().body.modelsIn) && waited < farLateMs - 3.0 * sweep.expected) return false;   // else it would be drawn again and again as they come
     if (BaseDraws()) return atOnce_ = storeStale_ = true, false;   // the models are in, and the next picture draws all of it
     const bool late = view && waited > farLateMs;
     const bool soon = !view && begin - sweep.begun > sweepSoonMs;   // it is to be over before the next light
@@ -1651,9 +1667,9 @@ void cSC43DRender::EndParts(double now) {
     const bool view = sweep.what == PartsFor::View;
     sweep_.reset();
     if (platform::PerfLogOn())
-        platform::PerfNote("%s: shown after %.0f ms, %d pictures, %d parts of %.1f ms together, longest part %.1f ms, all at once expected %.0f ms, zoom %d turn %d, %.0f ms after the click%s",
+        platform::PerfNote("%s: shown after %.0f ms, %d pictures, %d parts of %.1f ms together, longest part %.1f ms, all at once expected %.0f ms, zoom %d turn %d, %.0f ms after the click%s%s",
                            PartsName(view, sweep.what == PartsFor::Light), now - sweep.begun, sweep.pictures, sweep.parts, sweep.ms, sweep.longest, sweep.expected, sweep.look.zoom, sweep.look.rotation,
-                           view && clickedAt_ > 0.0 ? now - clickedAt_ : 0.0, view ? FarNote(sweep.look.zoom).c_str() : "");
+                           view && clickedAt_ > 0.0 ? now - clickedAt_ : 0.0, view ? FarNote(sweep.look.zoom).c_str() : "", sweep.far && sweep.bare ? ", not whole: some models are still to come" : "");
     if (view) wholeMs[sweep.look.zoom] = sweep.ms * sweep.look.magnification * sweep.look.magnification, clickedAt_ = -1.0;
     storeLight_ = sweep.to;
     storeLit_ = swept_ = true;

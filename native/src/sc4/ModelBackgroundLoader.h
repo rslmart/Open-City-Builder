@@ -23,6 +23,8 @@
 //
 // Tunables: exemplar {0x6534284a, 0x7a4a8458, 0x0b579c20 + hardware level}, properties 0x0b579c20..0x0b579c2b.
 #pragma once
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <list>
 #include <utility>
@@ -35,6 +37,20 @@
 namespace sc4 {
 
 class cSC4ZoomRotationModelChangeOccupantFilter;
+
+// Port: the ground that a picture of the view shows, with the towers in front that reach into it: the city's cell in its middle, and half its width
+// and depth in cells. The view's yaw turns it. across 0: not known.
+struct PictureOutline {
+    float across = 0.0f, deep = 0.0f, x = 0.0f, z = 0.0f, cosYaw = 1.0f, sinYaw = 0.0f;
+    bool Holds(int cellX, int cellZ) const {
+        const float dx = static_cast<float>(cellX) - x, dz = static_cast<float>(cellZ) - z;
+        return std::fabs(dx * cosYaw - dz * sinYaw) <= across && std::fabs(dx * sinYaw + dz * cosYaw) <= deep;
+    }
+    int Rings(const SC4Point<int>& focus) const {   // around the focus, that hold all of it: near the city's edge that is not in its middle
+        const float c = std::fabs(cosYaw), s = std::fabs(sinYaw);
+        return static_cast<int>(std::max(across * c + deep * s + std::fabs(x - static_cast<float>(focus.x)), across * s + deep * c + std::fabs(z - static_cast<float>(focus.z)))) + 1;
+    }
+};
 
 // What the loader reaches outside the model maker.
 class IModelBackgroundLoaderHost {
@@ -69,6 +85,7 @@ public:
     virtual bool CutsSlices() { return PieceMicroseconds() != 0; }
     // ... and how far from its middle the view's next picture may look, in cells (cSC43DRender::PictureReach); 0: not known.
     virtual int PictureReach() { return 0; }
+    virtual PictureOutline Outline() { return {}; }   // ... and which cells it shows (cSC43DRender::Outline)
     // ... and whether the picture that is shown has the city's zoom and rotation, and no old models of a turn are left to be taken away.
     virtual bool ShowsView() { return true; }
     // The model maker's side of a waiting cell: its occupants, each with a reference, their release, and one's models.
@@ -118,6 +135,10 @@ public:
     float Progress() const { return progress_; }
     // The view's models are in: nothing is loading, or the load has reached the edge of the view and no cell waits.
     bool ViewCovered() const { return Idle() || (progress_ >= 1.0f && pendingCells_.empty()); }
+    // Port: ... and so are those at the corners of its picture. Progress 1 is a square of cells as wide as the view; the view stands askew over the
+    // cells and is longer than wide on the ground, so its corners are further out. After a turn they are bare until the load comes there: it takes
+    // the picture's cells first, and those beside it, half of all in its rings, after them (NextCell).
+    bool PictureCovered() const { return outline_.across > 0.0f ? !pictureWaits_ : ViewCovered(); }
     // Port: the loader's two halves in turn, without the load thread's sleeps, until the view's models are in. The frames
     // after a view change do the same work a slice per tick; a caller that must draw the view before the next tick (the
     // save's thumbnail pass, when it puts the player's view back) runs it here.
@@ -166,7 +187,16 @@ private:
     bool FillsView() const { return firstSlice_ && (passOpen_ || (sliceOpen_ && !CoversPicture()) || NewLoad()); }
     bool HoldsView() const { return FillsView() && !(sliceEnded_ && ModelBackgroundLoaderHost()->ShowsView()); }
     bool CoversPicture() const;
-    void DropPieces() { passOpen_ = sliceOpen_ = false; cellMade_.clear(); }
+    bool PictureTaken() const { return spiral_.state == 2 || spiral_.turns > outline_.Rings(focus_); }   // all its cells came off the spiral
+    void LeadWithPicture();                       // the spiral starts
+    bool NextCell(int& x, int& z, float& budget);
+    void DropPieces() {
+        passOpen_ = sliceOpen_ = pictureWaits_ = false;
+        cellMade_.clear();
+        outline_ = {};
+        later_.clear();
+        laterTaken_ = 0;
+    }
     bool NewLoad() const {   // started, and no pass of the thread since: the next call runs one (port)
         return firstSlice_ && nextSliceAt_ == 0 && MsUntilPass() == 0.0;
     }
@@ -212,6 +242,11 @@ private:
     bool firstSlice_ = true;                      // no slice of this load has ended since it began or its view moved
     bool sliceEnded_ = false;                     // one has since it began
     bool zoomed_ = false;                         // this load is for a zoom, and the old zoom's models stand around the view
+    bool turned_ = true;                          // no models of an older zoom stand where this load has not come to: there was a turn, and no load has ended since
+    PictureOutline outline_;                      // after a turn, at the two farthest zooms: what the load takes first. (It stays: a kept picture is for one look, and stands for no other)
+    bool pictureWaits_ = false;                   // ... and is not through with
+    std::vector<SC4Point<int>> later_;            // the cells it passed by for that, in the spiral's order
+    std::size_t laterTaken_ = 0;                  // ... so many of them were taken since
     SC4Point<int> focus_{0, 0};                   // this load's
     std::uint64_t passSpent_ = 0, sliceSpent_ = 0;   // their time so far
     std::size_t sliceDone_ = 0;                   // the slice's cells so far
