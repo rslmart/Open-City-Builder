@@ -3849,6 +3849,15 @@ int RunScenario(const std::string& path) {
             std::string label = "-";
             words >> label;
             native::NativeParkCountReport(label.c_str());
+        } else if (command == "parkprobe") {   // parkprobe [LABEL] [walkcar] [exact]: parking's effect on the commuters' ways (read-only)
+            std::string label = "-", option;
+            words >> label;
+            bool walkCar = false, exact = false;
+            while (words >> option) {
+                walkCar = walkCar || option == "walkcar";
+                exact = exact || option == "exact";
+            }
+            native::NativeParkProbeReport(label.c_str(), walkCar, exact);
         } else if (command == "outofwork") {   // outofwork [X0 Z0 X1 Z1]: Realistic City's workers without a job (read-only)
             int homes[4] = {};
             const bool rect = static_cast<bool>(words >> homes[0] >> homes[1] >> homes[2] >> homes[3]);

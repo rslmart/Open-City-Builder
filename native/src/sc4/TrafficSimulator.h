@@ -1088,6 +1088,8 @@ public:
     ModeSplit CommuteModeSplit() const;
     // Kit verb parkcount: group the same routed commuters by destination job density and outbound arrival mode. Read-only.
     void ReportParkCount(std::FILE* out, const char* label) const;
+    // Kit verb parkprobe: the commuters' jobs searched again without parking and with it (see the definition). The city stays.
+    void ReportParkProbe(std::FILE* out, const char* label, bool walkCar, bool exact);
     // port (mod "realistic"): who has no job, from each home's last finished search (sc4/CommuteNote.h); nothing with the mod off.
     // The share's sums are made anew once a month, after a round's searches, or with `renew`.
     const OutOfWork& OutOfWorkShare(bool renew = false);
