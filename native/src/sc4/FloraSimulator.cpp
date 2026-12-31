@@ -1,4 +1,5 @@
 #include "sc4/FloraSimulator.h"
+#include "platform/PerfLog.h"
 #include "rz/cRZRandom.h"
 #include "sc4/SimStreamOps.h"
 #include "sc4/DBSegment.h"
@@ -857,6 +858,7 @@ void cSC4FloraSimulator::DoMonthlySimulation() {
     if (!enabled_) return;
     cISC4OccupantManager* occupants = g_host ? g_host->OccupantManager() : nullptr;
     OccupantList found;
+    std::uint32_t visited = 0, changed = 0;   // for the perf log
     for (std::uint32_t blocks = blocksPerMonth_; blocks != 0;) {
         int bx = 0, bz = 0;
         if (!blockWalk_.Next(bx, bz)) {
@@ -869,7 +871,8 @@ void cSC4FloraSimulator::DoMonthlySimulation() {
             void* raw = nullptr;
             if (occupant->IsFlagSet(1) && occupant->QueryInterface(kGZIID_cISC4FloraOccupantOriginal, &raw) && raw) {
                 auto* flora = static_cast<cISC4FloraOccupant*>(raw);
-                SimulateExistingFloraOccupant(flora);
+                ++visited;
+                changed += SimulateExistingFloraOccupant(flora);
                 flora->Release();
             }
             occupant->Release();
@@ -877,6 +880,7 @@ void cSC4FloraSimulator::DoMonthlySimulation() {
         found.clear();
         --blocks;
     }
+    if (platform::PerfLogOn()) platform::PerfNote("flora: month: day %u, trees visited %u, changed %u", today_, visited, changed);
     if (!propagation_ || !g_host || !g_host->TerrainInitialized()) return;
     // Wild seeds (6.7.3): a random registered type (drawn again, at no cost, when it has flag bit 0), a random spot. The
     // original loops forever when no type is eligible and reads past an empty type array; the port then plants nothing.
@@ -899,19 +903,19 @@ void cSC4FloraSimulator::DoMonthlySimulation() {
 // SimulateExistingFloraOccupant (Mac i386 0x0008bf9c, flora.md 6.7.2): old age (or a burnt / dying state) is a rebirth as a
 // young plant; otherwise the stage follows the age, a score under the type's minimum makes it dying (removed), and a plant
 // past its seeding age drops its seeds around itself every seeding interval while propagation is on.
-void cSC4FloraSimulator::SimulateExistingFloraOccupant(cISC4FloraOccupant* flora) {
+bool cSC4FloraSimulator::SimulateExistingFloraOccupant(cISC4FloraOccupant* flora) {
     const std::uint32_t today = today_;
     const std::uint32_t birth = flora->GetBirthDate();
     const std::uint32_t type = flora->GetFloraType();
     const cSC4StaticFloraData* data = GetStaticFloraData(type);
     const std::int32_t state = flora->GetState();
-    if (!data) return;
+    if (!data) return false;
     const float age = static_cast<float>(today - birth);
     if (state > 2 || data->traits[6] <= age || data->traits[5] <= age) {
         flora->SetBirthDate(today_);
         flora->SetState(0);
         flora->AsOccupant()->PostOccupantMessage(kFloraMsgChangeOccupant, 0);
-        return;
+        return true;
     }
     std::int32_t stage = age < data->traits[0] ? (data->traits[0] * 0.5f <= age ? 1 : 0) : 2;
     flora->AddRef();
@@ -923,6 +927,7 @@ void cSC4FloraSimulator::SimulateExistingFloraOccupant(cISC4FloraOccupant* flora
         if (score < data->traits[8]) stage = 4;
         else canSeed = !(age < data->traits[1]);
     }
+    const bool changed = stage != state && stage != 3;   // drawn otherwise, or removed
     if (stage != state) {
         flora->SetState(stage);
         if (stage == 1 || stage == 2) {
@@ -950,6 +955,7 @@ void cSC4FloraSimulator::SimulateExistingFloraOccupant(cISC4FloraOccupant* flora
         }
     }
     flora->Release();
+    return changed;
 }
 
 // DoOccupantInserted (Mac i386 0x0008a2e6, flora.md 6.10.1): a building clears the flora within 2 m of its box at any height;
