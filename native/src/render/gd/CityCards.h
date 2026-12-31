@@ -79,7 +79,8 @@ struct CardTape {
     void Clear() { corners.clear(), indices.clear(), runs.clear(), squares.clear(), refused = 0; }
 };
 inline CardTape* cardTape = nullptr;
-constexpr std::uint32_t CitySquare(std::uint32_t cellX, std::uint32_t cellZ) { return cellZ / 16 << 16 | cellX / 16; }
+constexpr std::uint32_t kCitySquareCells = 8;
+constexpr std::uint32_t CitySquare(std::uint32_t cellX, std::uint32_t cellZ) { return cellZ / kCitySquareCells << 16 | cellX / kCitySquareCells; }
 inline void CardTape::Ground(std::uint32_t cellX, std::uint32_t cellZ) {
     const std::uint32_t square = CitySquare(cellX, cellZ);
     for (std::size_t i = squares.size(); i-- > 0;)

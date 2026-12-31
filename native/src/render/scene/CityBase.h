@@ -55,7 +55,8 @@ inline bool MoveOf(const s3d::cS3DCamera& before, const s3d::cS3DCamera& now, gd
 
 class CityBase final : public IStaticListener {
 public:
-    static constexpr int kSide = 8, kPasses = 12;   // quadrants of a block's side: 16 cells of the map; the renderer's passes
+    static constexpr int kSide = 4, kPasses = 12;   // quadrants of a block's side: 8 cells of the map; the renderer's passes
+    static_assert(gd::kCitySquareCells == 2 * kSide);
     enum : unsigned { kAgain = 1, kLate = 2 };      // what a thing says to its draw: it wants another pass; something of it was not there yet
 
     explicit CityBase(gd::ICityCards& cards) : cards_(cards), serial_(cards.Serial()) {}
@@ -251,7 +252,11 @@ private:
         leaves_ = false;
         for (Block& block : blocks_) leaves_ |= block.stale && block.written && !block.renewed;   // it is not looked at, and no longer right
     }
-    static std::size_t Square(std::uint32_t square) { return (square >> 16 & 63) * 64 + (square & 63); }   // CitySquare
+    static constexpr std::uint32_t kGroundSide = 1024 / gd::kCitySquareCells;
+    static std::size_t Square(std::uint32_t square) {
+        constexpr std::uint32_t mask = kGroundSide - 1;
+        return (square >> 16 & mask) * kGroundSide + (square & mask);
+    }
     std::size_t At(int x, int z) const { return static_cast<std::size_t>(x) * static_cast<std::size_t>(side_) + static_cast<std::size_t>(z); }
 
     template <class Record, class SortValue>
@@ -447,7 +452,7 @@ private:
     std::vector<std::pair<std::uint32_t, std::uint32_t>> free_;   // places on the card, and their rooms
     std::uint32_t end_ = 0, loose_ = 0;
     bool listed_ = false, leaves_ = false, groundChanged_ = false, anew_ = false;
-    std::array<bool, 64 * 64> ground_{};   // the squares of it that changed; a city has 32 x 32 at most
+    std::array<bool, kGroundSide * kGroundSide> ground_{};   // the squares of it that changed
 };
 
 }  // namespace scene

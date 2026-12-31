@@ -17,6 +17,8 @@ static int failures = 0;
 
 namespace {
 constexpr int kSide = 40, kPoints = kSide * 2 + 1;   // quadrants, each two cells wide; the ground's points
+constexpr int kBlock = scene::CityBase::kSide;
+constexpr int kBlocks = (kSide / kBlock) * (kSide / kBlock);
 float gGround[kPoints][kPoints];                     // [x][z]
 std::uint32_t gSeed = 1;
 std::uint32_t Random(std::uint32_t n) {
@@ -239,18 +241,18 @@ void Lives(bool records) {
         written += city.base.written;
         olds = std::max(olds, city.base.Count().olds);
     }
-    std::printf("citybase: %s: %zu pictures, %.2f of 25 blocks written down for each, %zu draws as ever\n", records ? "records" : "models", pictures, static_cast<double>(written) / static_cast<double>(pictures), olds);
+    std::printf("citybase: %s: %zu pictures, %.2f of %d blocks written down for each, %zu draws as ever\n", records ? "records" : "models", pictures, static_cast<double>(written) / static_cast<double>(pictures), kBlocks, olds);
     CHECK(written > pictures && written < pictures * 8 && olds > 10);
 }
 
-// Each reason alone. A block is 8 quadrants wide; the things are in the middle of theirs.
+// Each reason alone. The things are in the middle of their blocks.
 void Reasons(bool records) {
     City city(records);
-    for (int x = 4; x < kSide; x += 8)
-        for (int z = 4; z < kSide; z += 8)
+    for (int x = kBlock / 2; x < kSide; x += kBlock)
+        for (int z = kBlock / 2; z < kSide; z += kBlock)
             for (const Kind kind : {kCell, kPlain}) city.Add(x, z, 1, kind);
     const auto written = [&city](std::size_t blocks) { return city.Same() && city.base.written == blocks; };
-    CHECK(written(25) && written(0));
+    CHECK(written(kBlocks) && written(0));
     SC43DGridElement& cell = *city.elements[0];
     city.Change(cell);                          // its record is another: other corners in their places, and the list on the card is still right
     const int lists = city.cards.lists;
@@ -268,7 +270,7 @@ void Reasons(bool records) {
     CHECK(written(2) && written(0));
     city.Remove(city.elements.size() - 1);      // goes
     CHECK(written(1) && written(0));
-    city.Ground(24, 24);                        // the ground changes under one: the point is a corner of four cells
+    city.Ground(kBlock, kBlock);                // the ground changes under one: the point is a corner of four cells
     CHECK(written(1) && written(0));
     city.LookOf(cell).late = true;              // its picture is on its way: again until it is there
     city.Change(cell);
@@ -276,17 +278,17 @@ void Reasons(bool records) {
     city.LookOf(cell).late = false;
     CHECK(written(1) && written(0));
     city.base.AllStale();                       // another view
-    CHECK(written(25) && written(0));
+    CHECK(written(kBlocks) && written(0));
     city.Change(cell);                          // one that is not looked at waits, and the rest is drawn without it
-    CHECK(city.Same(20, 20, 30, 30) && city.base.written == 0 && city.base.Count().blocks == 24);
+    CHECK(city.Same(20, 20, 30, 30) && city.base.written == 0 && city.base.Count().blocks == kBlocks - 1);
     CHECK(written(1));
-    city.Add(31, 12, 2, kPlain);                // it reaches into a view that does not show its own block
-    CHECK(city.Same(32, 8, 39, 15) && city.base.written == 2);
+    city.Add(27, 12, 2, kPlain);                // it reaches into a view that does not show its own block
+    CHECK(city.Same(28, 12, 31, 15) && city.base.written == 2);
     CHECK(written(0));
     city.base.AllStale();                       // the pictures have no room any more: all of them anew, once
-    CHECK(written(25));
+    CHECK(written(kBlocks));
     city.Change(cell), city.cards.full = true, city.cards.begun = 0;
-    CHECK(written(25) && city.cards.begun == 1);
+    CHECK(written(kBlocks) && city.cards.begun == 1);
     city.base.Forget();
     CHECK(city.base.Count().processBytes == 0 && city.base.Count().blocks == 0);
 }
@@ -300,9 +302,9 @@ void NotSent() {
     const scene::StaticReach near{0, 0, 19, 21};
     CHECK(city.Same(0, 0, 19, 21, near));
     const std::size_t blocks = city.base.Count().blocks;
-    CHECK(blocks == 9);
+    CHECK(blocks == 30);
     CHECK(city.Same(4, 4, 30, 30));             // the next packet has the rest
-    CHECK(city.base.written >= 16 - 4 && city.base.written < 16);
+    CHECK(city.base.written >= 33 && city.base.written < 49);
     CHECK(city.Same());
 }
 }  // namespace
