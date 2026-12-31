@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstring>
 #include <iterator>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -62,11 +63,13 @@ public:
     bool Has(const gd::ICityCards& cards) const { return &cards == &cards_ && cards.Serial() == serial_; }
 
     // ---- what makes a block stale ----
-    void ThingChanged(std::uint32_t thing) override {
-        if (thing < owner_.size() && owner_[thing] != 0) blocks_[owner_[thing] - 1].stale = true;
+    void ThingChanged(std::uint32_t thing, Stale by = Stale::Record) override {
+        if (thing < owner_.size() && owner_[thing] != 0) Mark(blocks_[owner_[thing] - 1], by);
     }
-    void ListChanged(std::uint32_t quadrant) override {
-        if (side_ != 0) BlockAt(static_cast<int>(quadrant) / side_, static_cast<int>(quadrant) % side_).stale = true;
+    // A list that only changed its order draws the same: what is kept is in an order of its own (OrderOf).
+    void ListChanged(std::uint32_t quadrant, bool sameThings = false) override {
+        if (sameThings) return void(++reordered_);
+        if (side_ != 0) Mark(BlockAt(static_cast<int>(quadrant) / side_, static_cast<int>(quadrant) % side_), Stale::List);
     }
     void GroundChanged(int x, int z) {   // a point of it: up to four cells have it
         for (const int cellZ : {std::max(0, z - 1), z})
@@ -74,7 +77,7 @@ public:
         groundChanged_ = true;
     }
     void AllStale() {
-        for (Block& block : blocks_) block = {};
+        for (Block& block : blocks_) block = {}, Mark(block, Stale::All);
         std::ranges::fill(owner_, 0u);
         pieces_.clear(), fresh_.clear(), list_.clear(), runs_.clear(), olds_.clear(), free_.clear(), squares_.clear();
         end_ = loose_ = 0;
@@ -96,6 +99,10 @@ public:
     struct UpdateWork {
         std::size_t blocks = 0, things = 0, bytes = 0;
         double totalMs = 0.0, walkMs = 0.0, sortMs = 0.0, takeMs = 0.0, uploadMs = 0.0;
+        std::array<std::uint32_t, static_cast<std::size_t>(Stale::Count)> stale{};   // of the blocks, by cause; one counts under each of its own
+        std::uint32_t fresh = 0;       // ... with no cause: not looked at before
+        std::uint32_t same = 0;        // ... that came out as they were, to the byte
+        std::uint32_t reordered = 0;   // lists that only changed their order, so no block went stale
     };
     UpdateWork TakeLongestUpdate() { return std::exchange(longestUpdate_, {}); }
 
@@ -116,10 +123,12 @@ public:
         }
         const StaticReach& reach = sent.reach;
         if (reach.x0 != reach_.x0 || reach.z0 != reach_.z0 || reach.x1 != reach_.x1 || reach.z1 != reach_.z1)
-            for (Block& block : blocks_) block.stale |= block.cut;   // more of it may be here now, or less
+            for (Block& block : blocks_)
+                if (block.cut) Mark(block, Stale::Reach);   // more of it may be here now, or less
         reach_ = reach;
         if (std::exchange(groundChanged_, false)) {
-            for (const auto& [square, block] : squares_) blocks_[block].stale |= ground_[Square(square)];
+            for (const auto& [square, block] : squares_)
+                if (ground_[Square(square)]) Mark(blocks_[block], Stale::Ground);
             ground_.fill(false);
         }
         if (loose_ > end_ / 2 && loose_ > (1u << 18)) AllStale();   // more holes than corners
@@ -132,6 +141,7 @@ public:
             tape_.takeMs = now ? &work.takeMs : nullptr;
             cards_.Record(&tape_);
             for (const std::uint32_t at : wanted_) {
+                if (now) Tally(blocks_[at].why, work);
                 Write(drawing, at, projection, record, sortValue);
                 if (now) ++work.blocks, work.things += blocks_[at].things;
             }
@@ -142,12 +152,19 @@ public:
             if (!cards_.Full() || anew) break;
             AllStale();   // the pictures of all that has gone since are among them
         }
+        double comparing = 0.0;   // the log's own work, in none of its times
+        if (now) {
+            const double at = now();
+            work.same = Same();
+            work.reordered = std::exchange(reordered_, 0);
+            comparing = now() - at;
+        }
         const double layAt = now ? now() : 0.0;
         const bool room = Lay(now, work);
         if (now) {
             const double end = now();
-            work.totalMs = end - began;
-            work.walkMs = layAt - began - work.takeMs;
+            work.totalMs = end - began - comparing;
+            work.walkMs = layAt - began - comparing - work.takeMs;
             work.sortMs = end - layAt - work.uploadMs;
             if (work.totalMs > longestUpdate_.totalMs) longestUpdate_ = work;
         }
@@ -197,6 +214,8 @@ private:
         bool renewed = false;         // by the Update under way
         std::uint32_t place = 0, room = 0, corners = 0, things = 0;   // on the card
         std::uint32_t from = 0;       // on the tape, its first corner
+        std::uint32_t why = 0;        // it is stale: a bit of each Stale
+        std::size_t hash = 0;         // of what it drew, the last time that was timed
     };
     struct Piece {   // what a thing draws in one pass with one state
         std::uint64_t order = 0;      // OrderOf
@@ -221,6 +240,32 @@ private:
     }
     std::size_t Number(int x, int z) const { return static_cast<std::size_t>(x / kSide) * static_cast<std::size_t>(across_) + static_cast<std::size_t>(z / kSide); }
     Block& BlockAt(int x, int z) { return blocks_[Number(x, z)]; }
+    static void Mark(Block& block, Stale by) { block.stale = true, block.why |= 1u << static_cast<int>(by); }
+    static void Tally(std::uint32_t why, UpdateWork& work) {
+        work.fresh += why == 0;
+        for (std::size_t i = 0; i < work.stale.size(); ++i) work.stale[i] += why >> i & 1;
+    }
+    // Of the blocks just written, those that draw what they drew: the same corners, states and order, wherever they are laid. Before Lay, which
+    // sorts the pieces: here they are still by block.
+    std::uint32_t Same() {
+        const auto mix = [](std::size_t& hash, std::uint64_t value) { hash = (hash ^ static_cast<std::size_t>(value)) * static_cast<std::size_t>(1099511628211ull); };
+        std::uint32_t same = 0;
+        auto piece = fresh_.cbegin();
+        for (const std::uint32_t at : wanted_) {
+            std::size_t sum = 1;
+            for (; piece != fresh_.cend() && piece->block == at; ++piece) {
+                std::size_t hash = 0;
+                mix(hash, piece->order), mix(hash, piece->state), mix(hash, piece->count);
+                if (piece->count == 0) mix(hash, piece->first);
+                for (std::uint32_t i = 0; i < piece->count; ++i)
+                    mix(hash, std::hash<std::string_view>{}({reinterpret_cast<const char*>(&tape_.corners[tape_.indices[piece->first + i]]), sizeof(gd::CardCorner)}));
+                sum += hash;
+            }
+            same += sum == blocks_[at].hash;
+            blocks_[at].hash = sum;
+        }
+        return same;
+    }
 
     // A thing belongs to the block of its first quadrant, or the first one that is sent.
     bool Leads(std::uint32_t entry, int x, int z) const { return ((entry & 1) != 0 || x == reach_.x0) && ((entry & 2) != 0 || z == reach_.z0); }
@@ -303,7 +348,8 @@ private:
         block.from = static_cast<std::uint32_t>(firstCorner);
         block.corners = static_cast<std::uint32_t>(tape_.corners.size() - firstCorner);
         block.cut = left < reach_.x0 || top < reach_.z0 || right > reach_.x1 || bottom > reach_.z1 || (reach_.x0 > 0 && left == reach_.x0) || (reach_.z0 > 0 && top == reach_.z0);
-        block.stale = late;
+        block.stale = false, block.why = 0;
+        if (late) Mark(block, Stale::Late);
         block.written = true;
         for (const std::uint32_t square : tape_.squares) squares_.push_back({square, at});
         if (squares_.size() > 2 * squaresOnce_ + 4096) {   // a block written again names its squares again: that does no harm, but it adds up
@@ -469,6 +515,7 @@ private:
     std::vector<Old_> olds_;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> free_;   // places on the card, and their rooms
     std::uint32_t end_ = 0, loose_ = 0;
+    std::uint32_t reordered_ = 0;   // since the last Update that was timed
     bool listed_ = false, leaves_ = false, groundChanged_ = false, anew_ = false;
     std::array<bool, kGroundSide * kGroundSide> ground_{};   // the squares of it that changed
 };

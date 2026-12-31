@@ -108,6 +108,7 @@ struct City {
     SC4DrawContext recorder;
     std::vector<SC43DGridElement*> elements;
     float projection[4] = {0.003f, 0.0001f, 0.005f, 1.2f};
+    double (*clock)() = nullptr;   // the Update is timed by it, as for the perf log
 
     static Look& LookOf(SC43DGridElement& e) { return *dynamic_cast<Look*>(e.model); }
     static void Place(SC43DGridElement& e, int x, int z, int wide) {
@@ -210,7 +211,7 @@ struct City {
         scene.Extract(grid, nullptr, false, &recorder, false, nullptr, reach);
         scene.drawing.Acquire();
         const auto sortValue = [this](std::uint32_t thing) { return SortValue(thing); };
-        if (!base.Update(scene.drawing, x0, z0, x1, z1, projection, [this](std::uint32_t thing, int pass) { return Record(thing, pass); }, sortValue)) return false;
+        if (!base.Update(scene.drawing, x0, z0, x1, z1, projection, [this](std::uint32_t thing, int pass) { return Record(thing, pass); }, sortValue, clock)) return false;
         cards.drawn.clear();
         base.Draw({}, {1, 1, 1}, [this](std::uint32_t thing, int pass) { cards.drawn.push_back({pass, thing, Height(thing)}); });
         std::vector<std::tuple<int, std::uint32_t, std::uint32_t>> order;   // pass, the key's opposite, thing
@@ -252,29 +253,44 @@ void Reasons(bool records) {
         for (int z = kBlock / 2; z < kSide; z += kBlock)
             for (const Kind kind : {kCell, kPlain}) city.Add(x, z, 1, kind);
     const auto written = [&city](std::size_t blocks) { return city.Same() && city.base.written == blocks; };
-    CHECK(written(kBlocks) && written(0));
+    city.clock = [] { static double at = 0.0; return at += 1.0; };
+    const auto was = [&city](scene::Stale by, std::uint32_t blocks) { return city.base.TakeLongestUpdate().stale[static_cast<std::size_t>(by)] == blocks; };
+    CHECK(written(kBlocks) && was(scene::Stale::All, kBlocks) && written(0));
     SC43DGridElement& cell = *city.elements[0];
+    city.Move(cell, cell.x0, cell.z0, 1);       // out of its quadrants' lists and in again: the same things, in another order
+    CHECK(written(0));
+    city.Change(cell);
+    CHECK(written(1));
+    const scene::CityBase::UpdateWork work = city.base.TakeLongestUpdate();
+    CHECK(work.stale[static_cast<std::size_t>(records ? scene::Stale::Cell : scene::Stale::Record)] == 1 && work.same == 0 && work.reordered == 4);
     city.Change(cell);                          // its record is another: other corners in their places, and the list on the card is still right
     const int lists = city.cards.lists;
     CHECK(written(1) && written(0) && city.cards.lists == lists);
     City::LookOf(cell).picture += 7;            // another picture has another place in the order
     city.Change(cell);
     CHECK(written(1) && written(0) && city.cards.lists == lists + 1);
+    city.base.TakeLongestUpdate();
     city.Change(*city.elements[1]);
-    CHECK(written(1) && written(0));
+    CHECK(written(1) && was(scene::Stale::Record, 1) && written(0));
     city.Add(12, 12, 0, kPlain);                // one comes
     CHECK(written(1) && written(0));
     city.Move(*city.elements.back(), 13, 12, 0);   // moves in its block
     CHECK(written(1) && written(0));
+    city.base.TakeLongestUpdate();
     city.Move(*city.elements.back(), 28, 12, 0);   // to another
-    CHECK(written(2) && written(0));
+    CHECK(written(2) && was(scene::Stale::List, 2) && written(0));
     city.Remove(city.elements.size() - 1);      // goes
     CHECK(written(1) && written(0));
+    city.base.TakeLongestUpdate();
     city.Ground(kBlock, kBlock);                // the ground changes under one: the point is a corner of four cells
-    CHECK(written(1) && written(0));
+    CHECK(written(1) && was(scene::Stale::Ground, 1) && written(0));
     city.LookOf(cell).late = true;              // its picture is on its way: again until it is there
     city.Change(cell);
-    CHECK(written(1) && written(1));
+    CHECK(written(1));
+    city.base.TakeLongestUpdate();
+    CHECK(written(1));                          // for nothing: what comes out is what was there
+    const scene::CityBase::UpdateWork again = city.base.TakeLongestUpdate();
+    CHECK(again.stale[static_cast<std::size_t>(scene::Stale::Late)] == 1 && again.same == 1);
     city.LookOf(cell).late = false;
     CHECK(written(1) && written(0));
     city.base.AllStale();                       // another view
