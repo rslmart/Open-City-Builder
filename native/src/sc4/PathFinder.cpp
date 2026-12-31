@@ -162,6 +162,10 @@ void TripNodePriorityQueue::SyncScores() {
     for (std::uint32_t i = 1; i <= count_; ++i) heap_[i].score = heap_[i].node->score;
 }
 
+void TripNodePriorityQueue::Reorder() {
+    for (std::uint32_t i = 2; i <= count_; ++i) SiftUp<false>(i, heap_[i].node);
+}
+
 // ---- cSC4PathFinder -------------------------------------------------------------------------------------------------------
 
 cSC4PathFinder::cSC4PathFinder(IPathFinderHost* host) : host_(host) {}   // 0x1000d0c62
@@ -276,6 +280,9 @@ void cSC4PathFinder::RecalculateNodeScores() {
         if (n->inQueue) queue_.UpdateNodeLive(n);
     });
     queue_.SyncScores();
+    // port (parking): a new target can raise scores, which the original's sift-up leaves out of order; a parking search ends on
+    // the lowest score, so it needs the order. Without parking the queue stays the original's.
+    if (parking_) queue_.Reorder();
 }
 
 // 0x1000d3976: direction code from one cell to another (0 west, 1 north, 2 east, 3 south).

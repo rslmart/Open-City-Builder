@@ -901,6 +901,48 @@ int main() {
         for (cSC4PathFinder* pf : finders) pf->Release();
     }
 
+    {   // a new target raises scores in the queue: a parking search still sees the lowest one; without parking, the original's order
+        ParkHost city;
+        for (const auto& cell : {std::pair{2, 2}, {7, 7}, {4, 2}, {2, 7}, {7, 2}}) city.road[cell] = 0;
+        city.jobs = {{{2, 1}, 40}, {{7, 6}, 40}};
+        city.Places(2, 1) = 36;   // 2.5 to park
+        const auto build = [&](bool parks) {
+            auto* pf = new cSC4PathFinder(&city);
+            pf->AddRef();
+            pf->Init();
+            pf->SetNearRect({1, 1, 9, 9});   // no estimate: a node's score is its cost
+            auto node = [&](int x, int z, float cost) {
+                TripNode* n = pf->Nodes().GetNode(TripKey(1u << 16, x, z));
+                n->cost = cost;
+                n->score = 2.0f;
+                n->inQueue = 1;
+                return n;
+            };
+            TripNode *paying = node(2, 2, 1), *free = node(7, 7, 3), *parent = node(4, 2, 4), *b = node(2, 7, 5), *e = node(7, 2, 6);
+            for (TripNode* n : {paying, parent, b, free, e}) pf->Queue().Push(n);   // `free` under `parent`
+            if (parks) pf->SetParking(&city.table, 2.5f);
+            return pf;
+        };
+        cSC4PathFinder* off = build(false);
+        off->SetupDistanceTables();
+        off->RecalculateNodeScores();
+        for (const float score : {1.0f, 4.0f, 3.0f}) CHECK(off->Queue().Pop()->score == score);
+        off->Release();
+        cSC4PathFinder* on = build(true);   // the search goes on: the dear place first, then the free one, which is cheaper
+        on->SetFlag(4);
+        on->SetTrafficDensity(25);
+        on->SetTripDestinationFilter(0);
+        on->SetDestinationFlag(1);
+        on->SetStartRect({5, 5, 5, 5});
+        on->SetTravelTypeFlag(0x2, true);
+        on->SetMaxTripLength(100.0f);
+        int x = 0, z = 0;
+        CHECK(on->FindPath() == 1);
+        on->GetEndCell(x, z);
+        CHECK(x == 7 && z == 6);
+        on->Release();
+    }
+
     // --- shutdown ---
     CHECK(finder->Shutdown() && !finder->Shutdown());
     CHECK(finder->GetLastTravelType() == 0);   // goal released

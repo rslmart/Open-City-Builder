@@ -121,6 +121,7 @@ public:
     void PushLive(TripNode* node);
     void UpdateNodeLive(TripNode* node);
     void SyncScores();                 // after Live calls, before any other
+    void Reorder();                    // port (parking): a heap again after scores rose; the slots must be in step
     void Clear() { count_ = 0; }
     std::uint32_t Size() const { return count_; }
     bool Empty() const { return count_ == 0; }
