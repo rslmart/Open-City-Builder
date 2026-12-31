@@ -409,6 +409,20 @@ int main() {
     lab.Clear(), lab.cards.Draw(lab.tape.runs.data(), lab.tape.runs.size(), lab.tape.states), lab.Read(lab.frames[1]);
     CHECK(part == lab.frames[1]);
 
+    // Without a fence for what was drawn, and when the store cannot be mapped, all of the list goes into a new store. The map's error is not the new one's.
+    const std::size_t whole = less.size() * sizeof less[0];
+    const auto fence = epoxy_glFenceSync;
+    epoxy_glFenceSync = [](GLenum, GLbitfield) -> GLsync { return nullptr; };
+    lab.cards.Draw(lab.tape.runs.data(), lab.tape.runs.size(), lab.tape.states);
+    epoxy_glFenceSync = fence;
+    glFinish();
+    CHECK(lab.cards.List(less, {{6, 12}}) == whole);
+    const auto map = epoxy_glMapBufferRange;
+    epoxy_glMapBufferRange = [](GLenum, GLintptr, GLsizeiptr, GLbitfield) -> void* { return glEnable(GL_NONE), nullptr; };
+    CHECK(lab.cards.List(less, {{6, 12}}) == whole);
+    epoxy_glMapBufferRange = map;
+    CHECK(lab.cards.List(less, {{6, 12}}) == 6 * sizeof less[0] && glGetError() == GL_NO_ERROR);
+
     // The card has no memory for more layers: the pictures that are there stay, what needs another one is drawn as ever, and nothing is asked again.
     lab.cards.Drop();
     lab.Same("few", 0, shown(2));

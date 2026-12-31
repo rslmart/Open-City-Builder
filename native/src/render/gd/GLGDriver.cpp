@@ -997,7 +997,8 @@ struct cGLGDriver::Impl {
         GLuint copy = 0, vao = 0, corners = 0, indices = 0, layers = 0, table = 0;
         std::uint32_t layerRoom = 0, mostLayers = 0;
         std::size_t cornerRoom = 0, indexBytes = 0;
-        GLsync drawn = nullptr;   // passed when the last Draw has been made; null: none reads the indices
+        GLsync drawn = nullptr;   // passed when the last Draw has been made; null: none reads the indices, unless `unfenced`
+        bool unfenced = false;    // drawn, and no fence to be had: the indices may be read at any time until they have a new store
         std::uint32_t clip[4] = {};         // the driver's, while Record has the whole frame
         bool clipped = false;
         CardMove moved;
@@ -1194,7 +1195,7 @@ struct cGLGDriver::Impl {
             const std::size_t bytes = list.size() * sizeof list[0];
             const auto read = [this] { const GLenum is = glClientWaitSync(drawn, 0, 0); return is == GL_ALREADY_SIGNALED || is == GL_CONDITION_SATISFIED; };
             std::size_t sent = 0;
-            if (bytes == indexBytes && (!drawn || read())) {
+            if (bytes == indexBytes && !unfenced && (!drawn || read())) {
                 const GLbitfield flags = GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT | GL_MAP_FLUSH_EXPLICIT_BIT;
                 if (auto* const to = static_cast<std::uint32_t*>(glMapBufferRange(GL_ELEMENT_ARRAY_BUFFER, 0, GLsizeiptr(bytes), flags))) {
                     for (const auto& [from, end] : changed) {
@@ -1202,20 +1203,22 @@ struct cGLGDriver::Impl {
                         glFlushMappedBufferRange(GL_ELEMENT_ARRAY_BUFFER, GLintptr(from * sizeof list[0]), GLsizeiptr((end - from) * sizeof list[0]));
                         sent += (end - from) * sizeof list[0];
                     }
-                    if (glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER) != GL_TRUE) sent = 0;   // the store was lost
+                    if (glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER) != GL_TRUE || glGetError() != GL_NO_ERROR) sent = 0;   // the store was lost, or a range refused
                 }
             }
             if (sent == 0) {
-                indexBytes = sent = bytes;
-                glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(indexBytes), list.data(), GL_DYNAMIC_DRAW);
-                NotDrawn();   // no draw has read this store
+                NoErrors();   // a failed map's error is not the new store's
+                glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(bytes), list.data(), GL_DYNAMIC_DRAW);
+                if (glGetError() == GL_NO_ERROR) indexBytes = sent = bytes, NotDrawn();   // no draw has read this store
+                else indexBytes = 0;   // the next list wants a new store too
             }
             glBindVertexArray(m->vao);
-            return glGetError() == GL_NO_ERROR ? sent : 0;
+            return sent;
         }
         void NotDrawn() {
             if (drawn) glDeleteSync(drawn);
             drawn = nullptr;
+            unfenced = false;
         }
         void Look(const CardMove& by, const float (&light)[3]) override {
             moved = by;
@@ -1361,6 +1364,7 @@ struct cGLGDriver::Impl {
             }
             NotDrawn();
             drawn = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            unfenced = !drawn;
             m->Dirty();
         }
         void Drop() override {

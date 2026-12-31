@@ -2803,7 +2803,7 @@ void G2Base(std::istream& words) {
                     base->ListChanged(at);
                     if (way.stale == 2) base->ListAnew();
                 }
-                glFinish();
+                glFinish();   // the card's work is done first: a changed list is timed on the way where the fence has passed (the GL driver's List)
                 glBeginQuery(GL_TIME_ELAPSED, query);
                 const double begin = platform::PerfNowMs(), plot = G2Draw(*render, way.rests);
                 glEndQuery(GL_TIME_ELAPSED);
