@@ -88,6 +88,14 @@ cSC4Lot* LotUnder(cISC4Occupant* occupant) {
     return LotAtCell(int(position[0] / 16.0f), int(position[2] / 16.0f));
 }
 
+// port: the simulator asks for whole stretches of the city when buildings far apart went on one day, and most of what stands there is trees and
+// props. The occupant manager leaves them out by the kind its grid holds; the list is otherwise the same.
+struct WiringFilter final : cSC4OccupantFilter {
+    WiringFilter() { AddRef(); }
+    bool IsOccupantTypeIncluded(std::uint32_t type) override { return SetsWireBits(type); }
+    cISC4OccupantFilter* TypesFirst() const override { return const_cast<WiringFilter*>(this); }
+};
+
 class PowerHost final : public IPowerHost {
 public:
     int CityCellsX() override { cSC4City* c = HostCity(); return c ? c->CellCountX() : 0; }
@@ -99,7 +107,7 @@ public:
         cISC4OccupantManager* occupants = CityOccupants();
         if (!occupants) return;
         const int a[2] = {rect.left, rect.top}, b[2] = {rect.right, rect.bottom};
-        if (occupants->GetOccupantsByStandardCityCells(held_, a, b, static_cast<cISC4OccupantFilter*>(nullptr), 0xffffffffu))
+        if (occupants->GetOccupantsByStandardCityCells(held_, a, b, &wiring_, 0xffffffffu))
             for (cISC4Occupant* occupant : held_) out.push_back(occupant);   // borrowed until the next query
     }
     // DoTerrainHeightsChanged's pole and line calls (sc4/PowerSimulator.cpp)
@@ -434,6 +442,7 @@ private:
         else for (cISC4Occupant* occupant : list) occupant->Release();
         list.clear();
     }
+    WiringFilter wiring_;
     OccupantList held_;
     cSC4SimGrid<std::uint8_t>* supply_ = nullptr;
 };

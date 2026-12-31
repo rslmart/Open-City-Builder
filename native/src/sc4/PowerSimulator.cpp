@@ -482,11 +482,6 @@ bool cSC4PowerSimulator::IsMarked(const PowerRect& cells) const {
     return false;
 }
 
-bool cSC4PowerSimulator::SetsWireBits(cISC4Occupant* occupant) {
-    const std::uint32_t type = occupant->GetType();
-    return type == kPowerOccupantBuilding || type == kPowerOccupantPole || type == kPowerOccupantNetwork || type == kPowerOccupantPylon;
-}
-
 void cSC4PowerSimulator::SetWireBits(const PowerRect& rect) { if (wireBits_) Bit1_RectSet(wireBits_, Size(), ToRect(rect)); }
 void cSC4PowerSimulator::ResetWireBits(const PowerRect& rect) { if (wireBits_) Bit1_RectClear(wireBits_, Size(), ToRect(rect)); }
 
@@ -500,8 +495,8 @@ void cSC4PowerSimulator::UpdateWireBits(const PowerRect& rect, cISC4Occupant* ig
     std::vector<cISC4Occupant*> occupants;
     host_->OccupantsInRect(search, occupants);
     for (cISC4Occupant* occupant : occupants) {
-        if (occupant == ignore || !SetsWireBits(occupant)) continue;
         const std::uint32_t type = occupant->GetType();
+        if (occupant == ignore || !SetsWireBits(type)) continue;
         PowerRect footprint;
         if (type == kPowerOccupantPylon || type == kPowerOccupantNetwork || type == kPowerOccupantPole) {
             int x, z;

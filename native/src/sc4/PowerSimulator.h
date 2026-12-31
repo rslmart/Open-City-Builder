@@ -46,6 +46,10 @@ constexpr std::uint32_t kPowerPoleUpkeep = 0x09132de8;             // int64 mont
 // occupant types that feed the wire map
 constexpr std::uint32_t kPowerOccupantBuilding = 0x278128a0, kPowerOccupantPole = 0x2890d4de,
                         kPowerOccupantNetwork = 0x0990b2ea, kPowerOccupantPylon = 0xc772bf98;
+// The kinds of things that wire their cells.
+constexpr bool SetsWireBits(std::uint32_t type) {
+    return type == kPowerOccupantBuilding || type == kPowerOccupantPole || type == kPowerOccupantNetwork || type == kPowerOccupantPylon;
+}
 
 // neighbour deals: power the city buys (0x4773ffe0) and sells (0x4773ffe1)
 constexpr std::uint32_t kPowerDealImport = 0x4773ffe0, kPowerDealExport = 0x4773ffe1;
@@ -81,7 +85,7 @@ public:
     virtual float CellSizeX() = 0;
     virtual float CellSizeZ() = 0;
     // occupant manager vslot 0xa4 (cells, any type): the occupants over the cell rectangle (borrowed)
-    virtual void OccupantsInRect(const PowerRect& rect, std::vector<cISC4Occupant*>& out) = 0;
+    virtual void OccupantsInRect(const PowerRect& rect, std::vector<cISC4Occupant*>& out) = 0;   // those that SetsWireBits names; others may be left out
     // The cell a pole (iid 0xa8c86142 vslot 0x20, not while its vslot 0x34 holds), a network piece (iid 0xc98f3b24 vslot 0x14,
     // not while its vslot 0x18 holds) or a pylon (iid 0xa821ef94 vslot 0xec, flagged 0x40000 and not 0x80000000) wires.
     virtual bool WireCell(cISC4Occupant* occupant, int& x, int& z) = 0;
@@ -198,7 +202,6 @@ public:
     bool IsMarked(int x, int z) const;
     bool IsMarked(const PowerRect& cells) const;           // any marked cell of the rectangle
     void SetMarkBit(int x, int z);
-    static bool SetsWireBits(cISC4Occupant* occupant);
     void SetWireBits(const PowerRect& rect);
     void ResetWireBits(const PowerRect& rect);
     void UpdateWireBits(const PowerRect& rect, cISC4Occupant* ignore);
