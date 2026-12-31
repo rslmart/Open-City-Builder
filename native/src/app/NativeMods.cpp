@@ -65,6 +65,8 @@ void SaveChoices(const mods::Choices& choices) {
 }
 
 // ---- the packed file of the mods that are on ------------------------------------------------------------------------
+std::set<mods::Key> gReadOnce;   // its records the demand simulator reads once (mods::ReadOnce)
+
 std::string PackedFilePath() { return SettingsDirectory() + "/builtin-mods.dat"; }
 
 void WritePackedFile(const std::map<mods::Key, std::vector<std::uint8_t>>& records, const std::string& path) {
@@ -118,6 +120,7 @@ void RegisterChosenMods() {
     };
     std::vector<std::string> log;
     const std::map<mods::Key, mods::Record> records = mods::BuildRecords(choices, source, &log);
+    gReadOnce = mods::ReadOnce(choices, source, records);
     for (const std::string& line : log) std::fprintf(stderr, "mods: %s\n", line.c_str());
     if (std::getenv("SC4_DEBUG"))
         for (const BuiltinMod& mod : BuiltinMods())
@@ -811,6 +814,8 @@ const BuildingCheats& ChosenBuildingCheats() {
     if (!gBuildingCheats.read) gBuildingCheats = {true, BuiltinModOn("nowater"), BuiltinModOn("nopower")};
     return gBuildingCheats;
 }
+
+bool NativeModsReadOnce(const cGZPersistResourceKey& key) { return gReadOnce.count({key.type, key.group, key.instance}) != 0; }
 
 // Kit verb exemplarprop: one exemplar property as the resource manager serves it (with the mods' packed file in front).
 void NativeExemplarPropertyReport(std::uint32_t group, std::uint32_t instance, std::uint32_t property) {

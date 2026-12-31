@@ -7,6 +7,8 @@
 
 #include <cstdint>
 
+#include "gz/cGZPersistResourceKey.h"
+
 namespace native {
 
 // Installs the UI script hook (the Play Options dialog's Mods button, the Mods window's script) and the resource hook
@@ -28,6 +30,8 @@ struct BuildingCheats {
     bool noPower = false;
 };
 const BuildingCheats& ChosenBuildingCheats();
+
+bool NativeModsReadOnce(const cGZPersistResourceKey& key);   // our packed file's record is one to read once (mods::ReadOnce)
 
 // Kit verb exemplarprop GROUP INSTANCE PROPERTY: the values the game reads (prints "absent" or "no record").
 void NativeExemplarPropertyReport(std::uint32_t group, std::uint32_t instance, std::uint32_t property);

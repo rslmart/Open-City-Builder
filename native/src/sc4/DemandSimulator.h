@@ -260,6 +260,8 @@ public:
     virtual void ExemplarKeysOfType(std::uint32_t type, std::vector<cGZPersistResourceKey>& out) = 0;  // RM +0x90
     virtual cISCPropertyHolder* LoadExemplar(const cGZPersistResourceKey& key) = 0;  // RM +0x18 (iid 0xa52160f5)
     virtual void ReleaseExemplar(cISCPropertyHolder* holder) = 0;
+    // native: a built-in mod's packed file patches this record, which is to be read once as without the file
+    virtual bool ReadsOnce(const cGZPersistResourceKey&) { return false; }
     // city
     virtual void CityCellCount(int& x, int& z) = 0;                                 // SL::spCity +0x2e8 / +0x2f0
     virtual std::uint32_t AirportTrips() = 0;                                       // GetAirportDeveloper +0x68

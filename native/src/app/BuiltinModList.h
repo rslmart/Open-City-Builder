@@ -44,4 +44,8 @@ std::string FormatChoices(const Choices& choices);
 // The records the mods that are on change, patched in the list's order.
 std::map<Key, Record> BuildRecords(const Choices& choices, const RecordSource& source, std::vector<std::string>* log = nullptr);
 
+// The records of `records` (BuildRecords for the same choices) the demand simulator reads once, as it reads the game's own: all
+// but those a CAM mod patches, whose halved links are meant for two readings.
+std::set<Key> ReadOnce(const Choices& choices, const RecordSource& source, const std::map<Key, Record>& records);
+
 }  // namespace native::mods

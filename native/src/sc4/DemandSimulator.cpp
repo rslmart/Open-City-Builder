@@ -218,7 +218,11 @@ bool cSC4DemandSimulator::Init() {
 
     std::vector<cGZPersistResourceKey> keys;
     h->ExemplarKeysOfType(kDemandTuningType, keys);
-    for (const cGZPersistResourceKey& key : keys) InitDynamicDataFromExemplar(key, this);
+    // port: the built-in mods' packed file lists a record it patches a second time, and a record's links are added at every reading
+    // (CAM's halved links count on two). Every other record the mods patch is read as often as without the file.
+    std::map<cGZPersistResourceKey, int, cGZPersistResourceKeyOrder> listed;
+    for (const cGZPersistResourceKey& key : keys)
+        if (!h->ReadsOnce(key) || ++listed[key] != 2) InitDynamicDataFromExemplar(key, this);
 
     if (!census_) {
         census_ = new CensusInfo();

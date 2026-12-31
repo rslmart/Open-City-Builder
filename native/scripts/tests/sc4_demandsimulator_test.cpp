@@ -174,9 +174,11 @@ struct FakeHost final : IDemandSimulatorHost {
     std::uint32_t CurrentDayNumber() override { return day; }
     std::uint64_t NowCycles() override { cycles += cycleStep; return cycles; }
     float MillisecondsToCycles() override { return msToCycles; }
+    std::set<std::uint32_t> patched, once;   // by instance: the records a mods' packed file lists again, and those read once
     void ExemplarKeysOfType(std::uint32_t, std::vector<cGZPersistResourceKey>& out) override {
-        for (const auto& entry : exemplars) out.push_back(entry.first);
+        for (const auto& entry : exemplars) out.insert(out.end(), patched.count(entry.first.instance) ? 2 : 1, entry.first);
     }
+    bool ReadsOnce(const cGZPersistResourceKey& key) override { return once.count(key.instance) != 0; }
     cISCPropertyHolder* LoadExemplar(const cGZPersistResourceKey& key) override {
         Exemplar* exemplar = Find(key);
         return exemplar ? &exemplar->holder : nullptr;
@@ -279,6 +281,28 @@ void AddDemandExemplar(FakeHost& host, std::uint32_t id, std::uint32_t group = 1
 
 void AddIntProperty(FakeHost& host, const cGZPersistResourceKey& key, std::uint32_t id, std::int32_t value) {
     cSCPropertyHelp::SetPropertyValue(&host.MakeExemplar(key).holder, id, value);
+}
+
+// The mods' packed file lists a record it patches a second time: one to read once is read as without the file, another (CAM's) twice.
+void CheckListedTwice() {
+    cSC4DemandSimulator::ResetStaticStateForTest();
+    FakeHost host;
+    SetDemandSimulatorHost(&host);
+    for (std::uint32_t id : {0x3001u, 0x4001u, 0x90003u, 0x90005u}) AddDemandExemplar(host, id);
+    for (const auto& [from, to] : {std::pair<std::uint32_t, std::uint32_t>{0x3001, 0x90003}, {0x4001, 0x90005}})
+        cSCPropertyHelp::SetPropertyValue(&host.MakeExemplar(Key(0x6534284a, 1, from)).holder, kDemandPropLinkSupply, std::vector<std::uint32_t>{to, 100});
+    host.patched = {0x3001, 0x4001};
+    host.once = {0x3001};
+    auto* sim = new cSC4DemandSimulator();
+    sim->AddRef();
+    CHECK(sim->Init());
+    for (std::uint32_t id : {0x3001u, 0x4001u}) sim->GetDemand(id, 0)->AddToSupplyValue(100);
+    sim->DoDemandIndexLinks();
+    CHECK_NEAR(sim->GetDemand(0x90003, 0)->QueryDemandValue(), 100);
+    CHECK_NEAR(sim->GetDemand(0x90005, 0)->QueryDemandValue(), 200);
+    CHECK(sim->Shutdown());
+    sim->Release();
+    SetDemandSimulatorHost(nullptr);
 }
 
 }  // namespace
@@ -731,6 +755,7 @@ int main() {
     lotMessage->Release();
     sim->Release();
     SetDemandSimulatorHost(nullptr);
+    CheckListedTwice();
     std::printf(failures ? "FAILED (%d)\n" : "OK\n", failures);
     return failures != 0;
 }

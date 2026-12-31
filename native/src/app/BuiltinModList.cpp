@@ -425,4 +425,15 @@ std::map<Key, Record> BuildRecords(const Choices& choices, const RecordSource& s
     return records;
 }
 
+std::set<Key> ReadOnce(const Choices& choices, const RecordSource& source, const std::map<Key, Record>& records) {
+    Choices cam = choices;
+    for (const BuiltinMod& mod : BuiltinMods())
+        if (mod.category != kCam) cam.on.erase(mod.key);
+    const std::map<Key, Record> twice = BuildRecords(cam, source);
+    std::set<Key> once;
+    for (const auto& [key, record] : records)
+        if (!twice.count(key)) once.insert(key);
+    return once;
+}
+
 }  // namespace native::mods

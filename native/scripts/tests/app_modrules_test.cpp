@@ -322,6 +322,16 @@ int main() {
         CHECK(Values(sized, school, 0x27812841) == (std::vector<double>{8208, 40, 6160, 40}));   // staff x4
         funded.on = {"privateschoolfunding"};
         CHECK(BuildRecords(funded, schools.Source()).empty());           // nothing without the fix
+        // the High-Tech Jobs Fix's census is read once, as the game reads its own; with CAM Demand on too it is read as CAM's
+        FakeData census;
+        const Key highTech{kExemplarType, 0xc7bb4816, 0x4401};
+        census.records[highTech] = MakeRecord("EQZB1###", {{0x47bb3f30, kUint32, true, {8208, 10, 8224, 80, 8240, 10}}});
+        Choices fix;
+        fix.on = {"ihjobs"};
+        CHECK(ReadOnce(fix, census.Source(), BuildRecords(fix, census.Source())) == std::set<Key>{highTech});
+        fix.on.insert("camdemand");
+        const std::map<Key, Record> cam = BuildRecords(fix, census.Source());
+        CHECK(cam.count(highTech) && ReadOnce(fix, census.Source(), cam).empty());
     }
 
     if (failures) std::printf("%d failure(s)\n", failures);

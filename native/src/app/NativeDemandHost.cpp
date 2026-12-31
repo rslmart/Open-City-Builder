@@ -23,6 +23,7 @@
 #include "app/NativeSimHosts.h"
 #include "sc4/App.h"
 #include "app/NativeGrowthDevelopers.h"
+#include "app/NativeMods.h"
 #include "gz/cGZPersistResourceManager.h"
 #include "gz/cIGZPersistResourceKeyList.h"
 #include "rz/cRZMessage2Standard.h"
@@ -215,6 +216,7 @@ public:
         for (std::uint32_t i = 0; i < list->Size(); ++i) out.push_back(*list->GetKey(i));
         list->Release();
     }
+    bool ReadsOnce(const cGZPersistResourceKey& key) override { return NativeModsReadOnce(key); }
     sc4::cISCPropertyHolder* LoadExemplar(const cGZPersistResourceKey& key) override {
         if (!SL::spRM) return nullptr;
         void* raw = nullptr;
