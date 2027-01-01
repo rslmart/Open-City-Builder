@@ -188,6 +188,9 @@ struct CityHost final : sc4::ICityHost {
     std::uint32_t CreateCitySerialNumber() override { return sc4::SC4CreateCitySerialNumber(); }
     // The cheat code manager's block of the city file (cSC4City::Write / Read: GetCheatCodeSaveData, its size first, and
     // SetCheatCodeSaveData 0x009214db).
+    void ClearCheatCodeHistory() override {
+        if (cGZCheatCodeManager* cheats = native::GameCheatCodeManager()) cheats->ClearCheatCodeHistory();
+    }
     void SaveCheatCodeState(std::vector<char>& out) override {
         out.clear();
         cGZCheatCodeManager* cheats = native::GameCheatCodeManager();
@@ -311,9 +314,7 @@ struct CityHost final : sc4::ICityHost {
     }
     // cSC4City::Init: a city that was not read from a file clears the cheat code history (cheat manager vslot 0x28,
     // 0x00921310: erases the history vector at +0x40).
-    void OnCityNotLoaded() override {
-        if (cGZCheatCodeManager* cheats = native::GameCheatCodeManager()) cheats->ClearCheatCodeHistory();
-    }
+    void OnCityNotLoaded() override { ClearCheatCodeHistory(); }
     // cSC4City::Init: SL::spSC4 vslot 0x9c GetNewCitySpecification(), +0x204 = the obliterated city's segment: a city made in
     // place of an obliterated one starts established.
     bool ShouldEstablishNewCity() override {

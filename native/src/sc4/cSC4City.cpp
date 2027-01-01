@@ -423,7 +423,8 @@ bool cSC4City::Write(cIGZOStream& stream) const {
     for (CityComponent id : kStreamOrder) SC4WriteGZSerializable(stream, GetComponent(id));
     stream.SetUint8(renderThumbnail_ ? 1 : 0);
 
-    // cheat code manager state
+    // Windows 0x0045ca27 clears typed history before opening the cheat-state record.
+    host_->ClearCheatCodeHistory();
     {
         cSC4AutoSaveRecord record(stream, kCityAutoRecordType, kCityAutoRecordGroup, 0, 1);
         if (record.IsOpen()) {
