@@ -298,11 +298,14 @@ public:
     }
     GLuint Name() const { return name_; }
     // Copies `bytes` to an offset that is a multiple of `align` and returns the offset; the buffer must be bound to its target
-    // when the fallback path is in use. Returns SIZE_MAX when the data cannot fit in a quarter of the ring.
+    // when the fallback path is in use. Returns SIZE_MAX when the data cannot fit in a quarter of the ring; where the ring stays
+    // mapped, that counts the room its alignment may cost at the start of a quarter.
     std::size_t Append(const void* data, std::size_t bytes, std::size_t align) {
         const std::size_t quarter = size_ / 4;
-        if (bytes > quarter || bytes == 0) return SIZE_MAX;
+        if (bytes + (mapped_ ? align : 0) > quarter || bytes == 0) return SIZE_MAX;
         std::size_t at = (pos_ + align - 1) / align * align;
+        // Enter's fence is set before the draw that reads this is issued, so it would not guard the part left behind: a draw never lies across two quarters.
+        if (mapped_ && at / quarter != (at + bytes - 1) / quarter) at = ((at / quarter + 1) * quarter + align - 1) / align * align;
         if (at + bytes > size_) {
             if (mapped_) Enter(0, true);
             else glBufferData(target_, GLsizeiptr(size_), nullptr, GL_STREAM_DRAW);
