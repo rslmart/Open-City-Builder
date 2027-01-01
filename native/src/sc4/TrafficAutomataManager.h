@@ -125,16 +125,6 @@ public:
 // (AsOccupant); this type only joins it with the base manager's empty occupant view so one object can be both.
 class ITrafficNetworkOccupant : public IAutomataNetworkOccupant, public ITrafficNetworkMapOccupant {};
 
-// The automata stored in a tile list seen with the flags/opacity/removal slots RecallAutomatonFromNetwork uses
-// (ITrafficNetworkMapAutomaton only declares the map's view of them).
-class ITrafficTileAutomaton : public ITrafficNetworkMapAutomaton {
-public:
-    virtual std::uint32_t GetPathKey() const = 0;             // cSC4Automaton 0x478
-    virtual bool CheckAutomataFlag(std::uint32_t flag) = 0;   // cSC4Automaton 0xf8
-    virtual float GetOpacity() const = 0;                     // 0x100
-    virtual void Remove(bool fade) = 0;                       // 0x68
-};
-
 // -------------------------------------------------------------------------------------------------------------------------
 // The neighbours the base's seams do not cover.
 // -------------------------------------------------------------------------------------------------------------------------
