@@ -910,6 +910,12 @@ void NativeParkCountReport(const char* label) {
     else std::printf("parkcount %s: no traffic simulator\n", label);
 }
 
+void NativeTruckLoadReport(const char* label) {
+    auto* simulator = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator);
+    if (simulator) simulator->ReportTruckLoad(stdout, label);
+    else std::printf("truckload %s: no traffic simulator\n", label);
+}
+
 void NativeParkProbeReport(const char* label, bool walkCar, bool exact) {
     auto* simulator = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator);
     if (simulator) simulator->ReportParkProbe(stdout, label, walkCar, exact);

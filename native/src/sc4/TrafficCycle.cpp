@@ -36,6 +36,7 @@ namespace sc4 {
 namespace {
 
 constexpr int kNetworkOfType[9] = {0, 1, 1, 2, 1, 2, 3, 4, 5};      // net(t)
+constexpr int kTruckTravelType = 4;
 constexpr std::uint32_t kPathTypeOfNetwork[6] = {2, 1, 3, 4, 6, 7};  // pt(n)
 // SetConnection 0x0070EAB0 marks the next cell's prior-car word for the car network's travel types; NAM.dll (hook 0070eae7)
 // for every multi-level travel type: car, bus, passenger train, truck, freight train, elevated train, monorail.
@@ -1171,9 +1172,10 @@ void cSC4TrafficSimulator::SumBridge(int x, int z, std::array<BridgeLevel, 2>& l
     levels[0].volume = levels[1].volume = 0.0f;
     for (int t = 0; t < 9 && counted; ++t) {
         if (kNetworkOfType[t] != 1 || !tunables_.travelTypeEnabled[std::size_t(t)]) continue;
+        const float weight = t == kTruckTravelType ? truckWeight_ : 1.0f;
         for (const bool evening : {false, true}) {
             const TrafficEdgeDensity& density = GetTrafficEdgeDensity(x, z, t, evening);
-            for (std::size_t k = 0; k < 16; ++k) levels[(k >> 2) & 1].volume += float(density.current[k]);
+            for (std::size_t k = 0; k < 16; ++k) levels[(k >> 2) & 1].volume += float(density.current[k]) * weight;
         }
     }
     rest = std::max(rest - levels[0].volume - levels[1].volume, 0.0f);
@@ -1506,6 +1508,7 @@ void cSC4TrafficSimulator::DoPostCityInit() {
     realisticJunctions_ = host_->RealisticJunctions();
     countLower_ = realisticJunctions_ && host_->CountLowerJobs();
     secondSearch_ = realisticJunctions_ && host_->SecondSearch();
+    truckWeight_ = realisticJunctions_ ? host_->TruckWeight() : 1.0f;
     parkingMinutes_ = realisticJunctions_ ? host_->ParkingMinutes() : 0.0f;
     if (parkingMinutes_ > 0.0f) FillParkingTable(parking_);
     shareMonth_ = ~0u;
@@ -2878,6 +2881,45 @@ void VisitReportedTrips(ITrafficHost& host, Visitor visit) {
 }
 }  // namespace
 
+void cSC4TrafficSimulator::ReportTruckLoad(std::FILE* out, const char* label) const {
+    if (!host_) {
+        std::fprintf(out, "truckload %s: no city\n", label);
+        return;
+    }
+    std::uint64_t carCells = 0, truckCells = 0, trucks = 0;
+    std::vector<std::unique_ptr<ITrafficLot>> sources;
+    host_->AllTrafficSources(sources);
+    std::vector<RouteRecord> records;
+    for (const auto& source : sources) {
+        const auto* trips = source->TripList(source->TrafficSource());
+        if (!trips) continue;
+        for (const cSC4TripData& trip : *trips) {
+            if ((trip.flags & 2) || !HasCommuteRoute(trip)) continue;
+            bool usesTruck = false;
+            const auto countCells = [&](const std::vector<std::uint8_t>& route, std::uint64_t count) {
+                if (!ReadRoute(route, records)) return;
+                for (const RouteRecord& rec : records) {
+                    if (unsigned(rec.x) >= unsigned(cellsX_) || unsigned(rec.z) >= unsigned(cellsZ_)) continue;
+                    if (rec.type == 1) carCells += count;
+                    if (rec.type == kTruckTravelType) {
+                        truckCells += count;
+                        usesTruck = true;
+                    }
+                }
+            };
+            // ApplyTrip uses the outbound path twice for a shared commute route. Freight only has an outbound leg.
+            countCells(trip.route, trip.type != 3 && (trip.flags & 1) ? 2ull * trip.count : trip.count);
+            if (trip.type != 3 && !(trip.flags & 1)) countCells(trip.routeReversed, trip.count);
+            if (usesTruck) trucks += trip.count;
+        }
+    }
+    // These are the game's round totals, which are still accumulating while sources are being searched.
+    const float freightMinutes = freightCount_ ? freightLenSum_ / float(freightCount_) : 0.0f;
+    std::fprintf(out, "truckload %s: car_cells=%llu truck_cells=%llu trucks=%llu freight_minutes=%.3f freight_trips=%u weight=%g\n",
+                 label, static_cast<unsigned long long>(carCells), static_cast<unsigned long long>(truckCells),
+                 static_cast<unsigned long long>(trucks), freightMinutes, freightCount_, truckWeight_);
+}
+
 cSC4TrafficSimulator::ModeSplit cSC4TrafficSimulator::CommuteModeSplit() const {
     ModeSplit out;
     if (!host_) return out;
@@ -3586,14 +3628,15 @@ void cSC4TrafficSimulator::ApplyRoute(const std::vector<std::uint8_t>& route, st
             if (const NetworkInfo* info = GetNetworkInfo(kNetworkOfType[t], rec.x, rec.z); info && tunables_.travelTypeEnabled[std::size_t(t)]) {
                 float& vol = own ? own->Cars(kNetworkOfType[t], rec.x, rec.z)
                                  : volume_[std::size_t(kNetworkOfType[t])]->GetGridData()[std::size_t(rec.x)][std::size_t(rec.z)];
-                vol += q;
-                if (mode == 2) vol += q;
+                const float load = t == kTruckTravelType ? q * truckWeight_ : q;
+                vol += load;
+                if (mode == 2) vol += load;
                 const auto bridge = info->highway == HighwayCell::Bridge ? bridges_.find(CellKey(rec.x, rec.z)) : bridges_.end();
                 if (bridge != bridges_.end())   // port: its level too (a route with no known side here: both)
                     for (int a = 0; a < 2; ++a) {
                         if (e >= 0 && a != (e & 1)) continue;
                         float& level = own ? own->Cars(PathGraph::kLevelSums + a, rec.x, rec.z) : bridge->second[std::size_t(a)].volume;
-                        level += mode == 2 ? q + q : q;
+                        level += mode == 2 ? load + load : load;
                     }
             }
             // 2. transit switch: its load and fee, unless the route passes under it by subway
