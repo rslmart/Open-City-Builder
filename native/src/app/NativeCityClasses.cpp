@@ -87,7 +87,11 @@ cIGZSerializable* CreateCityClass(std::uint32_t classId) {
         case 0x49b9e604: return Counted(new cSC4SimGrid<std::uint16_t>());
         case 0x49b9e605: return Counted(new cSC4SimGrid<std::int16_t>());
         case 0x49b9e606: return Counted(new cSC4SimGrid<std::uint32_t>());
+        case 0x49b9e607: return Counted(new cSC4SimGrid<std::int32_t>());
+        case 0x49b9e608: return Counted(new cSC4SimGrid<std::uint64_t>());
+        case 0x49b9e609: return Counted(new cSC4SimGrid<std::int64_t>());
         case 0x49b9e60a: return Counted(new cSC4SimGrid<float>());
+        case 0x49b9e60b: return Counted(new cSC4SimGrid<double>());
 
         // ---- plain classes ------------------------------------------------------------------------------------------------
         case 0x0990c38a:
