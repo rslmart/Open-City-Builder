@@ -675,6 +675,7 @@ bool cSC4RegionalCity::DoMessage(cIGZMessage2* message) {
         if (connectionsChanged_) TreatAllIncomingConnectionsAsNew();
     }
     CreateSymmetricConnections();
+    connectionsChanged_ = false;
     return true;
 }
 
