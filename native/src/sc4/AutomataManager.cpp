@@ -686,6 +686,7 @@ IAutomataAutomaton* cSC4AutomataManager::CreateAutomatonInternal(std::uint32_t g
     // create that is not forced (flags >= 0) and not the top priority (spawn < 0xff) is refused.
     if (maxCount_ < automata_.size() && !AdjustCountForAutomaton(spawn) && static_cast<std::int8_t>(flags) >= 0 &&
         spawn != 0xff) {
+        ++refusedAtMaximum_;
         if (std::getenv("SC4_CREATEDEBUG"))
             std::fprintf(stderr, "automata: create group 0x%x refused: %zu automata over the maximum %d\n", group, automata_.size(), maxCount_);
         return nullptr;

@@ -47,6 +47,7 @@ bool NativeSetOldCity(bool foundedWithoutSlider);
 bool NativeCountLowerOn();   // Realistic City's setting realistic.countlower (sc4/TrafficSimulator.h CountLowerJobs)
 float NativeParkingMinutes();   // its setting realistic.parking=MINUTES (sc4/Parking.h); 0: none
 int NativeSpareLimit();      // Realistic City's setting realistic.sparelimit, percent (sc4/Lot.h ILotHost::SpareLimit)
+float NativeSlowCarFloor();   // its settings realistic.slowcars and realistic.slowfloor: the least share of its speed a car keeps; < 0: not slowed
 // Its further rules for those homes, each on unless its setting is 0, and only with a spare limit above 0
 enum SpareRule : unsigned { kSecondSearch = 1, kFailedFirst = 2, kUnnumbered = 4 };
 unsigned NativeSpareRules();

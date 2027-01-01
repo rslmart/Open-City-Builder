@@ -1034,6 +1034,7 @@ bool cSC4TrafficAutomataManager::SpawnOnEdge(ITrafficNetworkMapOccupant* occupan
         if (lo <= wanted) cars = hi < wanted ? hi : wanted;
         traffic->SetDesiredNumCars(static_cast<std::uint8_t>(cars));
     }
+    if (pathType == defaultPathType_) ++spawned_;
     return true;
 }
 
@@ -1109,6 +1110,7 @@ void cSC4TrafficAutomataManager::RecallAutomatonFromNetwork(TrafficTileInfo* til
     if (candidates.empty()) return;
     const std::uint32_t pick = Random().RandomUint32Uniform(static_cast<std::uint32_t>(candidates.size()));
     candidates[pick]->Remove(false);
+    if (pathType == defaultPathType_) ++recalled_;
 }
 
 bool cSC4TrafficAutomataManager::IsOffscreenEntryEdge(TrafficTileInfo* tile, int cellX, int cellZ,

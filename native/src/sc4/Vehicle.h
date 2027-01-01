@@ -220,7 +220,18 @@ public:
     virtual bool IsLotAtCell(int cellX, int cellZ) { (void)cellX; (void)cellZ; return false; }
     // the lot's building (lot slot 0xc0), as an occupant, is in `group` (the HandleExitNetwork overrides)
     virtual bool IsLotBuildingInGroup(void* lot, std::uint32_t group) { (void)lot; (void)group; return false; }
+    // port (mod "realistic"): the share of its speed a passing car keeps on a road piece, and whether the piece's cell was loaded above
+    // 1.5 times in the last whole traffic round (what the lab's `slowcars` counts). 1 and false with the mod off.
+    virtual float PassingCarShare(ITrafficAutomatonOccupant* piece, bool& jammed) { (void)piece; jammed = false; return 1.0f; }
 };
+
+// port (mod "realistic"): the steps of passing cars on cells loaded above 1.5 times, for the lab's `slowcars`: the ground covered and what
+// their own speed would have covered, since the last report.
+struct PassingCarSteps {
+    double driven = 0.0, full = 0.0;
+    std::uint64_t steps = 0;
+};
+PassingCarSteps& JammedPassingCarSteps();
 
 // The process-wide vehicle host (installed by the game / the test). Null degrades to the no-manager behaviour.
 IVehicleHost* VehicleHost();
@@ -308,6 +319,10 @@ public:
     void Check2DIntersection(float x0, float z0, float x1, float z1, const cS3DVector3& centre, float radius,
                              cS3DVector3& out, float& best) const;             // @ 0x1000e1592
 
+    // port: an ordinary passing car, truck or bus (IsSpawnedRoadTraffic, and of one of those three classes: no emergency, mission,
+    // special or rail vehicle). Decided by what is in a save, so also after loading one.
+    bool IsPassingCar();
+
     // ---- accessors for the tests and the neighbours ----
     IVehicleHost* VehicleHostPtr() const { return vehicleHost_; }
     void SetDriveOccupant(ITrafficAutomatonOccupant* occupant);
@@ -333,6 +348,8 @@ protected:
     void MarkGap(const cS3DVector3& end);                                    // port, for the pictures' rows: a trip from there was a jump?
     void NormalizeLoadedSpeed();                                             // port choice (not in the original), from DoPathTick
     bool loadedSpeedChecked_ = false;                                        // port choice: a loaded vehicle's speed was looked at
+    float passingShare_ = -1.0f;                                             // port: PassingCarShare of the piece it is on (< 0: not asked)
+    bool passingJam_ = false;                                                // port: and its `jammed`
     IVehicleHost* vehicleHost_ = nullptr;                                    // port seam (not in the original)
     float headlightTimer_ = 0.0f;                                            // +0x398
     IAutomatonModel* headlights_[2] = {nullptr, nullptr};                    // +0x3a0 / +0x3a8

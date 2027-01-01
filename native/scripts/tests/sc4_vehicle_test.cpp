@@ -442,6 +442,16 @@ struct FakeVehicleHost final : IVehicleHost {
     bool IsLotAtCell(int cellX, int cellZ) override { return lotAt(cellX, cellZ); }
     bool IsLotBuildingInGroup(void* lot, std::uint32_t group) override { return lot && group == lotGroup; }
     cSC4Automaton* CollidingAutomaton(cSC4Automaton*, float) override { return nullptr; }
+    // the passing cars (mod "realistic"): off, the host's own answer
+    bool slowOn = false, jam = false;
+    float share = 1.0f;
+    int shareAsks = 0;
+    float PassingCarShare(ITrafficAutomatonOccupant* piece, bool& jammed) override {
+        if (!slowOn) return IVehicleHost::PassingCarShare(piece, jammed);
+        ++shareAsks;
+        jammed = jam;
+        return share;
+    }
     void ResetEffects() {
         for (FakeEffect* effect : effects) delete effect;
         effects.clear();
@@ -2718,6 +2728,167 @@ void TestPedestrian() {
     SetAutomatonHost(nullptr);
 }
 
+// ---- passing cars slow down where the road is full (mod "realistic") -------------------------------------------------
+struct ArrivalCounter final : cIGZMessageTarget2 {
+    int arrivals = 0, refs = 1;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
+    std::uint32_t Release() override { return static_cast<std::uint32_t>(--refs); }
+    bool DoMessage(cIGZMessage2* message) override {
+        auto* standard = dynamic_cast<cIGZMessage2Standard*>(message);
+        if (standard && standard->GetData2() == kAutomataEventDestinationReached) ++arrivals;
+        return true;
+    }
+};
+
+void TestPassingCarsSlowDown() {
+    World world;
+    world.vehicleHost.tuning.defaultSpeedMin = world.vehicleHost.tuning.defaultSpeedMax = 36;   // the loaded car keeps its speed
+    constexpr float kSpeed = 36.0f / 3600.0f;
+    cSC4PathInfo* info = MakePathInfo();
+    const std::uint32_t key = AddPath(info, 1, 0, 2, {Vec(0, 0, 0), Vec(0, 0, 4)});
+    FakeOccupant* piece = MakeOccupant(info);
+    FakeOccupant* next = MakeOccupant(info);
+    // as the traffic counts put a car on the road: a road layer, self controlling, at the start of a piece
+    const auto put = [&](cSC4Vehicle* car, std::uint32_t layer) {
+        car->Init();
+        car->SetRadius(1.0f);
+        car->SetAutomataFlag(kAutomataFlagSelfControlling, true);
+        car->SetPopulateLayer(layer);
+        car->SetDefaultSpeed(kSpeed);
+        car->SetSpeed(kSpeed, 0.0f);
+        CHECK(car->StartTrip(piece, key, false));
+        car->SetPathPos(Vec(0, 0, 0));
+    };
+    // one step through the virtual call: how far along the path it went
+    const auto drive = [](cSC4TrafficAutomaton* automaton, cSC4Vehicle* car) {
+        const float before = car->GetPathPos().z;
+        automaton->DoPathTick(100.0f);
+        return car->GetPathPos().z - before;
+    };
+    const auto done = [](cSC4Vehicle* car) {
+        car->Shutdown();
+        car->Release();
+    };
+
+    // the mod off: a passing car and a response car take the same step, to the bit
+    cSC4Vehicle* off = MakeVehicle(world);
+    put(off, 1);
+    const float full = drive(off, off);
+    CHECK(full > 0.5f && off->IsPassingCar());
+    cSC4Vehicle* response = MakeVehicle(world);
+    response->SetAutomataFlag(kAutomataFlagPlayerDrive, true);
+    put(response, 7);
+    CHECK(!response->IsPassingCar() && drive(response, response) == full);
+    done(off);
+    done(response);
+
+    // 1. the step is the host's share of the full one, asked once a piece; the saved speed stays
+    world.vehicleHost.slowOn = world.vehicleHost.jam = true;
+    JammedPassingCarSteps() = {};
+    for (const float share : {0.87f, 0.57f, 0.29f, 0.15f}) {
+        world.vehicleHost.share = share;
+        cSC4Vehicle* car = MakeVehicle(world);
+        put(car, 1);
+        const int asks = world.vehicleHost.shareAsks;
+        CHECK_NEAR(drive(car, car), full * share);
+        CHECK_NEAR(drive(car, car), full * share);
+        CHECK(world.vehicleHost.shareAsks == asks + 1 && car->GetCurrentSpeed() == kSpeed);
+        done(car);
+    }
+    const PassingCarSteps& counted = JammedPassingCarSteps();
+    CHECK(counted.steps == 8);
+    CHECK_NEAR(counted.driven, full * 2.0f * (0.87f + 0.57f + 0.29f + 0.15f));
+    CHECK_NEAR(counted.full, full * 8.0f);
+
+    // 2. the car behind takes the leader's speed, which is not the slowed one: slowed once
+    world.vehicleHost.share = 0.29f;
+    cSC4Vehicle* leader = MakeVehicle(world);
+    put(leader, 2);
+    const cS3DVector3 ahead = Vec(0, 0, 12), heading = Vec(0, 0, 1);
+    leader->SetPosition(&ahead.x);
+    leader->SetOrientation(&heading.x);
+    cSC4Vehicle* follower = MakeVehicle(world);
+    put(follower, 3);
+    follower->SetLeader(leader);
+    CHECK(follower->GetSafeDistance() < 16.0f);
+    CHECK_NEAR(drive(follower, follower), full * 0.29f);
+    CHECK(follower->GetCurrentSpeed() == kSpeed);
+    follower->SetLeader(nullptr);
+    done(follower);
+    done(leader);
+
+    // 3. a slow car reaches the end of its piece once, and goes on with the next piece's share
+    ArrivalCounter arrivals;
+    world.vehicleHost.share = 0.57f;
+    cSC4Vehicle* car = MakeVehicle(world);
+    put(car, 7);
+    car->AddCallback(&arrivals);
+    for (int tick = 0; tick < 100 && !car->GetReachedDestination(); ++tick) car->DoPathTick(100.0f);
+    CHECK(car->GetReachedDestination() && arrivals.arrivals == 1);
+    car->SetAutomataFlag(kAutomataFlagReachedDestination, false);
+    world.vehicleHost.share = 0.87f;
+    car->SetPath(next, key, nullptr, false);
+    car->SetPathPos(Vec(0, 0, 0));
+    CHECK_NEAR(drive(car, car), full * 0.87f);
+    CHECK(arrivals.arrivals == 1);
+    car->RemoveCallback(&arrivals);
+
+    // 5. saved in a jam: the saved speed is the car's own, so with the mod off it takes a full step; with it on it is told apart
+    // again and slowed
+    world.vehicleHost.share = 0.29f;
+    PortMemoryOStream out;
+    CHECK(car->Write(out));
+    done(car);
+    for (const bool on : {false, true}) {
+        world.vehicleHost.slowOn = on;
+        PortMemoryIStream in(out.bytes().data(), out.bytes().size());
+        cSC4Vehicle* loaded = MakeVehicle(world);
+        CHECK(loaded->Read(in));
+        loaded->Init();
+        CHECK(loaded->IsPassingCar() && loaded->GetCurrentSpeed() == kSpeed);
+        CHECK(loaded->StartTrip(piece, key, false));
+        loaded->SetPathPos(Vec(0, 0, 0));
+        CHECK_NEAR(drive(loaded, loaded), on ? full * 0.29f : full);
+        done(loaded);
+    }
+
+    // 4. at full speed with the mod on: a fire engine, a special route, a response car (layer 7), a dispatch, a train's layer
+    const int asks = world.vehicleHost.shareAsks;
+    FakeEmergencyHost emergencyHost;
+    FakeFireHost fire;
+    auto* engine = new cSC4FireTruck(&world.host, &world.automatonHost, nullptr, &emergencyHost, &fire);
+    engine->AddRef();
+    put(engine, 1);
+    CHECK_NEAR(drive(engine, engine), full);
+    done(engine);
+    const std::function<void(cSC4Vehicle*)> others[] = {
+        [](cSC4Vehicle* v) { v->SetSpecialRouteFlag(true); },
+        [](cSC4Vehicle* v) { v->SetAutomataFlag(kAutomataFlagPlayerDrive, true); },
+        [](cSC4Vehicle* v) { v->SetPriority(0xff); },
+        [](cSC4Vehicle* v) { v->SetPopulateLayer(4); }};
+    for (const auto& mark : others) {
+        cSC4Vehicle* other = MakeVehicle(world);
+        put(other, 7);
+        mark(other);
+        CHECK_NEAR(drive(other, other), full);
+        done(other);
+    }
+    CHECK(world.vehicleHost.shareAsks == asks);
+    auto* bus = new cSC4Bus(&world.host, &world.automatonHost);   // a bus is passing traffic
+    bus->AddRef();
+    put(bus, 1);
+    CHECK_NEAR(drive(bus, bus), full * 0.29f);
+    done(bus);
+
+    JammedPassingCarSteps() = {};
+    piece->Release();
+    next->Release();
+    delete piece;
+    delete next;
+    info->Release();
+}
+
 int main() {
     TestConstructionAndQueries();
     TestGeometry();
@@ -2742,6 +2913,7 @@ int main() {
     TestLongTrainShortTrack();
     TestTrainPlayerDrive();
     TestMayorLimo();
+    TestPassingCarsSlowDown();
     for (auto& cleanup : FakeCleanups()) cleanup();
 
     if (failures == 0) {

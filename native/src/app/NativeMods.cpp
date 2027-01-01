@@ -878,6 +878,13 @@ float NativeParkingMinutes() {   // realistic.parking=MINUTES, likewise: the who
                                                              : static_cast<float>(std::max(setting->second, 0.0));
     return std::isfinite(minutes) ? minutes : 0.0f;   // inf x 0 would be no number
 }
+float NativeSlowCarFloor() {   // realistic.slowcars=0 and realistic.slowfloor=PERCENT, likewise: 15 when not given
+    if (!BuiltinModOn("realistic")) return -1.0f;
+    const auto& amounts = gCachedChoices.amounts;
+    if (const auto on = amounts.find("realistic.slowcars"); on != amounts.end() && on->second == 0) return -1.0f;
+    const auto floor = amounts.find("realistic.slowfloor");
+    return floor == amounts.end() ? 0.15f : static_cast<float>(std::clamp(floor->second, 0.0, 100.0) / 100.0);
+}
 int NativeSpareLimit() {   // realistic.sparelimit=PERCENT, likewise: 25 when not given, 0 for the game's rule; asked for every lot
     if (gSpareLimit >= 0) return gSpareLimit;
     if (!BuiltinModOn("realistic")) return gSpareLimit = 0;

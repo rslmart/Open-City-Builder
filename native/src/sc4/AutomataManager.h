@@ -74,6 +74,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "gz/StreamOps.h"   // cS3DVector3
@@ -802,6 +803,8 @@ public:
     int MinZoom() const { return minZoom_; }
     std::uint32_t RefCount() const { return refCount_; }
     const std::list<IAutomataAutomaton*>& Automata() const { return automata_; }
+    // port, for the lab's `slowcars`: creations refused at the maximum since the last call
+    std::uint32_t TakeRefusedAtMaximum() { return std::exchange(refusedAtMaximum_, 0u); }
     const std::map<std::uint32_t, std::vector<std::uint32_t>>& ExemplarDataMap() const { return exemplarDataMap_; }
     const std::unordered_map<std::uint32_t, std::unordered_set<IAutomataAutomaton*>>& TrackedGroupInstances() const {
         return trackedGroups_;
@@ -831,6 +834,7 @@ private:
 
     std::uint32_t maxCount_ = 0;             // +0x4c
     std::uint32_t maxCountLimit_ = 0;        // +0x50
+    std::uint32_t refusedAtMaximum_ = 0;     // port: TakeRefusedAtMaximum
     std::uint32_t loadedMaxCount_ = 0;       // port
     bool postCityInitPending_ = false;       // +0x20
     bool initialized_ = false;               // +0x44

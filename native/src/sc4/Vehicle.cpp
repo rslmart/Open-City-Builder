@@ -18,6 +18,8 @@
 #include "sc4/GeometryUtilities.h"
 #include "sc4/PathInfo.h"
 #include "sc4/SimStreamOps.h"
+#include "sc4/SpecialVehicles.h"   // kBusGZCLSID
+#include "sc4/TrailerVehicle.h"    // kTrailerVehicleGZCLSID
 
 namespace sc4 {
 
@@ -371,7 +373,15 @@ void TraceDrivenSpeed(float meters, float milliseconds, float modifier, float ma
     sumMeters = sumMs = peak = 0.0;
     steps = 0;
 }
+PassingCarSteps g_jammedSteps;
 }  // namespace
+
+PassingCarSteps& JammedPassingCarSteps() { return g_jammedSteps; }
+
+bool cSC4Vehicle::IsPassingCar() {
+    const std::uint32_t id = GetGZCLSID();
+    return (id == kVehicleIID || id == kBusGZCLSID || id == kTrailerVehicleGZCLSID) && IsSpawnedRoadTraffic(*this, PopulateLayer());
+}
 
 bool cSC4Vehicle::DoPathTick(float milliseconds) {
     if (IsSavedFlagSet() && !loadedSpeedChecked_) NormalizeLoadedSpeed();   // port choice, see the function
@@ -380,6 +390,14 @@ bool cSC4Vehicle::DoPathTick(float milliseconds) {
     const float modifier = GetSpeedModifier();
     if (!GetSpecialRouteFlag() || Route().size() != 0 || !CheckAutomataFlag(kTrafficFlagStopped)) {
         float distance = speed * modifier * milliseconds;
+        // port (mod "realistic"): a passing car takes a shorter step on a full road. Only the step: the speed is saved and copied by
+        // the car behind, which would then be slowed twice. Asked once a piece (SetPath).
+        const float full = distance;
+        const bool passing = networkOccupant_ && vehicleHost_ && IsPassingCar();
+        if (passing) {
+            if (passingShare_ < 0.0f) passingShare_ = vehicleHost_->PassingCarShare(networkOccupant_, passingJam_);
+            distance *= passingShare_;
+        }
         UpdateCollision();
         const float safe = GetSafeDistance();
         if (safe < 16.0f && leader_) {
@@ -387,6 +405,11 @@ bool cSC4Vehicle::DoPathTick(float milliseconds) {
             SetSpeed(leaderSpeed, 0.5f);
         }
         const float step = safe <= distance ? safe : distance;
+        if (passing && passingJam_ && full > 0.0f) {
+            g_jammedSteps.driven += step > 0.0f ? step : 0.0f;
+            g_jammedSteps.full += full;
+            ++g_jammedSteps.steps;
+        }
         {
             static const bool trace = std::getenv("SC4_TRAFFICSPEED") != nullptr;
             static const char* fast = std::getenv("SC4_TRAFFICFAST");   // km/h: print each step driven faster than this
@@ -627,6 +650,7 @@ void cSC4Vehicle::SetPath(ITrafficAutomatonOccupant* occupant, std::uint32_t pat
     if (old) old->AddRef();
     const std::uint32_t oldKey = GetPathKey();
     if (networkOccupant_ != occupant) {
+        passingShare_ = -1.0f;   // port: another piece, asked at the next step
         if (occupant) occupant->AddRef();
         ITrafficAutomatonOccupant* replaced = networkOccupant_;
         networkOccupant_ = occupant;

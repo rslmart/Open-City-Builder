@@ -11,6 +11,7 @@
 #include <map>
 #include <vector>
 
+#include "sc4/Automaton.h"
 #include "sc4/SCPropertyHelp.h"
 
 namespace sc4 {
@@ -170,8 +171,8 @@ void cSC4VehicleManager::HandleFundsChanged() {
 
 // Port: a city saved under a higher limit (mod "busierstreets", a plug-in) keeps its cars for years, as road traffic (layer 7) only
 // leaves at a dead end or out of view. The surplus over today's limit, without the detail option's factor, leaves here, spread over
-// the cells. Only road traffic the manager spawned goes (layers 1, 2, 3 and 7, flag 2; the flags are RecallAutomatonFromNetwork's, a
-// route and "stays out of view"): no train, dispatched or driven vehicle, trailer, or car with a street sim.
+// the cells. Only road traffic the manager spawned goes (IsSpawnedRoadTraffic; it leaves at a dead end or out of view): no train,
+// dispatched or driven vehicle, trailer, or car with a street sim.
 // Known limit: a save made with the detail option at Medium or Low holds the lowered limit, so a surplus in it can go unseen.
 void cSC4VehicleManager::HandlePostCityInit() {
     cSC4TrafficAutomataManager::HandlePostCityInit();
@@ -182,7 +183,7 @@ void cSC4VehicleManager::HandlePostCityInit() {
     for (IAutomataAutomaton* automaton : Automata()) {
         const ITrafficAutomataAutomaton* traffic = host->AsTrafficAutomaton(automaton);
         const std::uint32_t layer = traffic ? traffic->PopulateLayer() : 0;
-        if ((layer - 1u > 2u && layer != 7) || !automaton->CheckAutomataFlag(2) || automaton->CheckAutomataFlag(0x22100c0) || automaton->GetPriority() == 0xff) continue;
+        if (!IsSpawnedRoadTraffic(*automaton, layer)) continue;
         float at[3];
         std::pair<int, int> cell;
         automaton->GetPosition(at);

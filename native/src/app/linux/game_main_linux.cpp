@@ -3904,6 +3904,10 @@ int RunScenario(const std::string& path) {
             std::string label;
             words >> label;
             native::NativeModeSplitReport(label.c_str());
+        } else if (command == "slowcars") {   // slowcars [LABEL]: passing cars, their steps in jams, new / removed / refused
+            std::string label = "-";
+            words >> label;
+            native::NativeSlowCarsReport(label.c_str());
         } else if (command == "parkcount") {   // parkcount [LABEL]: routed commuters by job density and arrival mode (read-only)
             std::string label = "-";
             words >> label;

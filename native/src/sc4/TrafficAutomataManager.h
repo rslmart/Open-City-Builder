@@ -51,6 +51,7 @@
 #include <cstdint>
 #include <deque>
 #include <list>
+#include <utility>
 #include <vector>
 
 #include "rz/cRZAutoRefCount.h"
@@ -268,6 +269,10 @@ public:
     bool Write(cIGZOStream& stream) const override;                                    // 0x140 @ 0x100116078
     bool Read(cIGZIStream& stream) override;                                           // 0x148 @ 0x1001161b4
     bool IsAutomatonOnscreen(IAutomataAutomaton* automaton) override;                  // 0x178 @ 0x1001159fc
+    // port, for the lab's `slowcars`: automata of the default path type put on an edge, and taken away from a crowded piece, since the
+    // last call
+    std::uint32_t TakeSpawned() { return std::exchange(spawned_, 0u); }
+    std::uint32_t TakeRecalled() { return std::exchange(recalled_, 0u); }
     bool HandleRemoveNetworkOccupant(IAutomataNetworkOccupant* occupant) override;     // 0x1d0 @ 0x100111ee2
     bool HandleNewBuilding(IAutomataBuildingOccupant* building) override;              // 0x1d8 @ 0x10011206a
     bool HandleRemoveOccupant(IAutomataOccupant* occupant) override;                   // 0x1e8 @ 0x100112074
@@ -360,6 +365,7 @@ protected:
     ITrafficSimulatorApi* trafficSimulator_ = nullptr;     // +0xb08 counted
     std::uint32_t defaultPathType_ = 0;                    // +0xb10
     std::uint32_t defaultNetworkType_ = 0;                 // +0xb14
+    std::uint32_t spawned_ = 0, recalled_ = 0;             // port: TakeSpawned / TakeRecalled
     std::list<tTrafficLayerUpdate> layerUpdates_;           // +0xb18 (original std::list, node +0x10/+0x14)
     std::list<tTrafficLayerUpdate>::iterator currentLayer_ = layerUpdates_.end();   // +0xb30
     bool currentLayerValid_ = false;                       // the original's +0xb30 == null test
