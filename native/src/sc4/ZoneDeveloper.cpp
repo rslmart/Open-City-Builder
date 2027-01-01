@@ -1717,9 +1717,9 @@ void cSC4ZoneDeveloper::DetermineLotSize(const SC4Rect<int>& rect) {
             }
         }
         if (minCapacity != INT_MAX && bestDev->DesirabilityMap()) {
-            const int tract = bestDev->DesirabilityMap()->TractSize();   // vslot 0x58
+            const int shift = bestDev->DesirabilityMap()->TractShift();   // vslot 0x58
             const int average = (minCapacity + maxCapacity) / 2;
-            const int square = (1 << tract) << tract;
+            const int square = (1 << shift) << shift;
             const int difference =
                 static_cast<int>(static_cast<float>(average) *
                                  (static_cast<float>(square) /
