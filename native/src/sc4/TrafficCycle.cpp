@@ -64,6 +64,7 @@ constexpr int kSideX[4] = {-1, 0, 1, 0}, kSideZ[4] = {0, -1, 0, 1};
 constexpr std::uint32_t kNetworkFlagNoTraffic = 0x200000, kNetworkFlagBridge = 0x40000;
 constexpr std::uint32_t kLotStrategyBucket = 0x691c863c, kLotStrategyDraw = 0x4a611773;
 constexpr std::uint32_t kOrdinanceCarpool = 0xa2bf1ddc;
+bool HasCommuteRoute(const cSC4TripData& trip);
 
 bool Debug() {
     static const bool on = std::getenv("SC4_TRAFFICDEBUG") != nullptr;
@@ -412,6 +413,455 @@ private:
     std::unordered_map<std::uint32_t, std::uint8_t> gone_;    // bits of the job map this home no longer sees
 };
 
+// ---- port: shoppers (mod "realistic", realistic.shoppers; kit verb shopprobe) ------------------------------------------------
+
+// The city as a search for a shop sees it. Shops are the lots with commercial service workers (CS$ 0x3110, CS$$ 0x3120, CS$$$ 0x3130;
+// offices are 0x3320 and 0x3330); a centre is a shop in the `centrePercent` of the 8x8 blocks with the most shop workers. A search
+// changes nothing of the city: no job or fee is taken, no car is placed, and it ends in no neighbour city.
+struct cSC4TrafficSimulator::ShopMap final : PathGraph {
+    static constexpr int kCentrePercent = 10;
+    struct Shop { SC4RectInt32 rect; std::uint32_t jobs; };
+    DestinationMap map;   // bit 0: a shop, bit 1: a shop of a centre
+    cSC4PathFinder there{this}, back{this};   // their own: their nodes are not the day's work
+    std::vector<Shop> shops;
+    std::uint64_t shopJobs = 0, centreJobs = 0, blocks = 0, centres = 0;
+
+    explicit ShopMap(cSC4TrafficSimulator& sim) : PathGraph(sim) {
+        for (cSC4PathFinder* finder : {&there, &back}) {
+            finder->Init();
+            finder->SetBatch(true);   // no clock read, no trace note
+        }
+    }
+    bool TakesTrips() override { return false; }
+    std::uint8_t DestinationByte(int x, int z) override { return InCity(x, z) ? map[std::size_t(x + 1)][std::size_t(z + 1)] : 0; }
+    const DestinationMap* Destinations() override { return &map; }
+    void SetDestinationByte(int, int, std::uint8_t) override {}
+    std::uint32_t FreeDestinations(int) override { return 1; }
+    void DecrementFreeDestinations(int) override {}
+    std::uint32_t MaxTripCapacity(cISCPropertyHolder*, std::uint32_t) override { return 1u << 30; }
+    std::uint32_t UsedTripCapacity(cISCPropertyHolder*, std::uint32_t) override { return 0; }
+    cISCPropertyHolder* NeighborPool(int, int, int) override { return nullptr; }   // shops in the city only
+    bool LotAtCell(int x, int z, SC4RectInt32& rect, cISCPropertyHolder*& holder) override {
+        holder = nullptr;
+        return InCity(x, z) && s_.host_->LotRectAt(x, z, rect, holder);
+    }
+    SC4RectInt32 LotRect(int x, int z) {   // the lot on a cell, else the cell; after PrepareLotLookup
+        SC4RectInt32 rect{x, z, x, z};
+        cISCPropertyHolder* holder = nullptr;
+        LotAtCell(x, z, rect, holder);
+        return rect;
+    }
+    static std::pair<int, int> Block(const SC4RectInt32& r, int size) { return {(r.z0 + r.z1) / 2 / size, (r.x0 + r.x1) / 2 / size}; }
+
+    void List(const std::vector<std::unique_ptr<ITrafficLot>>& lots, int centrePercent) {
+        map.Assign(std::size_t(s_.cellsX_) + 2, std::size_t(s_.cellsZ_) + 2);
+        shops.clear();
+        shopJobs = centreJobs = 0;
+        std::map<std::pair<int, int>, std::uint32_t> workers;   // shop workers by 8x8 block (z, x)
+        std::vector<std::map<std::uint32_t, std::uint16_t>> people;
+        for (const auto& lot : lots) {
+            std::uint32_t jobs = 0;
+            lot->Populations(people);
+            for (const auto& group : people)
+                for (const auto& [type, count] : group)
+                    if (type == 0x3110 || type == 0x3120 || type == 0x3130) jobs += count;
+            if (!jobs) continue;
+            SC4RectInt32 rect;
+            lot->OccupiedRect(rect);
+            shops.push_back({rect, jobs});
+            workers[Block(rect, 8)] += jobs;
+            shopJobs += jobs;
+        }
+        std::vector<std::pair<std::uint32_t, std::pair<int, int>>> busiest;
+        for (const auto& [block, jobs] : workers) busiest.push_back({jobs, block});
+        std::stable_sort(busiest.begin(), busiest.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        busiest.resize((busiest.size() * std::size_t(std::clamp(centrePercent, 1, 100)) + 99) / 100);
+        std::set<std::pair<int, int>> central;
+        for (const auto& [jobs, block] : busiest) central.insert(block), centreJobs += jobs;
+        blocks = workers.size();
+        centres = central.size();
+        for (const Shop& shop : shops) {
+            const std::uint8_t bits = central.count(Block(shop.rect, 8)) ? 3 : 1;
+            for (int x = shop.rect.x0; x <= shop.rect.x1; ++x)
+                for (int z = shop.rect.z0; z <= shop.rect.z1; ++z)
+                    if (InCity(x, z)) map.Set(std::size_t(x + 1), std::size_t(z + 1), bits);
+        }
+    }
+    // By car, as a commuter of the home would search (the commute limit and parking in force); goal 0: the nearest shop, 1: the
+    // nearest centre.
+    bool Search(const SC4RectInt32& home, int goal, cSC4TripData& trip) {
+        trip.count = 1;
+        const Finders finders{*this, there, back};
+        s_.SetupTripFor(finders, home, trip, false);
+        there.ClearAllDestinationFlags();
+        there.SetDestinationFlag(std::uint8_t(1u << goal));
+        there.SetTravelTypeMasks(0x2, 0x2);
+        there.SetStartingCostArray(nullptr);
+        return s_.PerformPathSearch(finders, home, trip) != 0;
+    }
+};
+
+// Every home keeps a way by car to the nearest shop and one to the nearest centre (T1_SHOP3_PLAN.md). The table holds the shoppers
+// of all homes' ways on every road cell; step 0 puts it on the roads, and in step 18 one group of homes a round searches anew.
+struct cSC4TrafficSimulator::Shopping {
+    struct Way {
+        bool found = false, oneRoad = false;   // oneRoad: the same route both ways
+        int x = 0, z = 0;                      // the shop's cell
+        std::uint32_t trips = 0;               // what the table holds of this way
+        SC4RectInt32 shop{};                   // the lot on that cell at the search: where the way back starts
+        std::vector<std::uint8_t> there, back;
+    };
+    struct Home {
+        SC4RectInt32 rect{};
+        std::array<Way, 2> ways{};             // to the nearest shop and the nearest centre
+        std::uint32_t trips = 0, round = 0;    // the number it was last set to; the round of its search
+        bool oneWay = false;                   // the nearest shop is in a centre: the first way serves both goals
+        bool again = false, gone = false;      // a way was dropped; the lot left
+    };
+    struct Cell {   // the shoppers on one road cell
+        std::array<std::array<std::uint32_t, 16>, 2> sides{};   // morning and evening, 4 * side in + side out
+        std::array<std::uint32_t, 3> unknown{};                 // a side not known: bridge level 0, level 1, both
+        bool operator==(const Cell&) const = default;
+    };
+    struct Table {
+        std::vector<std::uint32_t> at;   // by x * depth + z: 1 + the place in cells; 0: none
+        std::vector<Cell> cells;
+        Cell Get(std::size_t i) const { return i < at.size() && at[i] ? cells[at[i] - 1] : Cell{}; }
+    };
+    struct Cost {   // for the lab report, since the last one
+        std::uint64_t rounds = 0, searches = 0, checked = 0, dropped = 0;
+        double searchMs = 0, tableMs = 0, putMs = 0, listMs = 0, afterLoadMs = 0;
+    };
+
+    cSC4TrafficSimulator& s;
+    const double perTen;         // trips there and back for ten who drive to work
+    const std::uint32_t groups;
+    ShopMap map;
+    Table table;
+    std::map<std::uint32_t, Home> homes;   // by the CellKey of the lot's corner
+    bool afterLoad = true, second = false, all = false, roadsChanged = false;
+    Cost cost;
+    std::vector<RouteRecord> records;
+
+    Shopping(cSC4TrafficSimulator& sim, double shoppers, int setting)
+        : s(sim), perTen(shoppers), groups(setting > 0 ? std::uint32_t(setting) : sim.cellsX_ <= 256 ? 24 : 4), map(sim) {}
+
+    static double Since(std::chrono::steady_clock::time_point began) {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    }
+    static bool Same(const SC4RectInt32& a, const SC4RectInt32& b) { return a.x0 == b.x0 && a.z0 == b.z0 && a.x1 == b.x1 && a.z1 == b.z1; }
+
+    // One route of `count` shoppers into the table, cell by cell as ApplyRoute puts commuters on the road: mode 0 the way there,
+    // 1 the way back, 2 one route both ways. A count of 0u - n takes n off.
+    void Leg(Table& to, const std::vector<std::uint8_t>& route, const SC4RectInt32& origin, const SC4RectInt32& home, int destX, int destZ,
+             int mode, std::uint32_t count) {
+        if (!ReadRoute(route, records)) return;
+        for (std::size_t i = 0; i < records.size(); ++i) {
+            const RouteRecord& r = records[i];
+            if (r.type > 8 || !map.InCity(r.x, r.z)) continue;
+            const int e = i == 0 ? FirstEntry(r, origin) : r.entry;
+            int o = r.exit;
+            const bool last = i + 1 == records.size();
+            if (last && mode == 1) {
+                o = r.x < home.x0 ? 2 : r.x > home.x1 ? 0 : r.z < home.z0 ? 3 : 1;
+            } else if (last) {
+                const int dx = std::int16_t(destX - r.x), dz = std::int16_t(destZ - r.z);
+                o = std::abs(dx) + std::abs(dz) != 1 ? -1 : dx == -1 ? 0 : dz == -1 ? 1 : dx == 1 ? 2 : 3;
+            }
+            if (r.type == 1) {
+                if (to.at.empty()) to.at.resize(std::size_t(s.cellsX_) * std::size_t(s.cellsZ_));
+                std::uint32_t& place = to.at[std::size_t(r.x) * std::size_t(s.cellsZ_) + std::size_t(r.z)];
+                if (!place) {
+                    to.cells.emplace_back();
+                    place = std::uint32_t(to.cells.size());
+                }
+                Cell& cell = to.cells[place - 1];
+                if (e >= 0 && o >= 0) {
+                    cell.sides[mode == 1][std::size_t(4 * e + o)] += count;
+                    if (mode == 2) cell.sides[1][std::size_t(4 * o + e)] += count;
+                } else {
+                    cell.unknown[std::size_t(e < 0 ? 2 : e & 1)] += mode == 2 ? 2 * count : count;
+                }
+            }
+            if (!last && (e < 0 || o < 0)) return;   // as ApplyRoute: an unknown side mid-route ends the route
+        }
+    }
+    void Change(Table& to, const Home& home, const Way& way, std::uint32_t count) {
+        if (count == 0) return;
+        Leg(to, way.there, home.rect, home.rect, way.x, way.z, way.oneRoad ? 2 : 0, count);
+        if (!way.oneRoad) Leg(to, way.back, way.shop, home.rect, way.x, way.z, 1, count);
+    }
+    // The home's shoppers on (`add`) or off the table.
+    void Change(Table& to, const Home& home, bool add) {
+        for (const Way& way : home.ways) Change(to, home, way, add ? way.trips : 0u - way.trips);
+    }
+
+    // Whole trips without chance: the rest of a trip counts or not by the home's place.
+    std::uint32_t Trips(std::uint32_t drivers, int x, int z) const {
+        const std::uint64_t parts = std::uint64_t(std::llround(double(drivers) * perTen * 65536.0 / 10.0));
+        return std::uint32_t((parts + ((BatchOrder(x, z) >> 8) & 0xffff)) >> 16);
+    }
+    // Half to each goal, the odd one by the home's place; a goal without a way has no trips.
+    static void Share(Home& home) {
+        const std::uint32_t near = home.oneWay ? home.trips : (home.trips + ((BatchOrder(home.rect.x0, home.rect.z0) >> 24) & 1)) / 2;
+        home.ways[0].trips = home.ways[0].found ? near : 0;
+        home.ways[1].trips = home.ways[1].found ? home.trips - near : 0;
+    }
+    void Search(Home& home) {
+        const auto began = std::chrono::steady_clock::now();
+        s.host_->PrepareLotLookup();
+        for (int goal = 0; goal < 2 && !home.oneWay; ++goal) {
+            cSC4TripData trip;
+            ++cost.searches;
+            if (!map.Search(home.rect, goal, trip)) continue;
+            Way& way = home.ways[std::size_t(goal)];
+            way.found = true;
+            way.oneRoad = trip.flags & 1;
+            way.x = trip.sourceX;
+            way.z = trip.sourceZ;
+            way.shop = map.LotRect(way.x, way.z);
+            way.there = std::move(trip.route);
+            if (!way.oneRoad) way.back = std::move(trip.routeReversed);
+            home.oneWay = goal == 0 && (map.DestinationByte(way.x, way.z) & 2);
+        }
+        cost.searchMs += Since(began);
+    }
+
+    // A home finished its commuters' search in step 18, or (`now`) the first step of work after loading.
+    void Passed(ITrafficLot& source, bool now) {
+        const std::list<cSC4TripData>* trips = source.TripList(source.TrafficSource());
+        if (!trips) return;
+        SC4RectInt32 rect;
+        source.OccupiedRect(rect);
+        if (!map.InCity(rect.x0, rect.z0)) return;
+        bool lives = false;
+        std::uint32_t drivers = 0;
+        for (const cSC4TripData& group : *trips) {
+            if ((group.flags & 2) || group.type > 2) continue;   // probes and freight
+            lives = true;
+            if (HasCommuteRoute(group) && (group.extra & 2)) drivers += group.count;
+        }
+        const std::uint32_t key = CellKey(rect.x0, rect.z0);
+        auto at = homes.find(key);
+        if (!lives && at == homes.end()) return;
+        int x = 0, z = 0;
+        source.Location(x, z);
+        if (!source.IsSameLot(s.host_->LotAt(x, z, 0))) return;   // bulldozed since the round began
+        if (at != homes.end() && (at->second.gone || !Same(at->second.rect, rect))) {   // a new building: a new home
+            Change(table, at->second, false);
+            homes.erase(at);
+            at = homes.end();
+        }
+        const std::uint32_t wanted = Trips(drivers, rect.x0, rect.z0);
+        Home* home = at == homes.end() ? nullptr : &at->second;
+        const bool turn = BatchOrder(rect.x0, rect.z0) % groups == s.round_ % groups;
+        if (now || all || turn || (home ? home->again : wanted > 0)) {
+            Home anew;
+            anew.rect = rect;
+            anew.trips = wanted;
+            anew.round = s.round_;
+            if (wanted > 0) Search(anew);
+            Share(anew);
+            const auto began = std::chrono::steady_clock::now();
+            if (home) Change(table, *home, false), homes.erase(at);
+            if (wanted > 0) Change(table, homes.emplace(key, std::move(anew)).first->second, true);
+            cost.tableMs += Since(began);
+        } else if (home && wanted != home->trips && 4 * std::abs(std::int64_t(wanted) - std::int64_t(home->trips)) >= home->trips) {
+            const auto began = std::chrono::steady_clock::now();
+            Change(table, *home, false);   // off by a quarter: the same ways, the new number
+            home->trips = wanted;
+            Share(*home);
+            Change(table, *home, true);
+            cost.tableMs += Since(began);
+        }
+    }
+    void Gone(const SC4RectInt32& rect) {
+        const auto at = homes.find(CellKey(rect.x0, rect.z0));
+        if (at != homes.end() && Same(at->second.rect, rect)) at->second.gone = true;
+    }
+
+    std::vector<std::unique_ptr<ITrafficLot>> List() {
+        std::vector<std::unique_ptr<ITrafficLot>> lots;
+        s.host_->AllLots(lots);
+        map.List(lots, ShopMap::kCentrePercent);
+        return lots;
+    }
+    // The first step of work after loading: every home searches on the roads as they are. As these may be half empty, every home
+    // searches once more in the next step 18 that runs from its beginning (`second`).
+    void AfterLoad() {
+        platform::SimProfileScope profile("traffic shoppers: search after loading");
+        const auto began = std::chrono::steady_clock::now();
+        for (const auto& lot : List()) Passed(*lot, true);
+        afterLoad = false;
+        second = true;
+        roadsChanged = false;
+        cost.afterLoadMs += Since(began);
+        if (platform::SimProfileOn()) platform::SimProfileApart(Since(began));
+    }
+    bool Holds(const std::vector<std::uint8_t>& route) const {
+        int x = 0, z = 0;
+        return s.ConfirmRoute(route) && !s.TurnsAgainstRule(route, x, z);
+    }
+    // Step 0: ways that no longer hold leave the table, and the table goes on the roads.
+    void Round() {
+        ++cost.rounds;
+        auto began = std::chrono::steady_clock::now();
+        List();
+        for (auto at = homes.begin(); at != homes.end();) {
+            Home& home = at->second;
+            if (home.gone) {
+                Change(table, home, false);
+                at = homes.erase(at);
+                continue;
+            }
+            for (Way& way : home.ways) {
+                if (!way.found) continue;
+                ++cost.checked;
+                if ((map.DestinationByte(way.x, way.z) & 1) && (!roadsChanged || (Holds(way.there) && (way.oneRoad || Holds(way.back))))) continue;
+                ++cost.dropped;
+                Change(table, home, way, 0u - way.trips);
+                way = {};
+                home.again = true;
+            }
+            ++at;
+        }
+        roadsChanged = false;
+        cost.listMs += Since(began);
+        began = std::chrono::steady_clock::now();
+        PutOnRoads();
+        cost.putMs += Since(began);
+    }
+
+    // A count of the table as cars on the road: with car pools a fifth fewer.
+    static std::uint32_t Cars(std::uint32_t shoppers, bool carpool) { return carpool ? RoundHalfEven(float(shoppers) * 0.8f) : shoppers; }
+    static float Cars(const Cell& cell, bool carpool) {
+        float cars = 0;
+        for (const auto& half : cell.sides)
+            for (std::uint32_t n : half) cars += float(Cars(n, carpool));
+        for (std::uint32_t n : cell.unknown) cars += float(Cars(n, carpool));
+        return cars;
+    }
+    // As ApplyRoute: volume, a bridge's levels, and the counts by direction (which stop at 65,535).
+    void PutOnRoads() {
+        if (table.at.empty()) return;
+        const bool carpool = s.host_->OrdinanceOn(kOrdinanceCarpool);
+        for (int x = 0; x < s.cellsX_; ++x)
+            for (int z = 0; z < s.cellsZ_; ++z) {
+                const std::uint32_t place = table.at[std::size_t(x) * std::size_t(s.cellsZ_) + std::size_t(z)];
+                if (!place) continue;
+                const Cell& cell = table.cells[place - 1];
+                std::array<float, 2> level{};
+                for (int evening = 0; evening < 2; ++evening)
+                    for (std::size_t k = 0; k < 16; ++k) {
+                        const std::uint32_t n = Cars(cell.sides[std::size_t(evening)][k], carpool);
+                        if (!n) continue;
+                        level[(k >> 2) & 1] += float(n);
+                        std::uint16_t& count = s.EdgeDensityEntry(x, z, 1, evening != 0).current[k];
+                        count = std::uint16_t(std::min<std::uint64_t>(0xffff, std::uint64_t(count) + n));
+                    }
+                for (int a = 0; a < 2; ++a) level[std::size_t(a)] += float(Cars(cell.unknown[std::size_t(a)], carpool)) + float(Cars(cell.unknown[2], carpool));
+                const float cars = Cars(cell, carpool);
+                const NetworkInfo* info = s.GetNetworkInfo(1, x, z);
+                if (cars == 0 || !info || !s.tunables_.travelTypeEnabled[1]) continue;
+                s.volume_[1]->GetGridData()[std::size_t(x)][std::size_t(z)] += cars;
+                const auto bridge = info->highway == HighwayCell::Bridge ? s.bridges_.find(CellKey(x, z)) : s.bridges_.end();
+                if (bridge != s.bridges_.end())
+                    for (std::size_t a = 0; a < 2; ++a) bridge->second[a].volume += level[a];
+            }
+    }
+
+    std::string Line(const SC4RectInt32& lot) const {
+        const auto own = homes.find(CellKey(lot.x0, lot.z0));
+        if (own != homes.end() && Same(own->second.rect, lot)) {
+            const Home& home = own->second;
+            if (!home.gone && !home.again && !home.ways[0].found && !home.ways[1].found) return "No shop within reach by car";
+        }
+        std::uint64_t shoppers = 0;
+        for (const auto& [key, home] : homes)
+            for (const Way& way : home.ways)
+                if (!home.gone && way.found && way.x >= lot.x0 && way.x <= lot.x1 && way.z >= lot.z0 && way.z <= lot.z1) shoppers += way.trips;
+        return shoppers ? "Shoppers by car: about " + std::to_string(shoppers) : std::string();
+    }
+
+    // Kit verb shopprobe LABEL kept: the table against its own kept ways put on anew (`differing` cells must be none), against
+    // `reference` (slice 2's: every home searched now, cars in fractions), and what the shoppers cost since the last report.
+    void Report(std::FILE* out, const char* label, const std::vector<std::array<float, 3>>& reference) {
+        Table anew;
+        std::uint64_t oneWay = 0, noShop = 0, trips = 0, wayCells = 0, waysHash = 14695981039346656037ull, wayBytes = 0;
+        std::uint32_t oldest = s.round_;
+        const auto hash = [&](std::uint64_t value) { waysHash = (waysHash ^ value) * 1099511628211ull; };
+        for (const auto& [key, home] : homes) {
+            Change(anew, home, true);
+            oneWay += home.oneWay;
+            noShop += !home.ways[0].found && !home.ways[1].found;
+            trips += home.trips;
+            oldest = std::min(oldest, home.round);
+            hash(key);
+            wayBytes += sizeof(home);
+            for (const Way& way : home.ways) {
+                hash(way.trips);
+                wayBytes += way.there.capacity() + way.back.capacity();
+                for (const auto* route : {&way.there, way.oneRoad ? &way.there : &way.back}) {
+                    for (std::uint8_t b : *route) hash(b);
+                    if (ReadRoute(*route, records))
+                        for (const RouteRecord& r : records) wayCells += r.type == 1 && map.InCity(r.x, r.z) ? way.trips : 0;
+                }
+            }
+        }
+        const bool carpool = s.host_->OrdinanceOn(kOrdinanceCarpool);
+        std::uint64_t cells = 0, counts = 0, differing = 0, busy = 0, within = 0;
+        double carCells = 0, referenceCells = 0;
+        for (std::size_t i = 0; i < reference.size(); ++i) {
+            const Cell cell = table.Get(i);
+            differing += !(cell == anew.Get(i));
+            cells += !(cell == Cell{});
+            for (const auto& half : cell.sides)
+                for (std::uint32_t n : half) counts += n;
+            for (std::uint32_t n : cell.unknown) counts += n;
+            const double cars = Cars(cell, carpool), all = reference[i][0];
+            carCells += cars;
+            referenceCells += all;
+            if (std::max(cars, all) >= 200) {
+                ++busy;
+                within += std::fabs(cars - all) <= 0.25 * all;
+            }
+        }
+        const auto u = [](std::uint64_t v) { return static_cast<unsigned long long>(v); };
+        std::fprintf(out, "shopprobe %s kept homes=%llu oneway=%llu noshop=%llu trips=%llu ways=%llu oldest=%u round=%u cells=%llu "
+                          "counts=%llu carcells=%.0f waycells=%llu differing=%llu\n",
+                     label, u(homes.size()), u(oneWay), u(noShop), u(trips), u(waysHash % 1000000000), oldest, s.round_, u(cells), u(counts),
+                     carCells, u(wayCells), u(differing));
+        std::fprintf(out, "shopprobe %s reference total=%+.2f%% busycells=%llu within=%llu withinshare=%.1f%%\n", label,
+                     referenceCells > 0 ? 100 * (carCells - referenceCells) / referenceCells : 0.0, u(busy), u(within),
+                     busy ? 100.0 * double(within) / double(busy) : 0.0);
+        std::fprintf(out, "shopprobe %s cost=kept rounds=%llu searches=%llu searchms=%.2f tablems=%.2f putms=%.2f listms=%.2f "
+                          "afterloadms=%.2f checked=%llu dropped=%llu onewayhomes=%llu waybytes=%llu tablebytes=%llu\n",
+                     label, u(cost.rounds), u(cost.searches), cost.searchMs, cost.tableMs, cost.putMs, cost.listMs, cost.afterLoadMs,
+                     u(cost.checked), u(cost.dropped), u(oneWay), u(wayBytes),
+                     u(table.at.capacity() * sizeof(std::uint32_t) + table.cells.capacity() * sizeof(Cell)));
+        cost = {};
+    }
+};
+
+std::string cSC4TrafficSimulator::ShopperLine(int x, int z) {
+    ITrafficLot* lot = shopping_ ? host_->LotAt(x, z, 0) : nullptr;
+    if (!lot) return {};
+    SC4RectInt32 rect;
+    lot->OccupiedRect(rect);
+    return shopping_->Line(rect);
+}
+
+void cSC4TrafficSimulator::SetShopWayForTest(const SC4RectInt32& home, const SC4RectInt32& shop, int shopX, int shopZ,
+                                             const std::vector<std::uint8_t>& there, const std::vector<std::uint8_t>& back, std::uint32_t trips) {
+    Shopping::Home& entry = shopping_->homes[CellKey(home.x0, home.z0)];
+    entry.rect = home;
+    entry.trips = trips;
+    entry.oneWay = true;
+    entry.ways[0] = {true, back.empty(), shopX, shopZ, trips, shop, there, back};
+    shopping_->Change(shopping_->table, entry, true);
+    shopping_->afterLoad = shopping_->roadsChanged = false;
+}
+
 std::uint8_t cSC4TrafficSimulator::DestinationByte(int x, int z) const {
     const std::size_t row = std::size_t(x + 1), column = std::size_t(z + 1);
     if (!cellTripFlags_.Contains(row, column)) return 0;
@@ -533,6 +983,8 @@ bool cSC4TrafficSimulator::Shutdown() {
     homeGraph_ = nullptr;
     delete lowerGraph_;
     lowerGraph_ = nullptr;
+    delete shopping_;
+    shopping_ = nullptr;
     for (HomeGraph* graph : moreGraphs_) delete graph;
     moreGraphs_.clear();
     auto drop = [](auto*& grid) { if (grid) { grid->Release(); grid = nullptr; } };
@@ -590,6 +1042,7 @@ bool cSC4TrafficSimulator::DoMessage(cIGZMessage2* raw) {
 
 void cSC4TrafficSimulator::DoConnectionsChanged(int x1, int z1, int x2, int z2) {
     if (cellsX_ <= 0 || cellsZ_ <= 0) return;
+    if (shopping_) shopping_->roadsChanged = true;   // port: the shoppers' ways are checked at the next step 0
     const SC4RectInt32 r{std::max(x1 - 2, 0), std::max(z1 - 2, 0), std::min(x2 + 2, cellsX_ - 1), std::min(z2 + 2, cellsZ_ - 1)};
     InvalidateIntersectionData(r.x0, r.z0, r.x1, r.z1);
     for (int x = r.x0; x <= r.x1; ++x)
@@ -1466,6 +1919,7 @@ void cSC4TrafficSimulator::DoLotDeactivated(ITrafficLot* lot) {
     }
     SC4RectInt32 rect;
     lot->OccupiedRect(rect);
+    if (shopping_) shopping_->Gone(rect);   // port: its shoppers leave at the next step 0
     if (DeactivateTransitSwitch(rect)) DoConnectionsChanged(rect.x0 - 1, rect.z0 - 1, rect.x1 + 1, rect.z1 + 1);   // §4.7.5
     RemoveFerryTerminal(rect);   // §4.9.4
     // Windows 0x0071e4ac: the lot's budget items leave the budget; a station item's cost leaves the strike total.
@@ -1519,6 +1973,9 @@ void cSC4TrafficSimulator::DoPostCityInit() {
     truckWeight_ = realisticJunctions_ ? host_->TruckWeight() : 1.0f;
     parkingMinutes_ = realisticJunctions_ ? host_->ParkingMinutes() : 0.0f;
     if (parkingMinutes_ > 0.0f) FillParkingTable(parking_);
+    delete shopping_;   // port: shoppers, from a load on like the rest of the mod
+    const float shoppers = realisticJunctions_ ? host_->Shoppers() : 0.0f;
+    shopping_ = shoppers > 0.0f ? new Shopping(*this, shoppers, host_->ShopGroups()) : nullptr;
     shareMonth_ = ~0u;
     const auto shipped = [this](int k) { return std::fabs(tunables_.inverse_e58[std::size_t(k)] * kShippedHighwayCapacity - 1.0f) < 1e-4f; };
     highwayRules_ = realisticJunctions_ && !native::NamOn() && shipped(2) && shipped(12) && tunables_.value_bd4 == 0.0f;
@@ -1717,6 +2174,7 @@ void cSC4TrafficSimulator::EnterState(std::uint32_t state) {
         case 16: case 17: case 18:
             ResetSources();
             if (state == 18) typeCountsBuilding_.fill(0);
+            if (state == 18 && shopping_) shopping_->all = std::exchange(shopping_->second, false);   // port
             break;
         case 15: case 1: ResetSources(); break;
         case 19: EnterFerryState(); break;
@@ -1826,6 +2284,7 @@ bool cSC4TrafficSimulator::WorkOnSimCycle(const cSC4LimitTimer& timer) {
 
 // §3.3: one call per simulator delivery; false = not done for today (the simulator calls again within the day).
 bool cSC4TrafficSimulator::DoDailySimulation() {
+    if (shopping_ && shopping_->afterLoad) shopping_->AfterLoad();   // port: before the day's timer starts
     const cSC4LimitTimer timer(4);   // 0x0068bf50(4): the states take it and stop when it runs out
     const int day = host_->DayOfMonth();
     if (day != lastDayOfMonth_) {
@@ -1914,6 +2373,8 @@ void cSC4TrafficSimulator::StartRecalc() {
     carLenCount_ = freightCount_ = 0;
     RecalculateNeighborConnectionCapacities();
     if (parkingMinutes_ > 0.0f) FillParkingTable(parking_);   // port
+    if (shopping_) shopping_->Round();                         // port
+    if (platform::SimProfileOn()) platform::SimProfileMarkDay();   // lab: the day of step 0
 }
 
 // port (mod "realistic", realistic.parking): each lot's job places, spread evenly over its cells.
@@ -2435,6 +2896,7 @@ void cSC4TrafficSimulator::CompleteTripSourceCalculations(ITrafficLot& source) {
     std::list<cSC4TripData>* trips = source.TripList(source.TrafficSource());
     if (!trips) return;
     if (realisticJunctions_) NoteCommute(source, *trips);   // port; on the thread that runs the simulator, with several cores too
+    if (shopping_) shopping_->Passed(source, false);          // port: likewise
     float acc = 0;
     std::uint32_t n = 0;
     bool failed = false;
@@ -3233,51 +3695,25 @@ bool cSC4TrafficSimulator::TurnsAgainstRule(const std::vector<std::uint8_t>& rou
     return false;
 }
 
-// Kit verb shopprobe (OCB-T1 slice 2: shopping only measured; T1_TRIPS_PLAN.md section 3, way (e)). Shopping trips are searched with
-// the commuters' search, by car, over a map of goals of its own: no job or fee is taken, no car is placed, nothing of the city changes,
-// and the load is summed in arrays of its own. Shops are the lots with commercial service workers (CS$ 0x3110, CS$$ 0x3120, CS$$$
-// 0x3130; offices are 0x3320 and 0x3330); a centre is a shop in the `centrePercent` of the 8x8 blocks with the most shop workers. Cars
-// stay fractions, in the reference (every home) and in the samples alike: one home for each tile, or every home for one goal, the goals
-// by turns (turns0, and turns1 the round after; turnsmean: their mean). `check`: 100 of the routes the 8x8 tiles use, tested. Lots are
-// looked up without the host's cache of lot views (LotRectAt).
-void cSC4TrafficSimulator::ReportShopProbe(std::FILE* out, const char* label, bool check, int centrePercent) {
+// Kit verb shopprobe (OCB-T1 slice 2: shopping only measured; T1_TRIPS_PLAN.md section 3, way (e)). Shopping trips are searched as
+// the shoppers' (ShopMap), nothing of the city changes, and the load is summed in arrays of its own. Cars stay fractions, in the
+// reference (every home) and in the samples alike: one home for each tile, or every home for one goal, the goals by turns (turns0,
+// and turns1 the round after; turnsmean: their mean). `check`: 100 of the routes the 8x8 tiles use, tested. `kept`: the shoppers on
+// the roads against the reference (Shopping::Report). Lots are looked up without the host's cache of lot views (LotRectAt).
+void cSC4TrafficSimulator::ReportShopProbe(std::FILE* out, const char* label, bool check, int centrePercent, bool kept) {
     if (!host_ || !graph_) {
         std::fprintf(out, "shopprobe %s: no city\n", label);
         return;
     }
-    constexpr double kTripsPerDriver = 0.3;   // three trips there and back for ten workers who drive to work
-    struct Goals final : PathGraph {
-        using PathGraph::PathGraph;
-        DestinationMap map;   // bit 0: a shop, bit 1: a shop of a centre
-        bool TakesTrips() override { return false; }
-        std::uint8_t DestinationByte(int x, int z) override { return InCity(x, z) ? map[std::size_t(x + 1)][std::size_t(z + 1)] : 0; }
-        const DestinationMap* Destinations() override { return &map; }
-        void SetDestinationByte(int, int, std::uint8_t) override {}
-        std::uint32_t FreeDestinations(int) override { return 1; }
-        void DecrementFreeDestinations(int) override {}
-        std::uint32_t MaxTripCapacity(cISCPropertyHolder*, std::uint32_t) override { return 1u << 30; }
-        std::uint32_t UsedTripCapacity(cISCPropertyHolder*, std::uint32_t) override { return 0; }
-        cISCPropertyHolder* NeighborPool(int, int, int) override { return nullptr; }   // shops in the city only
-        bool LotAtCell(int x, int z, SC4RectInt32& rect, cISCPropertyHolder*& holder) override {
-            holder = nullptr;
-            return InCity(x, z) && s_.host_->LotRectAt(x, z, rect, holder);
-        }
-    } graph(*this);
-    graph.map.Assign(std::size_t(cellsX_) + 2, std::size_t(cellsZ_) + 2);
-    cSC4PathFinder there(&graph), back(&graph);
-    for (cSC4PathFinder* finder : {&there, &back}) {
-        finder->Init();
-        finder->SetBatch(true);   // no clock read, no trace note
+    if (kept && !shopping_) {
+        std::fprintf(out, "shopprobe %s kept: shoppers are off\n", label);
+        return;
     }
-    const Finders finders{graph, there, back};
+    constexpr double kTripsPerDriver = 0.3;   // three trips there and back for ten workers who drive to work
+    ShopMap graph(*this);
 
     host_->PrepareLotLookup();
-    const auto lotRect = [&](int x, int z) {   // the lot on a cell, else the cell
-        SC4RectInt32 rect{x, z, x, z};
-        cISCPropertyHolder* holder = nullptr;
-        if (graph.InCity(x, z)) host_->LotRectAt(x, z, rect, holder);
-        return rect;
-    };
+    const auto lotRect = [&](int x, int z) { return graph.LotRect(x, z); };
     struct Load { std::vector<std::array<float, 3>> cars; double driven = 0; };   // of a cell: crossings, then a bridge's two levels
     const auto cell = [&](int x, int z) { return std::size_t(x) * std::size_t(cellsZ_) + std::size_t(z); };
     const std::size_t cellCount = std::size_t(cellsX_) * std::size_t(cellsZ_);
@@ -3303,28 +3739,16 @@ void cSC4TrafficSimulator::ReportShopProbe(std::FILE* out, const char* label, bo
     struct Way { bool found = false; float minutes = 0; std::uint64_t places = 0; double micros = 0; cSC4TripData trip; SC4RectInt32 from{}; };
     struct Home { SC4RectInt32 rect{}; double drivers = 0; bool road = false; std::array<std::optional<Way>, 2> ways{}; };
     std::vector<Home> homes;
-    struct Shop { SC4RectInt32 rect; std::uint32_t jobs; };
-    std::vector<Shop> shops;
-    std::map<std::pair<int, int>, std::uint32_t> blocks;   // shop workers by 8x8 block (z, x)
-    const auto blockOf = [](const SC4RectInt32& r, int size) { return std::pair{(r.z0 + r.z1) / 2 / size, (r.x0 + r.x1) / 2 / size}; };
+    const auto blockOf = ShopMap::Block;
     Load commuters;
     commuters.cars.resize(cellCount);
     const bool carpool = host_->OrdinanceOn(kOrdinanceCarpool);
     std::vector<std::unique_ptr<ITrafficLot>> lots;
     host_->AllLots(lots);
-    std::vector<std::map<std::uint32_t, std::uint16_t>> people;
+    graph.List(lots, centrePercent);
     for (auto& lot : lots) {
         SC4RectInt32 rect;
         lot->OccupiedRect(rect);
-        std::uint32_t jobs = 0;
-        lot->Populations(people);
-        for (const auto& group : people)
-            for (const auto& [type, count] : group)
-                if (type == 0x3110 || type == 0x3120 || type == 0x3130) jobs += count;
-        if (jobs) {
-            shops.push_back({rect, jobs});
-            blocks[blockOf(rect, 8)] += jobs;
-        }
         const std::list<cSC4TripData>* trips = lot->TripList(lot->TrafficSource());
         if (!trips) continue;
         Home home{rect, 0, lot->HasRoadAccess()};
@@ -3345,39 +3769,19 @@ void cSC4TrafficSimulator::ReportShopProbe(std::FILE* out, const char* label, bo
         return std::tie(a.rect.z0, a.rect.x0) < std::tie(b.rect.z0, b.rect.x0);
     });
 
-    std::vector<std::pair<std::uint32_t, std::pair<int, int>>> busiest;
-    for (const auto& [block, jobs] : blocks) busiest.push_back({jobs, block});
-    std::stable_sort(busiest.begin(), busiest.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-    busiest.resize((busiest.size() * std::size_t(std::clamp(centrePercent, 1, 100)) + 99) / 100);
-    std::set<std::pair<int, int>> centres;
-    std::uint64_t shopJobs = 0, centreJobs = 0;
-    for (const auto& [jobs, block] : busiest) centres.insert(block), centreJobs += jobs;
-    for (const Shop& shop : shops) {
-        shopJobs += shop.jobs;
-        const std::uint8_t bits = centres.count(blockOf(shop.rect, 8)) ? 3 : 1;
-        for (int x = shop.rect.x0; x <= shop.rect.x1; ++x)
-            for (int z = shop.rect.z0; z <= shop.rect.z1; ++z)
-                if (graph.InCity(x, z)) graph.map.Set(std::size_t(x + 1), std::size_t(z + 1), bits);
-    }
 
     // goal 0: the nearest shop, 1: the nearest centre. Searched once: a sample's home searches as it does in the reference.
     const auto search = [&](Home& home, int goal) -> const Way& {
         std::optional<Way>& way = home.ways[std::size_t(goal)];
         if (way) return *way;
         way.emplace();
-        way->trip.count = 1;
         way->from = home.rect;
-        const std::uint64_t before = there.NodesExpandedTotal() + back.NodesExpandedTotal();
+        const std::uint64_t before = graph.there.NodesExpandedTotal() + graph.back.NodesExpandedTotal();
         const auto began = std::chrono::steady_clock::now();
-        SetupTripFor(finders, home.rect, way->trip, false);   // a commuter's: the commute limit and parking in force
-        there.ClearAllDestinationFlags();
-        there.SetDestinationFlag(std::uint8_t(1u << goal));
-        there.SetTravelTypeMasks(0x2, 0x2);   // by car only
-        there.SetStartingCostArray(nullptr);
-        way->found = PerformPathSearch(finders, home.rect, way->trip) != 0;
+        way->found = graph.Search(home.rect, goal, way->trip);
         way->micros = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - began).count();
-        way->places = there.NodesExpandedTotal() + back.NodesExpandedTotal() - before;
-        way->minutes = there.GetTripLength();
+        way->places = graph.there.NodesExpandedTotal() + graph.back.NodesExpandedTotal() - before;
+        way->minutes = graph.there.GetTripLength();
         return *way;
     };
     const auto u = [](std::uint64_t v) { return static_cast<unsigned long long>(v); };
@@ -3496,6 +3900,13 @@ void cSC4TrafficSimulator::ReportShopProbe(std::FILE* out, const char* label, bo
             if (tile.drivers > 0)
                 send(run, tile.pick ? &search(*tile.pick, goalOf(at)) : nullptr, goalOf(at), tile.homes, tile.drivers, kTripsPerDriver);
     };
+    if (kept) {
+        for (Home& home : homes)
+            for (int goal = 0; goal < 2 && home.drivers > 0; ++goal)
+                send(runs[0], &search(home, goal), goal, 1, home.drivers, shopping_->perTen / 20);
+        shopping_->Report(out, label, runs[0].load.cars);
+        return;
+    }
     const auto began = std::chrono::steady_clock::now();
     sample(runs[1], 8);   // before the reference, so that none of its searches is done yet
     const double sampleMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
@@ -3561,8 +3972,8 @@ void cSC4TrafficSimulator::ReportShopProbe(std::FILE* out, const char* label, bo
     const auto percent = [](double part, double whole) { return whole > 0 ? 100.0 * part / whole : 0.0; };
     std::fprintf(out, "shopprobe %s city homes=%llu drivinghomes=%llu drivers=%.0f shoplots=%llu shopjobs=%llu blocks=%llu centres=%llu "
                       "centrepercent=%d centrejobs=%llu commutelimit=%g parking=%g roadcells=%llu commutercells=%.0f commuterover=%llu\n",
-                 label, u(homes.size()), u(driving), drivers, u(shops.size()), u(shopJobs), u(blocks.size()), u(centres.size()),
-                 centrePercent, u(centreJobs), double(tunables_.tripScale), double(parkingMinutes_), u(roadCells), commuters.driven,
+                 label, u(homes.size()), u(driving), drivers, u(graph.shops.size()), u(graph.shopJobs), u(graph.blocks), u(graph.centres),
+                 centrePercent, u(graph.centreJobs), double(tunables_.tripScale), double(parkingMinutes_), u(roadCells), commuters.driven,
                  u(commuterOver));
     const auto compared = [&](std::size_t s, double driven) {
         const Compare& c = compare[s];

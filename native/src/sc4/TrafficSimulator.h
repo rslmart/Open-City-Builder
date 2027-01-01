@@ -229,6 +229,8 @@ public:
     virtual bool SecondSearch() { return false; }     // port: realistic.secondsearch, likewise
     virtual float TruckWeight() { return 1.0f; }   // port: realistic.truckweight, asked when a city is opened
     virtual float ParkingMinutes() { return 0.0f; }    // port: realistic.parking=MINUTES, likewise; 0: parking takes no time
+    virtual float Shoppers() { return 0.0f; }          // port: realistic.shoppers, shopping trips for ten drivers, likewise; 0: none
+    virtual int ShopGroups() { return 0; }             // port: realistic.shopgroups, the homes' groups; 0: by the city's size
     virtual void PrepareLotLookup() {}
     virtual bool LotRectAt(int x, int z, SC4RectInt32& rect, cISCPropertyHolder*& holder) {
         ITrafficLot* lot = LotAt(x, z, 0);
@@ -995,6 +997,9 @@ private:
     ParkingTable parking_;          // made from the lots while parking takes time (FillParkingTable)
     void FillParkingTable(ParkingTable& table) const;
     LowerGraph* lowerGraph_ = nullptr;   // owned
+    struct ShopMap;     // port: the city as a search for a shop sees it (TrafficCycle.cpp)
+    struct Shopping;    // port (mod "realistic", realistic.shoppers): the shoppers' ways and cars, none of it saved
+    Shopping* shopping_ = nullptr;   // owned; there is one while shoppers are on
     std::uint32_t round_ = 1;            // rounds begun since the city was opened, and one
     std::uint32_t shareMonth_ = ~0u;     // the month (of 30 days) outOfWork_ was summed in
     OutOfWork outOfWork_;
@@ -1113,7 +1118,12 @@ public:
     void ReportParkProbe(std::FILE* out, const char* label, bool walkCar, bool exact);
     void ReportTruckLoad(std::FILE* out, const char* label) const;
     // Kit verb shopprobe: shopping trips searched and summed, nothing put on the roads (see the definition). The city stays.
-    void ReportShopProbe(std::FILE* out, const char* label, bool check, int centrePercent);
+    void ReportShopProbe(std::FILE* out, const char* label, bool check, int centrePercent, bool kept = false);
+    // port (mod "realistic"): the shoppers' line of a home or a shop on the cell; "" without one, and with shoppers off
+    std::string ShopperLine(int x, int z);
+    // tests: a way with `trips` shoppers goes into the table as a search would put it there
+    void SetShopWayForTest(const SC4RectInt32& home, const SC4RectInt32& shop, int shopX, int shopZ, const std::vector<std::uint8_t>& there,
+                           const std::vector<std::uint8_t>& back, std::uint32_t trips);
     // a car route against the search's turn rule
     bool TurnsAgainstRule(const std::vector<std::uint8_t>& route, int& x, int& z, bool* unchecked = nullptr) const;
     // port (mod "realistic"): who has no job, from each home's last finished search (sc4/CommuteNote.h); nothing with the mod off.

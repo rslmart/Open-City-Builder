@@ -337,6 +337,8 @@ public:
     bool CountLowerJobs() override { return NativeCountLowerOn(); }
     float TruckWeight() override { return NativeTruckWeight(); }
     float ParkingMinutes() override { return NativeParkingMinutes(); }
+    float Shoppers() override { return NativeShoppers(); }
+    int ShopGroups() override { return NativeShopGroups(); }
     bool SecondSearch() override { return (NativeSpareRules() & native::kSecondSearch) != 0; }
     void PrepareLotLookup() override { lotLookup_ = ZoneDeveloper(); }
     bool LotRectAt(int x, int z, SC4RectInt32& rect, sc4::cISCPropertyHolder*& holder) override {   // no view, no reference: nothing changes
