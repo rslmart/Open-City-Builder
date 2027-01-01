@@ -220,8 +220,8 @@ public:
     virtual bool IsLotAtCell(int cellX, int cellZ) { (void)cellX; (void)cellZ; return false; }
     // the lot's building (lot slot 0xc0), as an occupant, is in `group` (the HandleExitNetwork overrides)
     virtual bool IsLotBuildingInGroup(void* lot, std::uint32_t group) { (void)lot; (void)group; return false; }
-    // port (mod "realistic"): the share of its speed a passing car keeps on a road piece, and whether the piece's cell was loaded above
-    // 1.5 times in the last whole traffic round (what the lab's `slowcars` counts). 1 and false with the mod off.
+    // port (mod "realistic"): the share of its speed a passing car keeps on a road piece, and whether the piece's cell is loaded above
+    // 1.5 times (what the lab's `slowcars` counts), by the traffic walk's latest figure for the cell. 1 and false with the mod off.
     virtual float PassingCarShare(ITrafficAutomatonOccupant* piece, bool& jammed) { (void)piece; jammed = false; return 1.0f; }
 };
 

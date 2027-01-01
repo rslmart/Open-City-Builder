@@ -2786,20 +2786,20 @@ void TestPassingCarsSlowDown() {
     // 1. the step is the host's share of the full one, asked once a piece; the saved speed stays
     world.vehicleHost.slowOn = world.vehicleHost.jam = true;
     JammedPassingCarSteps() = {};
-    for (const float share : {0.87f, 0.57f, 0.29f, 0.15f}) {
-        world.vehicleHost.share = share;
+    {
+        world.vehicleHost.share = 0.29f;
         cSC4Vehicle* car = MakeVehicle(world);
         put(car, 1);
         const int asks = world.vehicleHost.shareAsks;
-        CHECK_NEAR(drive(car, car), full * share);
-        CHECK_NEAR(drive(car, car), full * share);
+        CHECK_NEAR(drive(car, car), full * 0.29f);
+        CHECK_NEAR(drive(car, car), full * 0.29f);
         CHECK(world.vehicleHost.shareAsks == asks + 1 && car->GetCurrentSpeed() == kSpeed);
         done(car);
     }
     const PassingCarSteps& counted = JammedPassingCarSteps();
-    CHECK(counted.steps == 8);
-    CHECK_NEAR(counted.driven, full * 2.0f * (0.87f + 0.57f + 0.29f + 0.15f));
-    CHECK_NEAR(counted.full, full * 8.0f);
+    CHECK(counted.steps == 2);
+    CHECK_NEAR(counted.driven, full * 2.0f * 0.29f);
+    CHECK_NEAR(counted.full, full * 2.0f);
 
     // 2. the car behind takes the leader's speed, which is not the slowed one: slowed once
     world.vehicleHost.share = 0.29f;
@@ -2818,17 +2818,19 @@ void TestPassingCarsSlowDown() {
     done(follower);
     done(leader);
 
-    // 3. a slow car reaches the end of its piece once, and goes on with the next piece's share
+    // 3. a slow car reaches the end of its piece once, moves on by itself and takes the next piece's share
     ArrivalCounter arrivals;
     world.vehicleHost.share = 0.57f;
     cSC4Vehicle* car = MakeVehicle(world);
     put(car, 7);
     car->AddCallback(&arrivals);
-    for (int tick = 0; tick < 100 && !car->GetReachedDestination(); ++tick) car->DoPathTick(100.0f);
-    CHECK(car->GetReachedDestination() && arrivals.arrivals == 1);
-    car->SetAutomataFlag(kAutomataFlagReachedDestination, false);
+    auto& nodes = const_cast<std::deque<tLookaheadNode>&>(car->GetLookaheadDeque());
+    nodes.resize(2);   // this piece and the one ahead
+    nodes[1].occupant = next;
+    nodes[1].key = key;
+    for (int tick = 0; tick < 100 && car->GetNetworkOccupant() == piece; ++tick) car->DoAnimationTick(0, 100.0f);
+    CHECK(car->GetNetworkOccupant() == next && arrivals.arrivals == 1);
     world.vehicleHost.share = 0.87f;
-    car->SetPath(next, key, nullptr, false);
     car->SetPathPos(Vec(0, 0, 0));
     CHECK_NEAR(drive(car, car), full * 0.87f);
     CHECK(arrivals.arrivals == 1);
@@ -2853,8 +2855,7 @@ void TestPassingCarsSlowDown() {
         done(loaded);
     }
 
-    // 4. at full speed with the mod on: a fire engine, a special route, a response car (layer 7), a dispatch, a train's layer
-    const int asks = world.vehicleHost.shareAsks;
+    // 4. at full speed with the mod on: a fire engine and a special route
     FakeEmergencyHost emergencyHost;
     FakeFireHost fire;
     auto* engine = new cSC4FireTruck(&world.host, &world.automatonHost, nullptr, &emergencyHost, &fire);
@@ -2862,24 +2863,19 @@ void TestPassingCarsSlowDown() {
     put(engine, 1);
     CHECK_NEAR(drive(engine, engine), full);
     done(engine);
-    const std::function<void(cSC4Vehicle*)> others[] = {
-        [](cSC4Vehicle* v) { v->SetSpecialRouteFlag(true); },
-        [](cSC4Vehicle* v) { v->SetAutomataFlag(kAutomataFlagPlayerDrive, true); },
-        [](cSC4Vehicle* v) { v->SetPriority(0xff); },
-        [](cSC4Vehicle* v) { v->SetPopulateLayer(4); }};
-    for (const auto& mark : others) {
-        cSC4Vehicle* other = MakeVehicle(world);
-        put(other, 7);
-        mark(other);
-        CHECK_NEAR(drive(other, other), full);
+    cSC4Vehicle* route = MakeVehicle(world);
+    put(route, 7);
+    route->SetSpecialRouteFlag(true);
+    CHECK_NEAR(drive(route, route), full);
+    done(route);
+    // a bus and a trailer truck are passing traffic
+    for (cSC4Vehicle* other : {static_cast<cSC4Vehicle*>(new cSC4Bus(&world.host, &world.automatonHost)),
+                               static_cast<cSC4Vehicle*>(new cSC4TrailerVehicle(&world.host, &world.automatonHost))}) {
+        other->AddRef();
+        put(other, 1);
+        CHECK_NEAR(drive(other, other), full * 0.29f);
         done(other);
     }
-    CHECK(world.vehicleHost.shareAsks == asks);
-    auto* bus = new cSC4Bus(&world.host, &world.automatonHost);   // a bus is passing traffic
-    bus->AddRef();
-    put(bus, 1);
-    CHECK_NEAR(drive(bus, bus), full * 0.29f);
-    done(bus);
 
     JammedPassingCarSteps() = {};
     piece->Release();

@@ -727,8 +727,9 @@ void NativeTrainReport(int limit) {
 }
 
 // Kit command `slowcars [LABEL]` (mod "realistic"): the passing cars there are now and those in view; what their steps on cells loaded
-// above 1.5 times covered of what their own speed would have; cars put on the road, taken away from crowded pieces and refused at the
-// city's maximum (the refusals count every kind the vehicle manager makes). All but the cars there are now: since the last `slowcars`.
+// above 1.5 times covered of what their own speed would have (the step asked for, before the path's own interpolation); cars put on the
+// road, taken away from crowded pieces (all, and those in view) and refused at the city's maximum (the refusals count every kind the
+// vehicle manager makes). All but the cars there are now: since the last `slowcars`.
 void NativeSlowCarsReport(const char* label) {
     auto* manager = Component<cSC4TrafficAutomataManager>(CityComponent::VehicleManager);
     if (!manager) {
@@ -743,11 +744,12 @@ void NativeSlowCarsReport(const char* label) {
         if (manager->IsAutomatonOnscreen(view)) ++shown;
     }
     PassingCarSteps& jam = JammedPassingCarSteps();
-    const unsigned spawned = manager->TakeSpawned(), recalled = manager->TakeRecalled(), refused = manager->TakeRefusedAtMaximum();
-    std::printf("slowcars %s: passing cars %d, in view %d | above 1.5: mean step %.1f%% of full speed over %llu steps | new %u, taken away %u, "
+    const unsigned spawned = manager->TakeSpawned(), recalled = manager->TakeRecalled(),
+                   seen = manager->TakeRecalledInView(), refused = manager->TakeRefusedAtMaximum();
+    std::printf("slowcars %s: passing cars %d, in view %d | above 1.5: mean step %.1f%% of full speed over %llu steps | new %u, taken away %u (in view %u), "
                 "refused at the maximum %u | floor %.2f\n",
                 label, cars, shown, jam.full > 0.0 ? 100.0 * jam.driven / jam.full : 0.0, static_cast<unsigned long long>(jam.steps),
-                spawned, recalled, refused, static_cast<double>(NativeSlowCarFloor()));
+                spawned, recalled, seen, refused, static_cast<double>(NativeSlowCarFloor()));
     jam = {};
 }
 

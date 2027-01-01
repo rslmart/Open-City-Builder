@@ -391,13 +391,15 @@ bool cSC4Vehicle::DoPathTick(float milliseconds) {
     if (!GetSpecialRouteFlag() || Route().size() != 0 || !CheckAutomataFlag(kTrafficFlagStopped)) {
         float distance = speed * modifier * milliseconds;
         // port (mod "realistic"): a passing car takes a shorter step on a full road. Only the step: the speed is saved and copied by
-        // the car behind, which would then be slowed twice. Asked once a piece (SetPath).
+        // the car behind, which would then be slowed twice. Asked once a piece (SetPath). The car's class is looked at only where there is
+        // something to slow or count, so never with the mod off.
         const float full = distance;
-        const bool passing = networkOccupant_ && vehicleHost_ && IsPassingCar();
-        if (passing) {
+        bool passing = false;
+        if (networkOccupant_ && vehicleHost_) {
             if (passingShare_ < 0.0f) passingShare_ = vehicleHost_->PassingCarShare(networkOccupant_, passingJam_);
-            distance *= passingShare_;
+            passing = (passingShare_ < 1.0f || passingJam_) && IsPassingCar();
         }
+        if (passing) distance *= passingShare_;
         UpdateCollision();
         const float safe = GetSafeDistance();
         if (safe < 16.0f && leader_) {
@@ -405,7 +407,7 @@ bool cSC4Vehicle::DoPathTick(float milliseconds) {
             SetSpeed(leaderSpeed, 0.5f);
         }
         const float step = safe <= distance ? safe : distance;
-        if (passing && passingJam_ && full > 0.0f) {
+        if (passing && passingJam_ && full > 0.0f) {   // the step asked for: the path's own interpolation comes after
             g_jammedSteps.driven += step > 0.0f ? step : 0.0f;
             g_jammedSteps.full += full;
             ++g_jammedSteps.steps;

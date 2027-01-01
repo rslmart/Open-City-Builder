@@ -728,8 +728,9 @@ public:
     const std::array<TrafficStatsRow, 14>& PublishedStats() const { return statsPublished_; }
     // port: the road cells of the last whole pass since the city was opened, and those above 1, 1.5, 2 and 3 times capacity (not saved; zeros without the mod "realistic")
     const std::array<std::uint32_t, 5>& RoadLoads() const { return roadLoads_; }
-    // port (mod "realistic", the passing cars): a cell's load in the last whole round (the walk's peak of volume / capacity over what is on
-    // the cell, in the save); 0 off the map and on a highway bridge, where the one figure stands for both levels
+    // port (mod "realistic", the passing cars): a cell's load as the walk last wrote it, this round's or the last one's cell by cell (its
+    // peak of volume / capacity over what is on the cell, in the save); a road rebuilt on the cell keeps the old figure until the walk
+    // reaches it. 0 off the map and on a highway bridge, where the one figure stands for both levels
     float PeakLoad(int x, int z) const;
     // and the share of full speed the trip search's road curve gives at a load, not below `floor`, not above 1
     float RoadSpeedShare(float load, float floor) const {

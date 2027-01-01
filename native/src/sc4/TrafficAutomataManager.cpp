@@ -1109,8 +1109,16 @@ void cSC4TrafficAutomataManager::RecallAutomatonFromNetwork(TrafficTileInfo* til
     }
     if (candidates.empty()) return;
     const std::uint32_t pick = Random().RandomUint32Uniform(static_cast<std::uint32_t>(candidates.size()));
+    // port: for TakeRecalledInView; read before the car goes (the test fakes are no occupant)
+    float at[3] = {0.0f, 0.0f, 0.0f};
+    cISC4Occupant* car = candidates[pick]->MapOccupantOfAutomaton();
+    if (car) car->GetPosition(at);
+    const bool inView = car && IsInView(at);
     candidates[pick]->Remove(false);
-    if (pathType == defaultPathType_) ++recalled_;
+    if (pathType == defaultPathType_) {
+        ++recalled_;
+        if (inView) ++recalledInView_;
+    }
 }
 
 bool cSC4TrafficAutomataManager::IsOffscreenEntryEdge(TrafficTileInfo* tile, int cellX, int cellZ,
@@ -1247,13 +1255,17 @@ bool cSC4TrafficAutomataManager::RemoveAutomaton(IAutomataAutomaton* automaton, 
 }
 
 bool cSC4TrafficAutomataManager::IsAutomatonOnscreen(IAutomataAutomaton* automaton) {
-    // 0x1001159fc: the base's +0x24 view rect expanded by 48. The original compares x and z only.
     if (!automaton) return false;
+    float position[3] = {0.0f, 0.0f, 0.0f};
+    automaton->GetPosition(position);
+    return IsInView(position);
+}
+
+bool cSC4TrafficAutomataManager::IsInView(const float* position) {
+    // 0x1001159fc: the base's +0x24 view rect expanded by 48. The original compares x and z only.
     static const bool keepAll = std::getenv("SC4_AUTOMATANOCULL") != nullptr;   // debug: keep every automaton
     if (keepAll) return true;
     const float minX = ViewRect(0), minZ = ViewRect(1), maxX = ViewRect(2), maxZ = ViewRect(3);
-    float position[3] = {0.0f, 0.0f, 0.0f};
-    automaton->GetPosition(position);
     return position[0] <= maxX + 48.0f && position[2] <= maxZ + 48.0f && minZ - 48.0f <= position[2] &&
            minX - 48.0f <= position[0];
 }
