@@ -18,6 +18,8 @@ void NativeSubwayRouteReport(int x0, int z0, int x1, int z1, std::uint32_t allow
 // modesplit [LABEL]: the commute mode split of the traffic simulator's current trips (app/NativeTrafficAutomata.cpp)
 void NativeModeSplitReport(const char* label);
 void NativeParkCountReport(const char* label);
+// truckload [LABEL]: car and truck road cells and mean freight trip time
+void NativeTruckLoadReport(const char* label);
 // parkprobe [LABEL] [walkcar] [exact]: the commuters' jobs searched again without and with a time to park
 void NativeParkProbeReport(const char* label, bool walkCar, bool exact);
 // outofwork [X0 Z0 X1 Z1]: Realistic City's counts of workers without a job, or the query lines of the homes on a cell rectangle

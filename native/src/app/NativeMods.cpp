@@ -871,6 +871,12 @@ bool NativeCountLowerOn() {   // realistic.countlower=1, likewise: "Out of work"
     const auto setting = gCachedChoices.amounts.find("realistic.countlower");
     return setting != gCachedChoices.amounts.end() && setting->second == 1;
 }
+float NativeTruckWeight() {
+    if (!BuiltinModOn("realistic")) return 1.0f;
+    const auto setting = gCachedChoices.amounts.find("realistic.truckweight");
+    return setting == gCachedChoices.amounts.end() || !std::isfinite(setting->second)
+               ? 2.0f : static_cast<float>(std::clamp(setting->second, 1.0, 4.0));
+}
 float NativeParkingMinutes() {   // realistic.parking=MINUTES, likewise: the whole time to park where jobs are dense
     if (!BuiltinModOn("realistic")) return 0.0f;
     const auto setting = gCachedChoices.amounts.find("realistic.parking");

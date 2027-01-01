@@ -3908,6 +3908,11 @@ int RunScenario(const std::string& path) {
             std::string label = "-";
             words >> label;
             native::NativeParkCountReport(label.c_str());
+        } else if (command == "truckload") {
+            const platform::CityExclusive city(platform::CityName("script"));
+            std::string label = "-";
+            words >> label;
+            native::NativeTruckLoadReport(label.c_str());
         } else if (command == "parkprobe") {   // parkprobe [LABEL] [walkcar] [exact]: parking's effect on the commuters' ways (read-only)
             std::string label = "-", option;
             words >> label;

@@ -227,6 +227,7 @@ public:
     virtual bool RouteBatches() { return false; }
     virtual bool CountLowerJobs() { return false; }   // port: the setting realistic.countlower, asked when a city is opened
     virtual bool SecondSearch() { return false; }     // port: realistic.secondsearch, likewise
+    virtual float TruckWeight() { return 2.0f; }   // port: realistic.truckweight, asked when a city is opened
     virtual float ParkingMinutes() { return 0.0f; }    // port: realistic.parking=MINUTES, likewise; 0: parking takes no time
     virtual void PrepareLotLookup() {}
     virtual bool LotRectAt(int x, int z, SC4RectInt32& rect, cISCPropertyHolder*& holder) {
@@ -989,6 +990,7 @@ private:
     void CountLower(ITrafficLot& source, const std::list<cSC4TripData>& trips, CommuteNote& note);
     bool countLower_ = false;
     bool secondSearch_ = false;   // port: ITrafficHost::SecondSearch, not saved
+    float truckWeight_ = 1.0f;   // road load per truck, derived from the mod setting
     float parkingMinutes_ = 0.0f;   // port: ITrafficHost::ParkingMinutes, not saved
     ParkingTable parking_;          // made from the lots while parking takes time (FillParkingTable)
     void FillParkingTable(ParkingTable& table) const;
@@ -1109,6 +1111,7 @@ public:
     void ReportParkCount(std::FILE* out, const char* label) const;
     // Kit verb parkprobe: the commuters' jobs searched again without parking and with it (see the definition). The city stays.
     void ReportParkProbe(std::FILE* out, const char* label, bool walkCar, bool exact);
+    void ReportTruckLoad(std::FILE* out, const char* label) const;
     // port (mod "realistic"): who has no job, from each home's last finished search (sc4/CommuteNote.h); nothing with the mod off.
     // The share's sums are made anew once a month, after a round's searches, or with `renew`.
     const OutOfWork& OutOfWorkShare(bool renew = false);
