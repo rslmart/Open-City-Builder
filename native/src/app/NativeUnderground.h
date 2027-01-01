@@ -24,7 +24,7 @@ void NativeTruckLoadReport(const char* label);
 void NativeParkProbeReport(const char* label, bool walkCar, bool exact);
 // shopprobe [LABEL] [check] [PERCENT]: shopping trips measured only; `check`: 100 of their routes tested; PERCENT: how many of
 // the blocks with shop jobs are centres (10)
-void NativeShopProbeReport(const char* label, bool check, int centrePercent);
+void NativeShopProbeReport(const char* label, bool check, int centrePercent, bool kept);
 // outofwork [X0 Z0 X1 Z1]: Realistic City's counts of workers without a job, or the query lines of the homes on a cell rectangle
 void NativeOutOfWorkReport(int year, const int* homes);
 void NativeTripRectReport(int x0, int z0, int x1, int z1);

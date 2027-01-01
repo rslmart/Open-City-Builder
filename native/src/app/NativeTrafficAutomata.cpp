@@ -922,9 +922,9 @@ void NativeParkProbeReport(const char* label, bool walkCar, bool exact) {
     else std::printf("parkprobe %s: no traffic simulator\n", label);
 }
 
-void NativeShopProbeReport(const char* label, bool check, int centrePercent) {
+void NativeShopProbeReport(const char* label, bool check, int centrePercent, bool kept) {
     auto* simulator = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator);
-    if (simulator) simulator->ReportShopProbe(stdout, label, check, centrePercent);
+    if (simulator) simulator->ReportShopProbe(stdout, label, check, centrePercent, kept);
     else std::printf("shopprobe %s: no traffic simulator\n", label);
 }
 
