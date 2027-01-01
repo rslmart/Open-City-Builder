@@ -637,6 +637,12 @@ bool cSC4App::SaveCityTo(const cRZString& path, bool alternate, const cRZString*
     cRZString previousSavePath;
     city_->GetCitySaveFilePath(previousSavePath);
     city_->SetCitySaveFilePath(savePath);
+    // The city's record on the region map takes the new name when the save starts (message 0x26c63343). After a copy or a
+    // failed save it is put back: CloseCity reads the city from that path and drops it from the map when no file is there.
+    // (The original has this fault after a failed save.)
+    cISC4RegionalCity* regional = regionalCity_ ? regionalCity_->get() : nullptr;
+    cRZString regionalPath;
+    if (regional) regional->GetCitySaveFilePath(regionalPath);
 
     bool success = false;
     struct Report {   // (port) the session log's line for this save, on every way out
@@ -718,6 +724,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, bool alternate, const cRZString*
         if (tempPath.Strlen() != 0 && cRZFile::FileExists(tempPath)) cRZFile::Remove(tempPath);
         if (std::getenv("SC4_DEBUG")) std::printf("save: copy %s %s\n", copyTo->ToChar(), success ? "done" : "FAILED");
         city_->SetCitySaveFilePath(previousSavePath);
+        if (regional) regional->SetCitySaveFilePath(regionalPath);
         RegisterCityDBSegment(previousSavePath);
         return success;
     }
@@ -745,6 +752,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, bool alternate, const cRZString*
     if (std::getenv("SC4_DEBUG")) std::printf("save: %s %s\n", savePath.ToChar(), success ? "done" : "FAILED");
 
     city_->SetCitySaveFilePath(success ? savePath : previousSavePath);
+    if (regional && !success) regional->SetCitySaveFilePath(regionalPath);
     cRZString reopenPath;
     city_->GetCitySaveFilePath(reopenPath);
     RegisterCityDBSegment(reopenPath);
