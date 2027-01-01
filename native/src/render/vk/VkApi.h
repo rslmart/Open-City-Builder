@@ -107,6 +107,7 @@ namespace vkapi {
     X(vkCmdCopyImageToBuffer)        \
     X(vkCmdCopyImage)                \
     X(vkCmdBlitImage)                \
+    X(vkCmdResolveImage)             \
     X(vkCreateSwapchainKHR)          \
     X(vkDestroySwapchainKHR)         \
     X(vkGetSwapchainImagesKHR)       \

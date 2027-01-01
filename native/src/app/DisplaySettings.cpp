@@ -43,7 +43,7 @@ void SaveDisplaySettings(const DisplaySettings& settings) {
     std::ofstream out(SettingsDirectory() + "/display.conf");
     out << "# Graphic Options: the game's logical height (Resolution; --scale overrides it), the display mode\n"
            "# (windowed, borderless or fullscreen; --fullscreen overrides it), the fullscreen mode's size and the renderer\n"
-           "# (opengl or vulkan; none: Vulkan where it runs the game, else OpenGL), the visual effects on (ao, sharpen, grade, bloom) and\n"
+           "# (opengl or vulkan; none: Vulkan where it runs the game, else OpenGL), the visual effects on (ao, sharpen, grade, bloom, aa) and\n"
            "# the interface's look (faithful, modern; none: the original's)\n"
            "# figures: the Figures panel (open, left, top, ticked figures)\n";
     if (settings.gameHeight > 0) out << "game-height=" << settings.gameHeight << "\n";

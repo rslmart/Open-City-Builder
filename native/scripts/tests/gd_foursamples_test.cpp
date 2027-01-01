@@ -8,6 +8,7 @@
 
 #include "platform/MainThread.h"
 #include "render/gd/GLGDriver.h"
+#include "render/gd/ViewEffects.h"
 
 static int failures = 0;
 #define CHECK(cond) \
@@ -32,6 +33,7 @@ N(glScissor) N(glShaderSource) N(glTexImage2D) N(glTexParameteri) N(glTexStorage
 N(glGetBufferSubData) N(glDeleteVertexArrays) N(glDrawElements) N(glFramebufferTextureLayer) N(glTexImage3D) N(glUniform1ui) N(glUniform2i)
 N(glUniform3fv) N(glUniformMatrix4x3fv) N(glVertexAttribIPointer)
 N(glUniformBlockBinding) N(glFlushMappedBufferRange) N(glUnmapBuffer) N(glUseProgram) N(glVertexAttrib2f) N(glVertexAttrib4f) N(glVertexAttribPointer) N(glViewport)
+N(glBlendFuncSeparate) N(glDeleteSamplers) N(glGetTexLevelParameteriv) N(glTexImage2DMultisample) N(glUniform1f)
 int epoxy_gl_version() { return 41; }
 bool epoxy_has_gl_extension(const char*) { return false; }
 
@@ -115,6 +117,25 @@ int main() {
     const GLuint fourth = shown();
     store.ExchangeSecond(4), store.ExchangeSecond(1);
     CHECK(fourth != stored && shown() != stored && shown() != fourth);
+    // Anti-aliasing: the city is drawn into the scene, which the store goes by, and the frame gets it at the end. What was kept beside the store is gone.
+    CHECK(!driver->ApplyAntiAliasing() && driver->Samples() == 1);
+    gd::SetViewEffectSettings({.antiAliasing = true});
+    CHECK(!driver->ApplyAntiAliasing());   // no city is on the screen
+    gd::SetCityOnScreen(true);
+    CHECK(driver->ApplyAntiAliasing() && driver->Samples() == 4 && !driver->ApplyAntiAliasing());
+    CHECK(card.framebuffers.size() == framebuffers.size() + 2 && card.draw == frame && !driver->BeginFourSamples(places));
+    gd::IViewEffects* const view = driver->ViewEffects();
+    card.blit.clear();
+    store.SaveFromFrame(0, 0, 64, 48, 0, 0);
+    CHECK(card.blit.empty());   // between two scenes there is nothing to copy
+    view->BeginScene();
+    driver->Clear(gd::kClearColor);
+    const GLuint scene = card.draw;
+    CHECK(scene != frame && store.MakeSecond() && card.draw == scene && shown() != frame && card.blit[1] == scene);
+    view->ApplyToView(0, 0, 0, 0, nullptr);
+    CHECK(card.blit[0] == scene && card.blit[1] == frame && card.draw == frame);
+    gd::SetCityOnScreen(false);
+    CHECK(driver->ApplyAntiAliasing() && driver->Samples() == 1);
     store.Destroy();
     CHECK(asBefore());
     if (failures == 0) std::puts("gd_foursamples: all passed");

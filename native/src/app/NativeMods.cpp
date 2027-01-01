@@ -525,25 +525,25 @@ bool PatchGraphicOptionsScript(std::uint32_t group, std::string& text) {
     }
 #endif
     // The Effects group (phase 21): the options page and its background grow by one section, the button bar moves down with them,
-    // and under the Resolution / Renderer rows come a separator, the heading and four check boxes in two columns, each copied from
+    // and under the Resolution / Renderer rows come a separator, the heading and five check boxes in two columns, each copied from
     // the shipped lines (the separator, the Renderer heading, the Clouds/Fog check box and its caption).
     {
         constexpr int kLookRow = 26;           // the Interface row under them; the page grows upwards by it, its foot stays on the screen
-        constexpr int kGrow = 68 + kLookRow;
+        constexpr int kGrow = 88 + kLookRow;
         const int page = FindLine(lines, "area=(88,85,583,520)"), panel = FindLine(lines, "area=(15,37,479,393)"),
                   bar = FindLine(lines, "area=(9,397,487,427)"), separator = FindLine(lines, "area=(9,252,457,253)"),
                   rendererHeading = FindLine(lines, "captionres={0a554ae8,0ab6c444}"), cloudsBox = FindLine(lines, "id=0x6a57da54"),
                   cloudsLabel = FindLine(lines, "area=(29,149,243,170)"), lastBox = FindLine(lines, "id=0x0a8b7e00");
         if (page >= 0 && panel >= 0 && bar >= 0 && separator >= 0 && rendererHeading >= 0 && cloudsBox >= 0 && cloudsLabel >= 0 && lastBox >= 0 &&
             FindLine(lines, Hex(sc4::kEffectIds[0])) < 0) {
-            lines[std::size_t(page)] = SetKey(lines[std::size_t(page)], "area", Area(88, 85 - kLookRow, 583, 520 + kGrow - kLookRow));
+            lines[std::size_t(page)] = SetKey(lines[std::size_t(page)], "area", Area(88, 73 - kLookRow, 583, 508 + kGrow - kLookRow));
             lines[std::size_t(panel)] = SetKey(lines[std::size_t(panel)], "area", Area(15, 37, 479, 393 + kGrow));
             lines[std::size_t(bar)] = SetKey(lines[std::size_t(bar)], "area", Area(9, 397 + kGrow, 487, 427 + kGrow));
             std::vector<std::string> added;
             added.push_back(SetKey(lines[std::size_t(separator)], "area", Area(9, 359, 457, 360)));
             added.push_back(SetKey(caption(lines[std::size_t(rendererHeading)], sc4::kEffectsHeadingId, "Effects"), "area", Area(4, 362, 246, 383)));
-            static const char* const kNames[4] = {"Ambient Occlusion", "Sharpening", "Color Grading", "Bloom"};
-            for (int i = 0; i < 4; ++i) {
+            static const char* const kNames[5] = {"Ambient Occlusion", "Sharpening", "Color Grading", "Bloom", "Anti-Aliasing"};
+            for (int i = 0; i < 5; ++i) {
                 const int column = i % 2 == 0 ? 0 : 262, row = 384 + 20 * (i / 2);
                 added.push_back(SetKey(caption(lines[std::size_t(cloudsLabel)], sc4::kEffectLabelIds[i], kNames[i]), "area",
                                        Area(29 + column, row - 2, 243 + column, row + 19)));
@@ -551,13 +551,13 @@ bool PatchGraphicOptionsScript(std::uint32_t group, std::string& text) {
                                               Area(8 + column, row, 24 + column, row + 16)), "toggle", "off"));
             }
             // Interface: Original, Faithful or Modern (app/UiLook.h), from the next start; the page's radio buttons.
-            added.push_back(SetKey(lines[std::size_t(separator)], "area", Area(9, 427, 457, 428)));
-            added.push_back(SetKey(caption(lines[std::size_t(rendererHeading)], sc4::kLookHeadingId, "Interface"), "area", Area(4, 430, 148, 451)));
+            added.push_back(SetKey(lines[std::size_t(separator)], "area", Area(9, 447, 457, 448)));
+            added.push_back(SetKey(caption(lines[std::size_t(rendererHeading)], sc4::kLookHeadingId, "Interface"), "area", Area(4, 450, 148, 471)));
             static const char* const kLooks[sc4::kLookCount] = {"Original", "Faithful", "Modern"};
             for (int i = 0; i < sc4::kLookCount; ++i) {
                 const int left = 150 + 103 * i;
-                added.push_back(SetKey(caption(lines[std::size_t(cloudsLabel)], sc4::kLookLabelIds[i], kLooks[i]), "area", Area(left + 21, 430, left + 101, 451)));
-                added.push_back(SetKey(SetKey(SetKey(buttonLine, "id", Hex(sc4::kLookIds[i])), "area", Area(left, 432, left + 16, 448)), "toggle", "off"));
+                added.push_back(SetKey(caption(lines[std::size_t(cloudsLabel)], sc4::kLookLabelIds[i], kLooks[i]), "area", Area(left + 21, 450, left + 101, 471)));
+                added.push_back(SetKey(SetKey(SetKey(buttonLine, "id", Hex(sc4::kLookIds[i])), "area", Area(left, 452, left + 16, 468)), "toggle", "off"));
             }
             added.back() = SetKey(SetKey(added.back(), "tips", "yes"), "tiptext",
                                   Quoted("One low bar along the bottom of the city. On a screen smaller than 1280 x 720 the city looks Faithful."));

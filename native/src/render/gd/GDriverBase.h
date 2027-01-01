@@ -34,7 +34,24 @@ struct StateMirror {
     std::uint32_t clearColor = 0;       // packed 0xAARRGGBB
     float clearDepth = 1.0f;
     int clearStencil = 0;
+    bool model = false;                 // the draws are parts of a model (kModelDrawsExtension)
 };
+
+// Anti-aliasing (render/shaders/multisample.glsl): whether a draw is an opaque picture cut out by the alpha of its first texture
+// (buildings, trees, props), whose alpha is a mask. `stageOn` / `ops`: stage 0 and its color op, args, alpha op, args. The
+// windows' pictures are drawn without a depth test and stay as they are.
+bool IsCutout(const StateMirror& m, bool stageOn, const std::uint8_t ops[6]);
+// The artwork is drawn with the nearest texel, which leaves its edges in steps. Anti-aliasing smooths them from a blend of the texels
+// around a sample, so with several samples per pixel the first texture of a depth-tested draw is read that way.
+inline bool ReadsBlended(const StateMirror& m, int stage, int samples) { return stage == 0 && samples > 1 && m.depthTest; }
+// What the shaders are told about a draw (MARK). The frame's alpha is not part of the picture; it says what a pixel shows: 0 a
+// model's cutout, 0.7 a model's solid part (a bridge, a highway), 1 anything else (the ground). A blended draw (a shadow, an overlay) leaves the alpha as it is. The ambient occlusion reads it.
+enum DrawMark : std::uint8_t { kDrawBlended = 0, kDrawCutout = 1, kDrawOpaque = 2, kDrawSolid = 3 };
+// The driver extension that says whether the following draws are parts of a model: Punt(kModelDrawsExtension, &bool).
+constexpr std::uint32_t kModelDrawsExtension = 0x0cb2f0e2;   // a port code (not the original's)
+inline DrawMark MarkOf(const StateMirror& m, bool stageOn, const std::uint8_t ops[6]) {
+    return m.blend ? kDrawBlended : IsCutout(m, stageOn, ops) ? kDrawCutout : m.model ? kDrawSolid : kDrawOpaque;
+}
 
 class cGDriverBase : public cIGZGDriver {
 public:

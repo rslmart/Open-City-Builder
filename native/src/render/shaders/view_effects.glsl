@@ -5,6 +5,20 @@
 // directly in both (bottom-up rows with OpenGL's bottom-left origin, top-down rows with Vulkan's top-left one), and every
 // neighborhood below is symmetric, so the one body serves both.
 vec3 sceneAt(vec2 uv) { return texture(uScene, uv).rgb; }
+// What the pixel shows (gd::DrawMark): 0 a model's picture, 0.7 a model's solid part, 1 the ground.
+float markAt(vec2 uv) {
+    ivec2 size = textureSize(uScene, 0);
+    return texelFetch(uScene, clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1), 0).a;
+}
+// The frame's depth; with anti-aliasing (DEPTH_MULTISAMPLE: uDepth is a sampler2DMS) the first sample of the pixel.
+#ifdef DEPTH_MULTISAMPLE
+float depthAt(vec2 uv) {
+    ivec2 size = textureSize(uDepth);
+    return texelFetch(uDepth, clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1), 0).r;
+}
+#else
+float depthAt(vec2 uv) { return texture(uDepth, uv).r; }
+#endif
 
 // The view distance of a depth-buffer value, from the projection's z and w rows (ortho or perspective alike).
 float viewDistance(float depth) {
@@ -17,30 +31,38 @@ float viewDistance(float depth) {
 // the tilted camera), so only a crease, a pixel farther than the surface around it, is shaded, in proportion to the depth of
 // the crease against the neighborhood's size in the world. A pair with a neighbor far in front (a tall tree over the ground
 // beside it) does not count, so there is no halo. Background (depth 1) neither shades nor is shaded.
+// A model (the frame's alpha is 0, gd::DrawMark) is a picture on a few plain boxes, and the corners between the boxes are not where
+// the picture has its own: a pair counts only where a model meets something else.
+// The ground's own layers (shadows, overlays) lie a little above it in the depth buffer, P3.z at most. Without an allowance for that, the
+// outline of a shadow would be shaded like a step in the ground, which shows at night, when the shadow itself is barely visible.
 float occlusion(vec2 uv, vec2 texel) {
-    float d0 = texture(uDepth, uv).r;
+    float d0 = depthAt(uv);
     if (d0 >= 0.99999) return 0.0;
     float z0 = viewDistance(d0);
     // world size of one pixel at this distance: perspective (w row = -z) scales with the distance, ortho does not
     float worldPerPixel = 2.0 / (abs(P2.x) * P0.w) * (abs(P1.z) > 0.5 ? z0 : 1.0);
-    float radius = P2.y;
+    // the neighborhood is a few times as large as the layers' height, or a corner could not be told from them at the closest zooms
+    float radius = max(P2.y, 3.5 * P3.z / worldPerPixel);
     float range = radius * worldPerPixel;   // the neighborhood's size in the world
+    bool model = markAt(uv) < 0.5;
     float sum = 0.0;
-    for (int i = 0; i < 8; ++i) {
-        float t = (float(i) + 0.5) / 8.0;
+    for (int i = 0; i < 12; ++i) {
+        float t = (float(i) + 0.5) / 12.0;
         float r = mix(1.5, radius, sqrt(t));
         float a = float(i) * 2.39996323;   // the golden angle
         vec2 o = vec2(cos(a), ROWS_UP * sin(a)) * r * texel;   // the same neighbors whichever way the API counts rows
-        float da = texture(uDepth, uv + o).r, db = texture(uDepth, uv - o).r;
+        float da = depthAt(uv + o), db = depthAt(uv - o);
         if (da >= 0.99999 || db >= 0.99999) continue;
+        float markA = markAt(uv + o), markB = markAt(uv - o);
+        if (model && markA < 0.5 && markB < 0.5) continue;
         float za = viewDistance(da), zb = viewDistance(db);
         float crease = z0 - 0.5 * (za + zb);                 // > 0: the pixel lies behind the surface around it
         float front = max(z0 - za, z0 - zb);                 // the nearer neighbor's lead
-        // a crease shallower than a tenth of the neighborhood is the ground's own layers (lots and overlays drawn a little
-        // above the terrain), not a corner
-        sum += clamp((crease - 0.1 * range) / (0.25 * range), 0.0, 1.0) * (1.0 - smoothstep(range, 2.5 * range, front));
+        // what the layers can add to the crease: half their height for each neighbor on the ground
+        float layers = 0.5 * P3.z * (float(markA > 0.75) + float(markB > 0.75));
+        sum += clamp((crease - max(0.1 * range, layers)) / (0.25 * range), 0.0, 1.0) * (1.0 - smoothstep(range, 2.5 * range, front));
     }
-    return sum / 8.0;
+    return sum / 12.0;
 }
 
 // Contrast-adaptive sharpening: the cross of four neighbors pulled away from the pixel, weighted less where the
@@ -52,6 +74,41 @@ vec3 sharpened(vec2 uv, vec2 texel, vec3 c) {
     vec3 amount = sqrt(clamp(min(lo, 1.0 - hi) / max(hi, vec3(1e-4)), 0.0, 1.0));
     vec3 weight = amount * (-1.0 / mix(8.0, 5.0, P2.w));
     return clamp((c + (n + s + e + w) * weight) / (1.0 + 4.0 * weight), 0.0, 1.0);
+}
+
+// The rest of the anti-aliasing, over the finished picture. The drivers smooth the outlines of models (multisample.glsl), but
+// most edges in the city are painted inside a model's picture (balconies, window frames, ledges), stair steps included. The
+// gradients around a pixel say whether one clear edge runs through it and in which direction (the structure tensor); such a pixel
+// takes the mean color along that edge, which evens out the steps and leaves the contrast across the edge. Where there is no edge,
+// or several that cross, the pixel stays as it is. The colors it averages are sharpened first when that effect is on.
+vec3 detailAt(vec2 uv, vec2 texel, bool sharpen) {
+    vec3 c = sceneAt(uv);
+    return sharpen ? sharpened(uv, texel, c) : c;
+}
+vec3 smoothed(vec2 uv, vec2 texel, bool sharpen) {
+    ivec2 at = ivec2(gl_FragCoord.xy), last = textureSize(uScene, 0) - 1;
+    float l[25];
+    for (int i = 0; i < 25; ++i)
+        l[i] = dot(texelFetch(uScene, clamp(at + ivec2(i % 5 - 2, i / 5 - 2), ivec2(0), last), 0).rgb, vec3(0.299, 0.587, 0.114));
+    float xx = 0.0, yy = 0.0, xy = 0.0;
+    for (int y = 1; y <= 3; ++y)
+        for (int x = 1; x <= 3; ++x) {
+            int i = y * 5 + x;
+            float gx = 0.5 * (l[i + 1] - l[i - 1]), gy = 0.5 * (l[i + 5] - l[i - 5]);
+            float weight = float((2 - abs(x - 2)) * (2 - abs(y - 2))) / 16.0;
+            xx += weight * gx * gx;
+            yy += weight * gy * gy;
+            xy += weight * gx * gy;
+        }
+    vec3 c = detailAt(uv, texel, sharpen);
+    float clear = length(vec2(xx - yy, 2.0 * xy)) / (xx + yy + 1e-5);   // 1: one direction only, 0: none
+    float amount = smoothstep(0.45, 0.8, clear) * smoothstep(0.02, 0.07, sqrt(xx + yy));
+    if (amount <= 0.0) return c;
+    float across = 0.5 * atan(2.0 * xy, xx - yy);
+    vec2 along = vec2(-sin(across), cos(across)) * texel;
+    vec3 mean = c + 0.717 * (detailAt(uv + along, texel, sharpen) + detailAt(uv - along, texel, sharpen)) +
+                0.264 * (detailAt(uv + 2.0 * along, texel, sharpen) + detailAt(uv - 2.0 * along, texel, sharpen));
+    return mix(c, mean / 2.962, amount);
 }
 
 // A gentle grade: a little more contrast around the city's typical mid-dark tones (so the whole picture does not darken),
@@ -71,13 +128,14 @@ void main() {
     int flags = int(P0.z + 0.5);
     vec4 scene = texture(uScene, uv);
     vec3 c = scene.rgb;
-    if ((flags & 2) != 0) c = sharpened(uv, texel, c);
+    if ((flags & 64) != 0) c = smoothed(uv, texel, (flags & 2) != 0);
+    else if ((flags & 2) != 0) c = sharpened(uv, texel, c);
     if ((flags & 1) != 0) c *= 1.0 - P2.z * occlusion(uv, texel);
     if ((flags & 8) != 0) c += texture(uBloom, uv).rgb * P3.y;
     if ((flags & 4) != 0) c = graded(c);
     if ((flags & 16) != 0) c *= 0.5;
     if ((flags & 32) != 0) {   // dev: the view distance / 65536 in 24 bits (red the high byte, blue the low), background black
-        float d = texture(uDepth, uv).r;
+        float d = depthAt(uv);
         float v = d >= 0.99999 ? 0.0 : clamp(viewDistance(d) / 65536.0, 0.0, 1.0) * 16777215.0;
         c = vec3(floor(v / 65536.0), mod(floor(v / 256.0), 256.0), mod(v, 256.0)) / 255.0;
     }

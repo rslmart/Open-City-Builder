@@ -66,6 +66,20 @@ void main() {
 }
 )";
 
+// with anti-aliasing, for cutouts: each triangle's part of the texture (render/shaders/picture_bounds.glsl)
+const char* const kBoundsHeader = R"(
+layout(triangles) in;
+layout(triangle_strip, max_vertices = 3) out;
+in vec4 gColor[];
+in vec2 gUv0[], gUv1[];
+out vec4 vColor;
+out vec2 vUv0, vUv1;
+flat out vec4 vBounds;
+)";
+const char* const kBoundsBody =
+#include "picture_bounds_glsl.inc"
+    ;
+
 const char* const kFragmentShader = R"(
 in vec4 vColor;
 in vec2 vUv0, vUv1;
@@ -104,35 +118,58 @@ vec4 runStage(int cop, int ca1, int ca2, int aop, int aa1, int aa2, vec4 diffuse
     if (cop > 1 && aop > 1) o.a = stageOp(aop, stageArg(aa1, diffuse, current, tex, tf), stageArg(aa2, diffuse, current, tex, tf), current, diffuse, tex, tf).a;
     return o;
 }
-void main() {
-    vec4 diffuse = vColor;
+// The two stages over their textures' texels.
+vec4 shade(vec4 diffuse, vec4 texel0, vec4 texel1) {
     vec4 color = diffuse;
 #if STAGE0
-    color = runStage(S0_COP, S0_CA1, S0_CA2, S0_AOP, S0_AA1, S0_AA2, diffuse, color, texture(t0, vUv0), c.textureFactor);
+    color = runStage(S0_COP, S0_CA1, S0_CA2, S0_AOP, S0_AA1, S0_AA2, diffuse, color, texel0, c.textureFactor);
 #endif
 #if STAGE1
-    color = runStage(S1_COP, S1_CA1, S1_CA2, S1_AOP, S1_AA1, S1_AA2, diffuse, color, texture(t1, vUv1), c.textureFactor);
+    color = runStage(S1_COP, S1_CA1, S1_CA2, S1_AOP, S1_AA1, S1_AA2, diffuse, color, texel1, c.textureFactor);
 #endif
-#if ALPHA_TEST
-    uint a = uint(round(color.a * 255.0));
-    bool pass;
+    return color;
+}
+bool alphaPasses(float alpha) {
+    uint a = uint(round(alpha * 255.0));
     switch (ALPHA_FUNC) {
-    case 0: pass = false; break;
-    case 1: pass = a <  c.alphaRef; break;
-    case 2: pass = a == c.alphaRef; break;
-    case 3: pass = a <= c.alphaRef; break;
-    case 4: pass = a >  c.alphaRef; break;
-    case 5: pass = a != c.alphaRef; break;
-    case 6: pass = a >= c.alphaRef; break;
-    default: pass = true; break;
+    case 0: return false;
+    case 1: return a <  c.alphaRef;
+    case 2: return a == c.alphaRef;
+    case 3: return a <= c.alphaRef;
+    case 4: return a >  c.alphaRef;
+    case 5: return a != c.alphaRef;
+    case 6: return a >= c.alphaRef;
+    default: return true;
     }
-    if (!pass) discard;
+}
+)";
+// with anti-aliasing: multisampled() (render/shaders/multisample.glsl) goes between the two halves
+const char* const kMultisampleBody =
+#include "multisample_glsl.inc"
+    ;
+const char* const kFragmentMain = R"(
+void main() {
+#if STAGE0
+    vec4 texel0 = texture(t0, vUv0);
+#else
+    vec4 texel0 = vec4(0.0);
+#endif
+#if STAGE1
+    vec4 texel1 = texture(t1, vUv1);
+#else
+    vec4 texel1 = vec4(0.0);
+#endif
+    vec4 color = shade(vColor, texel0, texel1);
+#if SAMPLES > 1
+    if (!multisampled(color)) discard;
+#elif ALPHA_TEST
+    if (!alphaPasses(color.a)) discard;
 #endif
     if ((c.texMode & 0x100u) != 0u) { fragColor = vec4(1.0, 0.0, 0.0, 1.0); return; }   // debug: geometry in red
     if ((c.texMode & 0x200u) != 0u) { fragColor = vec4(vColor.rgb, 1.0); return; }        // debug: the vertex colour only
     if ((c.texMode & 0x400u) != 0u) { fragColor = vec4(texture(t0, vUv0).rgb, 1.0); return; }   // debug: the first texture only
     if ((c.texMode & 0x800u) != 0u) { fragColor = vec4(fract(vUv0), 0.0, 1.0); return; }  // debug: the first coordinate set
-    fragColor = color;
+    fragColor = vec4(color.rgb, MARK == 0 ? color.a : MARK == 1 ? 0.0 : MARK == 3 ? 0.7 : 1.0);
 }
 )";
 
@@ -145,7 +182,7 @@ layout(location = 3) in uint aPictures;
 uniform usampler2D uTable;   // x + y * 256, layer, width, height
 uniform mat4x3 uMoved;
 uniform vec3 uDay;
-out vec4 vUv, vColour;
+EDGE out vec4 vUv, vColour;
 flat out uvec4 vFirst, vOver;
 flat out uint vPictures;
 void main() {
@@ -165,12 +202,13 @@ void main() {
 // A picture is read point by point inside its own rectangle: each point that is read is repeated or clamped by itself and on each axis, so nothing of
 // a neighbour on the layer is.
 const char* const kCardFragmentShader = R"(
-in vec4 vUv, vColour;
+EDGE in vec4 vUv, vColour;
 flat in uvec4 vFirst, vOver;
 flat in uint vPictures;
 out vec4 fragColor;
 uniform sampler2DArray uLayers;
 uniform uint uAlphaReference;
+uniform float uMark;   // DrawMark's alpha; below 0: a blended one, whose own it is
 int Inside(int at, int size, bool clamped) {
     if (clamped) return clamp(at, 0, size - 1);
     return at < 0 ? at + size : (at >= size ? at - size : at);
@@ -205,7 +243,7 @@ void main() {
     uint a = uint(round(color.a * 255.0));
     if (!(a ALPHA_IS uAlphaReference)) discard;
 #endif
-    fragColor = color;
+    fragColor = vec4(color.rgb, uMark < 0.0 ? color.a : uMark);
 }
 )";
 // The card copies a picture itself, so its points and their alpha are what the draws read, whatever the format.
@@ -228,6 +266,7 @@ struct StageCfg {
     int colorOp = 1, colorArg1 = 2, colorArg2 = 1, alphaOp = 1, alphaArg1 = 2, alphaArg2 = 1;   // the shim's start-up values
     int magFilter = 1, minFilter = 1, mipFilter = 1, addressU = 1, addressV = 1;
     bool Active() const { return colorOp > 1; }
+    StageCfg Blended() const { StageCfg c = *this; c.magFilter = c.minFilter = 2; return c; }
 };
 
 struct ProgramKey {
@@ -235,6 +274,9 @@ struct ProgramKey {
     std::uint8_t alphaFunc;
     bool on[2];
     std::uint8_t ops[2][6];   // colour op, args, alpha op, args
+    std::uint8_t mark;        // DrawMark
+    std::uint8_t samples;     // per pixel of the target drawn into
+    bool bounds;              // an anti-aliased cutout made of triangles: blends only inside each triangle's part of the texture
     bool operator<(const ProgramKey& o) const { return std::memcmp(this, &o, sizeof *this) < 0; }
 };
 
@@ -365,14 +407,41 @@ private:
 
 }  // namespace
 
+namespace {
+// The most samples per pixel the context can give the frame target (1: none; the shaders need OpenGL 4.0).
+int DeviceSamples() {
+    if (epoxy_gl_version() < 40) return 1;
+    GLint color = 1, depth = 1;
+    glGetIntegerv(GL_MAX_COLOR_TEXTURE_SAMPLES, &color);
+    glGetIntegerv(GL_MAX_DEPTH_TEXTURE_SAMPLES, &depth);
+    return std::min(color, depth);
+}
+}  // namespace
+
 struct cGLGDriver::Impl {
     std::uint32_t width = 0, height = 0;             // the game's (logical) resolution
     std::uint32_t pixelWidth = 0, pixelHeight = 0;   // the frame target
     // logical -> frame target pixels (x edges by the width ratio, y by the height ratio; rounded so adjacent rectangles meet)
     int PX(std::uint32_t x) const { return int(std::lround(double(x) * pixelWidth / width)); }
     int PY(std::uint32_t y) const { return int(std::lround(double(y) * pixelHeight / height)); }
-    GLuint frameFbo = 0, frameColor = 0, frameDepth = 0;
-    GLuint plainFbo = 0, sampled[2] = {};   // BeginFourSamples .. EndFourSamples: the frame's own, and what frameFbo then has: colour, depth
+    // What the game draws into: a color and a depth texture with `samples` samples per pixel.
+    struct Target {
+        GLuint fbo = 0, color = 0, depth = 0;
+        int samples = 1;
+    };
+    // `frame` is the picture that is shown and read back, one sample per pixel. With anti-aliasing the city view is drawn into
+    // `scene` (BeginScene), which holds more, and copied into the frame when it is done (EndScene), before the windows are drawn:
+    // they are flat pictures whose edges may lie inside a pixel, and with several samples such an edge would show as a thin line.
+    // The backing store keeps parts of the scene, so it has the scene's samples.
+    Target frame, scene;
+    bool inScene = false;
+    // Port: BeginFourSamples .. EndFourSamples: what stands in the frame's place, and no scene is begun. Its samples are the card's own matter (every one
+    // is shaded), so the programs take it for one of a single sample; its colour and depth are renderbuffers.
+    Target four;
+    Target& At() { return four.fbo ? four : inScene ? scene : frame; }
+    int maxSamples = 1;
+    int sceneSamples = 1;   // what a new scene and store are made with; the driver may give more than was asked for
+    int asked = 1;
     GLuint vao = 0;
     StreamRing vertexRing, indexRing, stateRing;
     GLint stateAlign = 256;   // GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT
@@ -499,10 +568,17 @@ struct cGLGDriver::Impl {
         explicit Store(Impl* impl) : m(impl) {}
         bool Create(std::uint32_t width, std::uint32_t height) override {
             if (width == 0 || height == 0) return false;
+            return CreatePixels(std::uint32_t(m->PX(width)), std::uint32_t(m->PY(height)));   // the store holds pixels; its rectangles arrive logical
+        }
+        bool CreatePixels(std::uint32_t width, std::uint32_t height) {
             Destroy();
-            w = std::uint32_t(m->PX(width));   // the store holds pixels; its rectangles arrive logical
-            h = std::uint32_t(m->PY(height));
-            m->MakeTarget(w, h, fbo, color, depth);
+            w = width;
+            h = height;
+            Target t{0, 0, 0, m->sceneSamples};
+            m->MakeTarget(w, h, t);
+            fbo = t.fbo;
+            color = t.color;
+            depth = t.depth;
             return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
         }
         bool CanMakeSecond() const override { return Exists() && !m->contextGone; }
@@ -510,12 +586,14 @@ struct cGLGDriver::Impl {
             if (!CanMakeSecond()) return false;
             Second& second = seconds[number];
             if (!second.fbo) {
-                m->MakeTarget(w, h, second.fbo, second.color, second.depth);
+                Target t{0, 0, 0, m->sceneSamples};   // as the store
+                m->MakeTarget(w, h, t);
+                second = {t.fbo, t.color, t.depth};
                 if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
                     for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; ++i) {}   // no texture made after this is taken for the one that failed
                     return DropSecond(number), false;
                 }
-                glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
+                glBindFramebuffer(GL_FRAMEBUFFER, m->At().fbo);
             }
             if (!copies) return true;
             m->Dirty();
@@ -523,7 +601,7 @@ struct cGLGDriver::Impl {
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, second.fbo);
             glDisable(GL_SCISSOR_TEST);
             glBlitFramebuffer(0, 0, GLint(w), GLint(h), 0, 0, GLint(w), GLint(h), GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
-            glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, m->At().fbo);
             return true;
         }
         void ExchangeSecond(int number) override {
@@ -538,7 +616,7 @@ struct cGLGDriver::Impl {
                 glDeleteFramebuffers(1, &second.fbo);
                 glDeleteTextures(1, &second.color);
                 glDeleteTextures(1, &second.depth);
-                glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
+                glBindFramebuffer(GL_FRAMEBUFFER, m->At().fbo);
             }
             second = {};
         }
@@ -555,7 +633,7 @@ struct cGLGDriver::Impl {
             if (depth) glDeleteTextures(1, &depth);
             fbo = color = depth = 0;
             w = h = 0;
-            glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, m->At().fbo);
         }
         bool Exists() const override { return fbo != 0; }
         void Copy(bool toStore, int sx, int sy, int cw, int ch, int dx, int dy) {
@@ -571,31 +649,31 @@ struct cGLGDriver::Impl {
             cw = std::min(cw, std::min(srcW - sx, dstW - dx));
             ch = std::min(ch, std::min(srcH - sy, dstH - dy));
             static const bool debug = std::getenv("SC4_BSDEBUG") != nullptr;   // the backing store copies
-            if (debug) std::fprintf(stderr, "bs: %s src %d,%d dst %d,%d size %dx%d store %ux%u frame %ux%u fbo %u/%u\n", toStore ? "save" : "restore", sx, sy, dx, dy, cw, ch, w, h, m->pixelWidth, m->pixelHeight, unsigned(m->frameFbo), unsigned(fbo));
-            if (cw <= 0 || ch <= 0) return;
+            if (debug) std::fprintf(stderr, "bs: %s src %d,%d dst %d,%d size %dx%d store %ux%u frame %ux%u fbo %u/%u\n", toStore ? "save" : "restore", sx, sy, dx, dy, cw, ch, w, h, m->pixelWidth, m->pixelHeight, unsigned(m->At().fbo), unsigned(fbo));
+            if (cw <= 0 || ch <= 0 || !m->StoreMatches()) return;
             // top-left rectangles -> GL's bottom-left rows
             const int gsy = srcH - sy - ch, gdy = dstH - dy - ch;
             m->Dirty();
-            glBindFramebuffer(GL_READ_FRAMEBUFFER, toStore ? m->frameFbo : fbo);
-            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, toStore ? fbo : m->frameFbo);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, toStore ? m->At().fbo : fbo);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, toStore ? fbo : m->At().fbo);
             glDisable(GL_SCISSOR_TEST);
             glBlitFramebuffer(sx, gsy, sx + cw, gsy + ch, dx, gdy, dx + cw, gdy + ch, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
-            glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, m->At().fbo);
         }
         bool MovesByFramePixels() const override { return true; }
         void RestoreMovedByFramePixels(int moveX, int moveY) override {
             if (!Exists()) return;
             const int cw = std::min(int(w), int(m->pixelWidth)) - std::abs(moveX);
             const int ch = std::min(int(h), int(m->pixelHeight)) - std::abs(moveY);
-            if (cw <= 0 || ch <= 0) return;
+            if (cw <= 0 || ch <= 0 || !m->StoreMatches()) return;
             const int sx = std::max(0, -moveX), sy = std::max(0, -moveY), dx = std::max(0, moveX), dy = std::max(0, moveY);
             const int gsy = int(h) - sy - ch, gdy = int(m->pixelHeight) - dy - ch;   // top-left rows -> GL's bottom-left rows
             m->Dirty();
             glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
-            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m->frameFbo);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m->At().fbo);
             glDisable(GL_SCISSOR_TEST);
             glBlitFramebuffer(sx, gsy, sx + cw, gsy + ch, dx, gdy, dx + cw, gdy + ch, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
-            glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, m->At().fbo);
         }
         void SaveFromFrame(int sx, int sy, int cw, int ch, int dx, int dy) override { Copy(true, sx, sy, cw, ch, dx, dy); }
         void RestoreToFrame(int sx, int sy, int cw, int ch, int dx, int dy) override { Copy(false, sx, sy, cw, ch, dx, dy); }
@@ -644,8 +722,9 @@ struct cGLGDriver::Impl {
                     }
                     return p;
                 };
-                program = link(std::string("#version 330 core\nuniform sampler2D uScene;\nuniform sampler2D uDepth;\nuniform sampler2D uBloom;\n"
-                                           "uniform vec4 P0, P1, P2, P3;\nout vec4 fragColor;\n#define ROWS_UP 1.0\n") + kBody);
+                program = link(std::string("#version 330 core\nuniform sampler2D uScene;\nuniform sampler2D uBloom;\n") +
+                               (m->sceneSamples > 1 ? "uniform sampler2DMS uDepth;\n#define DEPTH_MULTISAMPLE 1\n" : "uniform sampler2D uDepth;\n") +
+                               std::string("uniform vec4 P0, P1, P2, P3;\nout vec4 fragColor;\n#define ROWS_UP 1.0\n") + kBody);
                 const std::string bloomHeader = "#version 330 core\nuniform sampler2D uSource;\nuniform vec4 B0, B1;\nout vec4 fragColor;\n";
                 brightProgram = link(bloomHeader + "#define BLOOM_BRIGHT 1\n" + kBloom);
                 blurProgram = link(bloomHeader + "#define BLOOM_BLUR 1\n" + kBloom);
@@ -679,13 +758,13 @@ struct cGLGDriver::Impl {
                 glSamplerParameteri(sampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
                 glSamplerParameteri(sampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             }
-            if (w != m->pixelWidth || h != m->pixelHeight || target != m->frameColor) {
+            if (w != m->pixelWidth || h != m->pixelHeight || target != m->frame.color) {
                 if (source) glDeleteTextures(1, &source);
                 if (sourceFbo) glDeleteFramebuffers(1, &sourceFbo);
                 if (outFbo) glDeleteFramebuffers(1, &outFbo);
                 w = m->pixelWidth;
                 h = m->pixelHeight;
-                target = m->frameColor;
+                target = m->frame.color;
                 glGenTextures(1, &source);
                 glBindTexture(GL_TEXTURE_2D, source);
                 glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, GLsizei(w), GLsizei(h));
@@ -707,19 +786,32 @@ struct cGLGDriver::Impl {
                     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, bloom[i], 0);
                     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) failed = true;
                 }
-                glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
+                glBindFramebuffer(GL_FRAMEBUFFER, m->frame.fbo);
             }
             return !failed;
         }
+        // The sample count changed: the program reads the depth another way, and the targets follow the new frame.
+        void Reset() {
+            for (GLuint* p : {&program, &brightProgram, &blurProgram}) { if (*p) glDeleteProgram(*p); *p = 0; }
+            for (GLuint* s : {&linear, &sampler}) { if (*s) glDeleteSamplers(1, s); *s = 0; }
+            if (vao) glDeleteVertexArrays(1, &vao);
+            vao = 0;
+            w = h = 0;
+            failed = false;
+        }
+        void BeginScene() override { m->BeginScene(); }
         void ApplyToView(int x, int y, int width, int height, const float* projection) override {
-            if (m->contextGone || width <= 0 || height <= 0) return;
+            if (m->contextGone) return;
+            m->EndScene();
+            const ViewEffectSettings settings = ActiveViewEffectSettings();
+            if (width <= 0 || height <= 0 || !settings.Any()) return;
             m->Dirty();
             if (!Ready()) return;
             int x0 = std::clamp(m->PX(std::uint32_t(std::max(0, x))), 0, int(w)), y0 = std::clamp(m->PY(std::uint32_t(std::max(0, y))), 0, int(h));
             int x1 = std::clamp(m->PX(std::uint32_t(std::max(0, x + width))), x0, int(w)), y1 = std::clamp(m->PY(std::uint32_t(std::max(0, y + height))), y0, int(h));
             if (x1 <= x0 || y1 <= y0) return;
             glDisable(GL_SCISSOR_TEST);
-            glBindFramebuffer(GL_READ_FRAMEBUFFER, m->frameFbo);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, m->frame.fbo);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, sourceFbo);
             glBlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
             glDisable(GL_BLEND);
@@ -727,7 +819,6 @@ struct cGLGDriver::Impl {
             glDisable(GL_CULL_FACE);
             glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
             glBindVertexArray(vao);
-            const ViewEffectSettings settings = CurrentViewEffectSettings();
             if (settings.bloom) {   // the frame's bright parts, a quarter of its size, blurred across and down
                 const std::uint32_t bw = BloomSize(w), bh = BloomSize(h);
                 glViewport(0, 0, GLsizei(bw), GLsizei(bh));
@@ -758,9 +849,10 @@ struct cGLGDriver::Impl {
             glUniform4fv(params[3], 1, p.p3);
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, source);
-            glBindSampler(0, sampler);
+            glBindSampler(0, linear);   // the smoothing reads between pixels
             glActiveTexture(GL_TEXTURE1);
-            glBindTexture(GL_TEXTURE_2D, m->frameDepth);
+            if (m->scene.fbo) glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, m->scene.depth);
+            else glBindTexture(GL_TEXTURE_2D, m->frame.depth);
             glBindSampler(1, sampler);
             glActiveTexture(GL_TEXTURE2);
             glBindTexture(GL_TEXTURE_2D, bloom[0]);
@@ -768,7 +860,7 @@ struct cGLGDriver::Impl {
             glActiveTexture(GL_TEXTURE0);
             glDrawArrays(GL_TRIANGLES, 0, 3);
             glBindSampler(2, 0);
-            glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, m->frame.fbo);
             m->Dirty();   // the next draw sets everything again (programs, textures, samplers, the vertex array)
             ++m->draws;
         }
@@ -814,8 +906,28 @@ struct cGLGDriver::Impl {
     }
 
     // A colour (RGBA8) + depth (32-bit float) target; leaves its framebuffer bound.
-    void MakeTarget(std::uint32_t w, std::uint32_t h, GLuint& fbo, GLuint& color, GLuint& depth) {
+    void MakeTarget(std::uint32_t w, std::uint32_t h, Target& t) {
         Dirty();
+        GLuint &fbo = t.fbo, &color = t.color, &depth = t.depth;
+        int& samples = t.samples;
+        if (samples > 1) {
+            glGenTextures(1, &color);
+            glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, color);
+            glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, samples, GL_RGBA8, GLsizei(w), GLsizei(h), GL_TRUE);
+            // a driver may give more samples than asked for, and the shaders have to fill every one
+            GLint given = samples;
+            glGetTexLevelParameteriv(GL_TEXTURE_2D_MULTISAMPLE, 0, GL_TEXTURE_SAMPLES, &given);
+            if (given > samples && given <= 8) samples = given;
+            glGenTextures(1, &depth);
+            glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, depth);
+            glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, samples, GL_DEPTH_COMPONENT32F, GLsizei(w), GLsizei(h), GL_TRUE);
+            glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, 0);
+            glGenFramebuffers(1, &fbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D_MULTISAMPLE, color, 0);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D_MULTISAMPLE, depth, 0);
+            return;
+        }
         glGenTextures(1, &color);
         glBindTexture(GL_TEXTURE_2D, color);
         glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, GLsizei(w), GLsizei(h));
@@ -827,25 +939,88 @@ struct cGLGDriver::Impl {
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color, 0);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depth, 0);
     }
-    void MakeFrame() {
-        if (frameFbo) {
-            glDeleteFramebuffers(1, &frameFbo);
-            glDeleteTextures(1, &frameColor);
-            glDeleteTextures(1, &frameDepth);
+    void DeleteTarget(Target& t) {
+        if (t.fbo) {
+            glDeleteFramebuffers(1, &t.fbo);
+            glDeleteTextures(1, &t.color);
+            glDeleteTextures(1, &t.depth);
         }
-        MakeTarget(pixelWidth, pixelHeight, frameFbo, frameColor, frameDepth);
+        t = Target{};
+    }
+    void ClearTarget() {   // the framebuffer bound: color 0, depth 1
         glDisable(GL_SCISSOR_TEST);
         glDepthMask(GL_TRUE);
         glClearColor(0, 0, 0, 0);
         glClearDepth(1.0);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     }
+    void MakeFrame() {
+        MakeScene();
+        DeleteTarget(frame);
+        MakeTarget(pixelWidth, pixelHeight, frame);
+        ClearTarget();
+    }
+    // The scene target for sceneSamples (none for one sample). One that cannot be made leaves the anti-aliasing off.
+    void MakeScene() {
+        inScene = false;
+        DeleteTarget(scene);
+        if (sceneSamples <= 1) return;
+        scene.samples = sceneSamples;
+        MakeTarget(pixelWidth, pixelHeight, scene);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            DeleteTarget(scene);
+            sceneSamples = 1;
+            effects.Reset();   // its program reads a depth with the scene's samples
+            return;
+        }
+        sceneSamples = scene.samples;
+        ClearTarget();
+    }
+    void BeginScene() {
+        if (contextGone || !scene.fbo || inScene || four.fbo) return;
+        inScene = true;
+        Dirty();
+    }
+    // The finished scene into the frame: the mean of each pixel's samples.
+    void EndScene() {
+        if (!inScene) return;
+        inScene = false;
+        Dirty();
+        glDisable(GL_SCISSOR_TEST);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, scene.fbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, frame.fbo);
+        const GLint w = GLint(pixelWidth), h = GLint(pixelHeight);
+        glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glBindFramebuffer(GL_FRAMEBUFFER, frame.fbo);
+    }
+    // The store copies from and to the scene; between scenes there is nothing in it that a copy could use.
+    bool StoreMatches() const { return inScene || !scene.fbo; }
+
+    // The most samples per pixel up to `wanted`. The shaders need OpenGL 4.0 (the coverage of a pixel read and written).
+    int UsableSamples(int wanted) const {
+        for (int n : {8, 4, 2}) if (n <= wanted && n <= maxSamples) return n;
+        return 1;
+    }
 
     GLuint Program(const ProgramKey& k) {
         auto it = programs.find(k);
         if (it != programs.end()) return it->second;
-        std::string defines = "#version 330 core\n";
+        const int samples = k.samples;
+        std::string defines = samples > 1 ? "#version 400 core\n" : "#version 330 core\n";
         char line[96];
+        std::snprintf(line, sizeof line, "#define SAMPLES %d\n#define MARK %d\n#define CUTOUT %d\n", samples, int(k.mark), int(k.mark == kDrawCutout));
+        defines += line;
+        if (samples > 1) {   // where this driver puts the samples, from the pixel's center
+            glBindFramebuffer(GL_FRAMEBUFFER, scene.fbo);
+            defines += "#define SAMPLE_OFFSETS ";
+            for (int i = 0; i < samples; ++i) {
+                GLfloat at[2] = {0.5f, 0.5f};
+                glGetMultisamplefv(GL_SAMPLE_POSITION, GLuint(i), at);
+                std::snprintf(line, sizeof line, "%svec2(%.6f, %.6f)", i ? ", " : "", double(at[0]) - 0.5, double(at[1]) - 0.5);
+                defines += line;
+            }
+            defines += "\n";
+        }
         std::snprintf(line, sizeof line, "#define ALPHA_TEST %d\n#define ALPHA_FUNC %d\n", int(k.alphaTest), int(k.alphaFunc));
         defines += line;
         static const char* const kNames[6] = {"COP", "CA1", "CA2", "AOP", "AA1", "AA2"};
@@ -857,13 +1032,18 @@ struct cGLGDriver::Impl {
                 defines += line;
             }
         }
-        const GLuint vs = Compile(GL_VERTEX_SHADER, defines + kStateBlock + kVertexShader);
-        const GLuint fs = Compile(GL_FRAGMENT_SHADER, defines + kStateBlock + kFragmentShader);
+        const std::string vertexNames = k.bounds ? "#define vColor gColor\n#define vUv0 gUv0\n#define vUv1 gUv1\n" : "";
+        const std::string boundsIn = k.bounds ? "#define PICTURE_BOUNDS 1\nflat in vec4 vBounds;\n" : "";
+        const GLuint vs = Compile(GL_VERTEX_SHADER, defines + vertexNames + kStateBlock + kVertexShader);
+        const GLuint gs = k.bounds ? Compile(GL_GEOMETRY_SHADER, defines + kBoundsHeader + kBoundsBody) : 0;
+        const GLuint fs = Compile(GL_FRAGMENT_SHADER, defines + boundsIn + kStateBlock + kFragmentShader + (samples > 1 ? kMultisampleBody : "") + kFragmentMain);
         const GLuint p = glCreateProgram();
         glAttachShader(p, vs);
+        if (gs) glAttachShader(p, gs);
         glAttachShader(p, fs);
         glLinkProgram(p);
         glDeleteShader(vs);
+        if (gs) glDeleteShader(gs);
         glDeleteShader(fs);
         GLint ok = 0;
         glGetProgramiv(p, GL_LINK_STATUS, &ok);
@@ -939,12 +1119,12 @@ struct cGLGDriver::Impl {
             set(GL_SCISSOR_TEST, h.scissor);
             h.valid = true;
         }
-        if (h.framebuffer != frameFbo) { glBindFramebuffer(GL_FRAMEBUFFER, frameFbo); h.framebuffer = frameFbo; }
+        if (h.framebuffer != At().fbo) { glBindFramebuffer(GL_FRAMEBUFFER, At().fbo); h.framebuffer = At().fbo; }
         if (h.program != program) { glUseProgram(program); h.program = program; }
         if (m.blend != h.blend) { if (m.blend) glEnable(GL_BLEND); else glDisable(GL_BLEND); h.blend = m.blend; }
         if (m.blend) {
             const GLenum src = Factor(m.blendSrc), dst = Factor(m.blendDst);
-            if (src != h.blendSrc || dst != h.blendDst) { glBlendFunc(src, dst); h.blendSrc = src; h.blendDst = dst; }
+            if (src != h.blendSrc || dst != h.blendDst) { glBlendFuncSeparate(src, dst, GL_ZERO, GL_ONE); h.blendSrc = src; h.blendDst = dst; }
         }
         // depth is only written while the depth test is on; GL skips depth writes too with the test off, so keep it on with ALWAYS
         bool test = m.depthTest, write = m.depthWrite;
@@ -984,7 +1164,7 @@ struct cGLGDriver::Impl {
         };
         struct Program {
             GLuint name = 0;
-            GLint alphaReference = -1, moved = -1, day = -1;
+            GLint alphaReference = -1, moved = -1, day = -1, mark = -1;
         };
         Impl* m;
         const std::uint64_t serial;
@@ -1031,6 +1211,7 @@ struct cGLGDriver::Impl {
             if (mirror.alphaTest) state.alphaTest = 1, state.alphaFunction = small(mirror.alphaFunc & 7), state.alphaReference = small(AlphaRefByte(mirror.alphaRef));
             if (mirror.depthTest) state.depthTest = 1, state.depthFunction = small(mirror.depthFunc), state.depthWrite = mirror.depthWrite;
             state.isSigned = key.ops[0][0] == 8;
+            state.mark = key.mark;
             const bool lit = state.isSigned || !tape.selfLit;
             float shade[4];   // of all the corners
             for (int c = 0; c < 4; ++c) shade[c] = (state.isSigned && c < 3 ? dc.textureFactor[c] : dc.colorMul[c]) / (lit && c < 3 ? tape.day[state.isSigned ? 0 : c] : 1.0f);
@@ -1269,7 +1450,7 @@ struct cGLGDriver::Impl {
                     glBlitFramebuffer(0, 0, kCardLayer, kCardLayer, 0, 0, kCardLayer, kCardLayer, GL_COLOR_BUFFER_BIT, GL_NEAREST);
                 }
                 glDeleteFramebuffers(2, fbo);
-                glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
+                glBindFramebuffer(GL_FRAMEBUFFER, m->At().fbo);
             }
             if (glGetError() != GL_NO_ERROR) {
                 NoErrors();
@@ -1309,7 +1490,7 @@ struct cGLGDriver::Impl {
             }
             todo.clear();
             glDeleteFramebuffers(1, &fbo);
-            glBindFramebuffer(GL_FRAMEBUFFER, m->frameFbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, m->At().fbo);
             std::vector<std::uint16_t> rows((kCardMostPictures + 1) * 4);
             for (std::size_t i = 1; i < pictures.size(); ++i) {
                 const Picture& p = pictures[i];
@@ -1322,11 +1503,13 @@ struct cGLGDriver::Impl {
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kCardMostPictures + 1, 1, GL_RGBA_INTEGER, GL_UNSIGNED_SHORT, rows.data());
         }
         const Program& ProgramOf(const CardState& state) {
-            Program& p = programs[int(state.isSigned) | (state.alphaTest ? int(state.alphaFunction) + 1 : 0) << 1];
+            const bool several = m->At().samples > 1;
+            Program& p = programs[int(state.isSigned) | (state.alphaTest ? int(state.alphaFunction) + 1 : 0) << 1 | int(several) << 8];
             if (p.name) return p;
             static const char* const kIs[8] = {"!= a && a ==", "<", "==", "<=", ">", "!=", ">=", "== a || a =="};   // never and always
             const std::string defines = std::string("#version 330 core\n#define SIGNED ") + (state.isSigned ? "1" : "0") + "\n#define ALPHA_TEST " + (state.alphaTest ? "1" : "0") +
-                                        "\n#define ALPHA_IS " + kIs[state.alphaFunction] + "\n";
+                                        "\n#define ALPHA_IS " + kIs[state.alphaFunction] +
+                                        "\n#define EDGE " + (several ? "centroid" : "") + "\n";   // (a picture is read inside its polygon)
             p.name = Link(defines + kCardVertexShader, defines + kCardFragmentShader);
             glUseProgram(p.name);
             glUniform1i(glGetUniformLocation(p.name, "uLayers"), 0);
@@ -1334,6 +1517,7 @@ struct cGLGDriver::Impl {
             p.alphaReference = glGetUniformLocation(p.name, "uAlphaReference");
             p.moved = glGetUniformLocation(p.name, "uMoved");
             p.day = glGetUniformLocation(p.name, "uDay");
+            p.mark = glGetUniformLocation(p.name, "uMark");
             return p;
         }
         void Draw(const CardRun* runs, std::size_t count, const std::vector<CardState>& states) override {
@@ -1360,6 +1544,8 @@ struct cGLGDriver::Impl {
                     glBindSampler(0, 0);
                 }
                 if (looks != program.name) looks = program.name, glUniformMatrix4x3fv(program.moved, 1, GL_TRUE, moved.add[0]), glUniform3fv(program.day, 1, day);
+                static constexpr float kMarks[4] = {-1.0f, 0.0f, 1.0f, 0.7f};   // by DrawMark, as the other programs write it
+                glUniform1f(program.mark, kMarks[from.mark & 3]);
                 if (from.alphaTest) glUniform1ui(program.alphaReference, from.alphaReference);
                 glDrawElements(GL_TRIANGLES, GLsizei(runs[i].count), GL_UNSIGNED_INT, reinterpret_cast<const void*>(std::size_t(runs[i].first) * 4));
                 ++m->draws;
@@ -1414,6 +1600,8 @@ std::unique_ptr<cGLGDriver> cGLGDriver::Create(std::uint32_t width, std::uint32_
     m.pixelHeight = pixelHeight ? pixelHeight : height;
     m.vw = width;
     m.vh = height;
+    m.maxSamples = DeviceSamples();
+    m.sceneSamples = m.asked = m.UsableSamples(CurrentAntiAliasing());
     m.MakeFrame();
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         std::fprintf(stderr, "cGLGDriver: the frame target is incomplete\n");
@@ -1452,6 +1640,32 @@ std::unique_ptr<cGLGDriver> cGLGDriver::Create(std::uint32_t width, std::uint32_
 
 IBackingStore* cGLGDriver::BackingStore() { GL_ON_MAIN(); return &impl_->store; }
 IViewEffects* cGLGDriver::ViewEffects() { GL_ON_MAIN(); return &impl_->effects; }
+int cGLGDriver::Samples() const { GL_ON_MAIN(); return impl_->sceneSamples; }
+// The scene target, the backing store and the effects' program (it reads the scene's depth) depend on the sample count.
+bool cGLGDriver::ApplyAntiAliasing() { GL_ON_MAIN();
+    Impl& m = *impl_;
+    if (m.contextGone) return false;
+    const int wanted = m.UsableSamples(CurrentAntiAliasing());
+    if (wanted == m.asked) return false;
+    const bool store = m.store.Exists();
+    const std::uint32_t storeWidth = m.store.w, storeHeight = m.store.h;
+    if (store) m.store.Destroy();
+    m.Dirty();
+    for (auto it = m.programs.begin(); it != m.programs.end();) {   // the scene's programs hold its sample positions
+        if (it->first.samples <= 1) { ++it; continue; }
+        m.programInfo.erase(it->second);
+        glDeleteProgram(it->second);
+        it = m.programs.erase(it);
+    }
+    m.lastProgram = 0;
+    m.lastInfo = nullptr;
+    m.effects.Reset();
+    m.sceneSamples = m.asked = wanted;
+    m.MakeScene();
+    if (store) m.store.CreatePixels(storeWidth, storeHeight);
+    glBindFramebuffer(GL_FRAMEBUFFER, m.frame.fbo);
+    return true;
+}
 
 std::uint32_t cGLGDriver::DrawCalls() const { GL_ON_MAIN(); return impl_->draws; }
 ICityCards* cGLGDriver::CityCards() { GL_ON_MAIN();
@@ -1684,7 +1898,7 @@ void cGLGDriver::Clear(std::uint32_t mask) { GL_ON_MAIN();
     if ((!doColor && !doDepth) || s.contextGone) return;
     const std::uint32_t argb = mirror_.clearColor;
     s.Dirty();
-    glBindFramebuffer(GL_FRAMEBUFFER, s.frameFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, s.At().fbo);
     if (s.scissor) {
         const int x0 = s.PX(s.vx), y0 = s.PY(s.vy);
         glEnable(GL_SCISSOR_TEST);
@@ -1786,6 +2000,7 @@ void cGLGDriver::Encode(unsigned primitive, const std::uint8_t* vertices, int ve
                                      std::uint8_t(c.alphaOp), std::uint8_t(c.alphaArg1), std::uint8_t(c.alphaArg2)};
         std::memcpy(key.ops[st], ops, 6);
     }
+    key.mark = MarkOf(mirror_, key.on[0], key.ops[0]);
     if (CardTape* const tape = cardTape) {
         const bool timed = tape->takeMs && tape->takes++ % kCardTimedDraw == kCardTimedDraw / 2;   // not the first: it may bring a picture
         const double began = timed ? platform::PerfNowMs() : 0.0;
@@ -1793,6 +2008,8 @@ void cGLGDriver::Encode(unsigned primitive, const std::uint8_t* vertices, int ve
         if (timed) *tape->takeMs += (platform::PerfNowMs() - began) * kCardTimedDraw;
         return;
     }
+    key.samples = std::uint8_t(s.At().samples);
+    key.bounds = key.mark == kDrawCutout && key.samples > 1 && primitive >= GL_TRIANGLES && primitive <= GL_TRIANGLE_FAN;
     if (s.lastProgram == 0 || std::memcmp(&key, &s.lastKey, sizeof key) != 0) {
         s.lastProgram = s.Program(key);
         s.lastInfo = &s.programInfo[s.lastProgram];
@@ -1854,7 +2071,7 @@ void cGLGDriver::Encode(unsigned primitive, const std::uint8_t* vertices, int ve
     }
 
     for (int st = 0; st < 2; ++st) {
-        const GLuint sampler = key.on[st] ? s.Sampler(s.cfg[st]) : s.DefaultSampler();
+        const GLuint sampler = !key.on[st] ? s.DefaultSampler() : s.Sampler(ReadsBlended(mirror_, st, key.samples) ? s.cfg[st].Blended() : s.cfg[st]);
         if (h.texture[st] != stageTexture[st]) {
             if (st) glActiveTexture(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D, stageTexture[st]);
@@ -1877,11 +2094,12 @@ void cGLGDriver::Encode(unsigned primitive, const std::uint8_t* vertices, int ve
 void cGLGDriver::PresentFrame(int x, int y, int width, int height, int, int windowHeight) { GL_ON_MAIN();
     Impl& s = *impl_;
     s.Dirty();
+    const GLuint picture = s.frame.fbo;
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     glDisable(GL_SCISSOR_TEST);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, s.frameFbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, picture);
     const int gy = windowHeight - (y + height);   // top-left rectangle -> GL's bottom-left rows
     const bool exact = width == int(s.pixelWidth) && height == int(s.pixelHeight);
     glBlitFramebuffer(0, 0, GLint(s.pixelWidth), GLint(s.pixelHeight), x, gy, x + width, gy + height, GL_COLOR_BUFFER_BIT,
@@ -1898,13 +2116,14 @@ void cGLGDriver::PresentFrame(int x, int y, int width, int height, int, int wind
 
 void cGLGDriver::FrameSwapped() { GL_ON_MAIN();
     impl_->Dirty();
-    glBindFramebuffer(GL_FRAMEBUFFER, impl_->frameFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, impl_->frame.fbo);
 }
 
 RendererFacts cGLGDriver::ContextFacts() { GL_ON_MAIN();
     const auto text = [](GLenum name) { const GLubyte* t = glGetString(name); return std::string(t ? reinterpret_cast<const char*>(t) : ""); };
     RendererFacts f;
     f.api = "OpenGL";
+    f.antiAliasing = DeviceSamples() >= 4;
     f.apiVersion = text(GL_VERSION);
     f.vendor = text(GL_VENDOR);
     f.driverVersion = text(GL_VERSION);
@@ -1928,17 +2147,18 @@ RendererFacts cGLGDriver::ContextFacts() { GL_ON_MAIN();
 bool cGLGDriver::ReadBack(std::vector<std::uint8_t>& bgra, std::uint32_t& width, std::uint32_t& height) { GL_ON_MAIN();
     Impl& s = *impl_;
     s.Dirty();
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, s.plainFbo ? s.plainFbo : s.frameFbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, s.frame.fbo);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     const std::size_t rowBytes = std::size_t(s.pixelWidth) * 4;
     std::vector<std::uint8_t> bottomUp(rowBytes * s.pixelHeight);
     glReadPixels(0, 0, GLsizei(s.pixelWidth), GLsizei(s.pixelHeight), GL_BGRA, GL_UNSIGNED_BYTE, bottomUp.data());
-    glBindFramebuffer(GL_FRAMEBUFFER, s.frameFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, s.At().fbo);
     width = s.pixelWidth;
     height = s.pixelHeight;
     bgra.resize(bottomUp.size());
     for (std::uint32_t y = 0; y < s.pixelHeight; ++y)
         std::memcpy(&bgra[y * rowBytes], &bottomUp[(s.pixelHeight - 1 - y) * rowBytes], rowBytes);
+    for (std::size_t i = 3; i < bgra.size(); i += 4) bgra[i] = 0xff;   // the frame's alpha is not part of the picture (DrawMark)
     return glGetError() == GL_NO_ERROR;
 }
 
@@ -1950,17 +2170,18 @@ static void ForgetErrors() {   // (a context that is lost gives them for ever)
 }
 bool cGLGDriver::BeginFourSamples(float (&places)[4][2]) { GL_ON_MAIN();
     Impl& s = *impl_;
-    if (s.contextGone || s.plainFbo || (epoxy_gl_version() < 40 && !epoxy_has_gl_extension("GL_ARB_sample_shading"))) return false;
+    if (s.contextGone || s.four.fbo || s.scene.fbo || (epoxy_gl_version() < 40 && !epoxy_has_gl_extension("GL_ARB_sample_shading"))) return false;
     ForgetErrors();   // what came before is not this target's
     s.Dirty();
-    s.plainFbo = std::exchange(s.frameFbo, 0);
-    glGenFramebuffers(1, &s.frameFbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, s.frameFbo);
-    glGenRenderbuffers(2, s.sampled);
+    glGenFramebuffers(1, &s.four.fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, s.four.fbo);
+    GLuint sampled[2] = {};
+    glGenRenderbuffers(2, sampled);
+    s.four.color = sampled[0], s.four.depth = sampled[1];
     for (int i = 0; i < 2; ++i) {   // in the frame's own formats, as a resolve asks for
-        glBindRenderbuffer(GL_RENDERBUFFER, s.sampled[i]);
+        glBindRenderbuffer(GL_RENDERBUFFER, sampled[i]);
         glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, i ? GL_DEPTH_COMPONENT32F : GL_RGBA8, GLsizei(s.pixelWidth), GLsizei(s.pixelHeight));
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER, i ? GL_DEPTH_ATTACHMENT : GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, s.sampled[i]);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, i ? GL_DEPTH_ATTACHMENT : GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, sampled[i]);
     }
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
     GLint samples = 0;   // a card may give more than were asked for
@@ -1983,28 +2204,29 @@ bool cGLGDriver::BeginFourSamples(float (&places)[4][2]) { GL_ON_MAIN();
 
 bool cGLGDriver::ResolveFourSamples() { GL_ON_MAIN();
     Impl& s = *impl_;
-    if (!s.plainFbo) return false;
+    if (!s.four.fbo) return false;
     s.Dirty();
     const GLint w = GLint(s.pixelWidth), h = GLint(s.pixelHeight);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, s.frameFbo);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s.plainFbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, s.four.fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s.frame.fbo);
     glDisable(GL_SCISSOR_TEST);
     glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    glBindFramebuffer(GL_FRAMEBUFFER, s.frameFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, s.four.fbo);
     if (platform::PerfLogOn()) glFinish();   // the log tells the card's work from the reading, which would wait for it
     return glGetError() == GL_NO_ERROR;
 }
 
 void cGLGDriver::EndFourSamples() { GL_ON_MAIN();
     Impl& s = *impl_;
-    if (!s.plainFbo) return;
+    if (!s.four.fbo) return;
     s.Dirty();
     glDisable(GL_SAMPLE_SHADING);
     glMinSampleShading(0.0f);
-    glDeleteFramebuffers(1, &s.frameFbo);
-    glDeleteRenderbuffers(2, s.sampled);
-    s.frameFbo = std::exchange(s.plainFbo, 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, s.frameFbo);
+    const GLuint sampled[2] = {s.four.color, s.four.depth};
+    glDeleteFramebuffers(1, &s.four.fbo);
+    glDeleteRenderbuffers(2, sampled);
+    s.four = {};
+    glBindFramebuffer(GL_FRAMEBUFFER, s.frame.fbo);
     ForgetErrors();   // nor are its own, too little memory among them, the next texture's
 }
 

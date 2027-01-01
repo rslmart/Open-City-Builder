@@ -167,8 +167,6 @@ int MaskTexture() {
 
 bool g_keep = false;   // the built-in mod "keptshadows", read when a city is opened
 
-using Batches = scene::ShadowBatches;
-
 struct ShadowArrays : scene::ShadowArrays {
     std::vector<std::pair<const IOverlayTexture*, int>> textures;   // kept arrays only: the overlays' textures and the numbers they had
 };
@@ -176,7 +174,7 @@ struct ShadowArrays : scene::ShadowArrays {
 // Everything the arrays are built from. The managers, the terrain and the lighting stand for themselves by a revision that is never
 // given out twice (sc4/Revision.h); the texture numbers are asked anew in every picture.
 struct ShadowInputs {
-    std::uint64_t managers[3] = {}, terrain = 0, splits = 0, lighting = 0;
+    std::uint64_t managers[3] = {}, terrain = 0, splits = 0, cells = 0, lighting = 0;
     float nightFade = 0;
     scene::ShadowView view;   // its row tables are the terrain view's, which change in place: the kept arrays have a copy
 };
@@ -198,6 +196,7 @@ struct ShadowColour {
 
 scene::ShadowView ReadView(const ShadowColour& light, scene::ViewRows rows) {
     static const bool pieceShadows = std::getenv("SC4_NOPIECESHADOWS") == nullptr;   // dev: leave the shadow decals out
+    static const bool joined = std::getenv("SC4_SHADOWJOIN") != nullptr;   // dev: fewer draws, and no care which of two shadows wins
     scene::ShadowView view;
     view.strength = light.strength;
     view.sea = g_terrain->GetSeaLevel();
@@ -212,6 +211,7 @@ scene::ShadowView ReadView(const ShadowColour& light, scene::ViewRows rows) {
     view.untextured = dbg;
     view.red = red;
     view.pieces = pieceShadows;
+    view.joined = joined;
     view.maxX = static_cast<int>(g_terrain->CellCountX());
     view.maxZ = static_cast<int>(g_terrain->CellCountZ());
     // only the cells in view: the terrain view's view-frustum row tables (rows are z, colStart[z]..colEnd[z] the x range). The
@@ -230,6 +230,7 @@ ShadowInputs ReadInputs(const ShadowColour& light) {
         if (const cSTEOverlayManager* manager = LayerManager(layer)) in.managers[layer] = manager->ShadowRevision();
     in.terrain = g_terrain->AltitudeRevision();
     in.splits = g_terrain->SplitRevision();
+    in.cells = g_terrain->CellRevision();
     if (const cSC4LightingManager* lighting = LightingManager()) {
         in.lighting = lighting->ShadowRevision();
         in.nightFade = lighting->NightShadowFade();
@@ -259,6 +260,7 @@ struct LiveShadows {
     std::uint64_t ResourceId(const cOverlay& overlay) const { return overlay.texture->ResourceId(); }
     float Height(int x, int z) const { return g_terrain->GetAltitudeAtVertex(x, z); }
     bool Flipped(int x, int z) const { return g_terrain->IsTriangulationFlipped(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z)); }
+    scene::MeshCell Mesh(int x, int z) const { return TerrainViewCellMesh(x, z); }
     float Falloff(const cS3DVector2& centre) const { return g_host.ShadowService()->ShadowFalloff(centre); }
 };
 
@@ -283,7 +285,7 @@ const char* WhyRebuild(const ShadowInputs& in) {
     const scene::ViewRows& wasRows = was.view.rows;
     if (!g_kept.valid) return "first";
     if (!std::equal(in.managers, in.managers + 3, was.managers)) return "shadows";
-    if (in.terrain != was.terrain || in.splits != was.splits || in.view.maxX != was.view.maxX || in.view.maxZ != was.view.maxZ) return "terrain";
+    if (in.terrain != was.terrain || in.splits != was.splits || in.cells != was.cells || in.view.maxX != was.view.maxX || in.view.maxZ != was.view.maxZ) return "terrain";
     if (in.lighting != was.lighting) return "hill shadow";
     if (in.nightFade != was.nightFade) return "night";
     if (in.view.strength != was.view.strength || !std::equal(in.view.rgb, in.view.rgb + 3, was.view.rgb)) return "colour";
@@ -299,22 +301,22 @@ const char* WhyRebuild(const ShadowInputs& in) {
 }
 
 // Arrays built ahead against fresh ones, batch by batch in the order they are drawn: how many differ, each printed.
-unsigned CompareBatches(const char* check, const char* name, unsigned picture, const Batches& ahead, const Batches& fresh) {
+unsigned CompareBatches(const char* check, const char* name, unsigned picture, const scene::ShadowArrays& ahead, const scene::ShadowArrays& fresh) {
     unsigned differences = 0;
-    auto k = ahead.begin();
-    auto f = fresh.begin();
-    for (std::size_t n = 0; k != ahead.end() || f != fresh.end(); ++n) {
-        const bool both = k != ahead.end() && f != fresh.end();
-        if (!both || k->first != f->first || k->second.size() != f->second.size() || (!k->second.empty() &&
-            std::memcmp(k->second.data(), f->second.data(), k->second.size() * sizeof(Vertex)) != 0)) {
+    auto k = ahead.batches.begin();
+    auto f = fresh.batches.begin();
+    for (std::size_t n = 0; k != ahead.batches.end() || f != fresh.batches.end(); ++n) {
+        const bool both = k != ahead.batches.end() && f != fresh.batches.end();
+        if (!both || !(k->look == f->look) || k->count != f->count ||
+            std::memcmp(&ahead.vertices[k->first], &fresh.vertices[f->first], k->count * sizeof(Vertex)) != 0) {
             ++differences;
             const auto text = [](bool there, const auto& at) {
-                return there ? "resource " + std::to_string(at->first.resource) + " texture " + std::to_string(at->first.texture) + " alpha " + std::to_string(at->first.alpha) + " count " + std::to_string(at->second.size()) : std::string("none");
+                return there ? "resource " + std::to_string(at->look.resource) + " texture " + std::to_string(at->look.texture) + " alpha " + std::to_string(at->look.alpha) + " count " + std::to_string(at->count) : std::string("none");
             };
-            std::fprintf(stderr, "%s: picture %u batch %zu differs: %s %s, fresh %s\n", check, picture, n, name, text(k != ahead.end(), k).c_str(), text(f != fresh.end(), f).c_str());
+            std::fprintf(stderr, "%s: picture %u batch %zu differs: %s %s, fresh %s\n", check, picture, n, name, text(k != ahead.batches.end(), k).c_str(), text(f != fresh.batches.end(), f).c_str());
         }
-        if (k != ahead.end()) ++k;
-        if (f != fresh.end()) ++f;
+        if (k != ahead.batches.end()) ++k;
+        if (f != fresh.batches.end()) ++f;
     }
     return differences;
 }
@@ -324,7 +326,7 @@ unsigned CompareBatches(const char* check, const char* name, unsigned picture, c
 void CheckKept(const ShadowInputs& in) {
     ShadowArrays fresh;
     BuildShadows(in, fresh);
-    const unsigned differences = CompareBatches("shadowcheck", "kept", g_stats.pictures, g_kept.arrays.batches, fresh.batches);
+    const unsigned differences = CompareBatches("shadowcheck", "kept", g_stats.pictures, g_kept.arrays, fresh);
     g_stats.differences += differences;
     if (differences) g_kept.arrays = std::move(fresh);
 }
@@ -361,9 +363,8 @@ const scene::ShadowArrays* PreparedShadows(const ShadowInputs& in) {
     if (prepared && GroundSceneCheck()) {
         ShadowArrays fresh;
         BuildShadows(in, fresh);
-        std::erase_if(fresh.batches, [](const auto& batch) { return batch.second.empty(); });   // as the drawing does
         sc4::cGroundScene::Count& count = g_groundScene->shadowCount;
-        count.differences += CompareBatches("scenecheck: shadows", "prepared", count.prepared, prepared->batches, fresh.batches);
+        count.differences += CompareBatches("scenecheck: shadows", "prepared", count.prepared, *prepared, fresh);
     }
     return prepared;
 }
@@ -400,8 +401,7 @@ private:
         static cSC4PackedRenderState state;
         static bool packed = false;
         if (!packed) { state.PackRenderState(true, true, true, true, true, 1, false, 1, 4, 5, 4, 0.5f, -1, -1); packed = true; }   // renderStates_[kOverlayDrawModeShadow] (InitDrawStates)
-        const Batches& byTexture = arrays.batches;
-        if (byTexture.empty()) return;
+        if (arrays.batches.empty()) return;
         context.ResetModelViewTransform();
         // the setup of cSTEOverlayManager::DrawShadows (0x10072aee0): shadow colour, alpha test at intensity * strength, combiner 0 on stage 0
         context.SetRenderState(state);
@@ -422,17 +422,17 @@ private:
         }
         context.SetDepthOffset(std::getenv("SC4_SHADOWDEPTH") ? std::atoi(std::getenv("SC4_SHADOWDEPTH")) : 3);   // DrawShadows (0x10072aee0): 3, toward the camera like the decals' 2
         std::size_t total = 0;
-        for (const auto& batch : byTexture) {
+        if (prepared) context.LendVertices(arrays.vertices.data(), arrays.vertices.size() * sizeof(Vertex));
+        for (const scene::ShadowBatch& batch : arrays.batches) {
             // Windows stage 0 (combiner 0x01030200 / 0x01020001) multiplies the texture's alpha by the shadow color's, a = strength * falloff,
             // and the test compares the result with threshold * a; a is in the vertex alpha here.
-            const float a = static_cast<float>(batch.first.alpha) / 255.0f;
+            const float a = static_cast<float>(batch.look.alpha) / 255.0f;
             if (threshold > 0.0f) context.SetAlphaFunc(6, threshold * a);
-            context.SetTexture(arrays.plain && !dbg ? MaskTexture() : batch.first.texture, 0);
+            context.SetTexture(arrays.plain && !dbg ? MaskTexture() : batch.look.texture, 0);
             context.SetTexWrapModes(2, 2, 0);   // Windows 0x00736dbb: repeat only for an overlay with flag 2 (repeated decals); a shadow has flag 8 alone, so clamp
-            if (prepared) context.LendVertices(batch.second.data(), batch.second.size() * sizeof batch.second[0]);
-            for (std::size_t n = 0; n < batch.second.size(); n += 3000)
-                context.DrawPrims(0, 11, static_cast<int>(std::min<std::size_t>(3000, batch.second.size() - n)), batch.second.data() + n);
-            total += batch.second.size();
+            for (std::size_t n = 0; n < batch.count; n += 3000)
+                context.DrawPrims(0, 11, static_cast<int>(std::min<std::size_t>(3000, batch.count - n)), arrays.vertices.data() + batch.first + n);
+            total += batch.count;
         }
         context.EnableTextureStateFlag(false, 1);   // DrawShadows' last call
         context.SetDepthOffset(0);
@@ -441,7 +441,7 @@ private:
         context.SetDefaultRenderState();
         static int reported = 0;
         if (std::getenv("SC4_DEBUG") && (reported++ < 3 || reported % 300 == 0))
-            std::fprintf(stderr, "shadow overlay: %zu live, %zu vertices in %zu batches, colour %.2f %.2f %.2f strength %.2f threshold %.2f mask %d\n", arrays.live, total, byTexture.size(), colour.x, colour.y, colour.z, strength, threshold, mask);
+            std::fprintf(stderr, "shadow overlay: %zu live, %zu vertices in %zu batches, colour %.2f %.2f %.2f strength %.2f threshold %.2f mask %d\n", arrays.live, total, arrays.batches.size(), colour.x, colour.y, colour.z, strength, threshold, mask);
     }
     std::uint32_t refs_ = 1;
 };

@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -34,7 +35,7 @@ struct GroundResource : Returnable {
 struct OverlayResource : GroundResource {   // a copy of a cOverlay
     OverlayResource() : GroundResource(Kind::Overlay) {}
     std::uint8_t layer = 0, drawMode = 0;
-    std::uint32_t slot = 0;
+    std::uint32_t slot = 0, added = 0;   // added: cOverlay's
     int textureId = 0;
     std::uint64_t resourceId = 0;   // of the texture
     std::uint64_t flags = 0;
@@ -60,6 +61,7 @@ using SurfaceColours = std::array<std::uint8_t, 6>;   // the surface's first six
 using ColourTile = TileOf<SurfaceColours>;
 using PipeTile = TileOf<std::uint8_t>;   // what the view of the pipes draws in the cell that the vertex starts
 constexpr std::uint16_t kDrawnFlags = 0x3260;    // the hidden triangles, their winding and the cell's diagonal
+constexpr std::uint16_t kHiddenEven = 0x0020, kHiddenOdd = 0x0040;
 
 // What the terrain view draws with besides the vertices.
 struct TerrainState {
@@ -164,21 +166,24 @@ public:
         auto* perf = platform::OnMainThread() && platform::timingGroundBuild ? &platform::groundFrameStats : nullptr;
         built_ = !drawn;
         const GroundPicture& in = link.Current().body;
+        if (levelsStale_ || levelled_.size() != static_cast<std::size_t>(in.vertsX) * static_cast<std::size_t>(in.vertsZ)) {   // before both: the arrays are built on the cells' heights
+            levelled_.assign(static_cast<std::size_t>(in.vertsX) * static_cast<std::size_t>(in.vertsZ), kNotLevel);
+            for (const auto& [at, cell] : levels_)
+                if (at.first < in.vertsZ && at.second < in.vertsX) levelled_[static_cast<std::size_t>(at.first) * static_cast<std::size_t>(in.vertsX) + static_cast<std::size_t>(at.second)] = cell->height;
+            levelsStale_ = false;
+        }
         ShadowView shadowView = in.shadows.view;
         DecalView decalView = in.decals.view;
         if (drawn) shadowView.rows = decalView.rows = *drawn;
         if (shadowsStale_ || !(in.hill == hill_) || !SameView(shadowView, shadowView_.view)) {
             shadowView_.Set(shadowView);
             hill_ = in.hill;
-            for (auto& [look, triangles] : shadows.batches) triangles.clear();   // most will need their room again: a hundred megabytes at the farthest view
+            shadows.batches.clear();
+            shadowsRoom_.Empty(shadows.vertices);   // a hundred megabytes at the farthest view
             shadows.live = 0;
             shadowsUsed.clear();
             Source source{*this, in, shadowsUsed};
             BuildShadows(shadowView_.view, source, shadows, perf);
-            std::erase_if(shadows.batches, [](auto& batch) {
-                if (batch.second.capacity() > 4 * batch.second.size()) batch.second.shrink_to_fit();
-                return batch.second.empty();
-            });
             shadowsStale_ = false;
             ++shadowBuilds;
         }
@@ -276,14 +281,12 @@ public:
     Surface CurrentSurface() { return {*this, link.Current().body}; }
 
     std::size_t ArrayBytes() const {   // of the prepared shadows and decals
-        std::size_t vertices = decals.vertices.capacity();
-        for (const auto& [look, triangles] : shadows.batches) vertices += triangles.capacity();
-        return vertices * sizeof(GroundVertex);
+        return (decals.vertices.capacity() + shadows.vertices.capacity()) * sizeof(GroundVertex);
     }
     // Nothing is kept: everything goes to the return list (the caller holds the city).
     void Drop() {
         ready_ = whole_ = false;
-        shadowsStale_ = decalsStale_ = true;
+        shadowsStale_ = decalsStale_ = levelsStale_ = true;
         shadows = {};
         decals = {};
         shadowsUsed.clear();
@@ -295,6 +298,7 @@ public:
         layers_ = {};
         colours_ = {};
         pipes_ = {};
+        levels_.clear();
         terrain_ = nullptr;
         news = {};
         light_ = nullptr;
@@ -350,6 +354,7 @@ private:
         std::uint64_t ResourceId(const OverlayResource& overlay) const { return overlay.resourceId; }
         float Height(int x, int z) const { return ground.grids_[kHeights].At(x, z); }
         bool Flipped(int x, int z) const { return ground.grids_[kSplits].At(x, z) != 0.0f; }
+        MeshCell Mesh(int x, int z) const { return ground.Mesh(x, z, in.vertsX); }
         float Falloff(const cS3DVector2& position) const {   // a centre off the map: 0; the city would read a crest beside the array
             if (!in.hill.known) return 1.0f;
             const int x = static_cast<int>(std::floor(position.x * 0.0625f)), z = static_cast<int>(std::floor(position.y * 0.0625f));
@@ -404,10 +409,15 @@ private:
                 terrain_ = static_cast<const TerrainResource*>(now);
                 news.any = true;
             } else if (r->kind == GroundResource::Kind::Level) {
-                if (news.wantLevels && (r == now || !now)) news.levels.emplace_back(static_cast<const LevelResource*>(r)->cell, r == now);
+                const LevelCell& cell = static_cast<const LevelResource*>(r)->cell;
+                if (r == now) levels_[{cell.z, cell.x}] = &cell;
+                else if (const auto at = levels_.find({cell.z, cell.x}); at != levels_.end() && at->second == &cell) levels_.erase(at);
+                shadowsStale_ = decalsStale_ = levelsStale_ = true;
+                if (news.wantLevels && (r == now || !now)) news.levels.emplace_back(cell, r == now);
                 news.any = true;
             } else if (r->kind == GroundResource::Kind::Flags) {
                 Apply(flags_, *static_cast<const FlagTile*>(r), r == now, kPartFlags);
+                shadowsStale_ = decalsStale_ = true;   // the hidden triangles
             } else if (r->kind == GroundResource::Kind::Layers) {
                 Apply(layers_, *static_cast<const LayerTile*>(r), r == now, kPartLayers);
             } else if (r->kind == GroundResource::Kind::Colours) {
@@ -433,9 +443,22 @@ private:
         news.any = true;
     }
 
+    // The cell as the terrain view draws it. (A copy that has no flags yet: the whole ground.)
+    MeshCell Mesh(int x, int z, int vertsX) const {
+        MeshCell cell;
+        cell.height = levelled_[static_cast<std::size_t>(z) * static_cast<std::size_t>(vertsX) + static_cast<std::size_t>(x)];
+        cell.level = cell.height != kNotLevel;
+        const auto tile = static_cast<std::size_t>((z >> kTileShift) * flags_.tilesX + (x >> kTileShift));
+        if (cell.level || tile >= flags_.tiles.size() || !flags_.tiles[tile]) return cell;
+        const std::uint16_t flags = flags_.At(x, z);
+        cell.even = (flags & kHiddenEven) == 0;
+        cell.odd = (flags & kHiddenOdd) == 0;
+        return cell;
+    }
+
     std::uint64_t picture_ = 0, arraysAt_ = 0;   // the second: when the arrays were last built, or were right
-    bool ready_ = false, built_ = false, whole_ = false, shadowsStale_ = true, decalsStale_ = true;
-    SpareRoom decalsRoom_;   // of decals.vertices
+    bool ready_ = false, built_ = false, whole_ = false, shadowsStale_ = true, decalsStale_ = true, levelsStale_ = true;
+    SpareRoom shadowsRoom_, decalsRoom_;   // of the arrays' vertices
     KeptView<ShadowView> shadowView_;   // what the arrays were built for
     KeptView<DecalView> decalView_;
     HillShade hill_;
@@ -444,6 +467,9 @@ private:
     enum { kHeights, kCrests, kCrestLevels, kNormals, kSplits = kNormals + 3, kWater, kGrids };   // the tiles' kinds, in their order
     GridOf<float> grids_[kGrids];
     GridOf<std::uint16_t> flags_;
+    static constexpr float kNotLevel = std::numeric_limits<float>::lowest();
+    std::map<std::pair<int, int>, const LevelCell*> levels_;   // levelled under lots, by z, x
+    std::vector<float> levelled_;   // their heights by vertex, for the arrays; kNotLevel: none
     GridOf<SurfaceLayers> layers_;
     GridOf<SurfaceColours> colours_;
     GridOf<std::uint8_t> pipes_;

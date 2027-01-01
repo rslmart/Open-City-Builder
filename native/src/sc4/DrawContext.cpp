@@ -1022,6 +1022,7 @@ void SC4DrawContext::SetModelTransform(const cS3DTransform& transform) {
     modelTransform_.flags = transform.flags;
     nS3D::MultiplyTransform(viewTransform_, transform);
     BuildModelViewMatrix(viewTransform_, modelViewMatrix_);
+    modelViewMatrix_[14] += scene::kModelDepthStep;
     driver_->LoadMatrix(modelViewMatrix_);
     modelViewValid_ = false;
 }
@@ -1127,6 +1128,8 @@ void SC4DrawContext::SubmitModel(const scene::PreparedModel& prepared, const cS3
         shadeOverride_ = true;
     }
 
+    bool model = true;   // port: the ambient occlusion tells models from the ground
+    driver_->Punt(gd::kModelDrawsExtension, &model);
     for (int index = 0; index < count; ++index) {
         s3d::cS3DMaterial material;
         std::memcpy(&material, materials[index].data(), sizeof material);
@@ -1139,6 +1142,8 @@ void SC4DrawContext::SubmitModel(const scene::PreparedModel& prepared, const cS3
             RenderMesh(mesh);
         }
     }
+    model = false;
+    driver_->Punt(gd::kModelDrawsExtension, &model);
     if (shadeOverride_) {
         Multiply(ambientLight_[0], ambientLight_[1], ambientLight_[2], true);
         shadeOverride_ = false;

@@ -142,6 +142,7 @@ struct LiveDecals {
     }
     float Height(int x, int z) const { return g_terrain->GetAltitudeAtVertex(x, z); }
     bool Flipped(int x, int z) const { return g_terrain->IsTriangulationFlipped(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z)); }
+    scene::MeshCell Mesh(int x, int z) const { return TerrainViewCellMesh(x, z); }
     void OutOfView(const cOverlay& overlay) {
         ++culled;
         static int shown = 0;

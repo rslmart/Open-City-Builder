@@ -426,6 +426,8 @@ public:
     // The cells drawn level (LevelCell) and not yet returned to the terrain (RemoveCellLevelling), and one cell's level height.
     static std::size_t LevelledCellCount();
     static bool CellLevelHeight(int x, int z, float& height);
+    static bool CityCellLevel(int x, int z, float& height);          // port: by what the city has now
+    void CellTriangles(int x, int z, bool& even, bool& odd) const;   // which of the cell's two ground triangles are drawn
     void SetDisplayGridFlag(bool on);
     bool SetAutomaticCellCursorUpdateStatus(bool on) { bool old = cursorAutoUpdate_; cursorAutoUpdate_ = on; return old; }
     bool HandleCheatCommand(const std::vector<std::string>& args);

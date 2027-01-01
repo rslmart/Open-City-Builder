@@ -7,7 +7,7 @@ macOS at any resolution and is easy to mod. Packages for Linux (including the St
 [Releases](https://github.com/codingncaffeine/Open-City-Builder/releases) page. The Mac app is universal: the same app
 runs natively on Apple Silicon (M1 and later) and on Intel Macs, macOS 13 and newer.
 
-The current version, 0.2.3, is a pre-release: expect bugs, and expect things to change between versions, including the
+The current version, 0.2.4, is a pre-release: expect bugs, and expect things to change between versions, including the
 save folder, the options and the built-in mods. Keep copies of any city you care about.
 
 ## Status
@@ -31,7 +31,7 @@ In the city, that covers:
 - the tutorials, cheats, snapshots and their album, and the loading screen
 
 The display runs at any window size and interface scale, windowed, borderless fullscreen or fullscreen, on Vulkan or
-OpenGL (macOS: OpenGL), with optional ambient occlusion, sharpening, color grading and bloom in Graphic Options.
+OpenGL (macOS: OpenGL), with optional ambient occlusion, sharpening, color grading, bloom and anti-aliasing in Graphic Options.
 
 ## Mods
 

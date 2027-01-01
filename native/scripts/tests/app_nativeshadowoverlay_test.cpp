@@ -47,6 +47,7 @@ cSC4LightingManager* LightingManager();
 cSC4LightingManager* LightingManager() { return g_lighting; }
 static int g_masksLoaded = 0;
 unsigned int FshTextureId(unsigned int, unsigned int) { return ++g_masksLoaded, 9; }   // the soft-edge mask
+scene::MeshCell TerrainViewCellMesh(int, int) { return {}; }   // no raised lots, nothing hidden
 bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& colStart, const std::int32_t*& colEnd) {
     if (!g_culled) return false;   // draw everything
     rowBegin = 0; rowEnd = 16; colStart = g_colStart; colEnd = g_colEnd;

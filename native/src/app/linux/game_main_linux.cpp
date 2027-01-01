@@ -1528,6 +1528,23 @@ void TakeKeysStep() {
     if (city && !platform::OwnsCityLock()) native::TakeCityFor(city, &native::HandleToolEvents, gMessages2, [] {}, &LeaveCity);
 }
 
+// The anti-aliasing of the city's view, before the frame draws anything: by the choice in Graphic Options, and only while a city is on the screen. Both are this
+// thread's, which has the graphics and shows the options, so no packet carries them. When it changes the driver's store is new and empty.
+void FollowAntiAliasing() {
+    const bool region = gAppWindow && gAppWindow->CurrentScreen() && gAppWindow->CurrentScreen()->GetID() == 0xea659793;
+    gd::SetCityOnScreen(gAppWindow && gAppWindow->View3D() && !region);
+    if (!gDriver->ApplyAntiAliasing()) return;
+    std::printf("anti-aliasing: %d\n", gDriver->Samples());
+    sc4::cSC43DRender* const render = native::CityRenderer();
+    if (render) render->StoreIsNew();
+    if (!render || platform::OwnsCityLock()) {   // else the frame keeps what it shows until the city's next picture
+        gDriver->SetViewport();
+        gDriver->ClearColor(0, 0, 0, 0);
+        gDriver->Clear(gd::kClearColor);
+    }
+    InvalidateTree(gMgr->GetMainWindow());
+}
+
 void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a script's that stands for it (platform::CityFrameCheck)
     ordinary = ordinary || (gLoopInput && platform::CityLockData().frames == 0 && platform::CityLockData().exclusive == 0);
     gLaps.Part("between");
@@ -1561,6 +1578,7 @@ void Frame(bool ordinary) {   // ordinary: one of the game's own loop, or of a s
         InvalidateTree(gMgr->GetMainWindow());
     }
     if (platform::CityWorkerExists() && gAppWindow && gAppWindow->View3D()) native::PublishDispatchWindows();   // the arrows of the next step's picture avoid them
+    FollowAntiAliasing();
     if (!given && !native::GraphicsDrawPaused()) {   // cGZGraphicSystem::Draw returns at once while the draw is paused
         if (!platform::OwnsCityLock() && native::WantsCity(native::CityRenderer())) native::TakeCityFor("picture", &native::HandleToolEvents, gMessages2, [] {}, &LeaveCity);
         else PlotFrame();
@@ -5516,6 +5534,9 @@ int main(int argc, char** argv) {
     };
     gDisplayMode = displayMode;
     gFullscreenSize = {exclusive.w, exclusive.h, exclusive.refresh_rate};
+    // the built-in visual effects the player chose (Graphic Options > Effects), at an interactive start or with the saved settings;
+    // before a driver makes its frame, which depends on the anti-aliasing
+    if (interactive || std::getenv("SC4_SAVEDDISPLAY")) gd::SetViewEffectSettings(gd::ParseViewEffects(native::LoadDisplaySettings().effects));
     // The renderer: Graphic Options > Renderer at an interactive start (Automatic = Vulkan where it runs the game; SC4_SAVEDDISPLAY=1
     // has a scripted run read it too), OpenGL for scripted runs; SC4_RENDERER=gl|vulkan overrides both. The Software choice renders on Mesa's llvmpipe, through OpenGL. Vulkan that cannot
     // start (no loader, no device that can run the game) falls back to OpenGL and says why in the session log.
@@ -5559,8 +5580,6 @@ int main(int argc, char** argv) {
         }
     }
 #endif
-    // the built-in visual effects the player chose (Graphic Options > Effects), at an interactive start or with the saved settings
-    if (interactive || std::getenv("SC4_SAVEDDISPLAY")) gd::SetViewEffectSettings(gd::ParseViewEffects(native::LoadDisplaySettings().effects));
     SDL_GLContext context = nullptr;
     gUsingGL = !vulkanDriver;
     if (vulkanDriver) {
@@ -5629,6 +5648,7 @@ int main(int argc, char** argv) {
         gDriver = gd::cGLGDriver::Create(std::uint32_t(gW), std::uint32_t(gH), std::uint32_t(windowW), std::uint32_t(windowH));
         if (gDriver) gd::SetRendererFacts(gDriver->Facts());
     }
+    if (gDriver && gDriver->Samples() > 1) std::printf("anti-aliasing: %d\n", gDriver->Samples());
     native::SetSnapshotFrameReader([](std::vector<std::uint8_t>& bgra, std::uint32_t& w, std::uint32_t& h) {
         return gDriver && gDriver->ReadBack(bgra, w, h);
     });

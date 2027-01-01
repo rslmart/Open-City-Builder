@@ -594,6 +594,14 @@ bool TerrainCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& colStar
     g_terrainView->GetCullingInfo(&rowBegin, &rowEnd, &colStart, &colEnd);
     return colStart && colEnd;
 }
+scene::MeshCell TerrainViewCellMesh(int x, int z) {
+    scene::MeshCell cell;
+    if (!g_terrainView) return cell;
+    cell.level = g_terrainView->CityCellLevel(x, z, cell.height);
+    if (cell.level) return cell;
+    g_terrainView->CellTriangles(x, z, cell.even, cell.odd);
+    return cell;
+}
 // The whole viewport's row tables: what a pass drawn every frame outside the terrain draw needs (with the backing store the terrain
 // is drawn only where the view changed, so its draw-frustum tables cover that region alone).
 bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& colStart, const std::int32_t*& colEnd) {

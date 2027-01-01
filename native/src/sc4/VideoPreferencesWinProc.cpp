@@ -140,12 +140,14 @@ bool cSC4VideoPreferencesWinProc::ShowDialog() {
     SetDisplayControls();
     if (cIGZWin* w = window->GetChildWindowFromIDRecursive(kRendererOpenGLId)) w->SetNotificationTarget(window);
     effects_ = -1;
-    if (g_services.viewEffects && g_services.applyViewEffects && window->GetChildWindowFromIDRecursive(kEffectIds[3])) {
+    if (g_services.viewEffects && g_services.applyViewEffects && window->GetChildWindowFromIDRecursive(kEffectIds[4])) {
         effects_ = g_services.viewEffects();
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 5; ++i) {
             SetOn(window, kEffectIds[i], (effects_ >> i) & 1);
             if (cIGZWin* w = window->GetChildWindowFromIDRecursive(kEffectIds[i])) w->SetNotificationTarget(window);
         }
+        if (!g_services.antiAliasingOffered || !g_services.antiAliasingOffered())
+            for (std::uint32_t id : {kEffectIds[4], kEffectLabelIds[4]}) if (cIGZWin* w = window->GetChildWindowFromIDRecursive(id)) w->SetFlag(kWinFlagVisible, false);
         if (std::getenv("SC4_DEBUG")) std::printf("graphic options: effects %d\n", effects_);
     }
     look_ = -1;
@@ -270,7 +272,7 @@ void cSC4VideoPreferencesWinProc::Finish() {
     // the effects, at once (they change no preference of the original)
     if (cIGZWin* window = dialog_ ? dialog_->AsIGZWin() : nullptr; window && effects_ >= 0) {
         int bits = 0;
-        for (int i = 0; i < 4; ++i) if (IsOn(window, kEffectIds[i])) bits |= 1 << i;
+        for (int i = 0; i < 5; ++i) if (IsOn(window, kEffectIds[i])) bits |= 1 << i;
         if (bits != effects_) g_services.applyViewEffects(bits);
         if (std::getenv("SC4_DEBUG")) std::printf("graphic options: effects %d accepted\n", bits);
     }

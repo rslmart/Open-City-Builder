@@ -1160,12 +1160,32 @@ std::size_t cSTETerrainView3D::LevelledCellCount() {
     return count;
 }
 
+void cSTETerrainView3D::CellTriangles(int x, int z, bool& even, bool& odd) const {
+    const Shared& s = S();
+    even = odd = true;
+    if (!terrain_ || x < 0 || z < 0 || static_cast<std::uint32_t>(x) >= s.cellCountX || static_cast<std::uint32_t>(z) >= s.cellCountZ) return;
+    const std::uint16_t flags = terrain_->Vertices()[static_cast<std::size_t>(s.vertexCountX) * static_cast<std::size_t>(z) + static_cast<std::size_t>(x)].flags;
+    even = (flags & 0x20) == 0;   // SetTriangleIndicesForCell
+    odd = (flags & 0x40) == 0;
+}
+
+// Port: with a feed the arrays may be the drawing's; the city's cells are the feed's then.
+bool cSTETerrainView3D::CityCellLevel(int x, int z, float& height) {
+    const TerrainFeed* const feed = S().feed;
+    if (!feed) return CellLevelHeight(x, z, height);
+    const auto cell = feed->levelled.find({z, x});
+    if (cell == feed->levelled.end()) return false;
+    height = cell->second.height;
+    return true;
+}
+
 bool cSTETerrainView3D::CellLevelHeight(int x, int z, float& height) {
     const Shared& s = S();
-    if (x < 0 || z < 0 || static_cast<std::size_t>(z) >= s.levelCellInfos.size()) return false;
-    for (const TerrainLevelCellInfo& info : s.levelCellInfos[static_cast<std::size_t>(z)])
-        if (info.column == static_cast<std::uint32_t>(x)) { height = info.height; return true; }
-    return false;
+    if (x < 0 || z < 0 || static_cast<std::uint32_t>(x) >= s.cellCountX || static_cast<std::size_t>(z) >= s.levelCellInfos.size()) return false;
+    const std::uint16_t* idx = &s.allLevelCellIndices[static_cast<std::size_t>(s.cellCountX + 1) * static_cast<std::size_t>(z)];
+    if (idx[x] == idx[x + 1]) return false;
+    height = s.levelCellInfos[static_cast<std::size_t>(z)][idx[x]].height;
+    return true;
 }
 
 // ===============================================================================================================

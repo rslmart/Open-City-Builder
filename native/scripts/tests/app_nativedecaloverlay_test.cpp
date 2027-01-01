@@ -42,6 +42,7 @@ void DeleteDriverTexture(unsigned int) {}
 bool viewKnown = false;
 int viewRowBegin = 0, viewRowEnd = 0;
 std::vector<std::int32_t> viewColStart, viewColEnd;
+scene::MeshCell TerrainViewCellMesh(int, int) { return {}; }   // no raised lots, nothing hidden
 bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& colStart, const std::int32_t*& colEnd) {
     rowBegin = viewRowBegin;
     rowEnd = viewRowEnd;

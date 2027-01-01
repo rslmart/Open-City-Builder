@@ -42,6 +42,8 @@ public:
     bool BeginFourSamples(float (&places)[4][2]) override;
     bool ResolveFourSamples() override;
     void EndFourSamples() override;
+    bool ApplyAntiAliasing() override;
+    int Samples() const override;
     // The facts of the current context (call with it current).
     static RendererFacts ContextFacts();
     RendererFacts Facts() const override { return ContextFacts(); }

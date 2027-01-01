@@ -1223,7 +1223,7 @@ void RunGraphicOptionsDialog(std::function<std::uint8_t*()> preferences) {
         // Effects (phase 21): the built-in visual effects, applied at once and kept in display.conf.
         services.viewEffects = [] {
             const gd::ViewEffectSettings e = gd::CurrentViewEffectSettings();
-            return (e.ambientOcclusion ? 1 : 0) | (e.sharpen ? 2 : 0) | (e.colorGrade ? 4 : 0) | (e.bloom ? 8 : 0);
+            return (e.ambientOcclusion ? 1 : 0) | (e.sharpen ? 2 : 0) | (e.colorGrade ? 4 : 0) | (e.bloom ? 8 : 0) | (e.antiAliasing ? 16 : 0);
         };
         services.applyViewEffects = [](int bits) {
             gd::ViewEffectSettings e;
@@ -1231,6 +1231,7 @@ void RunGraphicOptionsDialog(std::function<std::uint8_t*()> preferences) {
             e.sharpen = bits & 2;
             e.colorGrade = bits & 4;
             e.bloom = bits & 8;
+            e.antiAliasing = bits & 16;   // the frame loop has the driver take it
             gd::SetViewEffectSettings(e);
             DisplaySettings settings = LoadDisplaySettings();
             settings.effects = gd::FormatViewEffects(e);
@@ -1242,6 +1243,7 @@ void RunGraphicOptionsDialog(std::function<std::uint8_t*()> preferences) {
             settings.look = static_cast<UiLook>(look);
             SaveDisplaySettings(settings);
         };
+        services.antiAliasingOffered = [] { return gd::CurrentRendererFacts().antiAliasing; };
         // Display (phase 15): the platform's modes; the choice is kept in display.conf for the next start.
         if (GetDisplayModeHost().apply) {
             static std::vector<FullscreenSize> sizes;

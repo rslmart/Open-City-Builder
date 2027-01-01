@@ -105,6 +105,11 @@ inline void BuildModelViewMatrix(const cS3DTransform& view, float out[16]) {
     out[15] = 1.0f;
 }
 
+// Port: a building's flat base lies exactly on its lot's surface, and of two surfaces at the same depth the one drawn later has to show.
+// The rounding of a model's own matrix would break that tie either way from row to row, seen as thin strips of the other surface. Models
+// are therefore one centimeter closer to the camera, which has no perspective: only the depth changes.
+constexpr float kModelDepthStep = 0.01f;
+
 // largestExtent: of the model's world bounds; only read when small models are left out.
 inline void PrepareModel(const ModelView& view, const cS3DTransform& model, float largestExtent, PreparedModel& out) {
     out.drawn = !(view.cullSmall && largestExtent * view.unitsPerWorld < view.smallest);
@@ -112,6 +117,7 @@ inline void PrepareModel(const ModelView& view, const cS3DTransform& model, floa
     out.transform = view.transform;
     nS3D::MultiplyTransform(out.transform, model);
     BuildModelViewMatrix(out.transform, out.matrix);
+    out.matrix[14] += kModelDepthStep;
 }
 
 }  // namespace scene

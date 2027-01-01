@@ -36,6 +36,8 @@ bool TerrainCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& colStar
 // A cell of the terrain drawn with the texture and state `dc` has now (cSTETerrainView3D::DrawTexturedTerrainQuad): the lot base
 // textures that lie on the ground. Nothing without a terrain view.
 void DrawTerrainViewTexturedQuad(SC4DrawContext& dc, std::uint32_t x, std::uint32_t z, const float* uvs, float alpha, bool force);
+// How the terrain view draws a cell of the live city.
+scene::MeshCell TerrainViewCellMesh(int x, int z);
 // The same for the whole viewport (the view frustum): for passes drawn every frame outside the terrain draw.
 bool TerrainViewCullingInfo(int& rowBegin, int& rowEnd, const std::int32_t*& colStart, const std::int32_t*& colEnd);
 // The same tables as the next picture will have them: a camera move is worked into them only when the terrain is drawn.

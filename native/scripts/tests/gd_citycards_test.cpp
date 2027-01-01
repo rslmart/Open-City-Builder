@@ -221,6 +221,7 @@ int main() {
         lab.Write([&] {
             for (const auto& thing : things) thing();
         });
+        for (const gd::CardState& state : lab.tape.states) CHECK(state.mark == (state.blend ? gd::kDrawBlended : gd::kDrawOpaque));   // none is cut out
         const std::vector<gd::CardCorner> corners = lab.tape.corners;
         const std::vector<std::uint32_t> indices = lab.tape.indices;
         const std::vector<gd::CardRun> runs = lab.tape.runs;
@@ -230,7 +231,8 @@ int main() {
             for (std::size_t i = 0; i < n; ++i) hash = (hash ^ static_cast<const std::uint8_t*>(p)[i]) * 1099511628211ull;
         };
         add(corners.data(), corners.size() * sizeof corners[0]), add(indices.data(), indices.size() * sizeof indices[0]);
-        add(runs.data(), runs.size() * sizeof runs[0]), add(lab.tape.states.data(), lab.tape.states.size() * sizeof lab.tape.states[0]);
+        add(runs.data(), runs.size() * sizeof runs[0]);
+        for (const gd::CardState& state : lab.tape.states) add(&state, offsetof(gd::CardState, mark));   // (the mark came later)
         std::printf("mixed: %zu corners, %zu indices, %zu runs, bytes %016llx\n", corners.size(), indices.size(), runs.size(), static_cast<unsigned long long>(hash));
         CHECK(hash == 0x903a4f25ed85b64aull);   // of the same draws by the writing as it was before it was made cheaper (c61ca265)
         std::size_t corner0 = 0, index0 = 0, run0 = 0;

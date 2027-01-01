@@ -23,8 +23,12 @@ namespace {
 // gd.vert / gd.frag compiled to SPIR-V by the build (scripts/build_linux_game.sh: glslangValidator --vn)
 #include "vk_gd_vert.inc"
 #include "vk_gd_frag.inc"
+#include "vk_gd_bounds_geom.inc"
+#include "vk_gd_ms_bounds_frag.inc"
+#include "vk_gd_ms_frag.inc"
 #include "vk_fx_vert.inc"
 #include "vk_fx_frag.inc"
+#include "vk_fx_ms_frag.inc"
 #include "vk_bloom_bright_frag.inc"
 #include "vk_bloom_blur_frag.inc"
 
@@ -100,6 +104,7 @@ struct StageCfg {
     int colorOp = 1, colorArg1 = 2, colorArg2 = 1, alphaOp = 1, alphaArg1 = 2, alphaArg2 = 1;   // the shim's start-up values
     int magFilter = 1, minFilter = 1, mipFilter = 1, addressU = 1, addressV = 1;
     bool Active() const { return colorOp > 1; }
+    StageCfg Blended() const { StageCfg c = *this; c.magFilter = c.minFilter = 2; return c; }
     std::uint32_t SamplerKey() const {
         return std::uint32_t(magFilter) | std::uint32_t(minFilter) << 4 | std::uint32_t(mipFilter) << 8 | std::uint32_t(addressU) << 12 |
                std::uint32_t(addressV) << 16;
@@ -111,7 +116,9 @@ struct PipelineKey {
     std::uint8_t alphaTest, alphaFunc, on[2], ops[2][6];
     std::uint8_t blend, blendSrc, blendDst, depthTest, depthWrite, depthFunc, cull, topology;
     std::uint8_t layout;      // 0: V3F_T2F (no colour), 1: colour, then texture coordinates by stride
-    std::uint8_t pad[3];
+    std::uint8_t mark;        // DrawMark
+    std::uint8_t samples;     // per pixel of the target drawn into
+    std::uint8_t pad;
     std::uint32_t stride;
     bool operator<(const PipelineKey& o) const { return std::memcmp(this, &o, sizeof *this) < 0; }
 };
@@ -267,14 +274,26 @@ struct cVKGDriver::Impl {
     int PX(std::uint32_t x) const { return int(std::lround(double(x) * pixelWidth / width)); }
     int PY(std::uint32_t y) const { return int(std::lround(double(y) * pixelHeight / height)); }
 
-    VkRenderPass pass = VK_NULL_HANDLE;
-    Image frameColor, frameDepth;
-    VkFramebuffer framebuffer = VK_NULL_HANDLE;
+    // What the game draws into: a color and a depth image with `samples` samples per pixel, and the pass over them.
+    struct Target {
+        Image color, depth;
+        VkFramebuffer framebuffer = VK_NULL_HANDLE;
+        VkRenderPass pass = VK_NULL_HANDLE;
+        VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+    };
+    // `frame` and `scene`: as cGLGDriver's (the scene target exists with anti-aliasing only, and the backing store has its samples).
+    Target frame, scene;
+    bool inScene = false;
+    Target& At() { return inScene ? scene : frame; }
+    VkSampleCountFlagBits sceneSamples = VK_SAMPLE_COUNT_1_BIT;
+    bool StoreMatches() const { return inScene || !scene.framebuffer; }
     bool inPass = false;
 
     VkDescriptorSetLayout stateLayout = VK_NULL_HANDLE, textureLayout = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
-    VkShaderModule vertexShader = VK_NULL_HANDLE, fragmentShader = VK_NULL_HANDLE;
+    VkShaderModule vertexShader = VK_NULL_HANDLE, fragmentShader = VK_NULL_HANDLE, multisampleShader = VK_NULL_HANDLE;
+    VkShaderModule boundsShader = VK_NULL_HANDLE, boundedShader = VK_NULL_HANDLE;   // a cutout's bounds in its texture; null without geometry shaders
+    bool geometryShaders = false;
     VkPipelineCache pipelineCache = VK_NULL_HANDLE;
     VkDescriptorPool statePool = VK_NULL_HANDLE;
     std::vector<VkDescriptorPool> texturePools;
@@ -413,12 +432,18 @@ struct cVKGDriver::Impl {
         explicit Store(Impl* impl) : m(impl) {}
         bool Create(std::uint32_t width, std::uint32_t height) override {
             if (width == 0 || height == 0 || m->gone) return false;
+            return CreatePixels(std::uint32_t(m->PX(width)), std::uint32_t(m->PY(height)));   // the store holds pixels; its rectangles arrive logical
+        }
+        bool CreatePixels(std::uint32_t width, std::uint32_t height) {
             Destroy();
-            w = std::uint32_t(m->PX(width));   // the store holds pixels; its rectangles arrive logical
-            h = std::uint32_t(m->PY(height));
+            w = width;
+            h = height;
             const VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-            if (!m->MakeImage(kColorFormat, w, h, 1, usage, VK_IMAGE_ASPECT_COLOR_BIT, color) ||
-                !m->MakeImage(m->depthFormat, w, h, 1, usage, VK_IMAGE_ASPECT_DEPTH_BIT, depth)) {
+            // the sample counts a device offers are given for attachments
+            const VkImageUsageFlags colorUse = m->sceneSamples != VK_SAMPLE_COUNT_1_BIT ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0;
+            const VkImageUsageFlags depthUse = m->sceneSamples != VK_SAMPLE_COUNT_1_BIT ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : 0;
+            if (!m->MakeImage(kColorFormat, w, h, 1, usage | colorUse, VK_IMAGE_ASPECT_COLOR_BIT, color, m->sceneSamples) ||
+                !m->MakeImage(m->depthFormat, w, h, 1, usage | depthUse, VK_IMAGE_ASPECT_DEPTH_BIT, depth, m->sceneSamples)) {
                 Destroy();
                 return false;
             }
@@ -505,14 +530,15 @@ struct cVKGDriver::Impl {
         return true;
     }
 
-    bool MakeImage(VkFormat fmt, std::uint32_t w, std::uint32_t h, std::uint32_t levels, VkImageUsageFlags usage, VkImageAspectFlags aspect, Image& out) {
+    bool MakeImage(VkFormat fmt, std::uint32_t w, std::uint32_t h, std::uint32_t levels, VkImageUsageFlags usage, VkImageAspectFlags aspect, Image& out,
+                   VkSampleCountFlagBits imageSamples = VK_SAMPLE_COUNT_1_BIT) {
         auto ii = Make<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
         ii.imageType = VK_IMAGE_TYPE_2D;
         ii.format = fmt;
         ii.extent = {w, h, 1};
         ii.mipLevels = levels;
         ii.arrayLayers = 1;
-        ii.samples = VK_SAMPLE_COUNT_1_BIT;
+        ii.samples = imageSamples;
         ii.tiling = VK_IMAGE_TILING_OPTIMAL;
         ii.usage = usage;
         ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -611,8 +637,8 @@ struct cVKGDriver::Impl {
         if (inPass) return;
         VkCommandBuffer cb = DrawCmd();
         auto rb = Make<VkRenderPassBeginInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO);
-        rb.renderPass = pass;
-        rb.framebuffer = framebuffer;
+        rb.renderPass = At().pass;
+        rb.framebuffer = At().framebuffer;
         rb.renderArea = {{0, 0}, {pixelWidth, pixelHeight}};
         f.vkCmdBeginRenderPass(cb, &rb, VK_SUBPASS_CONTENTS_INLINE);
         inPass = true;
@@ -748,69 +774,123 @@ struct cVKGDriver::Impl {
 
     // ---- frame target ----
     void MakeFrame() {
-        if (framebuffer) {
+        MakeScene();
+        DeleteTarget(frame);
+        MakeTarget(frame);
+    }
+    // The scene target for sceneSamples (none for one sample). One that cannot be made (no memory) leaves the anti-aliasing off.
+    void MakeScene() {
+        inScene = false;
+        DeleteTarget(scene);
+        if (sceneSamples == VK_SAMPLE_COUNT_1_BIT) return;
+        scene.samples = sceneSamples;
+        if (MakeTarget(scene)) return;
+        DeleteTarget(scene);
+        samplesRefused = true;
+        sceneSamples = VK_SAMPLE_COUNT_1_BIT;
+        fx.Destroy();   // its shader reads a depth with the scene's samples
+        fx.failed = false;
+    }
+    void DeleteTarget(Target& t) {
+        if (t.framebuffer || t.color.image || t.depth.image) {
             FinishAll();
-            f.vkDestroyFramebuffer(device, framebuffer, nullptr);
-            DestroyImageNow(frameColor);
-            DestroyImageNow(frameDepth);
-            framebuffer = VK_NULL_HANDLE;
             fx.DestroyTargets();
         }
-        MakeImage(kColorFormat, pixelWidth, pixelHeight, 1,
-                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, frameColor);
-        MakeImage(depthFormat, pixelWidth, pixelHeight, 1,
-                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                      VK_IMAGE_USAGE_SAMPLED_BIT,   // the effects pass reads it
-                  VK_IMAGE_ASPECT_DEPTH_BIT, frameDepth);
-        const VkImageView views[2] = {frameColor.view, frameDepth.view};
+        if (t.framebuffer) f.vkDestroyFramebuffer(device, t.framebuffer, nullptr);
+        if (t.color.image) DestroyImageNow(t.color);
+        if (t.depth.image) DestroyImageNow(t.depth);
+        if (t.pass) f.vkDestroyRenderPass(device, t.pass, nullptr);
+        t = Target{};
+    }
+    bool MakeTarget(Target& t) {
+        if (!CreateFramePass(t)) return false;
+        if (!MakeImage(kColorFormat, pixelWidth, pixelHeight, 1,
+                       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT, t.color,
+                       t.samples) ||
+            !MakeImage(depthFormat, pixelWidth, pixelHeight, 1,
+                       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                           VK_IMAGE_USAGE_SAMPLED_BIT,   // the effects pass reads it
+                       VK_IMAGE_ASPECT_DEPTH_BIT, t.depth, t.samples))
+            return false;
+        const VkImageView views[2] = {t.color.view, t.depth.view};
         auto fi = Make<VkFramebufferCreateInfo>(VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO);
-        fi.renderPass = pass;
+        fi.renderPass = t.pass;
         fi.attachmentCount = 2;
         fi.pAttachments = views;
         fi.width = pixelWidth;
         fi.height = pixelHeight;
         fi.layers = 1;
-        Check(f.vkCreateFramebuffer(device, &fi, nullptr, &framebuffer), "vkCreateFramebuffer");
-        // cleared (colour 0, depth 1) and left in the attachment layouts, as cGLGDriver's MakeFrame
+        if (!Check(f.vkCreateFramebuffer(device, &fi, nullptr, &t.framebuffer), "vkCreateFramebuffer")) return false;
+        // cleared (color 0, depth 1) and left in the attachment layouts, as cGLGDriver's MakeFrame
         VkCommandBuffer cb = DrawCmd();
-        Barrier(cb, frameColor.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
+        EndPass();
+        Barrier(cb, t.color.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-        Barrier(cb, frameDepth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
+        Barrier(cb, t.depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
         const VkClearColorValue black{};
         const VkClearDepthStencilValue far{1.0f, 0};
         const VkImageSubresourceRange colorRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}, depthRange{VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
-        f.vkCmdClearColorImage(cb, frameColor.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &colorRange);
-        f.vkCmdClearDepthStencilImage(cb, frameDepth.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &far, 1, &depthRange);
-        ToAttachment(cb, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        fx.stale = true;   // its source and framebuffer follow the frame target at its next use
+        f.vkCmdClearColorImage(cb, t.color.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &colorRange);
+        f.vkCmdClearDepthStencilImage(cb, t.depth.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &far, 1, &depthRange);
+        ToAttachment(cb, t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        fx.stale = true;   // its source and framebuffer follow the targets at its next use
+        return true;
     }
-    // frame target: attachment layouts -> transfer layouts (`color`, `depth`; VK_IMAGE_LAYOUT_UNDEFINED leaves that one) and back
-    void ToTransfer(VkCommandBuffer cb, VkImageLayout color, VkImageLayout depth) {
+    void BeginScene() {
+        if (gone || !scene.framebuffer || inScene) return;
+        EndPass();
+        inScene = true;
+    }
+    // The finished scene into the frame: the mean of each pixel's samples.
+    void EndScene() {
+        if (!inScene) return;
+        VkCommandBuffer cb = DrawCmd();
+        EndPass();
+        inScene = false;
+        ToTransfer(cb, scene, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_UNDEFINED);
+        ToTransfer(cb, frame, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_UNDEFINED);
+        VkImageResolve region{};
+        region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.extent = {pixelWidth, pixelHeight, 1};
+        f.vkCmdResolveImage(cb, scene.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, frame.color.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        ToAttachment(cb, scene, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_UNDEFINED);
+        ToAttachment(cb, frame, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_UNDEFINED);
+    }
+    // a target: attachment layouts -> transfer layouts (`color`, `depth`; VK_IMAGE_LAYOUT_UNDEFINED leaves that one) and back
+    void ToTransfer(VkCommandBuffer cb, const Target& at, VkImageLayout color, VkImageLayout depth) {
         const VkAccessFlags t = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
         if (color != VK_IMAGE_LAYOUT_UNDEFINED)
-            Barrier(cb, frameColor.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, color, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            Barrier(cb, at.color.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, color, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                     VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, t);
         if (depth != VK_IMAGE_LAYOUT_UNDEFINED)
-            Barrier(cb, frameDepth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, depth,
+            Barrier(cb, at.depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, depth,
                     VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                     VK_PIPELINE_STAGE_TRANSFER_BIT, t);
     }
-    void ToAttachment(VkCommandBuffer cb, VkImageLayout color, VkImageLayout depth) {
+    void ToAttachment(VkCommandBuffer cb, const Target& at, VkImageLayout color, VkImageLayout depth) {
         const VkAccessFlags t = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
         if (color != VK_IMAGE_LAYOUT_UNDEFINED)
-            Barrier(cb, frameColor.image, VK_IMAGE_ASPECT_COLOR_BIT, color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, t,
+            Barrier(cb, at.color.image, VK_IMAGE_ASPECT_COLOR_BIT, color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, t,
                     VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
         if (depth != VK_IMAGE_LAYOUT_UNDEFINED)
-            Barrier(cb, frameDepth.image, VK_IMAGE_ASPECT_DEPTH_BIT, depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, t,
+            Barrier(cb, at.depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, t,
                     VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                     VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
     }
+    // The finished picture, ready to be copied from; FrameSourceDone after the copy.
+    VkImage FrameSource(VkCommandBuffer cb) {
+        ToTransfer(cb, frame, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_UNDEFINED);
+        return frame.color.image;
+    }
+    void FrameSourceDone(VkCommandBuffer cb) { ToAttachment(cb, frame, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_UNDEFINED); }
     void CopyFrameAndStore(Store& s, bool toStore, int sx, int sy, int dx, int dy, int cw, int ch) {
+        if (!StoreMatches()) return;   // as cGLGDriver's
+        const Target& at = At();
         VkCommandBuffer cb = DrawCmd();
         EndPass();
         const VkImageLayout frameLayout = toStore ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        ToTransfer(cb, frameLayout, frameLayout);
+        ToTransfer(cb, at, frameLayout, frameLayout);
         VkImageCopy regions[2]{};
         for (int i = 0; i < 2; ++i) {
             regions[i].srcSubresource = {VkImageAspectFlags(i == 0 ? VK_IMAGE_ASPECT_COLOR_BIT : VK_IMAGE_ASPECT_DEPTH_BIT), 0, 0, 1};
@@ -820,18 +900,18 @@ struct cVKGDriver::Impl {
             regions[i].extent = {std::uint32_t(cw), std::uint32_t(ch), 1};
         }
         if (toStore) {
-            f.vkCmdCopyImage(cb, frameColor.image, frameLayout, s.color.image, VK_IMAGE_LAYOUT_GENERAL, 1, &regions[0]);
-            f.vkCmdCopyImage(cb, frameDepth.image, frameLayout, s.depth.image, VK_IMAGE_LAYOUT_GENERAL, 1, &regions[1]);
+            f.vkCmdCopyImage(cb, at.color.image, frameLayout, s.color.image, VK_IMAGE_LAYOUT_GENERAL, 1, &regions[0]);
+            f.vkCmdCopyImage(cb, at.depth.image, frameLayout, s.depth.image, VK_IMAGE_LAYOUT_GENERAL, 1, &regions[1]);
         } else {
-            f.vkCmdCopyImage(cb, s.color.image, VK_IMAGE_LAYOUT_GENERAL, frameColor.image, frameLayout, 1, &regions[0]);
-            f.vkCmdCopyImage(cb, s.depth.image, VK_IMAGE_LAYOUT_GENERAL, frameDepth.image, frameLayout, 1, &regions[1]);
+            f.vkCmdCopyImage(cb, s.color.image, VK_IMAGE_LAYOUT_GENERAL, at.color.image, frameLayout, 1, &regions[0]);
+            f.vkCmdCopyImage(cb, s.depth.image, VK_IMAGE_LAYOUT_GENERAL, at.depth.image, frameLayout, 1, &regions[1]);
         }
         // the store's next copy after this one
         auto mb = Make<VkMemoryBarrier>(VK_STRUCTURE_TYPE_MEMORY_BARRIER);
         mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
         f.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
-        ToAttachment(cb, frameLayout, frameLayout);
+        ToAttachment(cb, at, frameLayout, frameLayout);
     }
 
     // ---- textures ----
@@ -970,15 +1050,17 @@ struct cVKGDriver::Impl {
         raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;   // Enable(CullFace) = D3DCULL_CW -> FrontFace(CCW) + cull back, as on GL (the y flip keeps GL's winding)
         raster.lineWidth = 1.0f;
         auto multisample = Make<VkPipelineMultisampleStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
-        multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        multisample.rasterizationSamples = At().samples;
         auto depth = Make<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
         depth.depthTestEnable = k.depthTest;
         depth.depthWriteEnable = k.depthWrite;
         depth.depthCompareOp = Compare(k.depthFunc);
         VkPipelineColorBlendAttachmentState blend{};
         blend.blendEnable = k.blend;
-        blend.srcColorBlendFactor = blend.srcAlphaBlendFactor = Factor(k.blendSrc);
-        blend.dstColorBlendFactor = blend.dstAlphaBlendFactor = Factor(k.blendDst);
+        blend.srcColorBlendFactor = Factor(k.blendSrc);
+        blend.dstColorBlendFactor = Factor(k.blendDst);
+        blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;   // the frame's alpha stays (DrawMark)
+        blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         blend.colorBlendOp = blend.alphaBlendOp = VK_BLEND_OP_ADD;
         blend.colorWriteMask = 0xf;
         auto blendState = Make<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
@@ -989,22 +1071,30 @@ struct cVKGDriver::Impl {
         dynamic.dynamicStateCount = 2;
         dynamic.pDynamicStates = dynamics;
         // the fragment shader's specialization (gd.frag's constant ids)
-        std::int32_t values[16] = {k.alphaTest, k.alphaFunc, k.on[0], k.ops[0][0], k.ops[0][1], k.ops[0][2], k.ops[0][3], k.ops[0][4], k.ops[0][5],
-                                   k.on[1], k.ops[1][0], k.ops[1][1], k.ops[1][2], k.ops[1][3], k.ops[1][4], k.ops[1][5]};
-        VkSpecializationMapEntry entries[16];
-        for (std::uint32_t i = 0; i < 16; ++i) entries[i] = {i, i * 4, 4};
-        VkSpecializationInfo spec{16, entries, sizeof values, values};
-        VkPipelineShaderStageCreateInfo stages[2]{};
-        stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        std::int32_t values[18] = {k.alphaTest, k.alphaFunc, k.on[0], k.ops[0][0], k.ops[0][1], k.ops[0][2], k.ops[0][3], k.ops[0][4], k.ops[0][5],
+                                   k.on[1], k.ops[1][0], k.ops[1][1], k.ops[1][2], k.ops[1][3], k.ops[1][4], k.ops[1][5], k.samples, k.mark};
+        VkSpecializationMapEntry entries[18];
+        for (std::uint32_t i = 0; i < 18; ++i) entries[i] = {i, i * 4, 4};
+        VkSpecializationInfo spec{18, entries, sizeof values, values};
+        VkPipelineShaderStageCreateInfo stages[3]{};
+        stages[0].sType = stages[1].sType = stages[2].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
         stages[0].module = vertexShader;
         stages[0].pName = "main";
         stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-        stages[1].module = fragmentShader;
+        stages[1].module = k.samples > 1 ? multisampleShader : fragmentShader;
         stages[1].pName = "main";
         stages[1].pSpecializationInfo = &spec;
+        // anti-aliased cutouts: each triangle's part of the texture (picture_bounds.glsl)
+        const bool bounds = boundsShader && k.samples > 1 && k.mark == kDrawCutout && k.topology >= VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        if (bounds) {
+            stages[1].module = boundedShader;
+            stages[2].stage = VK_SHADER_STAGE_GEOMETRY_BIT;
+            stages[2].module = boundsShader;
+            stages[2].pName = "main";
+        }
         auto pi = Make<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
-        pi.stageCount = 2;
+        pi.stageCount = bounds ? 3 : 2;
         pi.pStages = stages;
         pi.pVertexInputState = &vertexInput;
         pi.pInputAssemblyState = &assembly;
@@ -1015,7 +1105,7 @@ struct cVKGDriver::Impl {
         pi.pColorBlendState = &blendState;
         pi.pDynamicState = &dynamic;
         pi.layout = pipelineLayout;
-        pi.renderPass = pass;
+        pi.renderPass = At().pass;
         VkPipeline p = VK_NULL_HANDLE;
         Check(f.vkCreateGraphicsPipelines(device, pipelineCache, 1, &pi, nullptr, &p), "vkCreateGraphicsPipelines");
         pipelines[k] = p;
@@ -1044,6 +1134,7 @@ struct cVKGDriver::Impl {
         return {{x0, int(pixelHeight) - y1}, {std::uint32_t(x1 - x0), std::uint32_t(y1 - y0)}};
     }
 
+    const Image& SceneDepth() const { return scene.framebuffer ? scene.depth : frame.depth; }   // of the finished view
     // ---- the built-in visual effects' pass (ViewEffects.h): the view's rectangle copied to `source`, the frame's depth read in a
     // read-only layout, one triangle drawn back into the frame's colour in a pass of its own ----
     struct Effects final : IViewEffects {
@@ -1164,8 +1255,8 @@ struct cVKGDriver::Impl {
             si.codeSize = sizeof kFxVert;
             si.pCode = kFxVert;
             if (!m->Check(f.vkCreateShaderModule(d, &si, nullptr, &vertex), "vkCreateShaderModule (effects)")) return false;
-            si.codeSize = sizeof kFxFrag;
-            si.pCode = kFxFrag;
+            si.codeSize = m->sceneSamples != VK_SAMPLE_COUNT_1_BIT ? sizeof kFxMsFrag : sizeof kFxFrag;
+            si.pCode = m->sceneSamples != VK_SAMPLE_COUNT_1_BIT ? kFxMsFrag : kFxFrag;
             if (!m->Check(f.vkCreateShaderModule(d, &si, nullptr, &fragment), "vkCreateShaderModule (effects)")) return false;
             si.codeSize = sizeof kBloomBrightFrag;
             si.pCode = kBloomBrightFrag;
@@ -1241,9 +1332,8 @@ struct cVKGDriver::Impl {
                 gp.renderPass = rp;
                 return m->Check(f.vkCreateGraphicsPipelines(d, m->pipelineCache, 1, &gp, nullptr, &out), "vkCreateGraphicsPipelines (effects)");
             };
-            if (!make(brightShader, bloomLayout, bloomPass, brightPipeline) || !make(blurShader, bloomLayout, bloomPass, blurPipeline) ||
-                !make(fragment, layout, pass, pipeline))
-                return false;
+            if (!make(brightShader, bloomLayout, bloomPass, brightPipeline) || !make(blurShader, bloomLayout, bloomPass, blurPipeline)) return false;
+            if (!make(fragment, layout, pass, pipeline)) return false;
             failed = false;
             return true;
         }
@@ -1259,7 +1349,7 @@ struct cVKGDriver::Impl {
             auto fi = Make<VkFramebufferCreateInfo>(VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO);
             fi.renderPass = pass;
             fi.attachmentCount = 1;
-            fi.pAttachments = &m->frameColor.view;
+            fi.pAttachments = &m->frame.color.view;
             fi.width = m->pixelWidth;
             fi.height = m->pixelHeight;
             fi.layers = 1;
@@ -1279,8 +1369,8 @@ struct cVKGDriver::Impl {
                 bfi.layers = 1;
                 if (!m->Check(f.vkCreateFramebuffer(m->device, &bfi, nullptr, &bloomFramebuffer[i]), "vkCreateFramebuffer (bloom)")) return false;
             }
-            const VkDescriptorImageInfo images[6] = {{sampler, source.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-                                                     {sampler, m->frameDepth.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
+            const VkDescriptorImageInfo images[6] = {{linear, source.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                                                     {sampler, m->SceneDepth().view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
                                                      {linear, bloom[0].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
                                                      {linear, source.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
                                                      {linear, bloom[0].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
@@ -1350,8 +1440,12 @@ struct cVKGDriver::Impl {
             setLayout = VK_NULL_HANDLE;
             pass = VK_NULL_HANDLE;
         }
+        void BeginScene() override { m->BeginScene(); }
         void ApplyToView(int x, int y, int width, int height, const float* projection) override {
-            if (m->gone || width <= 0 || height <= 0 || !m->framebuffer) return;
+            if (m->gone) return;
+            m->EndScene();
+            const ViewEffectSettings settings = ActiveViewEffectSettings();
+            if (width <= 0 || height <= 0 || !m->frame.framebuffer || !settings.Any()) return;
             if (!Objects() || !Targets()) return;
             const VkRect2D rect = m->PixelRect(std::uint32_t(std::max(0, x)), std::uint32_t(std::max(0, y)), std::uint32_t(width), std::uint32_t(height));
             if (rect.extent.width == 0 || rect.extent.height == 0) return;
@@ -1359,23 +1453,22 @@ struct cVKGDriver::Impl {
             VkCommandBuffer cb = m->DrawCmd();
             m->EndPass();
             // the view's rectangle -> the source
-            m->ToTransfer(cb, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_UNDEFINED);
+            m->ToTransfer(cb, m->frame, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_UNDEFINED);
             m->Barrier(cb, source.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-            VkImageCopy region{};
-            region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            region.srcOffset = region.dstOffset = {rect.offset.x, rect.offset.y, 0};
-            region.extent = {rect.extent.width, rect.extent.height, 1};
-            f.vkCmdCopyImage(cb, m->frameColor.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, source.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-            m->ToAttachment(cb, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_UNDEFINED);
+            const VkImageSubresourceLayers whichLayer{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            const VkOffset3D at{rect.offset.x, rect.offset.y, 0};
+            const VkExtent3D extent{rect.extent.width, rect.extent.height, 1};
+            const VkImageCopy region{whichLayer, at, whichLayer, at, extent};
+            f.vkCmdCopyImage(cb, m->frame.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, source.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+            m->ToAttachment(cb, m->frame, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_UNDEFINED);
             m->Barrier(cb, source.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
             // the frame's depth, read
-            m->Barrier(cb, m->frameDepth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+            m->Barrier(cb, m->SceneDepth().image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                        VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
                        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-            const ViewEffectSettings settings = CurrentViewEffectSettings();
             if (settings.bloom) {   // the frame's bright parts, a quarter of its size, blurred across and down
                 const VkViewport quarter{0.0f, 0.0f, float(bloomWidth), float(bloomHeight), 0.0f, 1.0f};
                 const VkRect2D all{{0, 0}, {bloomWidth, bloomHeight}};
@@ -1413,7 +1506,7 @@ struct cVKGDriver::Impl {
             f.vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof p, &p);
             f.vkCmdDraw(cb, 3, 1, 0, 0);
             f.vkCmdEndRenderPass(cb);
-            m->Barrier(cb, m->frameDepth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+            m->Barrier(cb, m->SceneDepth().image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
                        VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
                        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                        VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
@@ -1555,6 +1648,9 @@ struct cVKGDriver::Impl {
         qi.pQueuePriorities = &priority;
         VkPhysicalDeviceFeatures features{};
         features.textureCompressionBC = VK_TRUE;
+        VkPhysicalDeviceFeatures offered{};
+        f.vkGetPhysicalDeviceFeatures(physical, &offered);
+        features.geometryShader = geometryShaders = offered.geometryShader;
         const char* extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
         auto di = Make<VkDeviceCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO);
         di.queueCreateInfoCount = 1;
@@ -1571,13 +1667,23 @@ struct cVKGDriver::Impl {
         return true;
     }
 
-    bool CreateObjects() {
+    // The most samples per pixel up to `wanted` that the device offers for the frame's color and depth and for reading the depth.
+    bool samplesRefused = false;   // the frame target could not be made with more than one sample (no memory): one from then on
+    VkSampleCountFlagBits UsableSamples(int wanted) const {
+        const VkPhysicalDeviceLimits& l = properties.limits;
+        const VkSampleCountFlags have = samplesRefused ? 1u : l.framebufferColorSampleCounts & l.framebufferDepthSampleCounts & l.sampledImageDepthSampleCounts;
+        for (int n : {8, 4, 2})
+            if (n <= wanted && (have & std::uint32_t(n))) return VkSampleCountFlagBits(n);
+        return VK_SAMPLE_COUNT_1_BIT;
+    }
+
+    bool CreateFramePass(Target& t) {
         // the frame target's pass: both attachments kept (the frame persists between frames, as OpenGL's framebuffer object)
         VkAttachmentDescription att[2]{};
         att[0].format = kColorFormat;
         att[1].format = depthFormat;
         for (int i = 0; i < 2; ++i) {
-            att[i].samples = VK_SAMPLE_COUNT_1_BIT;
+            att[i].samples = t.samples;
             att[i].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
             att[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
             att[i].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
@@ -1609,7 +1715,10 @@ struct cVKGDriver::Impl {
         rp.pSubpasses = &sub;
         rp.dependencyCount = 2;
         rp.pDependencies = deps;
-        if (!Check(f.vkCreateRenderPass(device, &rp, nullptr, &pass), "vkCreateRenderPass")) return false;
+        return Check(f.vkCreateRenderPass(device, &rp, nullptr, &t.pass), "vkCreateRenderPass");
+    }
+
+    bool CreateObjects() {
 
         VkDescriptorSetLayoutBinding stateBinding{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1,
                                                   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
@@ -1636,6 +1745,17 @@ struct cVKGDriver::Impl {
         si.codeSize = sizeof kGdFrag;
         si.pCode = kGdFrag;
         if (!Check(f.vkCreateShaderModule(device, &si, nullptr, &fragmentShader), "vkCreateShaderModule")) return false;
+        si.codeSize = sizeof kGdMsFrag;
+        si.pCode = kGdMsFrag;
+        if (!Check(f.vkCreateShaderModule(device, &si, nullptr, &multisampleShader), "vkCreateShaderModule (anti-aliasing)")) return false;
+        if (geometryShaders) {
+            si.codeSize = sizeof kGdBoundsGeom;
+            si.pCode = kGdBoundsGeom;
+            if (!Check(f.vkCreateShaderModule(device, &si, nullptr, &boundsShader), "vkCreateShaderModule (picture bounds)")) return false;
+            si.codeSize = sizeof kGdMsBoundsFrag;
+            si.pCode = kGdMsBoundsFrag;
+            if (!Check(f.vkCreateShaderModule(device, &si, nullptr, &boundedShader), "vkCreateShaderModule (anti-aliasing in bounds)")) return false;
+        }
         auto ci = Make<VkPipelineCacheCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO);
         f.vkCreatePipelineCache(device, &ci, nullptr, &pipelineCache);
 
@@ -1780,9 +1900,13 @@ struct cVKGDriver::Impl {
         DestroyImageNow(white.image);
         if (store.color.image) DestroyImageNow(store.color);
         if (store.depth.image) DestroyImageNow(store.depth);
-        if (framebuffer) f.vkDestroyFramebuffer(device, framebuffer, nullptr);
-        DestroyImageNow(frameColor);
-        DestroyImageNow(frameDepth);
+        for (Target* t : {&scene, &frame}) {
+            if (t->framebuffer) f.vkDestroyFramebuffer(device, t->framebuffer, nullptr);
+            if (t->color.image) DestroyImageNow(t->color);
+            if (t->depth.image) DestroyImageNow(t->depth);
+            if (t->pass) f.vkDestroyRenderPass(device, t->pass, nullptr);
+            *t = Target{};
+        }
         fx.Destroy();
         for (auto& kv : pipelines) f.vkDestroyPipeline(device, kv.second, nullptr);
         pipelines.clear();
@@ -1796,10 +1920,12 @@ struct cVKGDriver::Impl {
         if (pipelineCache) f.vkDestroyPipelineCache(device, pipelineCache, nullptr);
         if (vertexShader) f.vkDestroyShaderModule(device, vertexShader, nullptr);
         if (fragmentShader) f.vkDestroyShaderModule(device, fragmentShader, nullptr);
+        if (multisampleShader) f.vkDestroyShaderModule(device, multisampleShader, nullptr);
+        if (boundsShader) f.vkDestroyShaderModule(device, boundsShader, nullptr);
+        if (boundedShader) f.vkDestroyShaderModule(device, boundedShader, nullptr);
         if (pipelineLayout) f.vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
         if (stateLayout) f.vkDestroyDescriptorSetLayout(device, stateLayout, nullptr);
         if (textureLayout) f.vkDestroyDescriptorSetLayout(device, textureLayout, nullptr);
-        if (pass) f.vkDestroyRenderPass(device, pass, nullptr);
         heap.Destroy();
         f.vkDestroyDevice(device, nullptr);
         device = VK_NULL_HANDLE;
@@ -1834,9 +1960,10 @@ std::unique_ptr<cVKGDriver> cVKGDriver::Create(const VulkanHost& host, std::uint
     m.pixelHeight = pixelHeight ? pixelHeight : height;
     m.vw = width;
     m.vh = height;
+    m.sceneSamples = m.UsableSamples(CurrentAntiAliasing());
     if (!m.CreateObjects()) { why = "a Vulkan object could not be made"; m.DestroyAll(); m.DestroyInstance(); return nullptr; }
     m.MakeFrame();
-    if (!m.framebuffer) { why = "the frame target could not be made"; m.DestroyAll(); m.DestroyInstance(); return nullptr; }
+    if (!m.frame.framebuffer) { why = "the frame target could not be made"; m.DestroyAll(); m.DestroyInstance(); return nullptr; }
     m.table.Init();
     // the mode the window already is (cGLGDriver::Create: the hardware driver, windowed, texture combine supported)
     m.currentMode = sGDMode{};
@@ -1855,6 +1982,7 @@ RendererFacts cVKGDriver::Facts() const {
     const Impl& m = *impl_;
     RendererFacts f;
     f.api = "Vulkan";
+    f.antiAliasing = m.UsableSamples(4) != VK_SAMPLE_COUNT_1_BIT;
     const std::uint32_t v = m.properties.apiVersion;
     f.apiVersion = std::to_string(VK_API_VERSION_MAJOR(v)) + "." + std::to_string(VK_API_VERSION_MINOR(v)) + "." + std::to_string(VK_API_VERSION_PATCH(v));
     switch (m.properties.vendorID) {   // the vendor strings OpenGL drivers give, which the rules were written against
@@ -1878,6 +2006,31 @@ RendererFacts cVKGDriver::Facts() const {
 std::uint32_t cVKGDriver::ValidationErrors() const { return impl_->validationErrors.load(); }
 IBackingStore* cVKGDriver::BackingStore() { return &impl_->store; }
 IViewEffects* cVKGDriver::ViewEffects() { return &impl_->fx; }
+int cVKGDriver::Samples() const { return int(impl_->sceneSamples); }
+// The scene target, its pipelines, the backing store and the effects' shader (it reads the scene's depth) hold the sample count.
+bool cVKGDriver::ApplyAntiAliasing() {
+    Impl& m = *impl_;
+    if (m.gone) return false;
+    const VkSampleCountFlagBits wanted = m.UsableSamples(CurrentAntiAliasing());
+    if (wanted == m.sceneSamples) return false;
+    m.FinishAll();
+    const bool store = m.store.Exists();
+    const std::uint32_t storeWidth = m.store.w, storeHeight = m.store.h;
+    m.store.Destroy();
+    m.FinishAll();   // the store's images go now
+    for (auto it = m.pipelines.begin(); it != m.pipelines.end();) {
+        if (it->first.samples <= 1) { ++it; continue; }
+        m.f.vkDestroyPipeline(m.device, it->second, nullptr);
+        it = m.pipelines.erase(it);
+    }
+    m.bound = Impl::Bound{};
+    m.fx.Destroy();
+    m.fx.failed = false;
+    m.sceneSamples = wanted;
+    m.MakeScene();
+    if (store) m.store.CreatePixels(storeWidth, storeHeight);
+    return true;
+}
 std::uint32_t cVKGDriver::PixelWidth() const { return impl_->pixelWidth; }
 std::uint32_t cVKGDriver::PixelHeight() const { return impl_->pixelHeight; }
 std::uint32_t cVKGDriver::DrawCalls() const { return impl_->draws; }
@@ -2204,6 +2357,8 @@ void cVKGDriver::Encode(VkPrimitiveTopology topology, const std::uint8_t* vertic
     key.topology = std::uint8_t(topology);
     key.layout = s.format == vf::V3F_T2F ? 0 : 1;
     key.stride = std::uint32_t(s.stride);
+    key.samples = std::uint8_t(s.At().samples);
+    key.mark = MarkOf(mirror_, key.on[0], key.ops[0]);
     const VkPipeline pipeline = s.Pipeline(key);
     if (!pipeline) return;
 
@@ -2259,7 +2414,7 @@ void cVKGDriver::Encode(VkPrimitiveTopology topology, const std::uint8_t* vertic
     static const StageCfg kDefaultStage;
     for (int st = 0; st < 2; ++st) {
         Texture& t = *stageTexture[st];
-        const VkDescriptorSet set = s.TextureSet(t, key.on[st] ? s.cfg[st] : kDefaultStage);
+        const VkDescriptorSet set = s.TextureSet(t, !key.on[st] ? kDefaultStage : ReadsBlended(mirror_, st, key.samples) ? s.cfg[st].Blended() : s.cfg[st]);
         if (!set) { Unsupported("draw without a texture descriptor"); return; }
         t.lastDrawn = s.segment;
         if (b.textureSet[st] != set) {
@@ -2309,7 +2464,7 @@ void cVKGDriver::PresentFrame(int x, int y, int width, int height, int windowWid
     mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     mb.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     s.f.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
-    s.ToTransfer(cb, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_UNDEFINED);
+    const VkImage picture = s.FrameSource(cb);
     // the rectangle inside the swapchain image (the frame's part that falls outside is cut proportionally)
     const int ew = int(s.swapExtent.width), eh = int(s.swapExtent.height);
     const int dx0 = std::clamp(x, 0, ew), dy0 = std::clamp(y, 0, eh), dx1 = std::clamp(x + width, 0, ew), dy1 = std::clamp(y + height, 0, eh);
@@ -2322,10 +2477,10 @@ void cVKGDriver::PresentFrame(int x, int y, int width, int height, int windowWid
         blit.dstOffsets[0] = {dx0, dy0, 0};
         blit.dstOffsets[1] = {dx1, dy1, 1};
         const bool exact = width == int(s.pixelWidth) && height == int(s.pixelHeight);
-        s.f.vkCmdBlitImage(cb, s.frameColor.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
+        s.f.vkCmdBlitImage(cb, picture, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
                            exact ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
     }
-    s.ToAttachment(cb, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_UNDEFINED);
+    s.FrameSourceDone(cb);
     s.Barrier(cb, target, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_TRANSFER_BIT,
               VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0);
     s.Submit(s.frames[s.slot].acquired, s.rendered[image]);
@@ -2351,11 +2506,11 @@ bool cVKGDriver::ReadBack(std::vector<std::uint8_t>& bgra, std::uint32_t& width,
     if (!s.MakeBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true, buffer, memory, mapped)) return false;
     VkCommandBuffer cb = s.DrawCmd();
     s.EndPass();
-    s.ToTransfer(cb, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_UNDEFINED);
+    const VkImage picture = s.FrameSource(cb);
     VkBufferImageCopy region{};
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.imageExtent = {s.pixelWidth, s.pixelHeight, 1};
-    s.f.vkCmdCopyImageToBuffer(cb, s.frameColor.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &region);
+    s.f.vkCmdCopyImageToBuffer(cb, picture, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &region);
     auto hb = Make<VkBufferMemoryBarrier>(VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER);
     hb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     hb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
@@ -2363,11 +2518,12 @@ bool cVKGDriver::ReadBack(std::vector<std::uint8_t>& bgra, std::uint32_t& width,
     hb.buffer = buffer;
     hb.size = VK_WHOLE_SIZE;
     s.f.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1, &hb, 0, nullptr);
-    s.ToAttachment(cb, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_UNDEFINED);
+    s.FrameSourceDone(cb);
     s.FinishAll();
     const VkMappedMemoryRange mr{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, memory, 0, VK_WHOLE_SIZE};
     s.f.vkInvalidateMappedMemoryRanges(s.device, 1, &mr);
     bgra.assign(mapped, mapped + bytes);   // the frame target is top-down and B, G, R, A already
+    for (std::size_t i = 3; i < bgra.size(); i += 4) bgra[i] = 0xff;   // the frame's alpha is not part of the picture (DrawMark)
     width = s.pixelWidth;
     height = s.pixelHeight;
     s.f.vkDestroyBuffer(s.device, buffer, nullptr);

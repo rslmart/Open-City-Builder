@@ -24,13 +24,13 @@ std::uint64_t Hash(const void* data, std::size_t bytes, std::uint64_t h) {
 }
 std::uint64_t Sum(const ShadowArrays& shadows, const DecalArrays& decals) {
     std::uint64_t h = 14695981039346656037ull;
-    for (const auto& [key, vertices] : shadows.batches) {
-        if (vertices.empty()) continue;   // the drawing drops these
-        h = Hash(&key.resource, sizeof key.resource, h);
-        h = Hash(&key.alpha, sizeof key.alpha, h);
-        h = Hash(&key.texture, sizeof key.texture, h);
-        h = Hash(vertices.data(), vertices.size() * sizeof(GroundVertex), h);
+    for (const ShadowBatch& batch : shadows.batches) {
+        h = Hash(&batch.look.resource, sizeof batch.look.resource, h);
+        h = Hash(&batch.look.alpha, sizeof batch.look.alpha, h);
+        h = Hash(&batch.look.texture, sizeof batch.look.texture, h);
+        h = Hash(&batch.first, sizeof batch.first, h);
     }
+    h = Hash(shadows.vertices.data(), shadows.vertices.size() * sizeof(GroundVertex), h);
     for (const DecalDraw& d : decals.draws) {
         const std::size_t values[7] = {static_cast<std::size_t>(d.layer), static_cast<std::size_t>(d.mode), static_cast<std::size_t>(d.texture),
                                        static_cast<std::size_t>(d.wrapU), static_cast<std::size_t>(d.wrapV), d.first, d.count};
@@ -48,6 +48,8 @@ struct City {
     int made = 0, freed = 0;
     struct Overlay { OverlayResource value; bool alive = false; Handle handle; };
     struct Tile { Handle handle; };
+    std::map<std::pair<int, int>, std::pair<float, Handle>> levels;   // raised lots' cells, by z, x
+    std::uint32_t added = 0;
     std::vector<Overlay> overlays[kGroundLayers];
     std::vector<float> values[3];   // heights, crests, splits
     std::vector<float>&heights = values[0], &crests = values[1], &splits = values[2];
@@ -69,6 +71,10 @@ struct City {
     std::uint64_t ResourceId(const OverlayResource& o) const { return o.resourceId; }
     float Height(int x, int z) const { return heights[static_cast<std::size_t>(z * verts + x)]; }
     bool Flipped(int x, int z) const { return splits[static_cast<std::size_t>(z * verts + x)] != 0.0f; }
+    MeshCell Mesh(int x, int z) const {
+        const auto at = levels.find({z, x});
+        return at == levels.end() ? MeshCell{} : MeshCell{true, true, true, at->second.first};
+    }
     float Falloff(const cS3DVector2& p) const { return hill.Strength(crests[static_cast<std::size_t>(static_cast<int>(p.y / 16.0f) * verts + static_cast<int>(p.x / 16.0f))]); }
     void Visiting(int, std::uint32_t, const OverlayResource&, int) const {}
     void OutOfView(const OverlayResource&) const {}
@@ -76,7 +82,7 @@ struct City {
     void SendOverlay(struct Overlay& o) {
         auto* copy = new OverlayResource;
         ++made;
-        copy->layer = o.value.layer; copy->slot = o.value.slot; copy->drawMode = o.value.drawMode; copy->textureId = o.value.textureId;
+        copy->layer = o.value.layer; copy->slot = o.value.slot; copy->added = o.value.added; copy->drawMode = o.value.drawMode; copy->textureId = o.value.textureId;
         copy->flags = o.value.flags; copy->rect = o.value.rect; copy->texMatrix = o.value.texMatrix; copy->shadowMatrix = o.value.shadowMatrix;
         copy->alpha = o.value.alpha; std::memcpy(copy->color, o.value.color, sizeof copy->color); copy->texture = o.value.texture;
         if (o.handle) link.Change(o.handle, copy, sizeof *copy);
@@ -96,6 +102,24 @@ struct City {
         if (t.handle) link.Change(t.handle, copy, sizeof *copy);
         else t.handle = link.Insert(copy, sizeof *copy);
     }
+    void Level(int x, int z) {   // raised, higher or back on the ground
+        const auto at = levels.find({z, x});
+        if (at != levels.end() && Random(3) == 0) {
+            link.Remove(at->second.second);
+            levels.erase(at);
+            return;
+        }
+        auto& [height, handle] = levels[{z, x}];
+        height = 260.0f + Real(20.0f);
+        SendLevel(x, z, height, handle);
+    }
+    void SendLevel(int x, int z, float height, Handle& handle) {
+        auto* copy = new LevelResource;
+        ++made;
+        copy->cell = {x, z, height, {}};
+        if (handle) link.Change(handle, copy, sizeof *copy);
+        else handle = link.Insert(copy, sizeof *copy);
+    }
     void Everything() {
         link.BeginEpoch(++epoch);
         link.BeginBaseline();
@@ -104,6 +128,7 @@ struct City {
             for (std::size_t which = 0; which < 3; ++which) SendTile(t, which);
         for (auto& layer : overlays)
             for (auto& o : layer) { o.handle = {}; if (o.alive) SendOverlay(o); }
+        for (auto& [at, level] : levels) level.second = {}, SendLevel(at.second, at.first, level.first, level.second);
         link.EndBaseline();
     }
     void Load(int size) {
@@ -112,6 +137,7 @@ struct City {
         crests = splits = heights;
         for (float& h : heights) h = 240.0f + Real(20.0f);
         for (auto& layer : overlays) layer.clear();
+        levels.clear();
         colStart.assign(static_cast<std::size_t>(size), 0);
         colEnd.assign(static_cast<std::size_t>(size), size);
         shadows.strength = 0.6f; shadows.sea = decals.sea = 250.0f;
@@ -125,6 +151,7 @@ struct City {
         OverlayResource& v = o.value;
         v.layer = static_cast<std::uint8_t>(layer);
         v.slot = slot;
+        v.added = ++added;
         v.flags = (Random(8) ? kEnabled : 0) | (layer == kShadowLayer || (layer <= kWaterLayer && Random(2)) ? kShadow : kDecal | kSmoothDecal) | (Random(4) ? 0 : kTransformed);
         v.drawMode = static_cast<std::uint8_t>(Random(4));
         v.textureId = static_cast<int>(Random(5));
@@ -137,8 +164,9 @@ struct City {
         for (float& c : v.color) c = Real(1.0f);
     }
     void Step() {
-        const std::uint32_t kind = Random(20);
-        if (kind < 14) {
+        const std::uint32_t kind = Random(21);
+        if (kind == 20) Level(static_cast<int>(Random(static_cast<std::uint32_t>(cells))), static_cast<int>(Random(static_cast<std::uint32_t>(cells))));
+        else if (kind < 14) {
             const int layer = static_cast<int>(Random(kGroundLayers));
             auto& slots = overlays[layer];
             std::uint32_t slot = Random(60);
@@ -187,6 +215,7 @@ struct City {
         link.FreeReturned([this](GroundResource* r) {
             ++freed;
             if (r->kind == GroundResource::Kind::Overlay) delete static_cast<OverlayResource*>(r);
+            else if (r->kind == GroundResource::Kind::Level) delete static_cast<LevelResource*>(r);
             else delete static_cast<TileResource*>(r);
         });
     }
@@ -220,12 +249,7 @@ void CheckPlacedOverlays() {
         shadowView.rows = decalView.rows = rows;
         BuildShadows(shadowView, city, shadows);
         BuildDecals(decalView, city, decals.vertices, [&](const DecalDraw& draw) { decals.draws.push_back(draw); });
-        std::erase_if(shadows.batches, [](const auto& batch) { return batch.second.empty(); });
-        CHECK(shadows.live == drawing.shadows.live && shadows.batches.size() == drawing.shadows.batches.size());
-        for (const auto& [look, verts] : shadows.batches) {
-            auto found = drawing.shadows.batches.find(look);
-            CHECK(found != drawing.shadows.batches.end() && sameVertices(verts, found->second));
-        }
+        CHECK(shadows.live == drawing.shadows.live && shadows.batches == drawing.shadows.batches && sameVertices(shadows.vertices, drawing.shadows.vertices));
         CHECK(decals.draws == drawing.decals.draws && sameVertices(decals.vertices, drawing.decals.vertices));
     };
     auto& sign = add(kLandLayer, 0, 8, 0);

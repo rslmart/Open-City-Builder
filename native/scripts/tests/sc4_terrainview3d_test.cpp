@@ -221,6 +221,14 @@ int main() {
     CHECK(S.allLevelCellIndices[rowBase + 2] == 1 && S.allLevelCellIndices[rowBase + 4] == 2 && S.allLevelCellIndices[rowBase + 8] == 3);
     view.LevelCell(3, 2, 77.0f);                                              // update in place
     CHECK(S.levelCellInfos[2].size() == 3 && S.levelCellInfos[2][1].height == 77.0f);
+    float level = 0.0f;
+    bool even = true, odd = true;
+    CHECK(view.CellLevelHeight(3, 2, level) && level == 77.0f && view.CellLevelHeight(5, 2, level) && level == 50.0f);
+    CHECK(!view.CellLevelHeight(4, 2, level) && !view.CellLevelHeight(3, 1, level) && !view.CellLevelHeight(-1, 2, level) && !view.CellLevelHeight(8, 2, level));
+    view.CellTriangles(3, 2, even, odd);
+    CHECK(!even && !odd);
+    view.CellTriangles(4, 2, even, odd);
+    CHECK(even && odd);
     view.RemoveCellLevelling(3, 2);
     CHECK(S.levelCellInfos[2].size() == 2 && S.allLevelCellIndices[rowBase + 4] == 1 && S.allLevelCellIndices[rowBase + 8] == 2);
     CHECK((terrain.Vertices()[terrain.GetVertIndex(3, 2)].flags & 0x60) == 0);

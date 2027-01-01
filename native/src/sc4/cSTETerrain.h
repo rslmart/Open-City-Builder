@@ -1009,6 +1009,8 @@ public:
     void Note(int parts, const TerrainRect& r);
     // Port: moves when a cell's diagonal changes (the flags 0x3000), single or in bulk.
     std::uint64_t SplitRevision() const { platform::AssertNotPreparing("cSTETerrain::SplitRevision"); return splitRevision_; }
+    // Port: moves when a cell's flags or its level under a lot may have changed: how the terrain view draws it (every writer notes them).
+    std::uint64_t CellRevision() const { platform::AssertNotPreparing("cSTETerrain::CellRevision"); return cellRevision_; }
     // The vertex indices between which every altitude written since the last call lies (first > last: none).
     struct AltitudeRange { std::uint32_t first = 0, last = 0xffffffffu; };
     AltitudeRange TakeChangedAltitudes() { return std::exchange(changedAltitudes_, AltitudeRange{0xffffffffu, 0}); }
@@ -1108,6 +1110,7 @@ private:
     std::uint64_t altitudeRevision_ = NextRevision();   // PORT-ONLY
     std::uint64_t normalRevision_ = NextRevision();     // PORT-ONLY
     std::uint64_t splitRevision_ = NextRevision();      // PORT-ONLY
+    std::uint64_t cellRevision_ = NextRevision();       // PORT-ONLY
     AltitudeRange changedAltitudes_;                    // PORT-ONLY
     TerrainFeed* feed_ = nullptr;                       // PORT-ONLY
     std::vector<float> waterDepth_;               // cSTESurfaceWater vertex +0x0 (elided class)

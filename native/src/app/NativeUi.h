@@ -74,7 +74,7 @@ struct DisplaySettings {
     DisplayMode mode = DisplayMode::Windowed;   // display-mode= windowed | borderless | fullscreen
     FullscreenSize size;                      // fullscreen-size= WxH@HZ (Fullscreen only; 0x0 = none chosen)
     RendererChoice renderer = RendererChoice::Automatic;   // renderer= opengl | vulkan (none: automatic)
-    std::string effects;                      // effects= the built-in visual effects on (gd::ParseViewEffects: "ao,sharpen,grade,bloom")
+    std::string effects;                      // effects= the built-in visual effects on (gd::ParseViewEffects: "ao,sharpen,grade,bloom,aa")
     UiLook look = UiLook::Original;           // interface= faithful: the interface's look of the next start (SessionUiLook: the one in use)
     std::string figures;                      // figures= the Figures panel as it was left (app/NativeFigures.h)
 };

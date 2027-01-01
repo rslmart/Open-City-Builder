@@ -30,8 +30,8 @@ struct PrimitiveGroup { std::vector<Primitive> primitives; };
 
 struct TextureRef {
     std::uint32_t instance = 0;           // FSH instance id (group comes from the model's own key / default)
-    std::uint8_t wrapU = 0, wrapV = 0;    // 0 repeat, 1 mirror, 2 clamp
-    std::uint8_t magFilter = 0, minFilter = 0;   // version >= 1.5
+    std::uint8_t wrapU = 0, wrapV = 0;    // 2 clamp, 3 repeat
+    std::uint8_t magFilter = 0, minFilter = 0;   // 0 nearest, 1 linear (version >= 1.5; older models: nearest)
     std::uint16_t animRate = 0, animMode = 0;
     std::string name;
 };

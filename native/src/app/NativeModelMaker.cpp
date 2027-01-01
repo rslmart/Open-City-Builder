@@ -619,8 +619,11 @@ private:
         material.layerCount = static_cast<std::uint8_t>(layers);
         for (std::size_t i = 0; i < layers; ++i) {
             s3d::S3DMaterialLayer& layer = material.layers[i];
-            layer.textureId = m.textures[i].instance;
-            layer.texture = reinterpret_cast<std::uint64_t>(TextureRecord(group, m.textures[i].instance, TextureKind::Model));
+            const s3d::TextureRef& ref = m.textures[i];
+            layer.textureId = ref.instance;
+            const std::uint8_t sampler[4] = {ref.wrapU, ref.wrapV, ref.magFilter, ref.minFilter};
+            std::memcpy(layer.sampler, sampler, sizeof sampler);
+            layer.texture = reinterpret_cast<std::uint64_t>(TextureRecord(group, ref.instance, TextureKind::Model));
             HoldModelTexture(layer.texture, 1);
         }
         for (std::size_t i = layers; i < 2; ++i) material.layers[i].used = 0xff;

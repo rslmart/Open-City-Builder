@@ -825,7 +825,7 @@ int main() {
         model.translation[2] = 6.0f;
         dc.SetModelTransform(model);
         CHECK(local.matrices.size() == 1);
-        CHECK(Near(local.matrices[0][12], 4.0f) && Near(local.matrices[0][13], 5.0f) && Near(local.matrices[0][14], 6.0f));
+        CHECK(Near(local.matrices[0][12], 4.0f) && Near(local.matrices[0][13], 5.0f) && Near(local.matrices[0][14], 6.01f));
         CHECK(dc.ModelTransform().translation[0] == 4.0f && dc.ModelTransform().flags == nS3D::kTransformTranslation);
         CHECK(dc.ModelTransform().changeCounter == 1);
         // Row-major cS3DMatrix4 (translation in m[i][3]); i386 0x0051299a hands the GL driver its transpose.

@@ -3,7 +3,7 @@
 // lock) and, with the built-in mod "simthread", the drawing's own copies (GroundDrawing.h, without it).
 //
 // A source has: Slots(layer), Overlay(layer, slot) (null: a free slot), TextureId(overlay), ResourceId(overlay) (shadows), Height(x, z), Flipped(x, z) (the terrain
-// splits this cell over its other diagonal), and for the shadows Falloff(worldXZ). Its overlays have cOverlay's members (sc4/OverlayManager.h).
+// splits this cell over its other diagonal), Mesh(x, z) (how it is drawn), and for the shadows Falloff(worldXZ). Its overlays have cOverlay's members (sc4/OverlayManager.h).
 #pragma once
 
 #include <algorithm>
@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -42,9 +44,17 @@ struct GroundVertex { float x, y, z; std::uint8_t rgba[4]; float u, v, u1, v1; }
 // and shadows with the terrain's index table (DrawRect 0x10072b342 -> 0x100749f40, sAllTriangleIndices), which SetTriangleIndicesForCell
 // (0x10074f376) splits from a to d, or from b to c when the cell's triangulation is flipped (flags 0x3000). Over the other diagonal one
 // half of an uneven cell is under the ground and the other above it.
-inline void AddCell(std::vector<GroundVertex>& out, const GroundVertex& a, const GroundVertex& b, const GroundVertex& c, const GroundVertex& d, bool flipped) {
-    if (flipped) out.insert(out.end(), {a, b, c, b, d, c});
-    else out.insert(out.end(), {a, b, d, a, d, c});
+// How the terrain view draws a cell: flat at `height` (a cell of a lot that has its own altitude), or the ground's two triangles, of
+// which a tunnel mouth or the like can hide either (`even`, `odd`: the ones SetTriangleIndicesForCell keeps). What lies on the ground
+// is drawn on the same mesh: on the ground below a raised lot the lot would hide it.
+struct MeshCell {
+    bool level = false, even = true, odd = true;
+    float height = 0.0f;
+};
+inline void AddCell(std::vector<GroundVertex>& out, const MeshCell& mesh, const GroundVertex& a, const GroundVertex& b, const GroundVertex& c, const GroundVertex& d, bool flipped) {
+    const bool first = flipped ? mesh.even : mesh.odd, second = flipped ? mesh.odd : mesh.even;
+    if (first) out.insert(out.end(), {a, b, flipped ? c : d});
+    if (second) out.insert(out.end(), {flipped ? b : a, d, c});
 }
 
 // The terrain view's row tables: the columns in view of each cell row. Rows outside rowBegin..rowEnd are never read.
@@ -86,28 +96,36 @@ struct ShadowView {
     bool shown = true, plain = false;       // render properties: no shadows at all; the soft-edge mask alone, at full strength everywhere
     bool untextured = false, red = false;   // dev: SC4_SHADOWDBG
     bool pieces = true;                     // dev: SC4_NOPIECESHADOWS leaves the shadow decals out
+    bool joined = false;                    // dev: SC4_SHADOWJOIN: one draw for each look, whichever shadow then wins where two overlap
     int maxX = 0, maxZ = 0;                 // the city's cells
     ViewRows rows;                          // known: only the cells in view, rows inside 0..maxZ
 };
 inline bool SameView(const ShadowView& a, const ShadowView& b) {
     return a.strength == b.strength && a.sea == b.sea && std::equal(a.rgb, a.rgb + 3, b.rgb) && a.snapshot == b.snapshot &&
-           a.shown == b.shown && a.plain == b.plain && a.untextured == b.untextured && a.red == b.red && a.pieces == b.pieces && a.maxX == b.maxX && a.maxZ == b.maxZ &&
+           a.shown == b.shown && a.plain == b.plain && a.untextured == b.untextured && a.red == b.red && a.pieces == b.pieces && a.joined == b.joined && a.maxX == b.maxX && a.maxZ == b.maxZ &&
            SameRows(a.rows, b.rows);
 }
 
-// One draw per (texture, faded strength): DrawShadows sets the alpha reference per overlay to strength * falloff * threshold.
 // Where two shadows overlap, the first one drawn wins (the pass writes the depth and tests it with "less"): a soft edge drawn first
-// stays light in the other shadow. Port: the batches are drawn by their texture's resource id, the same in every run; inside one, by overlay slot. The original
-// draws shadow by shadow (cells row by row, a cell's newest first, Windows 0x00738390), which takes several times the draws.
+// stays light in the other shadow. So they go in the original's order (SDSFindOverlaysToDraw, Windows 0x00738390): the cells row by row,
+// a cell's newest first, each shadow where it is first met. Port: met by its whole rectangle and not by the part in view, so a shadow at
+// the view's edge keeps its place while the view scrolls. Shadows of one look (texture and faded strength: DrawShadows sets the alpha
+// reference per overlay to strength * falloff * threshold) share a draw where that changes no pixel: a shadow joins the last draw of its
+// look unless a later one has touched one of its cells.
 struct ShadowLook {
     std::uint64_t resource = 0;   // the texture's group and instance
     std::uint8_t alpha = 0;
-    int texture = 0;              // the driver's number, which is bound; it orders nothing but two textures of one resource
+    int texture = 0;              // the driver's number, which is bound
     auto operator<=>(const ShadowLook&) const = default;
 };
-using ShadowBatches = std::map<ShadowLook, std::vector<GroundVertex>>;
+struct ShadowBatch {
+    ShadowLook look;
+    std::size_t first = 0, count = 0;   // of the vertices
+    friend bool operator==(const ShadowBatch&, const ShadowBatch&) = default;
+};
 struct ShadowArrays {
-    ShadowBatches batches;
+    std::vector<ShadowBatch> batches;   // as they are drawn; none is empty
+    std::vector<GroundVertex> vertices;
     std::size_t live = 0;   // shadows there are, seen or not
     bool plain = false;     // ShadowView::plain: every batch takes the mask as its texture
 };
@@ -121,12 +139,19 @@ void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out, platf
     // drawWaterPass_). All take DrawRect's inclusive cell rectangle (Windows 0x00737828 -> 0x00735720, which adds one to right and
     // bottom); an empty one is in no cell of the original's index (0x00738230) and so is never drawn.
     const int rowBegin = in.rows.known ? in.rows.rowBegin : 0, rowEnd = in.rows.known ? in.rows.rowEnd : in.maxZ;
+    struct Shown {
+        const std::remove_cvref_t<decltype(*source.Overlay(0, 0))>* overlay;
+        int layer;
+        ShadowLook look;
+        int x0, z0, x1, z1;   // its cells, before the view's columns
+        std::uint32_t batch;
+    };
+    std::vector<Shown> shown;
     for (int layer = kShadowLayer; layer <= kWaterLayer; ++layer) {
         const bool decals = layer != kShadowLayer, water = IsWaterLayer(layer);
         if (decals && !in.pieces) continue;
         const std::uint32_t slots = source.Slots(layer);
         if (perf) perf->shadows += slots;
-        double arrays = 0;
         const platform::GroundTimer search{perf ? &perf->search : nullptr};
         for (std::uint32_t i = 0; i < slots; ++i) {
             constexpr bool compact = requires { source.Place(layer, i); };
@@ -153,11 +178,42 @@ void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out, platf
             const cS3DVector2 centre{8.0f * static_cast<float>(overlay.rect.left + overlay.rect.right), 8.0f * static_cast<float>(overlay.rect.top + overlay.rect.bottom)};
             const float strengthHere = std::clamp(water || in.plain ? in.strength : in.strength * source.Falloff(centre), 0.0f, 1.0f);
             if (!in.plain && strengthHere < 0.05f) continue;
-            const platform::GroundTimer build{perf ? &arrays : nullptr};
-            const std::uint8_t overlayAlpha = static_cast<std::uint8_t>(strengthHere * 255.0f);
             const int textureId = source.TextureId(overlay);
             const bool oneTexture = in.untextured || in.plain;
-            std::vector<GroundVertex>& triangles = out.batches[{oneTexture ? 0 : source.ResourceId(overlay), overlayAlpha, oneTexture ? 0 : textureId}];
+            shown.push_back({&overlay, layer, {oneTexture ? 0 : source.ResourceId(overlay), static_cast<std::uint8_t>(strengthHere * 255.0f), oneTexture ? 0 : textureId}, x0, z0, x1, z1, 0});
+        }
+    }
+    std::stable_sort(shown.begin(), shown.end(), [](const Shown& a, const Shown& b) {
+        const auto place = [](const Shown& s) { return std::make_tuple(s.layer, s.overlay->rect.top, s.overlay->rect.left); };
+        return place(a) != place(b) ? place(a) < place(b) : a.overlay->added > b.overlay->added;
+    });
+    const auto eachCell = [&](const Shown& s, auto&& visit) {
+        for (int z = s.z0; z < s.z1; ++z)
+            for (int x = std::max(s.x0, in.rows.known ? static_cast<int>(in.rows.colStart[z]) : 0); x < std::min(s.x1, in.rows.known ? static_cast<int>(in.rows.colEnd[z]) : in.maxX); ++x) visit(x, z);
+    };
+    // Each shadow's draw. `touched`: the last draw on each cell, counted from 1, over the box of all that is shown.
+    int left = in.maxX, top = in.maxZ, right = 0, bottom = 0;
+    for (const Shown& s : shown) left = std::min(left, s.x0), top = std::min(top, s.z0), right = std::max(right, s.x1), bottom = std::max(bottom, s.z1);
+    const std::size_t width = static_cast<std::size_t>(std::max(0, right - left));
+    std::vector<std::uint32_t> touched(in.joined ? 0 : width * static_cast<std::size_t>(std::max(0, bottom - top)));
+    const auto touch = [&](int x, int z) -> std::uint32_t& { return touched[static_cast<std::size_t>(z - top) * width + static_cast<std::size_t>(x - left)]; };
+    std::map<ShadowLook, std::uint32_t> latest;   // a look's last draw
+    std::uint32_t draws = 0;
+    for (Shown& s : shown) {
+        std::uint32_t after = 0;
+        if (!in.joined) eachCell(s, [&](int x, int z) { after = std::max(after, touch(x, z)); });
+        std::uint32_t& draw = latest[s.look];
+        if (draw == 0 || draw < after) draw = ++draws;
+        if (!in.joined) eachCell(s, [&](int x, int z) { touch(x, z) = draw; });
+        s.batch = draw;
+    }
+    std::stable_sort(shown.begin(), shown.end(), [](const Shown& a, const Shown& b) { return a.batch < b.batch; });
+    for (std::size_t n = 0; n < shown.size();) {
+        const std::size_t first = out.vertices.size();
+        const ShadowLook look = shown[n].look;
+        for (const std::uint32_t batch = shown[n].batch; n < shown.size() && shown[n].batch == batch; ++n) {
+            const auto& overlay = *shown[n].overlay;
+            const bool water = IsWaterLayer(shown[n].layer);
             // world position -> texture coordinates through a row-vector matrix (the texture transform of DrawShadows, which the
             // original applies to the camera-space position after the inverse view: the same as applying it to the world position)
             const auto project = [](const cS3DMatrix4& m, float wx, float wy, float wz, float& u, float& v) {
@@ -166,20 +222,20 @@ void BuildShadows(const ShadowView& in, Source& source, ShadowArrays& out, platf
                 u = (wx * m.m[0][0] + wy * m.m[1][0] + wz * m.m[2][0] + m.m[3][0]) * inverseW;
                 v = (wx * m.m[0][1] + wy * m.m[1][1] + wz * m.m[2][1] + m.m[3][1]) * inverseW;
             };
-            const auto vertex = [&](int x, int z) {
-                const float wx = x * 16.0f, wz = z * 16.0f, wy = water ? std::max(source.Height(x, z), in.sea) : source.Height(x, z);
-                GroundVertex corner{wx, wy, wz, {in.red ? std::uint8_t(255) : in.rgb[0], in.red ? std::uint8_t(0) : in.rgb[1], in.red ? std::uint8_t(0) : in.rgb[2], in.red ? std::uint8_t(255) : overlayAlpha}, 0, 0, 0, 0};
+            const auto vertex = [&](int x, int z, const MeshCell& mesh) {
+                const float ground = mesh.level ? mesh.height : source.Height(x, z);
+                const float wx = x * 16.0f, wz = z * 16.0f, wy = water ? std::max(ground, in.sea) : ground;
+                GroundVertex corner{wx, wy, wz, {in.red ? std::uint8_t(255) : in.rgb[0], in.red ? std::uint8_t(0) : in.rgb[1], in.red ? std::uint8_t(0) : in.rgb[2], in.red ? std::uint8_t(255) : look.alpha}, 0, 0, 0, 0};
                 project(in.plain ? overlay.shadowMatrix : overlay.texMatrix, wx, wy, wz, corner.u, corner.v);
                 project(overlay.shadowMatrix, wx, wy, wz, corner.u1, corner.v1);
                 return corner;
             };
-            for (int z = z0; z < z1; ++z)
-                for (int x = std::max(x0, in.rows.known ? static_cast<int>(in.rows.colStart[z]) : 0); x < std::min(x1, in.rows.known ? static_cast<int>(in.rows.colEnd[z]) : in.maxX); ++x) {
-                    const GroundVertex a = vertex(x, z), b = vertex(x + 1, z), c = vertex(x, z + 1), d = vertex(x + 1, z + 1);
-                    AddCell(triangles, a, b, c, d, source.Flipped(x, z));
-                }
+            eachCell(shown[n], [&](int x, int z) {
+                const MeshCell mesh = water ? MeshCell{} : source.Mesh(x, z);
+                AddCell(out.vertices, mesh, vertex(x, z, mesh), vertex(x + 1, z, mesh), vertex(x, z + 1, mesh), vertex(x + 1, z + 1, mesh), source.Flipped(x, z));
+            });
         }
-        if (perf) perf->search -= arrays;
+        if (out.vertices.size() != first) out.batches.push_back({look, first, out.vertices.size() - first});
     }
 }
 
@@ -290,9 +346,9 @@ void BuildDecals(const DecalView& in, Source& source, std::vector<GroundVertex>&
             if (x1 <= x0 || z1 <= z0) continue;
             const std::uint8_t rgba[4] = {byte(overlay.color[0]), byte(overlay.color[1]), byte(overlay.color[2]), byte(overlay.alpha)};
             if (rgba[3] == 0) continue;
-            const auto vertex = [&](int x, int z) {
+            const auto vertex = [&](int x, int z, const MeshCell& mesh) {
                 const float wx = static_cast<float>(x) * 16.0f, wz = static_cast<float>(z) * 16.0f;
-                float wy = source.Height(x, z);
+                float wy = mesh.level ? mesh.height : source.Height(x, z);
                 if (water) wy = std::max(wy, in.sea);
                 const cS3DMatrix4& m = overlay.texMatrix;   // row vectors: (x, y, z, 1) * m
                 GroundVertex out{wx, wy, wz, {rgba[0], rgba[1], rgba[2], rgba[3]}, 0, 0, 0, 0};
@@ -301,8 +357,8 @@ void BuildDecals(const DecalView& in, Source& source, std::vector<GroundVertex>&
                 return out;
             };
             const auto addCell = [&](int x, int z) {
-                const GroundVertex a = vertex(x, z), b = vertex(x + 1, z), c = vertex(x, z + 1), d = vertex(x + 1, z + 1);
-                AddCell(triangles, a, b, c, d, source.Flipped(x, z));
+                const MeshCell mesh = water ? MeshCell{} : source.Mesh(x, z);
+                AddCell(triangles, mesh, vertex(x, z, mesh), vertex(x + 1, z, mesh), vertex(x, z + 1, mesh), vertex(x + 1, z + 1, mesh), source.Flipped(x, z));
             };
             const std::size_t first = triangles.size();
             for (int z = zBegin; z < zEnd; ++z) {

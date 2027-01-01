@@ -91,10 +91,10 @@ CF="$CF -Ibuild/generated"
 if [ $MACDEPS = 0 ]; then
   GLSLANG=$(command -v glslangValidator || true)
   [ -n "$GLSLANG" ] || { echo "glslangValidator (glslang) is needed to build the Vulkan driver's shaders"; exit 1; }
-  # gd.vert -> kGdVert, bloom_blur.frag -> kBloomBlurFrag (an include of render/shaders/*.glsl recompiles every one)
-  for src in src/render/vk/shaders/*.vert src/render/vk/shaders/*.frag; do
+  # gd.vert -> kGdVert, bloom_blur.frag -> kBloomBlurFrag (a changed *.glsl, which they include, recompiles every one)
+  for src in src/render/vk/shaders/*.vert src/render/vk/shaders/*.geom src/render/vk/shaders/*.frag; do
     file=$(basename "$src"); inc=build/generated/vk_${file/./_}.inc
-    if [ ! -f "$inc" ] || [ "$src" -nt "$inc" ] || [ -n "$(find src/render/shaders -name '*.glsl' -newer "$inc")" ]; then
+    if [ ! -f "$inc" ] || [ "$src" -nt "$inc" ] || [ -n "$(find src/render/shaders src/render/vk/shaders -name '*.glsl' -newer "$inc")" ]; then
       var=k$(echo "${file/./_}" | sed -E 's/(^|_)([a-z])/\U\2/g')
       "$GLSLANG" -V --target-env vulkan1.1 --quiet --vn "$var" -o "$inc" "$src" || exit 1
     fi

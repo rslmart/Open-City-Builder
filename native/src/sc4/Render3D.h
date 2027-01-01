@@ -151,6 +151,8 @@
 #include "sc4/SCProperty.h"
 #include "sc4/ViewUtilities.h"
 
+namespace gd { class IViewEffects; }
+
 namespace sc4 { class cISC4OccupantFilter; }   // sc4/OccupantManager.h
 namespace sc4 { struct PictureOutline; }        // sc4/ModelBackgroundLoader.h
 // SC4_PERFLOG (port): what a step's publish is made of (platform::PerfParts).
@@ -635,6 +637,9 @@ public:
     // ... without the city, before it draws: a whole picture is asked for while PictureKept is false. True: there is none to draw: what is on the
     // screen stays, under the windows, until a step's comes.
     bool AsksWhole();
+    // Main thread, no picture under way: the driver has made the store anew (cHostGDriver::ApplyAntiAliasing), and it is empty. Every kept picture is given up, the
+    // second and the far ones with it.
+    void StoreIsNew();
     // ... without the city, before it draws: true: a step's picture is there, and the next DrawKept takes it. The ground's packet is
     // taken by the caller, before, and only then.
     bool TakesStep();
@@ -645,6 +650,8 @@ public:
     void DoViewCleanup() { if (ViewCleanupDue()) CleanViewBand(); }   // @ 0x1007660ee, in two parts
     bool ViewCleanupDue();
     void CleanViewBand();
+    gd::IViewEffects* ViewEffects();                                // Port: the driver's, or none
+    void BeginScene();
     void ApplyViewEffects();                                        // Port (phase 21): the built-in visual effects over the view
     void ProcessDirtyRectangleQueue();                              // @ 0x1007661ba
     void GetVisibleContainerRect(SC4RectFloat& out, FrustumType frustum);        // @ 0x100765194
@@ -1149,6 +1156,7 @@ private:
     void ShowFar(const CameraLook& asked, double clickedAt);
     void DrawFar();
     void FreeFar();
+    void LoseStore();   // all that was kept in it or beside it
     bool MakeSecondStore();
     std::string FarNote(int zoom) const;
     void ShowAskedZoom(double now);

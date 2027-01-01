@@ -18,5 +18,11 @@ std::uint32_t PackClearColor(float r, float g, float b, float a) {
 }
 
 std::uint32_t AlphaRefByte(float ref) { return QuantizeUnitFloat(ref); }
+bool IsCutout(const StateMirror& m, bool stageOn, const std::uint8_t ops[6]) {
+    if (!m.alphaTest || m.blend || !stageOn || !m.depthTest || (m.alphaFunc != 4 && m.alphaFunc != 6)) return false;   // greater, greater or equal
+    const std::uint32_t ref = AlphaRefByte(m.alphaRef);
+    if (ref < 64 || ref > 192) return false;   // the test cuts near the middle of the mask's edge
+    return (ops[3] == 2 || ops[3] == 4) && ops[4] == 2;   // the texture's alpha, alone or times the vertex's
+}
 
 }  // namespace gd

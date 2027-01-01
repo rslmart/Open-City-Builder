@@ -345,13 +345,23 @@ bool cSC43DRender::CreateBackingStore() {
     mpGDriver->GetViewport(viewport);
     const bool ok = mpBackingStoreExtension->Create(viewport[2] - viewport[0], viewport[3] - viewport[1]);
     if (spInstance) {
-        if (spInstance->DropParts("another store")) spInstance->storeStale_ = true;   // nor was the shown one of this view
-        spInstance->second_ = spInstance->keepsPicture_ = spInstance->pictured_ = false;
+        spInstance->LoseStore();
         spInstance->backingStoreValid_ = ok;
-        spInstance->kept_ = false;
-        spInstance->FreeFar();
     }
     return ok;
+}
+
+void cSC43DRender::LoseStore() {
+    if (DropParts("another store")) storeStale_ = true;   // nor was the shown one of this view
+    second_ = keepsPicture_ = pictured_ = false;
+    kept_ = false;
+    FreeFar();
+}
+
+void cSC43DRender::StoreIsNew() {
+    LoseStore();
+    backingStoreValid_ = false;
+    if (!movers_ || platform::OwnsCityLock()) ForceFullRedraw();   // else the next step is asked for a whole picture (AsksWhole), and what is on the screen stays until then
 }
 
 bool cSC43DRender::HasBackingStore() { return mpBackingStoreExtension != nullptr; }
@@ -4497,6 +4507,7 @@ bool cSC43DRender::DrawKept() {
     if (!keptStored_ && !(drawnControl_ && drawContext_->KeepDrawnLight())) return false;
     const double begin = platform::PerfNowMs();
     const platform::CityFreePart part;
+    BeginScene();
     ++drawCounter_;
     if (takes) {
         TakeStep(begin);
@@ -5608,6 +5619,7 @@ void cSC43DRender::Draw() {
     // the grid's is taken up here, before the frame's translated update and its queries of the grid. So is the mod turned off
     // over a grid still in a tilted one's order, whatever its pitch: the rebuild restores the classic order (ReplaceQuadGrid).
     if (!inDraw_ && PitchTurned()) DoViewPitchChange();
+    BeginScene();
     if (TranslateView()) {
         ApplyViewEffects();
         return;
@@ -5768,14 +5780,26 @@ void cSC43DRender::SettleShake() {
     }
 }
 
+// Port: the driver's visual effects and anti-aliasing. The driver decides what is on: a setting may change while a dialog is open,
+// and the driver's targets follow it at the next frame of the main loop.
+gd::IViewEffects* cSC43DRender::ViewEffects() {
+    if (!mpGDriver) return nullptr;
+    gd::IViewEffects* effects = nullptr;
+    return mpGDriver->Punt(gd::kViewEffectsExtension, &effects) ? effects : nullptr;
+}
+
+// Before a picture's first draw or copy, until ApplyViewEffects.
+void cSC43DRender::BeginScene() {
+    if (gd::IViewEffects* effects = camera_ ? ViewEffects() : nullptr) effects->BeginScene();
+}
+
 // Port (phase 21): the built-in visual effects over the finished city view, before the windows over it are drawn. The picture the
 // renderer keeps (the frame between frames, the backing store) is its own: every frame restores or redraws the whole view
 // before this runs, so an effect never applies to its own output.
 void cSC43DRender::ApplyViewEffects() {
-    if (!mpGDriver || !camera_ || !gd::CurrentViewEffectSettings().Any()) return;
-    gd::IViewEffects* effects = nullptr;
-    if (!mpGDriver->Punt(gd::kViewEffectsExtension, &effects) || !effects) return;
-    effects->ApplyToView(0, 0, static_cast<int>(viewportWidth_), static_cast<int>(viewportHeight_), GetCamera()->ProjectionMatrix());
+    if (!camera_) return;
+    if (gd::IViewEffects* effects = ViewEffects())
+        effects->ApplyToView(0, 0, static_cast<int>(viewportWidth_), static_cast<int>(viewportHeight_), GetCamera()->ProjectionMatrix());
 }
 
 // ---------------------------------------------------------------------------------------------

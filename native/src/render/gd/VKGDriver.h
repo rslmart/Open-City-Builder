@@ -48,6 +48,8 @@ public:
     void DetachContext() override;   // waits for the device and destroys everything Vulkan (before the window goes)
     const char* ApiName() const override { return "Vulkan"; }
     IViewEffects* ViewEffects() override;
+    bool ApplyAntiAliasing() override;
+    int Samples() const override;
     RendererFacts Facts() const override;
     // Validation messages of the error severity seen so far (SC4_VKVALIDATE=1 turns the layer on).
     std::uint32_t ValidationErrors() const;

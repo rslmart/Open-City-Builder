@@ -1,5 +1,6 @@
 #include "render/gd/ViewEffects.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
@@ -8,6 +9,8 @@ namespace gd {
 
 namespace {
 ViewEffectSettings g_settings;
+bool g_cityOnScreen = false;
+int ValidSamples(int n) { return n >= 8 ? 8 : n >= 4 ? 4 : n >= 2 ? 2 : 1; }
 }  // namespace
 
 void SetViewEffectSettings(const ViewEffectSettings& settings) { g_settings = settings; }
@@ -21,6 +24,21 @@ ViewEffectSettings CurrentViewEffectSettings() {
     return g_settings;
 }
 
+void SetCityOnScreen(bool city) { g_cityOnScreen = city; }
+
+ViewEffectSettings ActiveViewEffectSettings() {
+    ViewEffectSettings s = CurrentViewEffectSettings();
+    if (!g_cityOnScreen) s.antiAliasing = false;
+    return s;
+}
+
+int CurrentAntiAliasing() {
+    if (!g_cityOnScreen) return 1;
+    static const char* const forced = std::getenv("SC4_MSAA");
+    if (forced && *forced) return ValidSamples(std::atoi(forced));
+    return CurrentViewEffectSettings().antiAliasing ? 4 : 1;
+}
+
 ViewEffectSettings ParseViewEffects(const std::string& text) {
     ViewEffectSettings s;
     std::stringstream in(text);
@@ -32,6 +50,7 @@ ViewEffectSettings ParseViewEffects(const std::string& text) {
         else if (word == "sharpen") s.sharpen = true;
         else if (word == "grade") s.colorGrade = true;
         else if (word == "bloom") s.bloom = true;
+        else if (word == "aa") s.antiAliasing = true;
         else if (word == "test") s.test = true;
         else if (word == "depth") s.depth = true;
     }
@@ -49,6 +68,7 @@ std::string FormatViewEffects(const ViewEffectSettings& s) {
     add(s.sharpen, "sharpen");
     add(s.colorGrade, "grade");
     add(s.bloom, "bloom");
+    add(s.antiAliasing, "aa");
     return out;
 }
 
@@ -56,7 +76,7 @@ ViewEffectParams MakeViewEffectParams(const ViewEffectSettings& s, std::uint32_t
                                       const float* m, float pixelScale) {
     ViewEffectParams p{};
     const int flags = (s.ambientOcclusion ? kFxAO : 0) | (s.sharpen ? kFxSharpen : 0) | (s.colorGrade ? kFxGrade : 0) |
-                      (s.bloom ? kFxBloom : 0) | (s.test ? kFxTest : 0) | (s.depth ? kFxDepth : 0);
+                      (s.bloom ? kFxBloom : 0) | (s.test ? kFxTest : 0) | (s.depth ? kFxDepth : 0) | (s.antiAliasing ? kFxSmooth : 0);
     p.p0[0] = 1.0f / float(frameWidth ? frameWidth : 1);
     p.p0[1] = 1.0f / float(frameHeight ? frameHeight : 1);
     p.p0[2] = float(flags);
@@ -73,6 +93,9 @@ ViewEffectParams MakeViewEffectParams(const ViewEffectSettings& s, std::uint32_t
         p.p1[2] = m[14];
         p.p1[3] = m[15];
         p.p2[0] = m[0];
+        // shadows are drawn over the ground with a depth offset of 3 (NativeShadowOverlay.cpp), which SC4DrawContext doubles, in steps
+        // of 1/65536 (cS3DCamera); a tenth more for rounding
+        if (m[10] != 0.0f) p.p3[2] = 6.6f / 65536.0f / std::fabs(m[10]);
     }
     p.p2[1] = 9.0f * pixelScale;    // ambient occlusion radius: the same part of the city at every UI scale
     p.p2[2] = 0.7f;                 // its strength

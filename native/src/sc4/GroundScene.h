@@ -91,6 +91,7 @@ public:
             }
             layer.changes.Clear();
         }
+        cellsAt_ = terrain_.CellRevision();   // SendTerrain sent them. Not in CatchUp: what was prepared before is then not used
         if (everything) drawing.link.EndBaseline();
         scene::GroundPicture& picture = drawing.link.PacketBody();
         picture.vertsX = vertsX;
@@ -375,7 +376,7 @@ private:
         return overlay.stringTexture && (overlay.flags & shown) == shown ? overlay.stringTexture->GlTextureId() : 0;
     }
     static bool Same(const cOverlay& live, const scene::OverlayResource& copy) {
-        return live.flags == copy.flags && live.drawMode == copy.drawMode && std::memcmp(&live.rect, &copy.rect, sizeof live.rect) == 0 &&
+        return live.added == copy.added && live.flags == copy.flags && live.drawMode == copy.drawMode && std::memcmp(&live.rect, &copy.rect, sizeof live.rect) == 0 &&
                std::memcmp(&live.texMatrix, &copy.texMatrix, sizeof live.texMatrix) == 0 &&
                std::memcmp(&live.shadowMatrix, &copy.shadowMatrix, sizeof live.shadowMatrix) == 0 && std::memcmp(&live.alpha, &copy.alpha, sizeof live.alpha) == 0 &&
                std::memcmp(live.color, copy.color, sizeof live.color) == 0 && live.texture == copy.texture && live.stringTexture == copy.text &&
@@ -396,6 +397,7 @@ private:
         auto* copy = seen.copy = new scene::OverlayResource;
         copy->layer = static_cast<std::uint8_t>(index);
         copy->slot = slot;
+        copy->added = live->added;
         copy->flags = live->flags;
         copy->drawMode = live->drawMode;
         copy->rect = live->rect;
@@ -458,7 +460,7 @@ private:
 
     // Why arrays of overlays with this flag no longer show the city, or null.
     const char* Moved(std::uint64_t flag, const std::vector<const scene::OverlayResource*>& used) {
-        if (terrain_.AltitudeRevision() != heightsAt_ || terrain_.SplitRevision() != splitsAt_) return "terrain";
+        if (terrain_.AltitudeRevision() != heightsAt_ || terrain_.SplitRevision() != splitsAt_ || terrain_.CellRevision() != cellsAt_) return "terrain";
         for (int index = 0; index < scene::kGroundLayers; ++index) {
             const Layer& layer = layers_[index];
             if (layer.changes.all) return "overlays";
@@ -499,7 +501,7 @@ private:
     std::map<std::pair<int, int>, scene::Handle> levels_;
     scene::Handle light_;
     std::shared_ptr<const scene::LightResource::Pixels> pixels_;   // of the light sent last
-    std::uint64_t heightsAt_ = 0, crestsAt_ = 0, lightAt_ = 0, normalsAt_ = 0, splitsAt_ = 0, serial_ = 0;
+    std::uint64_t heightsAt_ = 0, crestsAt_ = 0, lightAt_ = 0, normalsAt_ = 0, splitsAt_ = 0, cellsAt_ = 0, serial_ = 0;
     std::uint64_t least_ = 0;   // the main thread's: the last turn's packet
     int vertsX_ = 0, vertsZ_ = 0, tilesX_ = 0, tilesZ_ = 0;
     bool begun_ = false;
