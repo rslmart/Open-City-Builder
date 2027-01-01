@@ -88,15 +88,15 @@ struct FakeStore final : gd::IBackingStore {
     bool Create(std::uint32_t w, std::uint32_t h) override {
         width = w;
         height = h;
-        exists = true;
+        exists = !none;
         ++creates;
-        return true;
+        return exists;
     }
     void Destroy() override {
         exists = false;
         ++destroys;
     }
-    bool Exists() const override { return exists && !none; }
+    bool Exists() const override { return exists; }
     std::function<void(int w, int h)> shifted;   // a restore that is not at its own place
     std::function<void(bool save, bool whole)> copied;
     std::vector<int> frame, stored;           // the pixels, where a test looks at them
@@ -138,7 +138,7 @@ struct FakeStore final : gd::IBackingStore {
             for (int x = 0; x < w * scale; ++x) to[(dstY * scale + y) * int(width) * scale + dstX * scale + x] = from[(srcY * scale + y) * int(width) * scale + srcX * scale + x];
     }
     void SaveFromFrame(int srcX, int srcY, int w, int h, int dstX, int dstY) override {
-        if (none) return;
+        if (!exists) return;
         Copy(frame, stored, srcX, srcY, w, h, dstX, dstY);
         if (copied) copied(true, w == 640 && h == 480 && srcX == 0 && srcY == 0 && dstX == 0 && dstY == 0);
         ++saves;
@@ -151,7 +151,7 @@ struct FakeStore final : gd::IBackingStore {
     }
     std::vector<std::array<int, 6>> restoreLog;   // every restore: source x, y, width, height, destination x, y
     void RestoreToFrame(int srcX, int srcY, int w, int h, int dstX, int dstY) override {
-        if (none) return;
+        if (!exists) return;
         Copy(stored, frame, srcX, srcY, w, h, dstX, dstY);
         if (shifted && (srcX != dstX || srcY != dstY)) shifted(w, h);
         if (copied) copied(false, w == 640 && h == 480 && srcX == 0 && srcY == 0 && dstX == 0 && dstY == 0);
@@ -3144,12 +3144,22 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(whole([&] { uses(withStore); }, true) == turned);
             CHECK(whole([] { cSC43DRender::CreateBackingStore(); }, false) == turned);
             if (withStore) {   // no room for the new store after a change of the anti-aliasing: every picture draws all of the view, until there is one
-                CHECK(whole([&] { store.none = true, render->StoreIsNew(); }, false) == turned && !render->GetBackingStoreEnabled());
+                const auto antiAliases = [&](bool room) {   // the driver makes the store anew only where it has one
+                    store.none = !room;
+                    if (store.exists) store.Destroy(), store.Create(640, 480);
+                    store.width = 0;
+                    const int calls = driver.resetViewportCalls;
+                    const bool missing = !store.exists;
+                    render->StoreIsNew();
+                    CHECK((driver.resetViewportCalls > calls) == missing);   // it is made for all of the screen
+                };
+                driver.viewport[2] = 640, driver.viewport[3] = 480;
+                CHECK(whole([&] { antiAliases(false); }, false) == turned && !render->GetBackingStoreEnabled());
                 const int drawn = terrainDraws;
                 CHECK(frame(false) == turned && frame(false) == turned && terrainDraws == drawn + 2);
                 uses(true);   // a zoom asks for the store again
                 CHECK(!render->GetBackingStoreEnabled() && frame(false) == turned && !render->SaveBackingStore());
-                CHECK(whole([&] { store.none = false, render->StoreIsNew(); }, false) == turned && render->GetBackingStoreEnabled());
+                CHECK(whole([&] { antiAliases(true); }, false) == turned && render->GetBackingStoreEnabled() && store.width == 640 && store.height == 480);
             }
             uses(!withStore);   // the switch goes back between the answer's coming and its picture: that is asked for as well
             CHECK(frame(false) == turned);
@@ -3694,8 +3704,9 @@ int main() {
         CHECK(driver.setViewport[2] == 200);
         CHECK(driver.setViewport[3] == 120);
         CHECK(render->CameraView() == 0);
+        const int resets = driver.resetViewportCalls;   // the store was made with one
         render->UnsetClipRect();
-        CHECK(driver.resetViewportCalls == 1);
+        CHECK(driver.resetViewportCalls == resets + 1);
 
         // The settings seam can disable clipping entirely.
         host.settings.clipSupported = false;
@@ -3919,6 +3930,14 @@ int main() {
         CHECK(!render->GetBackingStoreEnabled());
         render->SetBackingStoreEnabled(true);
         CHECK(render->GetBackingStoreEnabled());
+        // The store went while there was no city: the next one's renderer takes the same driver, and makes it where there is room.
+        store.none = true, store.Destroy();
+        cSC43DRender::StaticSetGDriver(&driver);
+        render->SetBackingStoreEnabled(true);
+        CHECK(!render->GetBackingStoreEnabled());
+        store.none = false;
+        cSC43DRender::StaticSetGDriver(&driver);
+        CHECK(render->GetBackingStoreEnabled() && store.exists);
         CHECK(render->Release() == 0);
     }
 
@@ -5715,6 +5734,7 @@ int main() {
         render->SetViewportSize(320, 200);
         sc4test::FakeGDriver plain;
         cSC43DRender::StaticSetGDriver(&plain);   // no extension
+        CHECK(!render->GetBackingStoreEnabled());
         cIGZBuffer* picture = reinterpret_cast<cIGZBuffer*>(1);
         CHECK(!render->TakeSnapshot(&picture, false));
         CHECK(picture == nullptr);

@@ -318,7 +318,7 @@ bool cSC43DRender::StaticShutdown(void* context) {
 
 void cSC43DRender::StaticSetGDriver(gd::cIGZGDriver* driver) {
     // 0x1007614c6
-    if (mpGDriver == driver) return;
+    if (mpGDriver == driver) return FollowStore();   // port: the next city's renderer
     if (mpGDriver && mpBackingStoreExtension) {
         mpBackingStoreExtension->Destroy();   // _glDeleteFramebuffersEXT
         mpBackingStoreExtension = nullptr;
@@ -333,8 +333,8 @@ void cSC43DRender::StaticSetGDriver(gd::cIGZGDriver* driver) {
             mpBackingStoreExtension = static_cast<gd::IBackingStore*>(extension);
         void* snapshot = nullptr;
         if (driver->Punt(kIIDSnapshotExtension, &snapshot)) mpDriverSnapshotExtension = snapshot;
-        if (mpBackingStoreExtension) CreateBackingStore();
     }
+    FollowStore();
 }
 
 bool cSC43DRender::CreateBackingStore() {
@@ -344,7 +344,6 @@ bool cSC43DRender::CreateBackingStore() {
     std::uint32_t viewport[4] = {0, 0, 0, 0};
     mpGDriver->GetViewport(viewport);
     const bool ok = mpBackingStoreExtension->Create(viewport[2] - viewport[0], viewport[3] - viewport[1]);
-    FollowStore();
     if (spInstance) {
         spInstance->LoseStore();
         spInstance->backingStoreValid_ = ok;
@@ -359,15 +358,20 @@ void cSC43DRender::LoseStore() {
     FreeFar();
 }
 
-// Port: where there was no room for the store it is as if it were switched off: every picture draws all of the view, also those without the city.
+// Port: for who takes the driver or hears that its store is another. One that is missing is made, if there is room for it by now. Where there is none it is as if
+// it were switched off: every picture draws all of the view, also those without the city.
 void cSC43DRender::FollowStore() {
-    storeMade_ = mpBackingStoreExtension->Exists();
+    if (mpBackingStoreExtension && !mpBackingStoreExtension->Exists()) {
+        mpGDriver->SetViewport();   // it is made of that size, and a window may have left its own
+        CreateBackingStore();
+    }
+    storeMade_ = mpBackingStoreExtension && mpBackingStoreExtension->Exists();
     mbBackingStoreEnabled = storeWanted_ && storeMade_;
 }
 
 void cSC43DRender::StoreIsNew() {
     LoseStore();
-    if (mpBackingStoreExtension) FollowStore();
+    FollowStore();
     backingStoreValid_ = false;
     if (!movers_ || platform::OwnsCityLock()) ForceFullRedraw();   // else the next step is asked for a whole picture (AsksWhole), and what is on the screen stays until then
 }
