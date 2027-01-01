@@ -1,3 +1,5 @@
+#include "app/NativeZoneGridView.h"
+
 // cSC4ZoneDeveloper — unit test. Exercises the recovered data layout / COM plumbing, the boundary
 // texture rules, the lot map and its queries, the network and occupant seams, the lot creation and
 // deletion paths, the save stream and the message dispatch.
@@ -197,9 +199,9 @@ struct FakeLotDeveloper : IZoneDeveloperLotDeveloperApi {
 };
 
 struct FakeGrid : IZoneDeveloperGridApi {
-    int tractSize = 2;
+    int tractShift = 2;
     std::map<std::pair<int, int>, std::int16_t> values;
-    int TractSize() const override { return tractSize; }
+    int TractShift() const override { return tractShift; }
     std::int16_t TractValue(int x, int z) const override {
         auto it = values.find({x, z});
         return it != values.end() ? it->second : 0;
@@ -216,13 +218,14 @@ struct FakeGrowthDeveloper : IZoneDeveloperGrowthApi {
     bool listsValid = false;
     std::vector<ZoneDeveloperGrowthItem> growthList;
     FakeGrid grid;
+    IZoneDeveloperGridApi* mapOverride = nullptr;
     FakeDemand demand;
     std::int32_t estimate = 0;
     int Purpose() const override { return purpose; }
     int Wealth() const override { return wealth; }
     bool GrowthAndDeclineListsAreValid() const override { return listsValid; }
     const std::vector<ZoneDeveloperGrowthItem>& GrowthList() const override { return growthList; }
-    IZoneDeveloperGridApi* DesirabilityMap() const override { return const_cast<FakeGrid*>(&grid); }
+    IZoneDeveloperGridApi* DesirabilityMap() const override { return mapOverride ? mapOverride : const_cast<FakeGrid*>(&grid); }
     IZoneDeveloperDemandApi* SourceDemand() const override { return const_cast<FakeDemand*>(&demand); }
     std::int32_t EstimateDesirability(int, int) const override { return estimate; }
 };
@@ -1721,7 +1724,7 @@ void TestDetermineLotSizeWithDeveloper() {
     medium.demand.value = 7.0f;
     medium.listsValid = true;
     medium.growthList.push_back({0, 0, 5});
-    medium.grid.tractSize = 2;
+    medium.grid.tractShift = 2;
     medium.grid.values[{0, 0}] = 30;
     host.buildingDevelopment.developers[0x1010] = &low;
     host.buildingDevelopment.developers[0x1020] = &medium;
@@ -1739,6 +1742,34 @@ void TestDetermineLotSizeWithDeveloper() {
     CHECK(developer->ParcellizationSize(2) == 1);
     CHECK(developer->ParcellizationSize(3) == 3);
     CHECK(developer->ParcellizationSize(4) == 6);
+
+    // Equal-capacity buildings on three widths. For a 4-cell tract and demand 120,
+    // the expected capacities per tract are 240, 120, and 80, so 2x2 wins.
+    cSC4SimGrid<std::int16_t> desirability;
+    desirability.SetTractSize(4);
+    native::GridView view;
+    view.grid = &desirability;
+    medium.mapOverride = &view;
+    medium.listsValid = false;
+    medium.demand.value = 120.0f;
+    cSC4LotConfigurationObject building{};
+    building.type = 0;
+    building.extra = {1};
+    cSC4LotConfiguration narrow, mediumWidth, wide;
+    narrow.MakeGeneric(1, 1, 2, building);
+    mediumWidth.MakeGeneric(2, 2, 2, building);
+    wide.MakeGeneric(3, 3, 2, building);
+    host.lotConfigurations = {&narrow, &mediumWidth, &wide};
+    host.buildingDevelopment.families[1] = {1};
+    auto& profile = host.buildingDevelopment.profiles[1];
+    profile.purpose = 1;
+    profile.wealth = 1;
+    profile.capacity = 30;
+    SC4CellRegion<int> secondDrag = SC4CellRegion<int>::Make({4, 0, 9, 3}, true);
+    developer->DoParcellization(secondDrag, 1, false);
+    CHECK(developer->ParcellizationSize(0) == 2);
+    CHECK(developer->ParcellizationSize(1) == 2);
+    host.lotConfigurations.clear();
 
     // Same region as an industrial zone: no developer is registered for it, so the density gap is 8-3.
     auto* industrial = new cSC4ZoneDeveloper();

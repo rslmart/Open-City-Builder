@@ -16,6 +16,8 @@
 #include "app/NativeTraffic.h"
 #include "sc4/TrafficSimulator.h"
 #include "app/NativeZoneDeveloperHost.h"
+#include "app/NativeZoneWater.h"
+#include "app/NativeZoneGridView.h"
 #include "app/NativeDemolition.h"
 #include "sc4/Demolition.h"
 
@@ -113,7 +115,7 @@ cISC4OccupantManager* Occupants() {
 }
 bool CellIsWater(int x, int z) {
     cSTETerrain* t = Terrain();
-    return t && t->IsWaterVertex(x, z) && t->IsWaterVertex(x + 1, z) && t->IsWaterVertex(x, z + 1) && t->IsWaterVertex(x + 1, z + 1);
+    return ZoneCellHasWater(t, x, z);
 }
 
 // The services the zone developer AddRefs and Releases: the city keeps them alive, so the counts are not modelled.
@@ -226,11 +228,6 @@ struct LotDeveloperApi final : IZoneDeveloperLotDeveloperApi {
 
 // SL::spBuildingDevelopmentSim as DetermineLotSize reads it: the growth developers (their purpose, wealth, growth list,
 // desirability map and demand) and the building catalogue. Its vslot 0x120 is the lot developer.
-struct GridView final : IZoneDeveloperGridApi {
-    cSC4SimGrid<std::int16_t>* grid = nullptr;
-    int TractSize() const override { return grid ? grid->GetTractSize() : 0; }
-    std::int16_t TractValue(int x, int z) const override { return grid ? grid->GetTractValue(x, z) : 0; }
-};
 struct DemandView final : IZoneDeveloperDemandApi {
     sc4::IGrowthDemandApi* demand = nullptr;
     float ActiveDemandValue() const override { return demand ? demand->GetActiveValue() : 0.0f; }
