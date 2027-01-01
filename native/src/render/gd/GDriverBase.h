@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <map>
 #include <string>
-#include <vector>
 
 #include "render/gd/IGZGDriver.h"
 
@@ -42,11 +41,6 @@ struct StateMirror {
 // (buildings, trees, props), whose alpha is a mask. `stageOn` / `ops`: stage 0 and its color op, args, alpha op, args. The
 // windows' pictures are drawn without a depth test and stay as they are.
 bool IsCutout(const StateMirror& m, bool stageOn, const std::uint8_t ops[6]);
-// Gives every triangle of a list (or of a strip, in GL's vertex order for it) three vertices of its own, in a row, without indices
-// (`indices` null: the vertices in order): `out` receives them and two spare vertices behind them, so that a shader can read the
-// next two vertices at every one. Returns the triangles' vertex count, 0 (and `out` untouched) without a whole triangle.
-int SeparateTriangles(const std::uint8_t* vertices, std::size_t stride, int vertexCount, const std::uint16_t* indices, int indexCount,
-                      bool strip, std::vector<std::uint8_t>& out);
 // The artwork is drawn with the nearest texel, which leaves its edges in steps. Anti-aliasing smooths them from a blend of the texels
 // around a sample, so with several samples per pixel the first texture of a depth-tested draw is read that way.
 inline bool ReadsBlended(const StateMirror& m, int stage, int samples) { return stage == 0 && samples > 1 && m.depthTest; }

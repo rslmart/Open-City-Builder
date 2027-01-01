@@ -82,6 +82,7 @@ cIGZSerializable* CreateCityClass(std::uint32_t classId) {
             return Counted(new cSC4LandValueSimulator(hosts.landValue));
 
         // ---- cSC4SimGrid<T> (the tract grids) ---------------------------------------------------------------------------
+        case 0x49b9e601:   // the original makes the same class for both
         case 0x49b9e602: return Counted(new cSC4SimGrid<std::uint8_t>());
         case 0x49b9e603: return Counted(new cSC4SimGrid<std::int8_t>());
         case 0x49b9e604: return Counted(new cSC4SimGrid<std::uint16_t>());

@@ -393,10 +393,10 @@ bool cSC4City::Shutdown() {
         if (id == CityComponent::OccupantManager) host_->PumpMessageServer2();
         slot = nullptr;
     }
-    host_->StopListeningToCheats(this);
     host_->OnCityComponentsShutDown();
+    host_->StopListeningToCheats(this);
     host_->UnregisterCityCommands(this);
-    host_->PumpMessageServer2();   // Windows 0x0045ba56 drains messages queued by the remaining components
+    host_->PumpMessageServer2();   // what the last components posted (Windows 0x0045ba56)
     initialized_ = false;
     return true;
 }
@@ -436,8 +436,7 @@ bool cSC4City::Write(cIGZOStream& stream) const {
     for (CityComponent id : kStreamOrder) SC4WriteGZSerializable(stream, GetComponent(id));
     stream.SetUint8(renderThumbnail_ ? 1 : 0);
 
-    // Windows 0x0045ca27 clears typed history before opening the cheat-state record.
-    host_->ClearCheatCodeHistory();
+    // cheat code manager state
     {
         cSC4AutoSaveRecord record(stream, kCityAutoRecordType, kCityAutoRecordGroup, 0, 1);
         if (record.IsOpen()) {

@@ -8,6 +8,7 @@ namespace native {
 
 sc4::IPowerHost* NativePowerHost();
 sc4::cSC4PowerSimulator* NativePowerSimulator();   // the city's power simulator once initialised, else null
+void NativePowerTotalsReport();   // kit verb `powertotals`
 void NativePowerPlantReport();   // kit verb `powerplants`
 void NativeSetPowerFunding(int percent);           // kit command `powerfunding PERCENT`
 void NativeWearOutPowerPlants();                    // kit command `plantwear`

@@ -80,6 +80,11 @@ public:
     virtual void PositionToCell(float x, float z, int& cellX, int& cellZ) = 0;   // city vslot 0x17c
     // occupant manager vslot 0xa0 (standard city cells, one type): the occupants of the cell (borrowed until the next query)
     virtual void OccupantsAtCell(int x, int z, std::uint32_t type, std::vector<cISC4Occupant*>& out) = 0;
+    // port: every building of the city, asked for at once (borrowed likewise, and perhaps more than once)
+    virtual void AllBuildings(std::vector<cISC4Occupant*>& out) {
+        for (int x = 0; x < CityCellsX(); ++x)
+            for (int z = 0; z < CityCellsZ(); ++z) OccupantsAtCell(x, z, kPlumbingOccupantBuilding, out);
+    }
     virtual bool IsWaterCell(int x, int z) = 0;                      // terrain (city vslot 0x150) vslot 0x88
     // terrain (city vslot 0x150 GetTerrain) vslot 0x110 RedisplayTerrain(false, false, low, high, 0): the cells between the
     // two corners shown again (the pipes view's watered colouring).
@@ -206,6 +211,9 @@ public:
 
     // ---- statistics (cISC4PlumbingSimulator getters) ----
     std::int64_t GetWaterDemand() const { return demand_; }
+    // Port: what the city's buildings use with today's figures, and the total set to it.
+    std::int64_t CountWaterDemand();
+    void SetWaterDemand(std::int64_t demand) { demand_ = demand; }
     int GetNumWaterSources() const { return int(producers_.size()); }
     int GetNumPollutedWaterSources() const { return pollutedSources_; }
     std::int64_t GetWaterProductionCapacity() const { return last_.production; }

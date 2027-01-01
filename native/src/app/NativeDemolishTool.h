@@ -7,9 +7,7 @@ namespace native {
 
 void InstallDemolishTool(sc4::cSC4View3DWin& view);   // with the city view, like the place-lot host
 sc4::cSC4ViewInputControl* CreateDemolishTool();      // IView3DWinHost::CreateDemolishTool
-// The call-box host is needed by saved occupants during city Init, before the dispatch tool is installed.
-void InstallPylonOccupantHost();
-// The emergency dispatch tool (NativeDispatchTool.cpp) binds to the current city view.
+// The emergency dispatch tool (NativeDispatch.cpp): its host with the city view, and IView3DWinHost::CreateDispatchTool.
 void InstallDispatchTool(sc4::cSC4View3DWin& view);
 sc4::cSC4ViewInputControl* CreateDispatchTool(int type);
 

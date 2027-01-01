@@ -2,7 +2,6 @@
 // define the same names (TractOutcome, ConstructionProfile), so the building development host reaches the class from this TU.
 #include "platform/SimClock.h"
 #include "app/NativeGrowthDevelopers.h"
-#include "app/NativeGrowthDemandChannel.h"
 #include "platform/Unwired.h"
 
 #include <cstdio>
@@ -369,6 +368,13 @@ struct CrimeApi final : IGrowthCrimeApi {   // crime simulator vslot 0x1c GetCri
     }
 } g_crime;
 
+// One demand channel: cSC4Demand.
+struct DemandChannel final : IGrowthDemandApi {
+    cSC4Demand* demand = nullptr;
+    float GetValue() const override { return demand ? demand->QuerySupplyValue() : 0.0f; }
+    float GetActiveValue() const override { return demand ? demand->QueryActiveDemandValue() : 0.0f; }
+    void AddToDemand(float amount) override { if (demand) demand->AddToDemandValue(amount); }
+};
 struct DemandSimulatorApi final : IGrowthDemandSimulatorApi {
     std::map<std::uint32_t, DemandChannel> channels;
     IGrowthDemandApi* GetChannel(std::uint32_t type, std::uint32_t flags) override;

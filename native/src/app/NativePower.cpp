@@ -514,6 +514,16 @@ void NativePowerCityClosed() { g_power.CityClosed(); }
 namespace native {
 // Kit verb `powerplants`: every plant of the power simulator with its rated output, wear, condition, efficiency (condition x the
 // funding curve) and what it produces now, then the last finished pass's totals (read only).
+// Kit verb `powertotals`: the saved power needs beside what the buildings account for. Read-only.
+void NativePowerTotalsReport() {
+    sc4::cSC4PowerSimulator* simulator = NativePowerSimulator();
+    if (!simulator) return;
+    const auto counted = simulator->CountConsumption();
+    const auto off = simulator->CompareConsumption(counted);
+    std::printf("powertotals: needs %d buildings %d difference %d cells off %d sum %lld\n", simulator->totalConsumption, counted.total, off.total, off.cells,
+                static_cast<long long>(off.sum));
+}
+
 void NativePowerPlantReport() {
     sc4::cSC4PowerSimulator* simulator = NativePowerSimulator();
     if (!simulator) {

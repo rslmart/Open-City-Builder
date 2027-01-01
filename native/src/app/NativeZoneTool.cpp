@@ -11,7 +11,6 @@
 #include "app/NativeTutorial.h"
 #include "app/NativeZoneOverlay.h"
 #include "app/NativeZoneDeveloperHost.h"
-#include "app/NativeZoneWater.h"
 #include "gz/cGZPersistResourceKey.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/BudgetSimulator.h"
@@ -182,7 +181,7 @@ public:
     }
     static bool CellIsWater(int x, int z) {
         sc4::cSTETerrain* t = Terrain();
-        return ZoneCellHasWater(t, x, z);
+        return t && x >= 0 && z >= 0 && t->CellHasWater(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z));   // water at any corner
     }
 };
 

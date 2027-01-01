@@ -16,8 +16,6 @@
 #include "app/NativeTraffic.h"
 #include "sc4/TrafficSimulator.h"
 #include "app/NativeZoneDeveloperHost.h"
-#include "app/NativeZoneWater.h"
-#include "app/NativeZoneGridView.h"
 #include "app/NativeDemolition.h"
 #include "sc4/Demolition.h"
 
@@ -113,9 +111,9 @@ cISC4OccupantManager* Occupants() {
     manager->Release();
     return manager;
 }
-bool CellIsWater(int x, int z) {
+bool CellIsWater(int x, int z) {   // water at any corner (terrain vslot 0x88)
     cSTETerrain* t = Terrain();
-    return ZoneCellHasWater(t, x, z);
+    return t && x >= 0 && z >= 0 && t->CellHasWater(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z));
 }
 
 // The services the zone developer AddRefs and Releases: the city keeps them alive, so the counts are not modelled.
@@ -131,10 +129,7 @@ struct TerrainApi final : IZoneDeveloperTerrainApi {
     float Altitude(float x, float z) override { cSTETerrain* t = Terrain(); return t ? t->GetAltitude(x, z) : 0.0f; }
     // terrain vslot 0x70: the altitude at the cell's centre
     float CellAltitude(int x, int z) override { return Altitude((static_cast<float>(x) + 0.5f) * 16.0f, (static_cast<float>(z) + 0.5f) * 16.0f); }
-    bool CellHasWater(int x, int z) override {
-        cSTETerrain* t = Terrain();
-        return t && x >= 0 && z >= 0 && t->CellHasWater(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z));
-    }
+    bool CellHasWater(int x, int z) override { return CellIsWater(x, z); }
     bool CellHasLand(int x, int z) override {
         cSTETerrain* t = Terrain();
         return t && x >= 0 && z >= 0 && t->CellHasLand(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z));
@@ -228,6 +223,11 @@ struct LotDeveloperApi final : IZoneDeveloperLotDeveloperApi {
 
 // SL::spBuildingDevelopmentSim as DetermineLotSize reads it: the growth developers (their purpose, wealth, growth list,
 // desirability map and demand) and the building catalogue. Its vslot 0x120 is the lot developer.
+struct GridView final : IZoneDeveloperGridApi {
+    cSC4SimGrid<std::int16_t>* grid = nullptr;
+    int TractShift() const override { return grid ? grid->GetTractShift() : 0; }
+    std::int16_t TractValue(int x, int z) const override { return grid ? grid->GetTractValue(x, z) : 0; }
+};
 struct DemandView final : IZoneDeveloperDemandApi {
     sc4::IGrowthDemandApi* demand = nullptr;
     float ActiveDemandValue() const override { return demand ? demand->GetActiveValue() : 0.0f; }

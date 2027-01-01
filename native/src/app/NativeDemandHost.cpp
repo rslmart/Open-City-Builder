@@ -9,6 +9,9 @@
 // simulator's GetTrafficArrived (vslot 0x54) and the port trips the city's airport / seaport developers (cSC4City vslots
 // 0x134 / 0x130, then vslot 0x34) (EvaluateConnectionUtilization, i386 0x001931da).
 #include "platform/SimClock.h"
+#include "platform/CrashLog.h"
+#include <algorithm>
+#include <cmath>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +24,12 @@
 #include "app/NativeCity.h"
 #include "app/NativeDemolition.h"
 #include "app/NativeMods.h"
+#include "app/NativePlumbing.h"
+#include "app/NativePower.h"
+#include "sc4/PlumbingSimulator.h"
+#include "sc4/PowerSimulator.h"
+#include "sc4/Budget.h"
+#include "sc4/BudgetSimulator.h"
 #include "app/NativeSimHosts.h"
 #include "sc4/App.h"
 #include "app/NativeGrowthDevelopers.h"
@@ -179,6 +188,21 @@ template <class T> T* CityComponentAs(CityComponent component) {
     return city ? dynamic_cast<T*>(city->GetComponent(component)) : nullptr;
 }
 
+// The record of the figures a city's demand totals were counted with. The original looks records up by key and never asks for
+// this one, so it opens the city as before; it writes a city file from scratch, so a record never outlives the totals it describes.
+const cGZPersistResourceKey kDemandCountedKey{0x6c4b38f1, 0x6c4b38f2, 0x6c4b38f1};
+// False: the file has no such record, or one that cannot be read.
+bool ReadCounted(cIGZPersistDBSegment* segment, std::int32_t& power, std::int32_t& water, DemandCounted& totals) {
+    if (!segment || !segment->TestForRecord(kDemandCountedKey)) return false;
+    std::uint32_t size = segment->GetRecordSize(kDemandCountedKey);
+    if (size == 0xffffffffu || size < 8 || size % 4 != 0 || size > (1u << 20)) return false;
+    std::vector<std::uint32_t> words(size / 4);
+    if (segment->ReadRecord(kDemandCountedKey, words.data(), size) == 0xffffffffu) return false;
+    power = static_cast<std::int32_t>(words[0]);
+    water = static_cast<std::int32_t>(words[1]);
+    return cSC4DemandSimulator::ReadCountedRecord({words.begin() + 2, words.end()}, totals);
+}
+
 class DemandHost final : public IDemandSimulatorHost {
 public:
     bool MessageLot(cIGZUnknown* object, std::uint32_t& buildingType, sc4::cISCPropertyHolder*& building) override {
@@ -194,6 +218,20 @@ public:
             static_cast<cISC4Occupant*>(view)->Release();
         }
         return true;
+    }
+    void LotsInUse(const std::function<void(std::uint32_t, std::uint32_t, sc4::cISCPropertyHolder*)>& each) override {
+        auto* developer = Com<cSC4ZoneDeveloper>(sc4::CityComponent::ZoneDeveloper, cSC4ZoneDeveloper::kZoneDeveloperClassId);
+        if (!developer) return;
+        for (cSC4Lot* lot : developer->Lots()) {
+            if (!lot || !lot->HasCapacity()) continue;
+            sc4::cISCPropertyHolder* building = nullptr;
+            void* view = nullptr;
+            if (cIGZUnknown* occupant = lot->GetBuilding(); occupant && occupant->QueryInterface(kGZIID_cISC4Occupant, &view) && view) {
+                building = static_cast<cISC4Occupant*>(view)->AsPropertyHolder();
+                static_cast<cISC4Occupant*>(view)->Release();
+            }
+            each(lot->GetBuildingType(true), static_cast<std::uint32_t>(lot->GetOccupantWealth()), building);
+        }
     }
     void AddShutdownCallback(bool (*)(void*), void*) override {}   // the app's shutdown callbacks: the native app tears the city down itself
     void AddNotification(cIGZMessageTarget2* target, std::uint32_t message) override { if (SL::spMS2) SL::spMS2->AddNotification(target, message); }
@@ -296,6 +334,11 @@ public:
     }
     void AllBuildingTypes(std::vector<std::uint32_t>& out) override { NativeAllBuildingTypes(out); }
     bool BuildingKeyFromType(std::uint32_t type, cGZPersistResourceKey& key) override { return NativeBuildingKeyFromType(type, key); }
+    bool SavedCounted(DemandCounted& out) override {
+        const cSC4App* app = BootApplication();
+        std::int32_t power = 0, water = 0;
+        return app && ReadCounted(app->CitySegment(), power, water, out);
+    }
     void CountedBuildings(std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) override {
         out.clear();
         auto* developer = Com<cSC4ZoneDeveloper>(sc4::CityComponent::ZoneDeveloper, cSC4ZoneDeveloper::kZoneDeveloperClassId);
@@ -345,6 +388,99 @@ private:
 };
 
 }  // namespace
+
+namespace {
+cSC4DemandSimulator* DemandSimulator() {
+    return Com<cSC4DemandSimulator>(sc4::CityComponent::DemandSimulator, kGZCLSID_cSC4DemandSimulator);
+}
+}  // namespace
+
+// A private school with the Private School Funding Sliders mod is paid for through budget items the mod gives its building. The
+// building keeps them as its own, as a station's lot does, so its costs leave the budget with it after the mod is turned off.
+static void KeepPrivateSchoolFunding() {
+    auto* budget = Com<cSC4BudgetSimulator>(sc4::CityComponent::BudgetSimulator, kGZCLSID_cSC4BudgetSimulator);
+    IDemandSimulatorHost* host = DemandSimulatorHost();
+    if (!budget || !host || !BuiltinModOn("privateschoolfunding")) return;
+    host->LotsInUse([&](std::uint32_t type, std::uint32_t, sc4::cISCPropertyHolder* building) {
+        if (!building || (type != 0x03180000u && type != 0x03790000u && type != 0x037a0000u)) return;
+        std::vector<BudgetItem> items;
+        if (!budget->GetBudgetItemInfo(building, items)) return;
+        for (const BudgetItem& item : items) {
+            cSC4DepartmentBudget* department = budget->GetDepartmentBudget(static_cast<std::uint32_t>(item.departmentId));
+            if (!department || !department->IsLocallyFundedObjectInDepartment(building, static_cast<std::uint32_t>(item.reserved8))) continue;
+            cSC4BudgetSimulator::CopyBudgetItemProperties(building, building);
+            return;
+        }
+    });
+}
+
+// The record: the power and water needs of the buildings as a word each, then the demand simulator's figures.
+void NativeWriteDemandCounted(cIGZPersistDBSegment* segment) {
+    KeepPrivateSchoolFunding();
+    cSC4DemandSimulator* simulator = DemandSimulator();
+    cSC4PowerSimulator* power = NativePowerSimulator();
+    cSC4PlumbingSimulator* water = NativePlumbingSimulator();
+    if (!segment || !simulator || !power || !water) return;
+    std::vector<std::uint32_t> words{static_cast<std::uint32_t>(power->CountConsumption().total), static_cast<std::uint32_t>(water->CountWaterDemand())};
+    const std::vector<std::uint32_t> demand = simulator->CountedRecord();
+    words.insert(words.end(), demand.begin(), demand.end());
+    if (!segment->WriteRecord(kDemandCountedKey, words.data(), static_cast<std::uint32_t>(words.size() * 4)))
+        platform::LogStep("city: the record of the job counts could not be written");
+}
+
+void NativeReadDemandCounted(cIGZPersistDBSegment* segment) {
+    cSC4DemandSimulator* simulator = DemandSimulator();
+    cSC4PowerSimulator* power = NativePowerSimulator();
+    cSC4PlumbingSimulator* water = NativePlumbingSimulator();
+    if (!segment || !simulator || !power || !water) return;
+    DemandCounted saved;
+    std::int32_t savedPower = 0, savedWater = 0;
+    const bool known = ReadCounted(segment, savedPower, savedWater, saved);
+    if (!known && segment->TestForRecord(kDemandCountedKey)) platform::LogStep("city: the record of the job counts could not be read");
+    if (const int changed = known ? simulator->CorrectedTotals() : simulator->CorrectIndustryTotals())   // known: done in its Init (SavedCounted)
+        platform::LogStep("city: %d demand totals corrected: the figures of the city's buildings changed since they were counted", changed);
+    cSC4PowerSimulator::Consumption counted = power->CountConsumption();
+    const auto off = power->CompareConsumption(counted);
+    const bool wrong = known ? savedPower != counted.total
+                             : off.negative || FarFromBuildings(power->totalConsumption, counted.total, static_cast<double>(off.sum));
+    if (wrong && off.cells != 0) {
+        platform::LogStep("city: power needs corrected from %d to %d", power->totalConsumption, counted.total);
+        power->SetConsumption(std::move(counted));
+    }
+    const std::int64_t used = water->CountWaterDemand(), total = water->GetWaterDemand();
+    if (used != total && (known ? savedWater != static_cast<std::int32_t>(used)
+                                : FarFromBuildings(static_cast<double>(total), static_cast<double>(used), std::fabs(static_cast<double>(total - used))))) {
+        platform::LogStep("city: water needs corrected from %lld to %lld", static_cast<long long>(total), static_cast<long long>(used));
+        water->SetWaterDemand(used);
+    }
+}
+
+// Kit command `demandtotals`: every demand's totals beside what the lots in use and the links account for. Read-only.
+void NativeDemandTotalsReport() {
+    cSC4DemandSimulator* simulator = DemandSimulator();
+    if (!simulator) return;
+    const DemandCounted counted = simulator->Counted();
+    std::map<std::uint32_t, DemandCounted::Totals> links;
+    for (const auto& [link, share] : counted.links) {
+        const auto& [owner, type, target] = link;
+        if (type == kDemandPropLinkSum) continue;
+        const auto it = simulator->DemandsForTest().find(owner);
+        if (it == simulator->DemandsForTest().end() || !it->second) continue;
+        const double passed = double(share) * (type == kDemandPropLinkHi ? it->second->QueryDemandValue() : it->second->QuerySupplyValue());
+        (type == kDemandPropLinkLo ? links[target].supply : links[target].demand) += passed;
+    }
+    for (const auto& [owner, link] : simulator->LinksForTest())
+        std::printf("demandlink: %05x -> %05x %08x %g\n", owner, link.targetId, link.type, link.percent);
+    for (const auto& [id, demand] : simulator->DemandsForTest()) {
+        if (!demand) continue;
+        const auto b = counted.buildings.find(id);
+        const DemandCounted::Totals own = b == counted.buildings.end() ? DemandCounted::Totals{} : b->second;
+        std::printf("demandtotals: %05x supply %.1f buildings %.1f links %.1f | demand %.1f buildings %.1f links %.1f\n", id, demand->QuerySupplyValue(),
+                    own.supply, links[id].supply, demand->QueryDemandValue(), own.demand, links[id].demand);
+    }
+    if (cSC4PlumbingSimulator* water = NativePlumbingSimulator())
+        std::printf("watertotals: needs %lld buildings %lld\n", static_cast<long long>(water->GetWaterDemand()), static_cast<long long>(water->CountWaterDemand()));
+}
 
 void InstallDemandSimulatorHost() {
     static DemandHost host;

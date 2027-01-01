@@ -3405,7 +3405,7 @@ bool cSC43DRender::SaveBackingStore(int x, int y, int width, int height) {
     if (copyWidth < 1) return false;
     // A full-frame save always works; a partial one needs the buffer-region extension's partial writes.
     if (!partialWritesAllowed_ && (copyWidth != viewportWidth_ || copyHeight != viewportHeight_)) return false;
-    if (!mpBackingStoreExtension || !mpBackingStoreExtension->Exists()) return false;   // port: there may have been no room for it
+    if (!mpBackingStoreExtension || !mpBackingStoreExtension->Exists()) return false;   // Windows 0x007c2a3d, 0x007c2a41
     mpBackingStoreExtension->SaveFromFrame(sourceX, sourceY, copyWidth, copyHeight, destinationX, destinationY);
     return true;
 }

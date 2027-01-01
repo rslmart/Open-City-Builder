@@ -214,13 +214,11 @@ bool cRZVersion::GetSystemMemory(std::uint32_t& totalMB, std::uint32_t& availabl
         totalMB = 0x8000000;
         return false;
     }
-    // Match the legacy Windows call at 0x0089157c: each physical memory
-    // figure is capped at 2,047 MB before the game rounds up to 2,048 MB.
-    constexpr std::uint32_t kLegacyMaxMemoryMB = 2047;
-    physical = std::min<std::uint64_t>(physical, kLegacyMaxMemoryMB);
-    available = std::min(available, kLegacyMaxMemoryMB);
-    totalMB = ((static_cast<std::uint32_t>(physical) - 1U) | 3U) + 1U;
-    availableMB = ((available - 1U) | 3U) + 1U;
+    // The original's 32-bit program is told at most 2 GB (Windows 0x0089158d), and the graphics rules and the camera's model
+    // loading radius expect figures of that size.
+    constexpr std::uint32_t kMost = 2047;
+    totalMB = ((static_cast<std::uint32_t>(std::min<std::uint64_t>(physical, kMost)) - 1U) | 3U) + 1U;
+    availableMB = ((std::min(available, kMost) - 1U) | 3U) + 1U;
     return true;
 }
 

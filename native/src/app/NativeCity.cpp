@@ -198,13 +198,11 @@ struct CityHost final : sc4::ICityHost {
     std::uint32_t CreateCitySerialNumber() override { return sc4::SC4CreateCitySerialNumber(); }
     // The cheat code manager's block of the city file (cSC4City::Write / Read: GetCheatCodeSaveData, its size first, and
     // SetCheatCodeSaveData 0x009214db).
-    void ClearCheatCodeHistory() override {
-        if (cGZCheatCodeManager* cheats = native::GameCheatCodeManager()) cheats->ClearCheatCodeHistory();
-    }
     void SaveCheatCodeState(std::vector<char>& out) override {
         out.clear();
         cGZCheatCodeManager* cheats = native::GameCheatCodeManager();
         std::uint32_t size = 0;
+        if (cheats) cheats->ClearCheatCodeHistory();   // the codes typed are not kept in the city (Windows 0x0045ca27)
         if (!cheats || !cheats->GetCheatCodeSaveData(nullptr, size) || size == 0) return;
         out.resize(size);
         cheats->GetCheatCodeSaveData(out.data(), size);
@@ -243,9 +241,9 @@ struct CityHost final : sc4::ICityHost {
     void StopListeningToCheats(sc4::cSC4City* city) override {
         if (g_cityCheats.city != city) return;
         RemoveGameCheatListener(static_cast<cIGZMessageTarget2*>(&g_cityCheats), 0);
+        g_cityCheats.city = nullptr;
         UnregisterGameCheat(0xea73fcc2);
         UnregisterGameCheat(0xea73fcd8);
-        g_cityCheats.city = nullptr;
     }
     void RegisterCityCommands(sc4::cSC4City* city) override {
         g_cityCommands.city = city;
@@ -326,7 +324,9 @@ struct CityHost final : sc4::ICityHost {
     }
     // cSC4City::Init: a city that was not read from a file clears the cheat code history (cheat manager vslot 0x28,
     // 0x00921310: erases the history vector at +0x40).
-    void OnCityNotLoaded() override { ClearCheatCodeHistory(); }
+    void OnCityNotLoaded() override {
+        if (cGZCheatCodeManager* cheats = native::GameCheatCodeManager()) cheats->ClearCheatCodeHistory();
+    }
     // cSC4City::Init: SL::spSC4 vslot 0x9c GetNewCitySpecification(), +0x204 = the obliterated city's segment: a city made in
     // place of an obliterated one starts established.
     bool ShouldEstablishNewCity() override {
@@ -463,6 +463,8 @@ void InstallCityServices(cSC4App& app) {
     hooks.readLoadSaveVersion = [](cIGZPersistDBSegment* segment) { return sc4::SC4ReadAppLoadSaveVersion(segment); };
     sc4::g_packLargeCities = LoadAutoSaveSettings().smallerSaves;   // from here on Play Options sets it
     hooks.writeLoadSaveVersion = [](cIGZPersistDBSegment* segment) { return sc4::SC4WriteAppLoadSaveVersion(segment); };
+    hooks.writeOwnRecords = [](cIGZPersistDBSegment* segment) { NativeWriteDemandCounted(segment); };
+    hooks.readOwnRecords = [](cIGZPersistDBSegment* segment) { NativeReadDemandCounted(segment); };
     hooks.writeRegionalCity = [](cIGZPersistDBSegment* segment, cISC4RegionalCity* city) { return sc4::SC4WriteRegionalCity(segment, city); };
     // SaveCity's last step (i386 SaveCity: SL::spNeighborsSim vslot 0x50 GetAdjacentCities(list, true), then each city's
     // SC4WriteRegionalCity(path, city)): the neighbors' records, with the connection changes queued for them, go into their files.

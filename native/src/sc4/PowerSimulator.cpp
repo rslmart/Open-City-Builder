@@ -1,6 +1,7 @@
 #include "sc4/PowerSimulator.h"
 #include "platform/Unwired.h"
 
+#include <set>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -24,6 +25,7 @@ inline cRZRect ToRect(const PowerRect& r) { cRZRect out; out.left = r.left; out.
 // the original's float -> unsigned conversion (negative and NaN go to 0)
 inline std::uint32_t ToUnsigned(float v) { return v > 0.0f ? static_cast<std::uint32_t>(v) : 0u; }
 
+constexpr std::uint32_t kNeighborDealIid = 0x0773fef1;
 constexpr std::uint32_t kPlantCostPerPower = 0xc910b4ce;     // plant exemplar: generation cost per unit produced
 constexpr std::uint32_t kPlantBaseExpense = 0x2a58d350;      // the plant's budget item expense
 constexpr std::uint32_t kPlantExpenseByWear = 0x0911e2e7;    // curve: wear -> expense factor
@@ -240,13 +242,13 @@ bool cSC4PowerSimulator::DoMessage(cIGZMessage2* message) {
         if (standard->GetData1() != 0) break;
         cIGZUnknown* object = standard->GetIGZUnknown();
         void* raw = nullptr;
-        if (!object || !object->QueryInterface(kGZIID_cISC4NeighborDeal, &raw) || !raw) break;
+        if (!object || !object->QueryInterface(kNeighborDealIid, &raw) || !raw) break;
         auto* deal = static_cast<cISC4NeighborDeal*>(raw);
-        if (deal->GetType() == kPowerDealExport || deal->GetType() == kPowerDealImport) {
+        if (deal->GetType() == kPowerDealExport || deal->GetType() == kPowerDealImport) {   // a power deal changed: the next pass starts at once
             state_ = 4;
             refresh_ = true;
         }
-        deal->Release();
+        static_cast<cIGZUnknown*>(raw)->Release();
         break;
     }
     default: break;
@@ -942,6 +944,45 @@ void cSC4PowerSimulator::DoOccupantInserted(cISC4Occupant* occupant) {
     if (std::uint32_t(powerType) < std::uint32_t(kPowerTypes)) ++plantCountByType[std::size_t(powerType)];
     refresh_ = true;
     host_->AddPlantToBudget(occupant);
+}
+
+// The same sums as DoOccupantInserted makes, over every building that stands.
+cSC4PowerSimulator::Consumption cSC4PowerSimulator::CountConsumption() {
+    Consumption out;
+    const int cellsX = host_->CityCellsX(), cellsZ = host_->CityCellsZ();
+    out.map.assign(std::size_t(cellsX), std::vector<std::int16_t>(std::size_t(cellsZ), 0));
+    std::vector<cISC4Occupant*> occupants;
+    host_->OccupantsInRect(PowerRect{0, 0, cellsX - 1, cellsZ - 1}, occupants);
+    std::set<cISC4Occupant*> seen;
+    for (cISC4Occupant* occupant : occupants) {
+        if (!occupant || occupant->GetType() != kPowerOccupantBuilding || !seen.insert(occupant).second) continue;
+        std::uint32_t consumed = 0, maxProduced = 0;
+        cSCPropertyHelp::GetPropertyValue(occupant->AsPropertyHolder(), kPowerConsumed, consumed);
+        cSCPropertyHelp::GetPropertyValue(occupant->AsPropertyHolder(), kPowerPlantMaxProduced, maxProduced);
+        if (consumed == 0 || maxProduced >= consumed) continue;
+        float lo[3], hi[3];
+        occupant->GetBoundingBox(lo, hi);
+        int cx = 0, cz = 0;
+        PositionToCell((lo[0] + hi[0]) * 0.5f, (lo[2] + hi[2]) * 0.5f, cx, cz);
+        if (std::size_t(cx) < out.map.size() && std::size_t(cz) < out.map[std::size_t(cx)].size())
+            out.map[std::size_t(cx)][std::size_t(cz)] = std::int16_t(out.map[std::size_t(cx)][std::size_t(cz)] + std::int16_t(consumed));
+        out.total += std::int32_t(consumed);
+    }
+    return out;
+}
+
+cSC4PowerSimulator::ConsumptionDifference cSC4PowerSimulator::CompareConsumption(const Consumption& counted) const {
+    ConsumptionDifference out;
+    out.total = totalConsumption - counted.total;
+    for (std::size_t x = 0; x < counted.map.size(); ++x)
+        for (std::size_t z = 0; z < counted.map[x].size(); ++z) {
+            const int saved = x < consumptionMap_.size() && z < consumptionMap_[x].size() ? consumptionMap_[x][z] : 0;
+            if (saved == counted.map[x][z]) continue;
+            ++out.cells;
+            out.sum += std::abs(saved - counted.map[x][z]);
+            if (saved < 0) out.negative = true;
+        }
+    return out;
 }
 
 // @ i386 0x00185bba. The removed occupant's cells (with the neighbourhood) are wired again from what is left at the next pass; a

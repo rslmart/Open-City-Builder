@@ -167,20 +167,14 @@ struct FakeLocalGrid final : IPlaceLotLocalGrid {
     void Release() override {}
 };
 
-struct FakeTerrainQuery final : IPlaceLotTerrainQuery {
-    bool water = false;
-    int calls = 0;
-    bool IsWater(float, float) override { ++calls; return water; }
-};
-
 struct FakeTerrain final : IPlaceLotTerrain {
     float cell = 16.0f;
     int cellCountX = 64, cellCountZ = 64;
-    FakeTerrainQuery query;
+    bool gridShown = false;
     float CellSize() override { return cell; }
     int CellCountX() override { return cellCountX; }
     int CellCountZ() override { return cellCountZ; }
-    IPlaceLotTerrainQuery* Query() override { return &query; }
+    bool GridShown() override { return gridShown; }
 };
 
 struct FakeNetworkCell final : IPlaceLotNetworkCell {

@@ -609,10 +609,9 @@ public:
         out = double(item->GetFullExpenses());
         return true;
     }
-    // Windows 1.1.641 power slots 0x30 GetMonthlyProduction and 0x2c GetMonthlyRequirement (all registered consumers).
-    // Plumbing: GetWaterProductionCapacity and GetWaterDemand.
+    // power i386 0x38 GetMonthlyProduction / 0x34 (Windows 0x2c) the need of every consumer; plumbing 0x40 GetWaterProductionCapacity / GetWaterDemand
     int PowerCapacity() override { auto* p = Part<sc4::cSC4PowerSimulator>(sc4::CityComponent::PowerSimulator); return p ? int(p->GetMonthlyProduction()) : 0; }
-    int PowerDemand() override { auto* p = Part<sc4::cSC4PowerSimulator>(sc4::CityComponent::PowerSimulator); return p ? int(p->GetMonthlyRequirement()) : 0; }
+    int PowerDemand() override { auto* p = Part<sc4::cSC4PowerSimulator>(sc4::CityComponent::PowerSimulator); return p ? int(p->GetPowerRequirement()) : 0; }
     int WaterCapacity() override { auto* p = Part<sc4::cSC4PlumbingSimulator>(sc4::CityComponent::PlumbingSimulator); return p ? int(p->GetWaterProductionCapacity()) : 0; }
     int WaterDemand() override { auto* p = Part<sc4::cSC4PlumbingSimulator>(sc4::CityComponent::PlumbingSimulator); return p ? int(p->GetWaterDemand()) : 0; }
     // the landfill developer's GetLandfillUsage (used, capacity): the deal pass reads capacity - used as the free space
@@ -816,7 +815,9 @@ public:
     }
     void* CurrentCity() override { return NativeCurrentRegionalCity(); }
     double CurrentCityFunds() override { sc4::cSC4BudgetSimulator* b = Budget(); return b ? double(b->GetTotalFunds()) : 0.0; }
-    // Windows 0x006cf5c0: SetAmount sends status 0 immediately. UpdateCost and SetFlags post the same status.
+    // sReportDealStatus<cSC4NeighborDeal>(post, status, deal) (Windows 0x006cf5c0): 0xea418d8f with data1 = status, 0 from all
+    // three setters, and the deal as its object. SetAmount (0x006cf960) sends it at once; UpdateCost (0x006cf9c0) and
+    // SetFlags (0x006cfa50) post it.
     void ReportDealStatus(bool post, sc4::cSC4NeighborDeal* deal) override {
         if (!SL::spMS2) return;
         auto* message = new cRZMessage2Standard();

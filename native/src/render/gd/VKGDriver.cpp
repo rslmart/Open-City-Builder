@@ -429,6 +429,7 @@ struct cVKGDriver::Impl {
         Impl* m;
         Image color, depth;
         std::uint32_t w = 0, h = 0;
+        std::uint32_t wantedW = 0, wantedH = 0;   // the size last asked for, kept when there was no memory for it
         explicit Store(Impl* impl) : m(impl) {}
         bool Create(std::uint32_t width, std::uint32_t height) override {
             if (width == 0 || height == 0 || m->gone) return false;
@@ -436,8 +437,8 @@ struct cVKGDriver::Impl {
         }
         bool CreatePixels(std::uint32_t width, std::uint32_t height) {
             Destroy();
-            w = width;
-            h = height;
+            w = wantedW = width;
+            h = wantedH = height;
             const VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
             // the sample counts a device offers are given for attachments
             const VkImageUsageFlags colorUse = m->sceneSamples != VK_SAMPLE_COUNT_1_BIT ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0;
@@ -2015,8 +2016,6 @@ bool cVKGDriver::ApplyAntiAliasing() {
     const VkSampleCountFlagBits wanted = m.UsableSamples(CurrentAntiAliasing());
     if (wanted == m.sceneSamples) return false;
     m.FinishAll();
-    const bool store = m.store.Exists();
-    const std::uint32_t storeWidth = m.store.w, storeHeight = m.store.h;
     m.store.Destroy();
     m.FinishAll();   // the store's images go now
     for (auto it = m.pipelines.begin(); it != m.pipelines.end();) {
@@ -2029,7 +2028,7 @@ bool cVKGDriver::ApplyAntiAliasing() {
     m.fx.failed = false;
     m.sceneSamples = wanted;
     m.MakeScene();
-    if (store) m.store.CreatePixels(storeWidth, storeHeight);
+    if (m.store.wantedW) m.store.CreatePixels(m.store.wantedW, m.store.wantedH);   // also one that could not be made before
     return true;
 }
 std::uint32_t cVKGDriver::PixelWidth() const { return impl_->pixelWidth; }

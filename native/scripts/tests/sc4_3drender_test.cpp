@@ -4108,6 +4108,16 @@ int main() {
         CHECK(render->BackingStoreValid());
         CHECK(store.saves == savesBeforeFrame + 1);
 
+        // Without a store (no memory for it) every frame is drawn whole: nothing counts as saved and nothing is restored.
+        store.exists = false;
+        render->ForceFullRedraw();
+        const int savesWithout = store.saves, restoresWithout = store.restores;
+        for (int frame = 0; frame < 2; ++frame) { render->Draw(); CHECK(!render->BackingStoreValid()); }
+        CHECK(store.saves == savesWithout && store.restores == restoresWithout);
+        store.exists = true;
+        render->Draw();
+        CHECK(render->BackingStoreValid());
+
         // One dirty rectangle with a model: ProcessDirtyRectangleQueue draws that model once and saves its rectangle.
         FakeModel model;
         model.drawResult = 1;

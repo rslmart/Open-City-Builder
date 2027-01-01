@@ -488,7 +488,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          kCity, {}, {}, nullptr, true},
         {"industryjobs", "Industry Jobs Multiplier",
          "Industrial buildings offer more jobs, and use power and water and pay taxes in proportion, so an industrial city "
-         "balances as before (Jobs Doubler by Bones1, x2). Bulldoze and rebuild existing industry to use it. Realistic City's "
+         "balances as before (Jobs Doubler by Bones1, x2). Existing industry changes too, the next time you open the city. Realistic City's "
          "slider above 0% takes its place.",
          kCity, MakeAmount("Jobs per building", "x%.1f", 1.5, 4, 0.5, 2, 1, 2, 10), IndustryJobs(), nullptr, false, true},
         {"industrypollution", "Industry Pollution Grows with Jobs",

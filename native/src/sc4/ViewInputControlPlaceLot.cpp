@@ -402,11 +402,8 @@ void cSC4ViewInputControlPlaceLot::SetVisualUserFeedback(bool valid, bool second
 
     if (localGrid_) {
         localGrid_->SetPosition(position);
-        bool water = false;
-        if (IPlaceLotTerrain* terrain = Terrain()) {
-            if (IPlaceLotTerrainQuery* query = terrain->Query()) water = query->IsWater(position.x, position.z);
-        }
-        localGrid_->ShowEffect(!water);
+        IPlaceLotTerrain* terrain = Terrain();
+        localGrid_->ShowEffect(!(terrain && terrain->GridShown()));   // not on top of the whole map's grid
     }
 
     // 1. The coverage ring (created by Init from the "PlopMode_*_Inactive" name).
@@ -1417,11 +1414,8 @@ bool cSC4ViewInputControlPlaceLot::DoMessage(cIGZMessage2* message) {
     bool recalcCoverage = false;
     if (type == 0x277a9364) {
         if (localGrid_) {
-            bool water = false;
-            if (IPlaceLotTerrain* terrain = Terrain()) {
-                if (IPlaceLotTerrainQuery* query = terrain->Query()) water = query->IsWater(previewX_, previewZ_);
-            }
-            localGrid_->ShowEffect(!water);
+            IPlaceLotTerrain* terrain = Terrain();
+            localGrid_->ShowEffect(!(terrain && terrain->GridShown()));
         }
         return false;
     }

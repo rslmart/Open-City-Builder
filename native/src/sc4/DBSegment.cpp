@@ -755,8 +755,8 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                                 result = false;
                                 break;
                             }
-                            // As the original (Windows 0x005d3c10): each object's checksum test sets the result, so a class that
-                            // failed refuses the city only when no good object follows it. A packed save keeps every failure.
+                            // as in the original (Windows 0x005d3c10), a good object clears an earlier class's failure: the city opens without what was
+                            // lost. A packed save keeps every failure.
                             if (!packs) result = true;
                             std::uint64_t id = 0;
                             if (!SaveVersionHasWideIds(version)) {
@@ -820,8 +820,7 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                         platform::PerfNote("city: load: class %08x: %u objects, %u bytes, %.1f ms (open %.1f ms)", classId, info.expected, classBytes,
                                            platform::PerfNowMs() - classStart, classOpened - classStart);
                 }
-                // (port) the session log names the classes that lost objects: the city may open without them
-                if (info.expected != made) platform::LogStep("city: class %08x lost objects: expected %u, created %u", classId, info.expected, made);
+                if (info.expected != made) platform::LogStep("city: %u of %u objects of class %08x could not be loaded", info.expected - made, info.expected, classId);
                 segment_->SetPercentageCompletion(static_cast<float>(index) * 100.0f / classTotal);
                 ++index;
             }

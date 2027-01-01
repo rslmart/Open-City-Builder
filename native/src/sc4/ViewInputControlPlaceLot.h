@@ -193,18 +193,13 @@ public:
 };
 
 // cISC4Terrain as the tool uses it (SL::spTerrain).
-class IPlaceLotTerrainQuery {
-public:
-    virtual ~IPlaceLotTerrainQuery() = default;
-    virtual bool IsWater(float x, float z) = 0;          // terrain vslot 0x210 -> query object 0xa0
-};
 class IPlaceLotTerrain {
 public:
     virtual ~IPlaceLotTerrain() = default;
     virtual float CellSize() = 0;                        // vslot 0x30
     virtual int CellCountX() = 0;                        // vslot 0x38
     virtual int CellCountZ() = 0;                        // vslot 0x40
-    virtual IPlaceLotTerrainQuery* Query() = 0;          // vslot 0x210
+    virtual bool GridShown() = 0;                        // vslot 0x210 (Windows 0x108), the terrain view: its display-grid switch
 };
 
 // One cell of the traffic network map: cISC4NetworkOccupant's flags. city vslot 0x140 and

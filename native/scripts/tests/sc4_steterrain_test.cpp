@@ -1,5 +1,3 @@
-#include "app/NativeZoneWater.h"
-
 // cSTETerrain parts 2, 3 and 4: COM identity, the message posts, the display/accumulation state, the vertex
 // editing helpers, the mark/rect/span helpers, the temporary water-level copies, the brush tuning
 // queries, the lighting row walk, the edge-altitude subfiles and the stream Read/Write wrapper; then the
@@ -949,10 +947,6 @@ int main() {
     t.RecomputeWaterLevel({0, 0, 8, 6});
     TestReadWhilePreparingAborts("cSTETerrain::GetAltitudeAtVertex", [&] { t.GetAltitudeAtVertex(1, 1); });
     TestReadWhilePreparingAborts("cSTETerrain::AltitudeRevision", [&] { t.AltitudeRevision(); });
-
-    // Cell (1, 4) has exactly one wet corner and (2, 5) is dry.
-    CHECK(native::ZoneCellHasWater(&t, 1, 4));
-    CHECK(!native::ZoneCellHasWater(&t, 2, 5));
 
     // --------------------------------------------------------------------- display + messages
     CHECK(t.GetWaterSurfaceDisplayState());

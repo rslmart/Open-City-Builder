@@ -123,6 +123,19 @@ struct FakeHost final : IDemandSimulatorHost {
         building = lot->occupant.holder;
         return true;
     }
+    int buildingsInUse = 0;   // lots of building type 0x50
+    void LotsInUse(const std::function<void(std::uint32_t, std::uint32_t, cISCPropertyHolder*)>& each) override {
+        for (int i = 0; i < buildingsInUse; ++i) each(0x50, 1, nullptr);
+        if (standing)
+            for (const auto& [type, wealth] : *standing) each(type, wealth, LoadExemplar(buildingKeys[type]));
+    }
+    const std::vector<std::pair<std::uint32_t, std::uint32_t>>* standing = nullptr;   // a ModCity's lots
+    bool keepsRecord = false;                  // its file has the record of the figures too
+    const DemandCounted* record = nullptr;     // the loaded file's
+    bool SavedCounted(DemandCounted& out) override {
+        if (record) out = *record;
+        return record != nullptr;
+    }
     std::map<cGZPersistResourceKey, std::unique_ptr<Exemplar>, cGZPersistResourceKeyOrder> exemplars;
     std::map<std::uint32_t, cGZPersistResourceKey> buildingKeys;
     std::vector<std::uint32_t> buildingTypes;
@@ -325,13 +338,25 @@ struct ModCity {
         host.counted = olderBuild ? decltype(buildings){} : buildings;   // an older build takes no share off
         PortMemoryOStream out;
         CHECK(sim->Write(out));
+        hasRecord = false;
+        if (host.keepsRecord && !olderBuild) KeepRecord();
         return {out.bytes().begin(), out.bytes().end()};
+    }
+    void KeepRecord() {
+        host.standing = &buildings;
+        hasRecord = cSC4DemandSimulator::ReadCountedRecord(sim->CountedRecord(), record);
+        CHECK(hasRecord);
+        host.standing = nullptr;
     }
     void Load(const std::vector<unsigned char>& bytes, const ModCity& saved) {
         host.counted = buildings = saved.buildings;
         PortMemoryIStream in(bytes.data(), bytes.size());
         CHECK(sim->Read(in));
+        host.standing = &buildings;
+        host.record = saved.hasRecord ? &saved.record : nullptr;
         CHECK(sim->Init());
+        host.standing = nullptr;
+        host.record = nullptr;
     }
     void CheckSame(const ModCity& control) const {
         for (cSC4DemandSimulator* each : {sim, control.sim}) each->DoDemandIndexLinks();
@@ -343,6 +368,8 @@ struct ModCity {
     FakeHost& host;
     cSC4DemandSimulator* sim;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> buildings;
+    DemandCounted record;
+    bool hasRecord = false;
 };
 
 // The slider "People and jobs" (mod "realistic"): a home built for 100 holds 35 and a plant built for 100 offers 140. The rate a city
@@ -350,9 +377,10 @@ struct ModCity {
 // changes passes on the percent of the day, whichever percent the save was made with.
 constexpr std::uint32_t kHome = 0x56, kPlant = 0x57, kWorkersAsked = 0x90003;
 
-void CheckShippedNumbers() {
+void CheckShippedNumbers(bool keepsRecord) {
     cSC4DemandSimulator::ResetStaticStateForTest();
     FakeHost host;
+    host.keepsRecord = keepsRecord;
     SetDemandSimulatorHost(&host);
     cSCPropertyHelp::SetPropertyValue(&host.MakeExemplar(Key(kDemandTuningType, kDemandTuningGroup, kDemandTuningInstance)).holder, kDemandTunePropTaxCurve,
                                       std::vector<float>{0.0f, 0.0f, 1000.0f, 10.0f});   // a hundredth of the size
@@ -433,9 +461,11 @@ void CheckListedTwice() {
     SetDemandSimulatorHost(nullptr);
 }
 
-void CheckModSwitches() {
+// Without the record of the figures (older builds' files) and with it.
+void CheckModSwitches(bool keepsRecord) {
     cSC4DemandSimulator::ResetStaticStateForTest();
     FakeHost host;
+    host.keepsRecord = keepsRecord;
     SetDemandSimulatorHost(&host);
     for (std::uint32_t id : {0x4100u, 0x90003u, 0x2010u, 0x4c00u, 0x90005u}) AddDemandExemplar(host, id);
     cSCPropertyHelp::SetPropertyValue(&host.MakeExemplar(Key(0x6534284a, 1, 0x4100)).holder, kDemandPropLinkSupply,
@@ -479,8 +509,19 @@ void CheckModSwitches() {
         loaded.Load(saved, city);
         CHECK(loaded.sim->ModShareWasTakenOff() == (from != 1));
         build(control);
+        if (from == to && from == 1) CHECK(loaded.sim->CorrectedTotals() == 0);
         loaded.CheckSame(control);
         if (from == to) CHECK(loaded.Save() == saved);
+        if (keepsRecord) {   // as upstream's game saves it: the mods' share is in the totals and in the record
+            setStrength(from);
+            ModCity upstreams(host), opened(host);
+            build(upstreams);
+            const std::vector<unsigned char> bytes = upstreams.Save(true);
+            upstreams.KeepRecord();
+            setStrength(to);
+            opened.Load(bytes, upstreams);
+            opened.CheckSame(control);
+        }
         // on the day of the load two are demolished and one rebuilt, and the city is saved before that day's changes are counted
         for (ModCity* each : {&loaded, &control})
             for (std::uint32_t type : {kFactory, kSchool, kPort})
@@ -578,8 +619,106 @@ void CheckModSwitches() {
 
 }  // namespace
 
+// A mod changes a factory's jobs, or the share a link passes on, between two sessions: the totals follow.
+void TestChangedFigures() {
+    cSC4DemandSimulator::ResetStaticStateForTest();
+    FakeHost host;
+    SetDemandSimulatorHost(&host);
+    for (std::uint32_t id : {0x4200u, 0x4201u, 0x2010u, 0x24200u, 0x24000u}) AddDemandExemplar(host, id);
+    const auto setShare = [&](std::uint32_t percent) {
+        cSCPropertyHelp::SetPropertyValue(&host.MakeExemplar(Key(0x6534284a, 1, 0x4200)).holder, kDemandPropLinkSupply,
+                                          std::vector<std::uint32_t>{0x2010, percent});
+    };
+    setShare(50);
+    cSCPropertyHelp::SetPropertyValue(&host.MakeExemplar(Key(0x6534284a, 1, 0x24000)).holder, kDemandPropLinkSum, std::vector<std::uint32_t>{0x4200});
+    DemandBuildingProfile factory;
+    factory.purpose = 6;
+    factory.capacities.push_back({{0x4200, 40}});
+    host.profiles[0x50] = &factory;
+    const auto jobs = [&](std::uint16_t count) { factory.capacities[0][0x4200] = count; };
+
+    auto* city = new cSC4DemandSimulator();
+    city->AddRef();
+    CHECK(city->Init());
+    const auto total = [&] { return city->GetDemand(0x4200, 0)->QuerySupplyValue(); };
+    const auto workers = [&] { return city->GetDemand(0x2010, 0)->QueryDemandValue(); };
+    const auto sum = [&] { return city->GetDemand(0x24000, 0)->QuerySupplyValue(); };
+    const auto factories = [&](int change) {   // built (1) or bulldozed (-1)
+        host.buildingsInUse += change;
+        city->UpdateCapacity(0x50, 1, change > 0);
+        city->DoDemandIndexLinks();
+    };
+    DemandCounted saved;
+    const auto save = [&] { CHECK(cSC4DemandSimulator::ReadCountedRecord(city->CountedRecord(), saved)); };
+    factories(1);
+    CHECK_NEAR(total(), 40.0);
+    CHECK_NEAR(workers(), 20.0);
+    save();
+    CHECK(city->CorrectTotals(saved) == 0);      // nothing changed: nothing moves
+    CHECK(city->CorrectIndustryTotals() == 0);
+
+    jobs(80);                                    // the multiplier at x2
+    CHECK(city->CorrectTotals(saved) == 1);
+    CHECK_NEAR(total(), 80.0);
+    CHECK_NEAR(workers(), 40.0);
+    CHECK_NEAR(sum(), 80.0);
+    factories(-1);
+    CHECK_NEAR(total(), 0.0);
+    CHECK_NEAR(workers(), 0.0);
+    factories(1);
+    factories(1);
+    CHECK_NEAR(total(), 160.0);
+    save();
+    jobs(40);                                    // and off again
+    CHECK(city->CorrectTotals(saved) == 1);
+    CHECK_NEAR(total(), 80.0);
+    CHECK_NEAR(workers(), 40.0);
+
+    // a link's share: the demand it fed follows
+    save();
+    for (auto& [link, share] : saved.links) if (std::get<1>(link) == kDemandPropLinkSupply) share = 0.25f;   // as if the city was saved with 25%
+    CHECK(city->CorrectTotals(saved) == 1);
+    CHECK_NEAR(workers(), 60.0);
+    // a sum that took the place of a share: the total was the same before, so it stays
+    save();
+    saved.links.erase({0x24000, kDemandPropLinkSum, 0x4200});
+    saved.links[{0x4200, kDemandPropLinkLo, 0x24000}] = 1.0f;
+    CHECK(city->CorrectTotals(saved) == 0);
+    CHECK_NEAR(sum(), 80.0);
+
+    // a city without the record, damaged earlier: far from the buildings' jobs, or below zero
+    city->GetDemand(0x4200, 0)->SetSupplyValue(70.0f);
+    CHECK(city->CorrectIndustryTotals() == 0);   // a few jobs of drift are the city's own
+    city->GetDemand(0x4200, 0)->SetSupplyValue(20.0f);
+    CHECK(city->CorrectIndustryTotals() == 1);
+    CHECK_NEAR(total(), 80.0);
+    host.buildingsInUse = 0;
+    city->GetDemand(0x4200, 0)->SetSupplyValue(-10.0f);
+    CHECK(city->CorrectIndustryTotals() == 1);
+    CHECK_NEAR(total(), 0.0);
+
+    // a damaged record is refused whole
+    host.buildingsInUse = 1;
+    const std::vector<std::uint32_t> good = city->CountedRecord();
+    for (std::size_t length = 0; length < good.size(); ++length)
+        CHECK(!cSC4DemandSimulator::ReadCountedRecord({good.begin(), good.begin() + static_cast<std::ptrdiff_t>(length)}, saved));
+    std::vector<std::uint32_t> bad = good;
+    bad[0] = 2;
+    CHECK(!cSC4DemandSimulator::ReadCountedRecord(bad, saved));
+    bad = good;
+    bad[1] = 0xffffffffu;
+    CHECK(!cSC4DemandSimulator::ReadCountedRecord(bad, saved));
+    bad = good;
+    bad[3] = 0x7fc00000u;   // not a number
+    CHECK(!cSC4DemandSimulator::ReadCountedRecord(bad, saved));
+    CHECK(city->Shutdown());
+    city->Release();
+    SetDemandSimulatorHost(nullptr);
+}
+
 int main() {
     setenv("SC4_FIXEDSTEP", "1", 1);   // the slices below end at an exact step: the clock is read at every one (platform/SimClock.h SliceSteps)
+    TestChangedFigures();
     cSC4DemandSimulator::ResetStaticStateForTest();
 
     FakeHost host;
@@ -1114,8 +1253,8 @@ int main() {
     lotMessage->Release();
     sim->Release();
     SetDemandSimulatorHost(nullptr);
-    CheckModSwitches();
-    CheckShippedNumbers();
+    for (bool record : {false, true}) CheckModSwitches(record);
+    for (bool record : {false, true}) CheckShippedNumbers(record);
     CheckListedTwice();
     std::printf(failures ? "FAILED (%d)\n" : "OK\n", failures);
     return failures != 0;

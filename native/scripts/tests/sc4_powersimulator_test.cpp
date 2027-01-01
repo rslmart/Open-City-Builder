@@ -4,13 +4,13 @@
 #include <cstdio>
 #include <map>
 #include <set>
+#include <memory>
 #include <vector>
 
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
-#include "sc4/NeighborDeal.h"
 #include "sc4/Occupant.h"
-#include "sc4/PlumbingSimulator.h"
+#include "sc4/NeighborDeal.h"
 #include "sc4/PowerSimulator.h"
 #include "sc4/SCProperty.h"
 #include "sc4/SCPropertyHelp.h"
@@ -41,7 +41,8 @@ struct Building final : cISC4Occupant {
     bool Shutdown() override { return true; }
     bool IsInitialized() const override { return true; }
     cISCPropertyHolder* AsPropertyHolder() override { return &properties; }
-    std::uint32_t GetType() const override { return kPowerOccupantBuilding; }
+    std::uint32_t type = kPowerOccupantBuilding;
+    std::uint32_t GetType() const override { return type; }
     void GetPosition(float* xyz) override {
         xyz[0] = (float(cells.x0) + float(cells.x1 + 1)) * 8.0f;
         xyz[1] = 0;
@@ -97,7 +98,12 @@ public:
             if (c.x1 >= rect.left && c.x0 <= rect.right && c.z1 >= rect.top && c.z0 <= rect.bottom) out.push_back(occupant);
         }
     }
-    bool WireCell(cISC4Occupant*, int&, int&) override { return false; }
+    bool WireCell(cISC4Occupant* o, int& x, int& z) override {
+        if (o->GetType() != kPowerOccupantPylon) return false;
+        x = static_cast<Building*>(o)->cells.x0;
+        z = static_cast<Building*>(o)->cells.z0;
+        return true;
+    }
     // DoTerrainHeightsChanged: a Building listed in `poles` is a pole at its first cell; in `lines` a line joining the two poles
     std::vector<cISC4Occupant*> poles, broken;
     std::map<cISC4Occupant*, std::pair<Building*, Building*>> lines;
@@ -211,6 +217,19 @@ int main() {
     for (cISC4Occupant* occupant : host.occupants) power->DoOccupantInserted(occupant);
     CHECK(power->Plants().size() == 1 && power->GetPowerPlantCount() == 1 && power->GetPowerPlantCount(1) == 1);
     CHECK(power->consumers == 2 && power->totalConsumption == 15);
+    {   // what stands adds up to the same, cell by cell; a total that went wrong is put back
+        auto counted = power->CountConsumption();
+        auto off = power->CompareConsumption(counted);
+        CHECK(counted.total == 15 && off.cells == 0 && off.total == 0 && !off.negative);
+        auto wrong = counted;
+        for (auto& column : wrong.map) for (auto& cell : column) cell = std::int16_t(-cell);
+        wrong.total = 0;
+        power->SetConsumption(wrong);
+        off = power->CompareConsumption(counted);
+        CHECK(off.cells == 2 && off.total == -15 && off.sum == 30 && off.negative);
+        power->SetConsumption(counted);
+        CHECK(power->totalConsumption == 15 && power->CompareConsumption(counted).cells == 0);
+    }
     CHECK(power->IsWired(0, 0) && power->IsWired(6, 6) && !power->IsWired(7, 7) && power->IsWired(38, 42));   // radius 2
 
     power->DoIdle();                                    // not established yet: nothing happens
@@ -226,29 +245,7 @@ int main() {
     CHECK(power->GetPoweredConsumerCount() == 1 && power->GetUnpoweredConsumerCount() == 1);
     // the plant supplies 100 * 1.1 units; the grid used 10 of them, and the plant reports its share of what was used
     CHECK(power->GetMonthlyProduction() == 100 && power->GetMonthlyConsumption() == 10 && power->GetMonthlyDemand() == 10);
-    // The disconnected consumer still counts toward the requirement used for neighbor deals.
-    CHECK(power->GetMonthlyRequirement() == 15);
 
-    {
-        cRZMessage2Standard report;
-        report.SetType(kMsgPowerDealsChanged);
-        report.SetData1(0);
-        CHECK(power->DoMessage(&report) && !power->RefreshRequested());
-        RunPass(*power);
-
-        auto* deal = new cSC4NeighborDeal();
-        report.SetIGZUnknown(static_cast<cISC4NeighborDeal*>(deal));
-        deal->SetType(kWaterDealImport);
-        CHECK(power->DoMessage(&report) && !power->RefreshRequested());
-        RunPass(*power);
-
-        deal->SetType(kPowerDealImport);
-        report.SetData1(1);
-        CHECK(power->DoMessage(&report) && !power->RefreshRequested());
-        report.SetData1(0);
-        CHECK(power->DoMessage(&report) && power->RefreshRequested());
-        RunPass(*power);
-    }
     std::int32_t current = -1;
     cSCPropertyHelp::GetPropertyValue(&plant.properties, kPowerPlantCurrentProduced, current);
     CHECK(current == 10);
@@ -292,6 +289,64 @@ int main() {
         if (mostWorn) mostWorn->Release();
         CHECK(plant.refs == before);
         host.explicitFunding = false;
+    }
+
+    {   // a changed deal starts the next pass at once when it is for power, and does nothing when it is for water
+        auto* deal = new cSC4NeighborDeal();
+        deal->AddRef();
+        auto send = [&](std::uint32_t dealType, std::uint32_t status) {
+            deal->SetType(dealType);
+            auto* changed = new cRZMessage2Standard();
+            changed->AddRef();
+            changed->SetType(kMsgPowerDealsChanged);
+            changed->SetData1(status);
+            changed->SetIGZUnknown(static_cast<cIGZUnknown*>(static_cast<cISC4NeighborDeal*>(deal)));
+            power->DoMessage(changed);
+            changed->Release();
+        };
+        RunPass(*power);
+        CHECK(!power->RefreshRequested());
+        send(0x4773ffe2, 0);
+        send(kPowerDealImport, 7);
+        CHECK(!power->RefreshRequested());
+        send(kPowerDealImport, 0);
+        CHECK(power->RefreshRequested());
+        RunPass(*power);
+        send(kPowerDealExport, 0);
+        CHECK(power->RefreshRequested());
+        RunPass(*power);
+        deal->Release();
+    }
+    CHECK(power->GetPowerRequirement() == std::uint32_t(power->totalConsumption) && power->GetPowerRequirement() > power->GetMonthlyDemand());
+
+    for (int cells : {256, 512}) {   // a line that turns at every cell reaches from corner to corner, in the largest city too
+        Host wide;
+        wide.cells = cells;
+        auto* large = new cSC4PowerSimulator(&wide, &random);
+        large->AddRef();
+        CHECK(large->Init());
+        const int last = cells - 10;
+        Building source(4, 4, 5, 5), user(last + 1, last + 1, last + 1, last + 1);
+        MakePlant(source, 1000);
+        MakeConsumer(user, 10);
+        std::vector<std::unique_ptr<Building>> line;
+        for (int i = 6; i <= last; ++i)
+            for (int x : {i, i + 1}) {
+                line.push_back(std::make_unique<Building>(x, i, x, i));
+                line.back()->type = kPowerOccupantPylon;
+            }
+        wide.occupants = {&source, &user};
+        for (auto& wire : line) wide.occupants.push_back(wire.get());
+        for (cISC4Occupant* occupant : wide.occupants) large->DoOccupantInserted(occupant);
+        auto* ready = new cRZMessage2Standard();
+        ready->AddRef();
+        ready->SetType(kMsgPowerCityEstablished);
+        large->DoMessage(ready);
+        ready->Release();
+        RunPass(*large);
+        CHECK(large->IsPowered(user.cells.x0, user.cells.z0));
+        large->Shutdown();
+        large->Release();
     }
 
     // the plant goes: its cells are rewired from what is left and the next pass powers nothing

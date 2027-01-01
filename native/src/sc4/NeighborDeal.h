@@ -35,7 +35,7 @@ public:
     virtual bool CityEntryAtCell(int x, int y, void*& city) = 0;              // regional manager vslot 0x58
     virtual void* CurrentCity() = 0;                                          // SL::spSC4 vslot 0x120
     virtual double CurrentCityFunds() = 0;                                    // city vslot 0x190
-    virtual void ReportDealStatus(bool post, cSC4NeighborDeal* deal) = 0; // sReportDealStatus<cSC4NeighborDeal>
+    virtual void ReportDealStatus(bool post, cSC4NeighborDeal* deal) = 0;    // sReportDealStatus<cSC4NeighborDeal>: posted, or sent at once
     // SL::spSC4 vslot 0x120 then cISC4RegionalCity vslot 0x190 (GetBudget), used by UpdateState. Defaulted so the
     // existing fakes keep compiling; the real host overrides it.
     virtual double CurrentRegionalCityBudget() { return 0.0; }

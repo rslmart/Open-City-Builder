@@ -3,7 +3,6 @@
 #include <unistd.h>
 #include <vector>
 
-#include "gz/CheatCodeManager.h"
 #include "gz/cIGZInitShutdown.h"
 #include "rz/cRZString.h"
 #include "sc4/AutoRecord.h"
@@ -63,16 +62,8 @@ public:
     std::uint32_t GetSimulatorDate() override { return 0x777; }
     void OnComponentCreated(CityComponent c, cIGZUnknown*, float, float) override { created.push_back(c); }
     void LoadDefaultCityName(cIGZString& n) override { n.AssignFromCString("New City"); }
-    void ClearCheatCodeHistory() override { cheats.ClearCheatCodeHistory(); }
-    void SaveCheatCodeState(std::vector<char>& out) override {
-        std::uint32_t size = 0;
-        CHECK(cheats.GetCheatCodeSaveData(nullptr, size));
-        out.resize(size);
-        CHECK(cheats.GetCheatCodeSaveData(out.data(), size));
-    }
-    void LoadCheatCodeState(const void* d, std::uint32_t n) override {
-        CHECK(loadedCheats.SetCheatCodeSaveData(static_cast<const char*>(d), n));
-    }
+    void SaveCheatCodeState(std::vector<char>& out) override { out = {'c', 'h', 'e', 'a', 't'}; }
+    void LoadCheatCodeState(const void* d, std::uint32_t n) override { loaded.assign(static_cast<const char*>(d), n); }
     cIGZSerializable* CreateSerializable(std::uint32_t classId) override {
         auto* s = new Stub(classId);
         s->AddRef();
@@ -87,7 +78,7 @@ public:
     std::vector<std::string> closeSteps;
     std::vector<std::uint32_t> posted, sent;
     std::vector<CityComponent> created;
-    cGZCheatCodeManager cheats, loadedCheats;
+    std::string loaded;
 };
 
 // The city is reference counted (messages hold references to it), so it lives on the heap.
@@ -185,11 +176,7 @@ int main() {
         CHECK(seg->Open(false, true));
         cISC4DBSegmentOStream* os = nullptr;
         CHECK(seg->OpenOStream(key, &os, true));
-        host.cheats.SetCheatState(7, true);
-        host.cheats.AddCheatCodeHistoryRecord(7, 1, 0, 0);
-        CHECK(host.cheats.HasUserUsedCheat(7) == 1);
         CHECK(city.Write(*os));
-        CHECK(host.cheats.History().empty());
         CHECK(seg->CloseOStream(os));
         os->Release();
         CHECK(seg->Close());
@@ -227,8 +214,7 @@ int main() {
         CHECK(loaded.GetBirthDate() == 0x777);
         CHECK(loaded.GetComponent(CityComponent::Terrain) != nullptr);
         CHECK(loaded.GetComponent(CityComponent::Unknown250) && loaded.GetComponent(CityComponent::NetworkManager));
-        CHECK(host.loadedCheats.History().empty());
-        CHECK(host.loadedCheats.GetCheatState(7));
+        CHECK(host.loaded == "cheat");              // the cheat-code sub-record round trip
         seg->CloseIStream(is);
         is->Release();
         // port (load validation): the same record in a save whose version names another size is refused (the version set the

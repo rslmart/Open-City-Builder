@@ -3324,6 +3324,8 @@ int RunScenario(const std::string& path) {
             std::string name, sex;
             words >> name >> sex;
             native::NativeMySimMoveIn(name.empty() ? "Mayor" : name.c_str(), sex != "female", 1);
+        } else if (command == "demandtotals") {   // demandtotals: every demand's totals beside what the buildings account for (read-only)
+            native::NativeDemandTotalsReport();
         } else if (command == "lotsrect") {   // lotsrect X0 Z0 X1 Z1: the zoned lots overlapping a cell rectangle (read-only)
             int x0 = 0, z0 = 0, x1 = 0, z1 = 0;
             words >> x0 >> z0 >> x1 >> z1;
@@ -3595,6 +3597,8 @@ int RunScenario(const std::string& path) {
             int x1 = 0, z1 = 0, x2 = 0, z2 = 0;
             words >> x1 >> z1 >> x2 >> z2;
             native::NativeLayPowerLine(x1, z1, x2, z2);
+        } else if (command == "powertotals") {   // powertotals: the saved power needs beside what the buildings account for (read-only)
+            native::NativePowerTotalsReport();
         } else if (command == "powerplants") {   // powerplants: each plant's rated output, wear, condition, efficiency and output now
             native::NativePowerPlantReport();
         } else if (command == "poles") {   // poles X0 Z0 X1 Z1: the poles and wires of a cell rectangle and the power grid there

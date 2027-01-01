@@ -238,6 +238,8 @@ struct AppCityHooks {
     std::function<ILoadHeightFieldDialog*()> createLoadHeightFieldDialog;
     // SC4WriteAppLoadSaveVersion(segment) @ 0x1001e9585: the save version record of a city file
     std::function<bool(cIGZPersistDBSegment*)> writeLoadSaveVersion;
+    // Port: records of our own in a city file. The first writes them, the second reads them right after the city's Init.
+    std::function<void(cIGZPersistDBSegment*)> writeOwnRecords, readOwnRecords;
 };
 
 }  // namespace sc4
@@ -415,6 +417,7 @@ public:
     bool Saving() const { return saving_ != 0; }   // port: inside a save. The city's owner
     // Port: the region's pictures are in the city's own file. The main thread, without the city: only that thread mounts the file and lets it go.
     bool CityFileHasPictures() const;
+    cIGZPersistDBSegment* CitySegment() const { return citySegment_; }   // port: the open city's file, null without one
     void SavePreferences() override;                               // @ 0x10000f670
     void ReadPreferences();                                        // @ 0x10000f35c
     void EnableFullGamePauseOnAppFocusLoss(bool enable) override;   // @ 0x10000f2ba

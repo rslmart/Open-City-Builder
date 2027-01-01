@@ -255,7 +255,7 @@ public:
     virtual void AddRef() {}                                          // cIGZUnknown slot 0x08
     virtual void Release() {}                                         // cIGZUnknown slot 0x10
     virtual float GetValue() const = 0;                               // vslot 0x40
-    virtual void AddToDemand(float amount) = 0;                       // vslot 0x88
+    virtual void AddToDemand(float amount) = 0;                       // vslot 0x88 (Windows 0x44 AddToDemandValue)
     virtual float GetActiveValue() const { return 0.0f; }             // vslot 0x60 (the active demand Grow weighs)
 };
 

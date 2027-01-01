@@ -256,7 +256,7 @@ struct ZoneDeveloperGrowthItem {   // cISC4GrowthDeveloper::GrowthItem, 0xc byte
 class IZoneDeveloperGridApi {
 public:
     virtual ~IZoneDeveloperGridApi() = default;
-    virtual int TractShift() const = 0;                                    // cSC4SimGrid vslot 0x58
+    virtual int TractShift() const = 0;                                   // cSC4SimGrid vslot 0x2c: log2 of a tract's cells per side
     virtual std::int16_t TractValue(int x, int z) const = 0;              // cSC4SimGrid vslot 0xb0
 };
 class IZoneDeveloperDemandApi {

@@ -173,6 +173,7 @@ int main() {
     for (Occ* pipe : pipes) host.occupants.push_back(pipe);
     for (Occ* o : host.occupants) water->DoOccupantInserted(o);
     CHECK(water->Producers().size() == 1 && water->Pipes().size() == 11 && water->GetWaterDemand() == 15);
+    CHECK(water->CountWaterDemand() == 15);
     CHECK(host.pipeCost == 22);
     CHECK((water->CellFlags()[10 * kCells + 5] & 0x15) == 0x15 && (water->CellFlags()[12 * kCells + 12] & 0x40));
 
