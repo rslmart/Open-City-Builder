@@ -3,6 +3,7 @@
 
 #include "sc4/DBSegment.h"
 #include "sc4/CellKey.h"
+#include "platform/CrashLog.h"
 #include "platform/LiveCount.h"
 
 #include "platform/DetTrace.h"
@@ -716,6 +717,7 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                 cISC4DBSegmentIStream* stream = nullptr;
                 const cGZPersistResourceKey key{classId, kClassObjectGroup, 0};
                 const double classStart = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
+                std::uint32_t made = info.actual;   // the class's objects that are there
                 if (!segment_->OpenIStream(key, &stream)) {
                     if (packs) {   // (an old save's class without a record is passed over, as ever)
                         SetCityLoadFault(ClassFault(classId, "there is no list"));
@@ -753,6 +755,9 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                                 result = false;
                                 break;
                             }
+                            // As the original (Windows 0x005d3c10): each object's checksum test sets the result, so a class that
+                            // failed refuses the city only when no good object follows it. A packed save keeps every failure.
+                            if (!packs) result = true;
                             std::uint64_t id = 0;
                             if (!SaveVersionHasWideIds(version)) {
                                 std::uint32_t narrow = 0;
@@ -804,10 +809,10 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                         result = false;
                     }
                     const bool classClosed = segment_->CloseIStream(stream);
-                    if (info.expected != info.actual && debug) std::fprintf(stderr, "LoadClassObjects: class %08x expected %u objects, created %u\n", classId, info.expected, info.actual);
                     if (saidNo != 0) std::fprintf(stderr, "city: load: class %08x: the Read of %u objects said no, object %u first: passed over\n", classId, saidNo, firstNo);
                     // packed: one that was refused in the save has no place in the count, but is made where another names it
-                    if (info.expected != (packed ? loaded : info.actual)) result = false;
+                    made = packed ? loaded : info.actual;
+                    if (info.expected != made) result = false;
                     if (!classClosed && debug) std::fprintf(stderr, "LoadClassObjects: class %08x stream close failed\n", classId);
                     if (!classClosed) result = false;
                     stream->Release();
@@ -815,6 +820,8 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                         platform::PerfNote("city: load: class %08x: %u objects, %u bytes, %.1f ms (open %.1f ms)", classId, info.expected, classBytes,
                                            platform::PerfNowMs() - classStart, classOpened - classStart);
                 }
+                // (port) the session log names the classes that lost objects: the city may open without them
+                if (info.expected != made) platform::LogStep("city: class %08x lost objects: expected %u, created %u", classId, info.expected, made);
                 segment_->SetPercentageCompletion(static_cast<float>(index) * 100.0f / classTotal);
                 ++index;
             }

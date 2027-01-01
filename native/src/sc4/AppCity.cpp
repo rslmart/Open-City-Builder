@@ -784,6 +784,12 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
     city_->GetCitySaveFilePath(previousSavePath);
     if (copyTo && pictures != sc4::SavePictures::Drawn) savePath = previousSavePath;   // the pictures are there, also when the city has another name since
     city_->SetCitySaveFilePath(savePath);
+    // The city's record on the region map takes the new name when the save starts (message 0x26c63343). After a copy or a
+    // failed save it is put back: CloseCity reads the city from that path and drops it from the map when no file is there.
+    // (The original has this fault after a failed save.)
+    cISC4RegionalCity* regional = regionalCity_ ? regionalCity_->get() : nullptr;
+    cRZString regionalPath;
+    if (regional) regional->GetCitySaveFilePath(regionalPath);
 
     bool success = false;
     struct Report {   // (port) the session log's line for this save, on every way out
@@ -841,6 +847,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
             if (debug) std::printf("save: class objects %s\n", success ? "written" : "FAILED");
             if (hold && success && rawSegment->LetGo()) {   // the bytes are there: the city's part is over
                 city_->SetCitySaveFilePath(previousSavePath);
+                if (regional) regional->SetCitySaveFilePath(regionalPath);   // here, with the city: `rest` may not touch it
                 *rest = [own = cRZAutoRefCount<sc4::cSC4DBSegment>(rawSegment), tempPath, file = copyTo ? *copyTo : savePath, aside,
                          oldPictures = pictures == sc4::SavePictures::AllOfFile]() mutable {
                     const double start = platform::PerfNowMs();
@@ -869,12 +876,14 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
 
     if (aside) {   // complete, and in the city's folder: what is left is one rename (PutCityInPlace)
         city_->SetCitySaveFilePath(previousSavePath);
+        if (regional) regional->SetCitySaveFilePath(regionalPath);   // until then the present file is the city's
         return PutBeside(success, tempPath, savePath, aside, pictures == sc4::SavePictures::AllOfFile);
     }
     if (!beside) UnregisterCityDBSegment();   // (a copy does nothing to the city's own file; the main thread may be reading it)
     if (copyTo) {   // the copy: the temporary file becomes it; the city's own file, path and records stay as they were
         success = PutBeside(success, tempPath, *copyTo, nullptr, false);
         city_->SetCitySaveFilePath(previousSavePath);
+        if (regional) regional->SetCitySaveFilePath(regionalPath);
         if (!beside) RegisterCityDBSegment(previousSavePath);
         return success;
     }
@@ -902,6 +911,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
     if (std::getenv("SC4_DEBUG")) std::printf("save: %s %s\n", savePath.ToChar(), success ? "done" : "FAILED");
 
     city_->SetCitySaveFilePath(success ? savePath : previousSavePath);
+    if (regional && !success) regional->SetCitySaveFilePath(regionalPath);
     cRZString reopenPath;
     city_->GetCitySaveFilePath(reopenPath);
     RegisterCityDBSegment(reopenPath);
@@ -1018,6 +1028,8 @@ bool cSC4App::ReplaceCityFile(sc4::CityAside& next) {
     if (success) {
         next.written = cRZString();
         city_->SetCitySaveFilePath(next.file);
+        // ... and the region's record of it, which names the file that is there (SaveCityTo put the old name back)
+        if (regionalCity_ && regionalCity_->get()) regionalCity_->get()->SetCitySaveFilePath(next.file);
         if (renamed && cRZFile::FileExists(before)) cRZFile::Remove(before);
     }
     const double placed = platform::PerfNowMs();

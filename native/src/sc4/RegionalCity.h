@@ -311,7 +311,7 @@ public:
     virtual void SetCitySerialNumber(std::uint32_t serial);                              // +0xe0
     virtual bool GetOriginalLanguageAndCountry(int& language, int& country) const;       // +0xe8
     virtual bool GetLastLanguageAndCountry(int& language, int& country);                 // +0xf0
-    virtual void SetCitySaveFilePath(const cIGZString& path);                            // +0x100
+    void SetCitySaveFilePath(const cIGZString& path) override;                           // +0x100
     virtual void GetCityName(cIGZString& out) const;                                     // +0x108
     virtual void SetCityName(const cIGZString& name);                                    // +0x110
     virtual void GetMayorName(cIGZString& out) const;                                    // +0x118

@@ -123,10 +123,11 @@ private:
 };
 
 std::uint32_t g_created = 0;
+std::uint32_t g_refused = 0;   // a class the factory cannot create
 class Factory : public ISerializableFactory {
 public:
     cIGZSerializable* CreateSerializable(std::uint32_t classId) override {
-        if (classId != kNodeClass && classId != kLeafClass && classId != kEarlyClass) return nullptr;
+        if (classId == g_refused || (classId != kNodeClass && classId != kLeafClass && classId != kEarlyClass)) return nullptr;
         ++g_created;
         auto* n = new Node(classId);
         n->AddRef();
@@ -800,6 +801,48 @@ int main() {
         seg->Release();
     }
     unlink(latePath.c_str());
+
+    // A class the factory cannot create, as the original (Windows 0x005d38d0): the city is refused only when no good object
+    // of a later class follows it.
+    const std::string lostPath = path + ".lost";
+    {
+        cSC4DBSegment* seg = new cSC4DBSegment();
+        seg->AddRef();
+        CHECK(seg->Init());
+        cRZString p(lostPath.c_str());
+        CHECK(seg->SetPath(p));
+        CHECK(seg->Open(false, true));
+        Node* low = new Node(kNodeClass);
+        low->AddRef();
+        Node* high = new Node(kLeafClass);
+        high->AddRef();
+        cISC4DBSegmentOStream* os = nullptr;
+        CHECK(seg->OpenOStream(rootKey, &os, true));
+        CHECK(SC4WriteGZSerializable(*os, low));
+        CHECK(SC4WriteGZSerializable(*os, high));
+        CHECK(seg->CloseOStream(os));
+        os->Release();
+        CHECK(seg->Close());
+        seg->Release();
+        low->Release();
+        high->Release();
+    }
+    for (const std::uint32_t refused : {kNodeClass, kLeafClass}) {
+        g_refused = refused;
+        g_created = 0;
+        cSC4DBSegment* seg = new cSC4DBSegment();
+        seg->AddRef();
+        seg->Init();
+        cRZString p(lostPath.c_str());
+        seg->SetPath(p);
+        CHECK(seg->Open(true, false));
+        CHECK(seg->LoadClassObjects(0x41) == (refused == kNodeClass));
+        CHECK(g_created == 1);   // the other class's object is there
+        CHECK(seg->Close());
+        seg->Release();
+    }
+    g_refused = 0;
+    unlink(lostPath.c_str());
     std::printf(failures ? "FAILED (%d)\n" : "PASS sc4_dbsegment\n", failures);
     return failures != 0;
 }

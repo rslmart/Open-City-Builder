@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <vector>
 #include <unistd.h>
 
@@ -21,15 +22,60 @@
 #include "gz/cGZDBSegmentPackedFile.h"
 #include "gz/cGZPersistResourceManager.h"
 #include "rz/LanguageManager.h"
+#include "city_owner.h"
+#include "platform/ToolEvents.h"
 #include "sc4/App.h"
 #include "sc4/AppPlatform.h"
 #include "sc4/AppPreferences.h"
+#include "sc4/Region.h"
+#include "sc4/RegionalCity.h"
 #include "sc4/ServiceLocator.h"
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
 namespace {
+// The region's side of the files: a city is read from its save file, and is not there without one.
+struct RegionFiles final : IRegionHost {
+    static cSC4RegionalCity* Of(const cISC4RegionalCity* c) { return static_cast<cSC4RegionalCity*>(const_cast<cISC4RegionalCity*>(c)); }
+    bool ReadRegionalCity(const cIGZString& path, cISC4RegionalCity** out) override {
+        if (!std::filesystem::exists(path.ToChar())) return false;
+        auto* city = new cSC4RegionalCity(nullptr);
+        city->SetCitySaveFilePath(path);
+        city->AddRef();
+        *out = city;
+        return true;
+    }
+    void GetCityPosition(const cISC4RegionalCity* c, int& x, int& z) override { Of(c)->GetPosition(x, z); }
+    void GetCitySize(const cISC4RegionalCity* c, int& w, int& h) override { Of(c)->GetCitySize(w, h); }
+    void GetCitySaveFilePath(const cISC4RegionalCity* c, cRZString& out) override { Of(c)->GetCitySaveFilePath(out); }
+    void SetCitySaveFilePath(cISC4RegionalCity* c, const cIGZString& path) override { Of(c)->SetCitySaveFilePath(path); }
+    void GetRegionDirectory(cRZString&) override {}
+    void GetRegionDownloadDirectory(cRZString&) override {}
+    bool WriteRegionalCity(const cIGZString&, cISC4RegionalCity*) override { return false; }
+    void CreateSavePathForCity(const cIGZString&, const cIGZString&, std::uint32_t, cRZString&) override {}
+    std::uint32_t CreateCitySerialNumber() override { return 0; }
+    int ReadBinaryRecordToFile(const cGZPersistResourceKey&, const cIGZString&) override { return -1; }
+    bool HasResource(const cGZPersistResourceKey&) override { return false; }
+    std::uint32_t RandomUint32UniformBelow(std::uint32_t) override { return 0; }
+    void SetTutorialActive(int, bool) override {}
+    void SetCityPosition(cISC4RegionalCity*, int, int, bool) override {}
+    std::uint32_t GetCitySerialNumber(const cISC4RegionalCity*) override { return 0; }
+    void SetCitySerialNumber(cISC4RegionalCity*, std::uint32_t) override {}
+    void GetCityName(const cISC4RegionalCity*, cRZString&) override {}
+    std::uint32_t GetTutorialGUID(const cISC4RegionalCity*) override { return 0; }
+    void SetTutorialGUID(cISC4RegionalCity*, std::uint32_t) override {}
+};
+// A simulation thread that only makes the calls it is handed (a save that it writes).
+struct Calls final : platform::CityWorkerHooks {
+    bool CanTick() override { return false; }
+    double MsUntilTick() override { return 0.0; }
+    std::uint32_t Tick(std::uint32_t) override { return 0; }
+    void HandleToolEvents() override {
+        platform::ToolEventQueue().Drain([](const platform::ToolEvent& e) { e.call(); });
+        platform::ToolEventQueue().Publish({});
+    }
+};
 struct Object final : cIGZUnknown {
     bool QueryInterface(std::uint32_t, void** out) override { *out = this; return true; }
     std::uint32_t AddRef() override { return ++refs; }
@@ -391,7 +437,8 @@ int main() {
             bool QueryInterface(std::uint32_t, void**) override { return false; }
             std::uint32_t AddRef() override { return 2; }
             std::uint32_t Release() override { return 1; }
-            bool MessageSend(cIGZMessage2* m) override { sent.push_back(m->GetType()); return true; }
+            std::function<void(std::uint32_t)> onSend;
+            bool MessageSend(cIGZMessage2* m) override { sent.push_back(m->GetType()); if (onSend) onSend(m->GetType()); return true; }
             bool MessagePost(cIGZMessage2* m, bool) override { posted.push_back(m->GetType()); return true; }
             bool AddNotification(cIGZMessageTarget2*, std::uint32_t) override { return true; }
             bool RemoveNotification(cIGZMessageTarget2*, std::uint32_t) override { return true; }
@@ -487,7 +534,7 @@ int main() {
             void GetCityName(cIGZString& out) const override { out.AssignFromCString(name.c_str()); }
             void SetCitySerialNumber(std::uint32_t value) override { serial = value; }
             void GetCitySaveFilePath(cIGZString& out) const override { out.AssignFromCString(path.c_str()); }
-            void SetCitySaveFilePath(const cIGZString& value) override { newPath = value.ToChar(); }
+            void SetCitySaveFilePath(const cIGZString& value) override { newPath = path = value.ToChar(); }
             void SetCityNameChanged(bool) override { ++nameChangedCalls; }
             void SetEstablished(bool value) override { ++establishedCalls; established = value; }
             bool IsSaveDisabled() const override { return false; }
@@ -577,6 +624,73 @@ int main() {
         CHECK(city->newPath == savePaths[0]);                        // the canonical path became the city's save path
         CHECK(std::filesystem::exists(savePaths[0]));                // the temporary file was renamed into place
         CHECK(city->nameChangedCalls == 1);
+
+        // leaving the city after an autosave, a failed save or a save of a renamed city still finds its tile on the region map, and
+        // so after a save beside the city's file (port, simthread): not yet put in place, put in place, or written by that thread.
+        // The record copies the city's path when a save starts (cSC4RegionalCity::UpdateCityCache); CloseCity reads the city
+        // from that path again and takes it off the map when no file is there.
+        {
+            cSC4Region region;
+            RegionFiles regionHost;
+            SetRegionHost(&regionHost);
+            a->SetNation(reinterpret_cast<cISC4Nation*>(&region));   // only handed back to the region source
+            a->SetNationRegionSource([](cISC4Nation* nation) { return static_cast<cISC4Region*>(reinterpret_cast<cSC4Region*>(nation)); });
+            a->CityHooks().writeRegionalCity = [](cIGZPersistDBSegment*, cISC4RegionalCity*) { return true; };
+            auto pathOf = [](cISC4RegionalCity* c) { cRZString p; c->GetCitySaveFilePath(p); return std::string(p.ToChar()); };
+            server.onSend = [&](std::uint32_t type) {
+                if (type != 0x26c63343) return;
+                cRZString p;
+                city->GetCitySaveFilePath(p);
+                static_cast<cSC4RegionalCity*>(a->GetRegionalCity())->SetCitySaveFilePath(p);
+            };
+            const std::string name = city->name;
+            enum class Way { Autosave, FailedSave, Save, Aside, AsideInPlace, SimThread };
+            for (const Way way : {Way::Autosave, Way::FailedSave, Way::Save, Way::Aside, Way::AsideInPlace, Way::SimThread}) {
+                const bool renames = way == Way::Save || way == Way::AsideInPlace;   // the city's file takes the new name
+                const std::string file = city->path;
+                CHECK(std::filesystem::exists(file));
+                auto* record = new cSC4RegionalCity(nullptr);
+                record->SetCitySaveFilePath(cRZString(file.c_str()));
+                region.InsertCity(record);
+                a->SetRegionalCityHolder(region.GetCity(0, 0));
+                a->SetCity(city);
+                city->name = way == Way::FailedSave ? "no such folder/Twin Peaks" : "Renamed " + std::to_string(int(way));   // the former cannot be written
+                sc4::CityAside aside;
+                std::function<bool()> rest;
+                if (way == Way::Autosave) CHECK(a->SaveCityCopy(cRZString((root + "/autosave.sc4").c_str()), sc4::SavePictures::Drawn, rest) && !rest);
+                else if (way == Way::FailedSave || way == Way::Save) CHECK(a->SaveCity(cRZString(file.c_str()), false) == renames);
+                else if (way == Way::Aside) CHECK(a->WriteCityAside(sc4::SavePictures::AllOfFile, aside, rest) && !rest);
+                else if (way == Way::AsideInPlace)   // with the pictures of the file: no new ones at leaving, which would name it anew
+                    CHECK(a->WriteCityAside(sc4::SavePictures::Alternate, aside, rest) && !rest && a->PutCityInPlace(aside));
+                else {   // the thread collects the city's bytes and goes on; the file is finished later, and not by it
+                    platform::MarkMainThread();
+                    Calls calls;
+                    platform::CityStartWorker(platform::SimThreadMode::Normal, &calls);
+                    std::atomic<bool> done{false};
+                    platform::ToolEvent call{platform::ToolEventKind::Call};
+                    call.call = [&] {
+                        CHECK(!platform::OnMainThread() && a->WriteCityAside(sc4::SavePictures::AllOfFile, aside, rest) && rest);
+                        done = true;
+                    };
+                    platform::ToolEventQueue().Push(std::move(call));
+                    CHECK(LetTheOwner([&] { return done.load(); }));
+                    platform::CityShutdownRelease();
+                    platform::CityLockData().mode = platform::SimThreadMode::Off;
+                    CHECK(rest && rest());
+                }
+                CHECK(a->CloseCity());
+                cRZAutoRefCount<cISC4RegionalCity>* tile = region.GetCity(0, 0);
+                CHECK(tile && pathOf(tile->get()) == (renames ? city->path : file));
+                CHECK((city->path != file) == renames);
+                if (tile) region.RemoveCity(tile);
+            }
+            city->name = name;
+            server.onSend = nullptr;
+            a->SetRegionalCityHolder(nullptr);
+            a->SetCity(city);
+            a->SetNation(nullptr);
+            SetRegionHost(nullptr);
+        }
 
         // obliterating: the empty state is written into a temporary segment, the city's own file removed, a new city made
         // and saved to the old path with the camera kept
