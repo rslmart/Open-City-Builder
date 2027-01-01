@@ -2,6 +2,7 @@
 #include <cstdlib>
 
 #include "sc4/DBSegment.h"
+#include "platform/CrashLog.h"
 #include "platform/LiveCount.h"
 
 #include "platform/DetTrace.h"
@@ -561,6 +562,9 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                                 result = false;
                                 break;
                             }
+                            // As the original (Windows 0x005d3c10): each object's checksum test sets the result, so a class that
+                            // failed refuses the city only when no good object follows it.
+                            result = true;
                             std::uint64_t id = 0;
                             if (!SaveVersionHasWideIds(version)) {
                                 std::uint32_t narrow = 0;
@@ -603,12 +607,13 @@ bool cSC4COMSerializer::LoadClassObjects(std::uint32_t version) {
                         result = false;
                     }
                     const bool classClosed = segment_->CloseIStream(stream);
-                    if (info.expected != info.actual && std::getenv("SC4_DEBUG")) std::fprintf(stderr, "LoadClassObjects: class %08x expected %u objects, created %u\n", classId, info.expected, info.actual);
                     if (info.expected != info.actual) result = false;
                     if (!classClosed && std::getenv("SC4_DEBUG")) std::fprintf(stderr, "LoadClassObjects: class %08x stream close failed\n", classId);
                     if (!classClosed) result = false;
                     stream->Release();
                 }
+                // (port) the session log names the classes that lost objects: the city may open without them
+                if (info.expected != info.actual) platform::LogStep("city: class %08x lost objects: expected %u, created %u", classId, info.expected, info.actual);
                 segment_->SetPercentageCompletion(static_cast<float>(index) * 100.0f / classTotal);
                 ++index;
             }
