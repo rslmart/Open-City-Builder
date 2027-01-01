@@ -2090,6 +2090,7 @@ bool cSC43DRender::SaveBackingStore() {
 }
 
 bool cSC43DRender::SaveBackingStore(int x, int y, int width, int height) {
+    if (!mpBackingStoreExtension || !mpBackingStoreExtension->Exists()) return false;
     // 0x100764aec: frame -> store. The shake offsets shift the copied block and the block is clipped to the viewport.
     int sourceX = x;
     int sourceY = y;
@@ -2131,7 +2132,6 @@ bool cSC43DRender::SaveBackingStore(int x, int y, int width, int height) {
     if (copyWidth < 1) return false;
     // A full-frame save always works; a partial one needs the buffer-region extension's partial writes.
     if (!partialWritesAllowed_ && (copyWidth != viewportWidth_ || copyHeight != viewportHeight_)) return false;
-    if (!mpBackingStoreExtension) return false;
     mpBackingStoreExtension->SaveFromFrame(sourceX, sourceY, copyWidth, copyHeight, destinationX, destinationY);
     return true;
 }

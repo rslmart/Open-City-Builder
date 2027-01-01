@@ -445,6 +445,8 @@ struct cVKGDriver::Impl {
             if (!m->MakeImage(kColorFormat, w, h, 1, usage | colorUse, VK_IMAGE_ASPECT_COLOR_BIT, color, m->sceneSamples) ||
                 !m->MakeImage(m->depthFormat, w, h, 1, usage | depthUse, VK_IMAGE_ASPECT_DEPTH_BIT, depth, m->sceneSamples)) {
                 Destroy();
+                w = width;
+                h = height;
                 return false;
             }
             VkCommandBuffer cb = m->DrawCmd();
@@ -2014,7 +2016,7 @@ bool cVKGDriver::ApplyAntiAliasing() {
     const VkSampleCountFlagBits wanted = m.UsableSamples(CurrentAntiAliasing());
     if (wanted == m.sceneSamples) return false;
     m.FinishAll();
-    const bool store = m.store.Exists();
+    const bool store = m.store.w != 0;
     const std::uint32_t storeWidth = m.store.w, storeHeight = m.store.h;
     m.store.Destroy();
     m.FinishAll();   // the store's images go now

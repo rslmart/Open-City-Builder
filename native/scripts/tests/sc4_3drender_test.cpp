@@ -1211,6 +1211,18 @@ int main() {
         CHECK(render->ModelChanges().empty());
         CHECK(model.draws == 1);
 
+        // A failed store recreation leaves the static model to be drawn on every frame.
+        store.exists = false;
+        render->ForceFullRedraw();
+        const int restoresBeforeFailure = store.restores;
+        render->Draw();
+        CHECK(!render->BackingStoreValid());
+        render->Draw();
+        CHECK(store.restores == restoresBeforeFailure);
+        CHECK(model.draws == 3);
+        model.draws = 1;
+        store.exists = true;
+
         // ---- MoveModel: a static element is queued with the box it is leaving ---------------------------------
         model.worldBox.max[0] = 20.0f;
         CHECK(render->MoveModel(&model));

@@ -329,6 +329,10 @@ int DeviceSamples() {
     glGetIntegerv(GL_MAX_DEPTH_TEXTURE_SAMPLES, &depth);
     return std::min(color, depth);
 }
+// An allocation failure must not affect the next texture creation.
+void ClearAllocationErrors() {
+    for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; ++i) {}
+}
 }  // namespace
 
 struct cGLGDriver::Impl {
@@ -481,7 +485,12 @@ struct cGLGDriver::Impl {
             fbo = t.fbo;
             color = t.color;
             depth = t.depth;
-            return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) return true;
+            Destroy();
+            w = width;
+            h = height;
+            ClearAllocationErrors();
+            return false;
         }
         void Destroy() override {
             m->Dirty();
@@ -830,6 +839,7 @@ struct cGLGDriver::Impl {
         MakeTarget(pixelWidth, pixelHeight, scene);
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
             DeleteTarget(scene);
+            ClearAllocationErrors();
             sceneSamples = 1;
             effects.Reset();   // its program reads a depth with the scene's samples
             return;
@@ -1088,7 +1098,7 @@ bool cGLGDriver::ApplyAntiAliasing() {
     if (m.contextGone) return false;
     const int wanted = m.UsableSamples(CurrentAntiAliasing());
     if (wanted == m.asked) return false;
-    const bool store = m.store.Exists();
+    const bool store = m.store.w != 0;
     const std::uint32_t storeWidth = m.store.w, storeHeight = m.store.h;
     if (store) m.store.Destroy();
     m.Dirty();
