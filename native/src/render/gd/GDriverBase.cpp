@@ -1,6 +1,8 @@
 #include "render/gd/GDriverBase.h"
 
+#include <algorithm>
 #include <bit>
+#include <cstring>
 
 namespace gd {
 
@@ -23,6 +25,22 @@ bool IsCutout(const StateMirror& m, bool stageOn, const std::uint8_t ops[6]) {
     const std::uint32_t ref = AlphaRefByte(m.alphaRef);
     if (ref < 64 || ref > 192) return false;   // the test cuts near the middle of the mask's edge
     return (ops[3] == 2 || ops[3] == 4) && ops[4] == 2;   // the texture's alpha, alone or times the vertex's
+}
+
+
+int SeparateTriangles(const std::uint8_t* vertices, std::size_t stride, int vertexCount, const std::uint16_t* indices, int indexCount,
+                      bool strip, std::vector<std::uint8_t>& out) {
+    const int count = indices ? indexCount : vertexCount;
+    const int corners = (strip ? std::max(0, count - 2) : count / 3) * 3;
+    if (corners == 0) return 0;
+    out.resize(std::size_t(corners + 2) * stride);
+    for (int i = 0; i < corners; ++i) {
+        const int corner = i % 3;
+        // a strip's triangle t is (t, t+1, t+2), and (t+1, t, t+2) for odd t
+        const int at = !strip ? i : i / 3 + (corner < 2 && (i / 3) % 2 ? 1 - corner : corner);
+        std::memcpy(&out[std::size_t(i) * stride], vertices + std::size_t(indices ? indices[at] : at) * stride, stride);
+    }
+    return corners;
 }
 
 }  // namespace gd

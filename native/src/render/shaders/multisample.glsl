@@ -30,7 +30,7 @@ vec4 shadeAt(vec2 o, vec4 dcx, vec4 dcy, vec2 d0x, vec2 d0y, vec2 d1x, vec2 d1y)
 //
 // The blend stays inside the picture's own copy of the texture (`tile`, the whole part of its coordinates): the textures repeat, and a
 // read across the end would mix in the opposite edge. Large pictures are cut into tiles, and that would show as a line between two of them.
-// It also stays inside the part of the texture that the triangle shows (PICTURE_BOUNDS: vBounds, from picture_bounds.glsl): the picture next
+// It also stays inside the part of the texture that the triangle shows (PICTURE_BOUNDS: vBounds): the picture next
 // to it in the same texture would show as a line at the triangle's edge.
 vec2 tile = vec2(0.0);
 vec2 inTile(vec2 uv, vec2 size) {
