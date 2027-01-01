@@ -604,9 +604,10 @@ public:
         out = double(item->GetFullExpenses());
         return true;
     }
-    // power i386 0x38 GetMonthlyProduction / 0x34 GetMonthlyRequirement; plumbing 0x40 GetWaterProductionCapacity / GetWaterDemand
+    // Windows 1.1.641 power slots 0x30 GetMonthlyProduction and 0x2c GetMonthlyRequirement (all registered consumers).
+    // Plumbing: GetWaterProductionCapacity and GetWaterDemand.
     int PowerCapacity() override { auto* p = Part<sc4::cSC4PowerSimulator>(sc4::CityComponent::PowerSimulator); return p ? int(p->GetMonthlyProduction()) : 0; }
-    int PowerDemand() override { auto* p = Part<sc4::cSC4PowerSimulator>(sc4::CityComponent::PowerSimulator); return p ? int(p->GetMonthlyDemand()) : 0; }
+    int PowerDemand() override { auto* p = Part<sc4::cSC4PowerSimulator>(sc4::CityComponent::PowerSimulator); return p ? int(p->GetMonthlyRequirement()) : 0; }
     int WaterCapacity() override { auto* p = Part<sc4::cSC4PlumbingSimulator>(sc4::CityComponent::PlumbingSimulator); return p ? int(p->GetWaterProductionCapacity()) : 0; }
     int WaterDemand() override { auto* p = Part<sc4::cSC4PlumbingSimulator>(sc4::CityComponent::PlumbingSimulator); return p ? int(p->GetWaterDemand()) : 0; }
     // the landfill developer's GetLandfillUsage (used, capacity): the deal pass reads capacity - used as the free space

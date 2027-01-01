@@ -266,6 +266,7 @@ public:
     std::int32_t overworkedPlants = 0, agedPlants = 0, distressedPlants = 0;   // +0x30c / +0x310 / +0x314
 
     // cISC4PowerSimulator statistics getters
+    std::uint32_t GetMonthlyRequirement() const { return std::uint32_t(totalConsumption); }
     std::uint32_t GetMonthlyProduction() const { return std::uint32_t(last.produced); }
     std::uint32_t GetMonthlyConsumption() const { return std::uint32_t(last.consumed); }
     std::uint32_t GetMonthlyImport() const { return std::uint32_t(last.imported); }

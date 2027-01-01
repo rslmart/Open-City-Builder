@@ -205,6 +205,8 @@ int main() {
     CHECK(power->GetPoweredConsumerCount() == 1 && power->GetUnpoweredConsumerCount() == 1);
     // the plant supplies 100 * 1.1 units; the grid used 10 of them, and the plant reports its share of what was used
     CHECK(power->GetMonthlyProduction() == 100 && power->GetMonthlyConsumption() == 10 && power->GetMonthlyDemand() == 10);
+    // The disconnected consumer still counts toward the requirement used for neighbor deals.
+    CHECK(power->GetMonthlyRequirement() == 15);
     std::int32_t current = -1;
     cSCPropertyHelp::GetPropertyValue(&plant.properties, kPowerPlantCurrentProduced, current);
     CHECK(current == 10);
