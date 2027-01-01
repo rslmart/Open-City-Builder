@@ -2802,6 +2802,16 @@ void TestPassingCarsSlowDown() {
     CHECK_NEAR(counted.driven, full * 2.0f * 0.29f);
     CHECK_NEAR(counted.full, full * 2.0f);
 
+    // the control arm (realistic.slowcars=0): a full step on a jammed cell, and still counted
+    JammedPassingCarSteps() = {};
+    world.vehicleHost.share = 1.0f;
+    cSC4Vehicle* unslowed = MakeVehicle(world);
+    put(unslowed, 1);
+    CHECK_NEAR(drive(unslowed, unslowed), full);
+    CHECK(counted.steps == 1);
+    CHECK_NEAR(counted.driven, full);
+    done(unslowed);
+
     // 2. the car behind takes the leader's speed, which is not the slowed one: slowed once
     world.vehicleHost.share = 0.29f;
     cSC4Vehicle* leader = MakeVehicle(world);
@@ -2912,6 +2922,7 @@ void TestRecallFromACrowdedPiece() {
     cars[2]->SetOpacity(0.5f, 0.0f);                            // half faded: never taken
     auto* manager = new cSC4TrafficAutomataManager(nullptr);
     manager->AddRef();
+    manager->SetDefaultTypes(1, 0);   // cars: what TakeRecalled counts
     const auto gone = [&] {
         return (cars[0]->GetMarkedForRemove() ? 1 : 0) + (cars[1]->GetMarkedForRemove() ? 2 : 0) + (cars[2]->GetMarkedForRemove() ? 4 : 0);
     };
@@ -2926,6 +2937,7 @@ void TestRecallFromACrowdedPiece() {
         CHECK(gone() == 2);
         cars[1]->UpdateOpacity(197.0f);   // the first fade (200 ms) is over; one started anew would still show
         CHECK(cars[1]->GetOpacity() == 0.0f);
+        CHECK(manager->TakeRecalled() == 1 && manager->TakeRecalled() == 0);   // taken away once, though picked twice
     }
     manager->Release();
     for (cSC4Vehicle* car : cars) {

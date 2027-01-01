@@ -1115,8 +1115,9 @@ void cSC4TrafficAutomataManager::RecallAutomatonFromNetwork(TrafficTileInfo* til
     cISC4Occupant* car = candidates[pick]->MapOccupantOfAutomaton();
     if (car) car->GetPosition(at);
     const bool inView = car && IsInView(at);
+    const bool taken = !candidates[pick]->IsRemoved();   // one already fading may be picked again: counted once
     candidates[pick]->Remove(false);
-    if (pathType == defaultPathType_) {
+    if (taken && pathType == defaultPathType_) {
         ++recalled_;
         if (inView) ++recalledInView_;
     }
@@ -1255,8 +1256,16 @@ bool cSC4TrafficAutomataManager::RemoveAutomaton(IAutomataAutomaton* automaton, 
     return result;
 }
 
+namespace {
+bool KeepAllAutomata() {
+    static const bool keep = std::getenv("SC4_AUTOMATANOCULL") != nullptr;   // debug: keep every automaton
+    return keep;
+}
+}  // namespace
+
 bool cSC4TrafficAutomataManager::IsAutomatonOnscreen(IAutomataAutomaton* automaton) {
     if (!automaton) return false;
+    if (KeepAllAutomata()) return true;   // its position is not asked for
     float position[3] = {0.0f, 0.0f, 0.0f};
     automaton->GetPosition(position);
     return IsInView(position);
@@ -1264,8 +1273,7 @@ bool cSC4TrafficAutomataManager::IsAutomatonOnscreen(IAutomataAutomaton* automat
 
 bool cSC4TrafficAutomataManager::IsInView(const float* position) {
     // 0x1001159fc: the base's +0x24 view rect expanded by 48. The original compares x and z only.
-    static const bool keepAll = std::getenv("SC4_AUTOMATANOCULL") != nullptr;   // debug: keep every automaton
-    if (keepAll) return true;
+    if (KeepAllAutomata()) return true;
     const float minX = ViewRect(0), minZ = ViewRect(1), maxX = ViewRect(2), maxZ = ViewRect(3);
     return position[0] <= maxX + 48.0f && position[2] <= maxZ + 48.0f && minZ - 48.0f <= position[2] &&
            minX - 48.0f <= position[0];
