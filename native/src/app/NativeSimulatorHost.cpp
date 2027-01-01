@@ -42,6 +42,7 @@ struct NativeSimulatorHost final : ISimulatorHost {
         auto it = std::find(g_ticked.begin(), g_ticked.end(), service);
         if (it == g_ticked.end()) return;
         g_ticked.erase(it);
+        if (cGZFramework* framework = BootFramework()) framework->RemoveSystemService(service);
         service->Release();
     }
     // Cheats go through the game's cheat code manager; commands through the framework command server (SL::spCommandServer:
