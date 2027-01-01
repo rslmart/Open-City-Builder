@@ -18,6 +18,7 @@
 #include "sc4/PylonOccupant.h"
 #include "sc4/RenderProperties.h"
 #include "sc4/SLBuffer.h"
+#include "sc4/View3DWin.h"
 #include "sc4/ViewUtilities.h"
 
 static int failures = 0;
@@ -59,13 +60,9 @@ struct FakeFont final : IPylonFont {
     }
 };
 
-struct FakeViewSet final : IPylonViewSet {
-    int refs = 1;
+struct FakeViewFilter final : cSC4OccupantFilter {
     bool contains = false;
-    bool QueryInterface(std::uint32_t, void**) override { return false; }
-    std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
-    std::uint32_t Release() override { return static_cast<std::uint32_t>(--refs); }
-    bool ContainsOccupant(cISC4Occupant*) override { return contains; }
+    bool IsOccupantIncluded(sc4::cISC4Occupant*) override { return contains; }
 };
 
 struct FakeMessages final : cIGZMessageServer2 {
@@ -113,13 +110,13 @@ public:
     void PositionToOccupantManagerCell(float, float, int&, int&) const override {}
     void StandardCityCellToPosition(int, int, float&, float&) const override {}
     void PositionToStandardCityCell(float, float, int&, int&) const override {}
-    bool InsertOccupant(cISC4Occupant* o, std::uint32_t) override {
+    bool InsertOccupant(sc4::cISC4Occupant* o, std::uint32_t) override {
         ++inserts;
         o->AddRef();
         items.push_back(o);
         return true;
     }
-    bool RemoveOccupant(cISC4Occupant* o, bool, std::uint32_t) override {
+    bool RemoveOccupant(sc4::cISC4Occupant* o, bool, std::uint32_t) override {
         for (auto it = items.begin(); it != items.end(); ++it)
             if (*it == o) {
                 items.erase(it);
@@ -130,22 +127,22 @@ public:
     }
     bool RemoveOccupants(int, bool, std::uint32_t) override { return false; }
     bool RemoveOccupants(cISC4OccupantFilter*, bool, std::uint32_t) override { return false; }
-    bool MoveOccupant(cISC4Occupant* o, bool) override {
+    bool MoveOccupant(sc4::cISC4Occupant* o, bool) override {
         ++moves;
         moved.push_back(o);
         return true;
     }
     bool IsCellEmpty(int, int) const override { return true; }
     int GetBoundingCells(int, int, int (*)[2], int&) override { return 0; }
-    bool FindOccupant(cISC4Occupant*, bool, int*, int*) override { return false; }
-    bool GetFirstOccupantByPosition(cISC4Occupant*&, float, float, std::uint32_t) override { return false; }
-    bool GetFirstOccupantByPosition(cISC4Occupant*&, float, float, cISC4OccupantFilter*) override { return false; }
-    bool GetFirstOccupant(cISC4Occupant*&, int, int, std::uint32_t) override { return false; }
-    bool GetFirstOccupant(cISC4Occupant*&, int, int, cISC4OccupantFilter*) override { return false; }
-    bool GetFirstOccupantByStandardCityCell(cISC4Occupant*&, int, int, std::uint32_t) override { return false; }
-    bool GetFirstOccupantByStandardCityCell(cISC4Occupant*&, int, int, cISC4OccupantFilter*) override { return false; }
-    bool GetFirstOccupantByStandardCityCells(cISC4Occupant*&, const int*, const int*, std::uint32_t) override { return false; }
-    bool GetFirstOccupantByStandardCityCells(cISC4Occupant*&, const int*, const int*, cISC4OccupantFilter*) override { return false; }
+    bool FindOccupant(sc4::cISC4Occupant*, bool, int*, int*) override { return false; }
+    bool GetFirstOccupantByPosition(sc4::cISC4Occupant*&, float, float, std::uint32_t) override { return false; }
+    bool GetFirstOccupantByPosition(sc4::cISC4Occupant*&, float, float, cISC4OccupantFilter*) override { return false; }
+    bool GetFirstOccupant(sc4::cISC4Occupant*&, int, int, std::uint32_t) override { return false; }
+    bool GetFirstOccupant(sc4::cISC4Occupant*&, int, int, cISC4OccupantFilter*) override { return false; }
+    bool GetFirstOccupantByStandardCityCell(sc4::cISC4Occupant*&, int, int, std::uint32_t) override { return false; }
+    bool GetFirstOccupantByStandardCityCell(sc4::cISC4Occupant*&, int, int, cISC4OccupantFilter*) override { return false; }
+    bool GetFirstOccupantByStandardCityCells(sc4::cISC4Occupant*&, const int*, const int*, std::uint32_t) override { return false; }
+    bool GetFirstOccupantByStandardCityCells(sc4::cISC4Occupant*&, const int*, const int*, cISC4OccupantFilter*) override { return false; }
     bool GetOccupantsByBBox(OccupantList&, const float*, const float*, std::uint32_t, std::uint32_t) override { return false; }
     bool GetOccupantsByBBox(OccupantList&, const float*, const float*, cISC4OccupantFilter*, std::uint32_t) override { return false; }
     bool GetOccupantsByOccupantManagerCells(OccupantList&, const int*, const int*, std::uint32_t, std::uint32_t) override { return false; }
@@ -853,6 +850,13 @@ int main() {
         CHECK_NEAR(copy->Transform().rotation[0][0], 1.0f);
         CHECK_NEAR(copy->Transform().scale, 1.0f);
         CHECK(std::strcmp(copy->BitmapName().ToChar(), "other") == 0);
+        // The occupant manager initializes saved pylons before the dispatch tool exists.
+        const auto messagesBefore = host.messages.added.size();
+        const auto ticksBefore = host.ticks.size();
+        CHECK(copy->Init());
+        CHECK(host.messages.added.size() == messagesBefore + 3);
+        CHECK(host.ticks.size() == ticksBefore + 1 && host.ticks.back().second == kPylonTickChannel);
+        CHECK(copy->Shutdown());
         copy->Release();
         // version 2 records are refused before the base record is read
         auto* old = new cSC4PylonOccupant();
@@ -865,11 +869,11 @@ int main() {
 
     // ---- the view-set message adds / removes the model from the renderer ----------------------------------
     {
-        FakeViewSet view;
-        IPylonViewSet* slot = &view;
+        FakeViewFilter view;
+        cSC4ViewFilterInformation info{static_cast<cISC4OccupantFilter*>(&view)};
         cRZMessage2Standard message;
         message.SetType(kPylonMessageViewSet);
-        message.SetVoid2(&slot);
+        message.SetVoid2(&info);
         // the pylon is currently in the renderer: leaving the view removes it
         CHECK(pylon->IsInRenderer());
         CHECK(pylon->DoMessage(&message));
@@ -878,8 +882,7 @@ int main() {
         CHECK(pylon->DoMessage(&message));
         CHECK(pylon->IsInRenderer());
         // a null view-set pointer is skipped
-        IPylonViewSet* nullSlot = nullptr;
-        message.SetVoid2(&nullSlot);
+        info.filter = nullptr;
         CHECK(pylon->DoMessage(&message));
         CHECK(pylon->IsInRenderer());
     }

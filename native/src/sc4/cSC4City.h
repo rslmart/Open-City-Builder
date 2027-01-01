@@ -118,6 +118,7 @@ public:
                                   cIGZString& /*out*/) { return false; }
     virtual int GetUILanguage() { return 0; }                                    // RZ::LM() slot 0x38 on load
     // cheat code manager state blob (sub-record 0x89d9b9ee/0x69d9b9f1)
+    virtual void ClearCheatCodeHistory() {}
     virtual void SaveCheatCodeState(std::vector<char>& /*out*/) {}
     virtual void LoadCheatCodeState(const void* /*data*/, std::uint32_t /*size*/) {}
     // thumbnails (region view)

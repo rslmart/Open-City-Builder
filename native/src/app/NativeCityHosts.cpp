@@ -1,5 +1,6 @@
 // Installs the generated neutral stub hosts (src/app/hosts, scripts/gen_stub_hosts.py).
 #include "app/NativeBoot.h"
+#include "app/NativeDemolishTool.h"
 #include "app/NativeHeightField.h"
 #include "app/NativeObliterate.h"
 #include "app/NativeSignLabel.h"
@@ -92,7 +93,6 @@ void InstallPropManagerStub();
 void InstallPropStub();
 void InstallNativePropController();
 void InstallPropertyViewStub();
-void InstallPylonOccupantStub();
 void InstallRender3DStub();
 void InstallRewardAdviceStub();
 void InstallSignpostStub();
@@ -210,7 +210,7 @@ void InstallStubHosts() {
     InstallPropStub();
     InstallNativePropController();
     InstallPropertyViewStub();
-    InstallPylonOccupantStub();
+    InstallPylonOccupantHost();
     InstallRender3DStub();
     InstallRewardAdviceStub();
     InstallSignpostStub();

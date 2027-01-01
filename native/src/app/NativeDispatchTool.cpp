@@ -178,10 +178,13 @@ public:
 
 }  // namespace
 
+void InstallPylonOccupantHost() {
+    SetPylonOccupantHost(&g_pylonHost);
+}
+
 void InstallDispatchTool(cSC4View3DWin& view) {
     g_view = &view;
     SetDispatchToolHost(&g_toolHost);
-    SetPylonOccupantHost(&g_pylonHost);
 }
 
 cSC4ViewInputControl* CreateDispatchTool(int type) { return new cSC4ViewInputControlDispatch(static_cast<std::uint32_t>(type)); }

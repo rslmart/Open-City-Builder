@@ -3,7 +3,13 @@
 #include <string>
 #include <vector>
 
+#include "app/NativeBoot.h"
+#include "app/NativeCity.h"
+#include "app/NativeCheats.h"
+#include "app/NativeKeyboard.h"
 #include "gz/GZFramework.h"
+#include "sc4/ServiceLocator.h"
+#include "sc4/Simulator.h"
 #include "rz/cRZIStream.h"
 #include "rz/cRZOStream.h"
 
@@ -11,6 +17,36 @@ static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
 static std::vector<std::string> gLog;
+
+// The simulator host uses the real registry, with unrelated application services absent.
+namespace { cGZFramework* simulatorFramework = nullptr; }
+namespace native {
+void InstallSimulatorStub();
+void TickSimulatorServices(std::uint32_t tickNumber);
+cGZFramework* BootFramework() { return simulatorFramework; }
+cIGZCommandServer* GameCommandServer() { return nullptr; }
+bool GameDebugMode() { return false; }
+bool BuiltinModOn(const char*, int) { return false; }
+bool NativeVehicleManagerIsDrivingMode() { return false; }
+bool RegisterGameCheat(std::uint32_t, const char*) { return false; }
+void UnregisterGameCheat(std::uint32_t) {}
+void AddGameCheatListener(cIGZMessageTarget2*, std::uint32_t) {}
+void RemoveGameCheatListener(cIGZMessageTarget2*, std::uint32_t) {}
+sc4::cSC4City* HostCity() { return nullptr; }
+}
+namespace sc4 {
+ISimulatorHost* testSimulatorHost = nullptr;
+void SetSimulatorHost(ISimulatorHost* host) { testSimulatorHost = host; }
+// The drive report and agent helpers in NativeSimulatorHost are outside this test.
+bool cSC4Simulator::AddAgent(cIGZMessageTarget2*, int, const cIGZString&, std::uint32_t) { return false; }
+bool cSC4Simulator::RemoveAgent(cIGZMessageTarget2*) { return false; }
+float cSC4Simulator::GetAnimationTimeDilation() { return 0.0f; }
+}
+namespace SL {
+cIGZMessageServer2* spMS2 = nullptr;
+cIGZPersistResourceManager* spRM = nullptr;
+}
+
 
 namespace {
 class TestService final : public cRZSystemService {
@@ -105,6 +141,30 @@ int main() {
         f->SetOnIdleInterval(6); CHECK(f->GetOnIdleInterval() == 6);
         CHECK(f->GetState() == 0 && !f->IsInstall() && f->GetDebugLevel() == 2);
         delete f;   // Release never destroys the framework; the service table drops dup
+    }
+
+    // Closing a city removes its simulator from both the lookup and the native tick list.
+    {
+        auto* f = new cGZFramework();
+        simulatorFramework = f;
+        native::InstallSimulatorStub();
+        constexpr std::uint32_t id = 0x46956659;
+        auto* first = new TestService("first", id, 0);
+        auto* next = new TestService("next", id, 0);
+        sc4::testSimulatorHost->RegisterService(first);
+        sc4::testSimulatorHost->UnregisterService(first);
+        void* service = nullptr;
+        CHECK(!f->GetSystemService(id, kGZIID_cIGZSystemService, &service));
+        sc4::testSimulatorHost->RegisterService(next);
+        CHECK(f->GetSystemService(id, kGZIID_cIGZSystemService, &service));
+        CHECK(service == static_cast<cIGZSystemService*>(next));
+        if (service) static_cast<cIGZSystemService*>(service)->Release();
+        gLog.clear();
+        native::TickSimulatorServices(1);
+        CHECK(gLog == std::vector<std::string>{"next.tick1"});
+        sc4::testSimulatorHost->UnregisterService(next);
+        simulatorFramework = nullptr;
+        delete f;
     }
 
     // ---- start-up / run / hooks
