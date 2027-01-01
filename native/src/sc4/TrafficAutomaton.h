@@ -106,7 +106,8 @@ public:
 };
 
 // The traffic automaton as another vehicle and as the traffic network map see it. The map only needs the
-// ITrafficNetworkMapAutomaton part; RemoveSurroundingAutomata walks the map's tile lists and calls the rest on its peers.
+// ITrafficNetworkMapAutomaton part; RemoveSurroundingAutomata and the traffic automata manager walk the map's tile lists and call
+// the rest on the peers.
 class ITrafficAutomatonPeer : public ITrafficNetworkMapAutomaton {
 public:
     virtual bool CheckAutomataFlag(std::uint32_t flag) const = 0;   // cSC4Automaton slot 0xf8
@@ -114,6 +115,7 @@ public:
     virtual std::uint32_t OccupantType() const = 0;                 // AsOccupant()->slot 0x38
     virtual void Remove(bool fade) = 0;                             // slot 0x68
     virtual void SetOpacity(float opacity, float seconds) = 0;      // slot 0x108
+    virtual float GetOpacity() const = 0;                           // slot 0x100
     virtual cSC4Automaton* AsAutomaton() = 0;                       // the base object (ShouldCollide takes it)
     virtual std::uint32_t GetPathKey() const = 0;                   // slot 0x478
 };
@@ -326,6 +328,7 @@ public:
     tAutomataState* FindState(std::uint32_t state) override { return cSC4Automaton::FindState(state); }
     std::uint32_t OccupantType() const override { return GetType(); }
     void SetOpacity(float opacity, float seconds) override { cSC4Automaton::SetOpacity(opacity, seconds); }
+    float GetOpacity() const override { return cSC4Automaton::GetOpacity(); }
     cSC4Automaton* AsAutomaton() override { return this; }
     void Remove(bool fade) override { cSC4Automaton::Remove(fade); }
 
