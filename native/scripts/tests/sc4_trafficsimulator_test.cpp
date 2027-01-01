@@ -1796,6 +1796,10 @@ void TestShopProbe() {
               turned.At("compare=8x8", "within") == 14 && turned.At("compare=8x8", "worst") == 300 &&
               turned.At("compare=8x8", "at") == 13 && turned.At("compare=8x8", "sample") == 0);
         CHECK(turned.At("city", "commuterover") == 3 && turned.At("run=all", "newover") == 0);
+        // by turns: this home takes the shop, the round after the centre (29 cells), and the mean of the two is every home's load
+        CHECK(turned.At("run=turns0", "cellsthere") == 14 && turned.At("run=turns1", "cellsthere") == 29);
+        CHECK(turned.At("compare=turnsmean", "worst") == 0 && turned.At("compare=turnsmean", "weightedshare") == 100);
+        CHECK(turned.At("compare=8x8", "weightedshare") == 65.1 && turned.At("compare=8x8", "heavy") == 0);
     }
     {   // a bridge: the shoppers cross it on the road's level, the commuters on the highway's, and neither counts for the other
         HighwayCity city(true, {{0, HighwayCity::kWestEast}, {2, HighwayCity::kNorthSouth}});
@@ -1807,6 +1811,7 @@ void TestShopProbe() {
         const ShopReport report(city.sim);
         CHECK(report.At("run=all", "cellsthere") == 9 && report.At("city", "commuterover") == 1);
         CHECK(report.At("run=all", "newover") == 9);   // 1,200 shoppers on a road for 1,000
+        CHECK(report.At("compare=turnsmean", "heavy") == 9 && report.At("compare=turnsmean", "heavywithin") == 9);
     }
     {   // in the middle of a round: what the city saves and what the search goes on with are as if the probe had not been called
         std::uint64_t print[2] = {};

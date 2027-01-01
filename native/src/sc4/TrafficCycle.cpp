@@ -3195,8 +3195,9 @@ bool cSC4TrafficSimulator::TurnsAgainstRule(const std::vector<std::uint8_t>& rou
 // the commuters' search, by car, over a map of goals of its own: no job or fee is taken, no car is placed, nothing of the city changes,
 // and the load is summed in arrays of its own. Shops are the lots with commercial service workers (CS$ 0x3110, CS$$ 0x3120, CS$$$
 // 0x3130; offices are 0x3320 and 0x3330); a centre is a shop in the `centrePercent` of the 8x8 blocks with the most shop workers. Cars
-// stay fractions, in the reference (every home) and in the samples (one home for each tile) alike. `check`: 100 of the routes the 8x8
-// tiles use, tested. Lots are looked up without the host's cache of lot views (LotRectAt).
+// stay fractions, in the reference (every home) and in the samples alike: one home for each tile, or every home for one goal, the goals
+// by turns (turns0, and turns1 the round after; turnsmean: their mean). `check`: 100 of the routes the 8x8 tiles use, tested. Lots are
+// looked up without the host's cache of lot views (LotRectAt).
 void cSC4TrafficSimulator::ReportShopProbe(std::FILE* out, const char* label, bool check, int centrePercent) {
     if (!host_ || !graph_) {
         std::fprintf(out, "shopprobe %s: no city\n", label);
@@ -3417,7 +3418,7 @@ void cSC4TrafficSimulator::ReportShopProbe(std::FILE* out, const char* label, bo
         double trips = 0, minutes = 0, there = 0, back = 0;
         std::array<std::uint64_t, 2> missedHomes{};
         std::array<double, 2> missedDrivers{};
-        std::uint64_t searches = 0, places = 0, mostPlaces = 0;
+        std::uint64_t searches = 0, places = 0, mostPlaces = 0, slow = 0;   // slow: over half a millisecond
         double micros = 0, longest = 0;
     };
     // `share` of the drivers' trips to one goal, the way `way` (none: no home to search from)
@@ -3428,6 +3429,7 @@ void cSC4TrafficSimulator::ReportShopProbe(std::FILE* out, const char* label, bo
             run.mostPlaces = std::max(run.mostPlaces, way->places);
             run.micros += way->micros;
             run.longest = std::max(run.longest, way->micros);
+            run.slow += way->micros > 500;
         }
         if (!way || !way->found) {
             run.missedHomes[std::size_t(goal)] += count;
@@ -3442,8 +3444,8 @@ void cSC4TrafficSimulator::ReportShopProbe(std::FILE* out, const char* label, bo
         run.there += trips * drive(run.load, way->trip.route, from, cars);
         run.back += trips * drive(run.load, oneRoad ? way->trip.route : way->trip.routeReversed, shop, cars);
     };
-    constexpr std::array<const char*, 3> kNames{"all", "8x8", "16x16"};
-    std::array<Run, 3> runs;
+    constexpr std::array<const char*, 6> kNames{"all", "8x8", "16x16", "turns0", "turns1", "turnsmean"};
+    std::array<Run, 5> runs;
     std::uint64_t driving = 0;
     double drivers = 0;
     for (Run& run : runs) run.load.cars.resize(cellCount);
@@ -3462,14 +3464,25 @@ void cSC4TrafficSimulator::ReportShopProbe(std::FILE* out, const char* label, bo
         for (int goal = 0; goal < 2; ++goal) send(runs[0], &search(home, goal), goal, 1, home.drivers, kTripsPerDriver / 2);
     }
     sample(runs[2], 16);
+    for (std::size_t round = 0; round < 2; ++round)
+        for (std::size_t i = 0; i < homes.size(); ++i) {   // homes are in order of position: neighbours take turns
+            if (homes[i].drivers <= 0) continue;
+            const int goal = int((i + round) & 1);
+            send(runs[3 + round], &search(homes[i], goal), goal, 1, homes[i].drivers, kTripsPerDriver);
+        }
 
     const auto over = [&](int x, int z, const NetworkInfo& info, const std::array<float, 3>& a, const std::array<float, 3>& b) {
         if (const auto* levels = BridgeLevels(x, z))
             return (a[1] + b[1]) * (*levels)[0].inverseCapacity > 1 || (a[2] + b[2]) * (*levels)[1].inverseCapacity > 1;
         return (a[0] + b[0]) * info.inverseCapacity > 1;
     };
-    struct Compare { std::uint64_t newOver = 0, busy = 0, within = 0, otherSide = 0; double worst = 0, all = 0, sample = 0; int x = -1, z = -1; };
-    std::array<Compare, 3> compare;
+    struct Compare {
+        std::uint64_t newOver = 0, busy = 0, within = 0, otherSide = 0, heavy = 0, heavyWithin = 0;   // heavy: 1,000 cars of all and up
+        double busyCars = 0, withinCars = 0, heavyCars = 0, heavyWithinCars = 0;                      // of all, on those cells
+        double worst = 0, all = 0, sample = 0;
+        int x = -1, z = -1;
+    };
+    std::array<Compare, 6> compare;
     std::uint64_t roadCells = 0, commuterOver = 0;
     for (int x = 0; x < cellsX_; ++x)
         for (int z = 0; z < cellsZ_; ++z) {
@@ -3481,15 +3494,23 @@ void cSC4TrafficSimulator::ReportShopProbe(std::FILE* out, const char* label, bo
             commuterOver += before;
             const double all = runs[0].load.cars[i][0];
             const bool allOver = over(x, z, *info, commuters.cars[i], runs[0].load.cars[i]);
-            for (std::size_t s = 0; s < runs.size(); ++s) {
+            std::array<float, 3> mean{};
+            for (std::size_t k = 0; k < mean.size(); ++k) mean[k] = (runs[3].load.cars[i][k] + runs[4].load.cars[i][k]) / 2;
+            for (std::size_t s = 0; s < compare.size(); ++s) {
                 Compare& c = compare[s];
-                const double cars = runs[s].load.cars[i][0];
-                const bool now = over(x, z, *info, commuters.cars[i], runs[s].load.cars[i]);
+                const std::array<float, 3>& load = s < runs.size() ? runs[s].load.cars[i] : mean;
+                const double cars = load[0];
+                const bool now = over(x, z, *info, commuters.cars[i], load);
                 c.newOver += now && !before;
                 c.otherSide += now != allOver;
                 if (std::max(all, cars) >= 200) {
-                    ++c.busy;
-                    c.within += std::fabs(cars - all) <= 0.25 * all;
+                    const bool near = std::fabs(cars - all) <= 0.25 * all;
+                    ++c.busy, c.busyCars += all;
+                    c.within += near, c.withinCars += near ? all : 0;
+                    if (all >= 1000) {
+                        ++c.heavy, c.heavyCars += all;
+                        c.heavyWithin += near, c.heavyWithinCars += near ? all : 0;
+                    }
                 }
                 if (std::fabs(cars - all) > c.worst) c.worst = std::fabs(cars - all), c.all = all, c.sample = cars, c.x = x, c.z = z;
             }
@@ -3501,6 +3522,16 @@ void cSC4TrafficSimulator::ReportShopProbe(std::FILE* out, const char* label, bo
                  label, u(homes.size()), u(driving), drivers, u(shops.size()), u(shopJobs), u(blocks.size()), u(centres.size()),
                  centrePercent, u(centreJobs), double(tunables_.tripScale), double(parkingMinutes_), u(roadCells), commuters.driven,
                  u(commuterOver));
+    const auto compared = [&](std::size_t s, double driven) {
+        const Compare& c = compare[s];
+        std::fprintf(out, "shopprobe %s compare=%s total=%+.2f%% busycells=%llu within=%llu withinshare=%.1f%% otherside=%llu "
+                          "othersideshare=%.3f%% worst=%.0f at=%d,%d all=%.0f sample=%.0f weightedshare=%.1f%% heavy=%llu heavywithin=%llu "
+                          "heavyweightedshare=%.1f%%\n",
+                     label, kNames[s], percent(driven - runs[0].load.driven, runs[0].load.driven), u(c.busy), u(c.within),
+                     percent(double(c.within), double(c.busy)), u(c.otherSide), percent(double(c.otherSide), double(roadCells)),
+                     c.worst, c.x, c.z, c.all, c.sample, percent(c.withinCars, c.busyCars), u(c.heavy), u(c.heavyWithin),
+                     percent(c.heavyWithinCars, c.heavyCars));
+    };
     for (std::size_t s = 0; s < runs.size(); ++s) {
         const Run& run = runs[s];
         const Compare& c = compare[s];
@@ -3512,18 +3543,14 @@ void cSC4TrafficSimulator::ReportShopProbe(std::FILE* out, const char* label, bo
                      run.trips > 0 ? run.back / run.trips : 0.0, u(run.missedHomes[0]), run.missedDrivers[0], u(run.missedHomes[1]),
                      run.missedDrivers[1], u(c.newOver), percent(double(c.newOver), double(roadCells)));
         std::fprintf(out, "shopprobe %s cost=%s searches=%llu places=%llu meanplaces=%.0f mostplaces=%llu meanmicros=%.1f "
-                          "mostmicros=%.1f roundms=%.2f (searches only)",
+                          "mostmicros=%.1f over500micros=%llu roundms=%.2f (searches only)",
                      label, kNames[s], u(run.searches), u(run.places), double(run.places) / n, u(run.mostPlaces), run.micros / n,
-                     run.longest, run.micros / 1000);
+                     run.longest, u(run.slow), run.micros / 1000);
         if (s == 1) std::fprintf(out, " samplems=%.2f (8x8 alone: tiles, searches, load)", sampleMs);
         std::fputc('\n', out);
-        if (s)
-            std::fprintf(out, "shopprobe %s compare=%s total=%+.2f%% busycells=%llu within=%llu withinshare=%.1f%% otherside=%llu "
-                              "othersideshare=%.3f%% worst=%.0f at=%d,%d all=%.0f sample=%.0f\n",
-                         label, kNames[s], percent(run.load.driven - runs[0].load.driven, runs[0].load.driven), u(c.busy), u(c.within),
-                         percent(double(c.within), double(c.busy)), u(c.otherSide), percent(double(c.otherSide), double(roadCells)),
-                         c.worst, c.x, c.z, c.all, c.sample);
+        if (s) compared(s, run.load.driven);
     }
+    compared(5, (runs[3].load.driven + runs[4].load.driven) / 2);
 }
 
 CommuteNote cSC4TrafficSimulator::TallyCommuters(const std::list<cSC4TripData>& trips) const {
