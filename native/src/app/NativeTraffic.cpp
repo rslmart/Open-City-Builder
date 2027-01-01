@@ -212,6 +212,7 @@ public:
         wealths = lot_->HomeWealths();
         return &lot_->Commute();
     }
+    bool Livable() override { return lot_->IsInLivableState(); }
     void Location(int& x, int& z) override { lot_->GetLocation(x, z); }
     int ZoneType() override { return lot_->GetZoneType(); }
     bool HasRoadAccess() override { return lot_->HasRoadAccess(); }

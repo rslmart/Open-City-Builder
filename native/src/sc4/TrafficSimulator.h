@@ -192,6 +192,7 @@ public:
     virtual void* Building() { return nullptr; }                    // the lot's building occupant, as an identity only
     virtual void ClearTripFlag() {}                                 // flag 0x80 (FinishTripMap)
     virtual bool IsSameLot(ITrafficLot* other) { return other == this; }
+    virtual bool Livable() { return true; }                         // port: built and neither abandoned nor torn down
     // port (mod "realistic"): the source's note of its commuters, if it keeps one, and the wealths (bits 0..2) of those it has now
     virtual CommuteNote* Commute(unsigned& wealths) { wealths = 0; return nullptr; }
     // lot slot 54 GetPopulations: occupant counts by developer type, one map per occupant group (none: empty)

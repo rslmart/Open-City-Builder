@@ -63,6 +63,8 @@ struct FakeLot : ITrafficLot {
     void RefreshTrafficSource(void*) override { ++refreshes; if (real) real->UpdateTrafficVolume(); }
     bool road = false;
     bool HasRoadAccess() override { return road; }
+    bool livable = true;
+    bool Livable() override { return livable; }
     std::map<std::uint32_t, std::uint16_t> people;   // occupants by developer type
     void Populations(std::vector<std::map<std::uint32_t, std::uint16_t>>& out) override { out = {people}; }
     sc4::CommuteNote commute;
@@ -313,6 +315,7 @@ struct Host : ITrafficHost {
         void RefreshTrafficSource(void* s) override { lot->RefreshTrafficSource(s); }
         bool IsSameLot(ITrafficLot* other) override { return other == lot; }
         bool HasRoadAccess() override { return lot->road; }
+        bool Livable() override { return lot->Livable(); }
         void Populations(std::vector<std::map<std::uint32_t, std::uint16_t>>& out) override { lot->Populations(out); }
         sc4::CommuteNote* Commute(unsigned& out) override { return lot->Commute(out); }
     };
@@ -2014,7 +2017,8 @@ void TestShoppersRounds() {
     CHECK(changed == 3);
 }
 
-// A road, a shop and a home torn down: their cars are gone at the next round, and road and shop are replaced by a new way.
+// A road, a shop and a home torn down, and a home abandoned: their cars are gone at the next round, and road and shop are
+// replaced by a new way. The lots leave without a lot message, as one under a new road does.
 void TestShoppersTornDown() {
     RouteCity city(false);
     ShoppersOn(city, 100, 1000000);
@@ -2046,20 +2050,19 @@ void TestShoppersTornDown() {
     CHECK(cars(5, 8) == 0 && cars(24, 8) == 100);   // the first home's ways led through the gap
     next();
     CHECK(cars(8, 9) == 200 && cars(24, 8) == 200);
-    FakeLot* shop = city.host.lots[0][{12, 7}];
     city.Bulldoze(12, 7);
-    city.sim.DoLotDeactivated(shop);
     next();
     CHECK(cars(8, 9) == 100 && cars(14, 8) == 0);   // the ways that ended there
     next();
     CHECK(cars(8, 9) == 200 && cars(24, 8) == 400);   // the one shop left takes both halves, as a centre
-    FakeLot* home = city.host.lots[0][{3, 7}];
     city.Bulldoze(3, 7);
-    city.sim.DoLotDeactivated(home);
     next();
     CHECK(cars(8, 9) == 0 && cars(24, 8) == 200);
     CHECK(ShopReport(city.sim, false, true).At("kept", "differing") == 0);
     CHECK(city.sim.ShopperLine(27, 7) == "Shoppers by car: about 100" && city.sim.ShopperLine(19, 7).empty());
+    city.host.lots[0][{19, 7}]->livable = false;   // abandoned: it still stands
+    next();
+    CHECK(cars(24, 8) == 0 && city.sim.ShopperLine(27, 7).empty());
 }
 
 // A way over a bridge, one with no known side, one road both ways and two one-way routes: the same volume, level and directions
@@ -2092,6 +2095,7 @@ void TestShoppersRoads() {
         FakeLot& home = shoppers.lots.emplace_back();
         home.rect = way.home;
         home.rect.x0 += int(at), home.rect.x1 += int(at);   // one entry for each way
+        shoppers.host.places.push_back(&home);
         shoppers.sim.SetShopWayForTest(home.rect, way.shop, way.shop.x0, way.shop.z0, way.there, way.back, way.trips);
         ++at;
     }
@@ -2201,10 +2205,15 @@ void TestShoppersSaved() {
                 continue;
             }
             written[copy] = bytes;
+            counted.clock.readStepNs = 1'000'000;   // a day that ends at once: only the search after loading
+            city.sim.DoDailySimulation();
+            counted.clock.readStepNs = counted.wasStep;
+            const ShopReport loaded(city.sim, false, true);
+            CHECK(loaded.At("kept", "homes") > 50 && loaded.At("kept", "ways") > 0);
             city.Round();
             city.Round();
             const ShopReport report(city.sim, false, true);
-            CHECK(report.At("kept", "differing") == 0 && report.At("kept", "oldest") >= 2 && report.At("kept", "homes") > 50);
+            CHECK(report.At("kept", "differing") == 0 && report.At("kept", "oldest") > loaded.At("kept", "round") && report.At("kept", "homes") > 50);
             print[copy] = city.Fingerprint();
             ways[copy] = report.At("kept", "ways");
         }

@@ -516,7 +516,7 @@ struct cSC4TrafficSimulator::Shopping {
         std::array<Way, 2> ways{};             // to the nearest shop and the nearest centre
         std::uint32_t trips = 0, round = 0;    // the number it was last set to; the round of its search
         bool oneWay = false;                   // the nearest shop is in a centre: the first way serves both goals
-        bool again = false, gone = false;      // a way was dropped; the lot left
+        bool again = false, stands = false;    // a way was dropped; step 0 found the lot, livable
     };
     struct Cell {   // the shoppers on one road cell
         std::array<std::array<std::uint32_t, 16>, 2> sides{};   // morning and evening, 4 * side in + side out
@@ -647,7 +647,7 @@ struct cSC4TrafficSimulator::Shopping {
         int x = 0, z = 0;
         source.Location(x, z);
         if (!source.IsSameLot(s.host_->LotAt(x, z, 0))) return;   // bulldozed since the round began
-        if (at != homes.end() && (at->second.gone || !Same(at->second.rect, rect))) {   // a new building: a new home
+        if (at != homes.end() && !Same(at->second.rect, rect)) {   // a new building: a new home
             Change(table, at->second, false);
             homes.erase(at);
             at = homes.end();
@@ -675,11 +675,6 @@ struct cSC4TrafficSimulator::Shopping {
             cost.tableMs += Since(began);
         }
     }
-    void Gone(const SC4RectInt32& rect) {
-        const auto at = homes.find(CellKey(rect.x0, rect.z0));
-        if (at != homes.end() && Same(at->second.rect, rect)) at->second.gone = true;
-    }
-
     std::vector<std::unique_ptr<ITrafficLot>> List() {
         std::vector<std::unique_ptr<ITrafficLot>> lots;
         s.host_->AllLots(lots);
@@ -702,14 +697,21 @@ struct cSC4TrafficSimulator::Shopping {
         int x = 0, z = 0;
         return s.ConfirmRoute(route) && !s.TurnsAgainstRule(route, x, z);
     }
-    // Step 0: ways that no longer hold leave the table, and the table goes on the roads.
+    // Step 0: homes and ways that no longer hold leave the table, and the table goes on the roads.
     void Round() {
         ++cost.rounds;
         auto began = std::chrono::steady_clock::now();
-        List();
+        // Every lot is looked at: one deleted for a road or a new zone sends no lot message, and an abandoned one still stands.
+        for (const auto& lot : List()) {
+            if (!lot->Livable()) continue;
+            SC4RectInt32 rect;
+            lot->OccupiedRect(rect);
+            const auto at = homes.find(CellKey(rect.x0, rect.z0));
+            if (at != homes.end() && Same(at->second.rect, rect)) at->second.stands = true;
+        }
         for (auto at = homes.begin(); at != homes.end();) {
             Home& home = at->second;
-            if (home.gone) {
+            if (!std::exchange(home.stands, false)) {
                 Change(table, home, false);
                 at = homes.erase(at);
                 continue;
@@ -751,16 +753,24 @@ struct cSC4TrafficSimulator::Shopping {
                 if (!place) continue;
                 const Cell& cell = table.cells[place - 1];
                 std::array<float, 2> level{};
+                float cars = 0;
                 for (int evening = 0; evening < 2; ++evening)
                     for (std::size_t k = 0; k < 16; ++k) {
                         const std::uint32_t n = Cars(cell.sides[std::size_t(evening)][k], carpool);
                         if (!n) continue;
+                        cars += float(n);
+                        // The level by the side in. In the evening a route both ways is stored with its sides swapped: straight over
+                        // a bridge both agree, and SumBridge reads the same.
                         level[(k >> 2) & 1] += float(n);
                         std::uint16_t& count = s.EdgeDensityEntry(x, z, 1, evening != 0).current[k];
                         count = std::uint16_t(std::min<std::uint64_t>(0xffff, std::uint64_t(count) + n));
                     }
-                for (int a = 0; a < 2; ++a) level[std::size_t(a)] += float(Cars(cell.unknown[std::size_t(a)], carpool)) + float(Cars(cell.unknown[2], carpool));
-                const float cars = Cars(cell, carpool);
+                for (std::size_t a = 0; a < 3; ++a) {
+                    const float n = float(Cars(cell.unknown[a], carpool));
+                    cars += n;   // once, though one of both levels counts on each
+                    if (a != 1) level[0] += n;
+                    if (a != 0) level[1] += n;
+                }
                 const NetworkInfo* info = s.GetNetworkInfo(1, x, z);
                 if (cars == 0 || !info || !s.tunables_.travelTypeEnabled[1]) continue;
                 s.volume_[1]->GetGridData()[std::size_t(x)][std::size_t(z)] += cars;
@@ -770,16 +780,20 @@ struct cSC4TrafficSimulator::Shopping {
             }
     }
 
-    std::string Line(const SC4RectInt32& lot) const {
+    std::string Line(const SC4RectInt32& lot) {
         const auto own = homes.find(CellKey(lot.x0, lot.z0));
         if (own != homes.end() && Same(own->second.rect, lot)) {
             const Home& home = own->second;
-            if (!home.gone && !home.again && !home.ways[0].found && !home.ways[1].found) return "No shop within reach by car";
+            if (!home.again && !home.ways[0].found && !home.ways[1].found) return "No shop within reach by car";
         }
+        bool shop = false;   // only a shop has shoppers to count: most buildings are not asked of every home
+        for (int x = lot.x0; x <= lot.x1 && !map.shops.empty(); ++x)
+            for (int z = lot.z0; z <= lot.z1; ++z) shop = shop || (map.DestinationByte(x, z) & 1);
+        if (!shop) return {};
         std::uint64_t shoppers = 0;
         for (const auto& [key, home] : homes)
             for (const Way& way : home.ways)
-                if (!home.gone && way.found && way.x >= lot.x0 && way.x <= lot.x1 && way.z >= lot.z0 && way.z <= lot.z1) shoppers += way.trips;
+                if (way.found && way.x >= lot.x0 && way.x <= lot.x1 && way.z >= lot.z0 && way.z <= lot.z1) shoppers += way.trips;
         return shoppers ? "Shoppers by car: about " + std::to_string(shoppers) : std::string();
     }
 
@@ -1919,7 +1933,6 @@ void cSC4TrafficSimulator::DoLotDeactivated(ITrafficLot* lot) {
     }
     SC4RectInt32 rect;
     lot->OccupiedRect(rect);
-    if (shopping_) shopping_->Gone(rect);   // port: its shoppers leave at the next step 0
     if (DeactivateTransitSwitch(rect)) DoConnectionsChanged(rect.x0 - 1, rect.z0 - 1, rect.x1 + 1, rect.z1 + 1);   // §4.7.5
     RemoveFerryTerminal(rect);   // §4.9.4
     // Windows 0x0071e4ac: the lot's budget items leave the budget; a station item's cost leaves the strike total.
