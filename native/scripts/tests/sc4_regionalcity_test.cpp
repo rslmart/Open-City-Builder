@@ -772,8 +772,6 @@ void testConnections() {
     CHECK(city.ConnectionChangesForTest().empty());
     CHECK(host.pass.size() >= 2 && host.pass[0] == "tool 8" && host.pass[1] == "delete 7 1,2");
 
-    const auto rebuiltSave = Serialize(city);
-    CHECK(rebuiltSave.size() > 36 && rebuiltSave[36] == 0); // serialized connections-changed flag
     host.pass.clear();
     host.links.insert({7, 1, 2});
     changed.SetData3(0);

@@ -11,7 +11,7 @@ using namespace sc4;
 namespace {
 struct Host final : INeighborDealHost {
     int cities[2] = {0, 0};   // handles: &cities[0] = this city, &cities[1] = neighbour
-    bool budget = true; double funds = 1000; int reports = 0, changed = 0;
+    bool budget = true; double funds = 1000; int reports = 0, posts = 0;
     bool CityHasBudget() override { return budget; }
     double DealCost(double amount, std::uint32_t, void*) override { return amount * 2.5; }
     bool CityEntryAtCell(int x, int z, void*& city) override {
@@ -21,7 +21,7 @@ struct Host final : INeighborDealHost {
     }
     void* CurrentCity() override { return &cities[0]; }
     double CurrentCityFunds() override { return funds; }
-    void ReportDealStatus(bool c, cSC4NeighborDeal*) override { ++reports; changed += c; }
+    void ReportDealStatus(bool post, cSC4NeighborDeal*) override { ++reports; posts += post; }
 };
 }  // namespace
 
@@ -38,9 +38,12 @@ int main() {
     d->SetAmount(10);                                 // silent flag (0x80) set: no report
     CHECK(d->GetAmount() == 10 && d->GetCost() == 25 && host.reports == 0);
     d->SetFlags(kDealFlagSilent, false);
-    host.reports = 0;
+    CHECK(host.reports == 1 && host.posts == 1);     // SetFlags posts
+    host.reports = host.posts = 0;
     d->SetAmount(4);
-    CHECK(d->GetCost() == 10 && host.reports == 2);   // status "amount changed" + "cost changed"
+    CHECK(d->GetCost() == 10 && host.reports == 2 && host.posts == 1); // SetAmount sends, then UpdateCost posts
+    d->UpdateCost();
+    CHECK(host.reports == 3 && host.posts == 2);
     d->SetAmount(0);
     CHECK(d->GetCost() == 1);                         // a zero cost is stored as 1
     host.budget = false;

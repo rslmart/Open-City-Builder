@@ -816,16 +816,16 @@ public:
     }
     void* CurrentCity() override { return NativeCurrentRegionalCity(); }
     double CurrentCityFunds() override { sc4::cSC4BudgetSimulator* b = Budget(); return b ? double(b->GetTotalFunds()) : 0.0; }
-    // sReportDealStatus<cSC4NeighborDeal>(post, status, deal) (Windows 0x006cf5c0): the setters SEND 0xea418d8f at once,
-    // data1 = status (SetAmount 0x006cf960: 0; UpdateCost 0x006cf9c0 / SetFlags 0x006cfa50: 1), the deal as its object.
-    void ReportDealStatus(bool changed, sc4::cSC4NeighborDeal* deal) override {
+    // Windows 0x006cf5c0: SetAmount sends status 0 immediately. UpdateCost and SetFlags post the same status.
+    void ReportDealStatus(bool post, sc4::cSC4NeighborDeal* deal) override {
         if (!SL::spMS2) return;
         auto* message = new cRZMessage2Standard();
         message->AddRef();
         message->SetType(sc4::kNeighborsMessageDealStatus);
-        message->SetData1(changed ? 1 : 0);
+        message->SetData1(0);
         message->SetIGZUnknown(static_cast<cIGZUnknown*>(static_cast<sc4::cISC4NeighborDeal*>(deal)));
-        SL::spMS2->MessageSend(message);
+        if (post) SL::spMS2->MessagePost(message, false);
+        else SL::spMS2->MessageSend(message);
         message->Release();
     }
     double CurrentRegionalCityBudget() override {
