@@ -71,7 +71,10 @@ bool PickCells(const Surface& surface, const float* origin, const float* dir, fl
         const float w = surface.WaterDepth(x, z);
         return (std::fabs(w) + w) * 0.5f + y;
     };
-    for (int iter = 0; iter < 0x300; ++iter) {
+    // The original walks 0x300 cells at most. Port: a 1024 city's eye is 16384 m out and may be more cells than that from the ground
+    // it looks at; a walk across a whole city takes its cells plus one, so no smaller city reaches the end of either count.
+    const int most = std::max(0x300, std::max(cellsX, cellsZ) + 1);
+    for (int iter = 0; iter < most; ++iter) {
         const std::int32_t cx = static_cast<std::int32_t>(fx), cz = static_cast<std::int32_t>(fz);
         if (cx < 0 || cz < 0 || cx >= cellsX || cz >= cellsZ) return false;
         for (int side = -1; side <= 1; ++side) {   // the cell and its neighbours across the walk

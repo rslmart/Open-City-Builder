@@ -9,6 +9,8 @@
 
 #include "app/NativeGroundScene.h"
 #include "platform/CityLock.h"
+#include "s3d/Camera.h"
+#include "sc4/CameraControl.h"
 #include "sc4/GroundScene.h"
 #include "sc4/TerrainWalks.h"
 #include "sc4/cSTETerrainView3D.h"
@@ -99,10 +101,34 @@ Answers Compare(cSTETerrain& terrain, cSTETerrainView3D& view, cGroundScene& gro
     return n;
 }
 
+// A 1024 city's camera has its eye 16384 m out (app/NativeCityView.cpp): looking near the north edge, the ray through the view's
+// middle walks 861 cells from there to the ground, past the walk's old limit of 768.
+void GiantCity() {
+    cSTETerrain terrain;
+    terrain.AddRef();
+    CHECK(terrain.Init(1024, 1024));
+    for (auto& vertex : terrain.Vertices()) vertex.altitude = 270.0f;
+    const float size = 1024.0f * 16.0f, at = 128.0f * 16.0f + 8.0f;   // the middle of cell 128,128
+    s3d::cS3DCamera camera;
+    camera.AddRef();   // ours: the control's reference is not the last one
+    cSC4CameraControl control;
+    control.SetDistance(size);
+    control.SetCitySize(size, size);
+    control.Init({at, 270.0f, at}, &camera);
+    control.SetViewportSize(1024, 768);
+    CHECK(control.SetZoomAndRotation(3, 0));
+    cS3DVector3 origin, direction;
+    CHECK(camera.GetEyeRay({512.0f, 384.0f}, origin, direction));
+    float hit[3] = {};
+    int cell[2] = {};
+    CHECK(PickCells(LiveSurface(terrain), &origin.x, &direction.x, hit, false, cell) && cell[0] == 128 && cell[1] == 128);
+}
+
 }  // namespace
 
 int main() {
     platform::MarkMainThread();
+    GiantCity();
     cSTETerrain terrain;
     terrain.AddRef();
     CHECK(terrain.Init(70, 70));   // 71 x 71 vertices: three tiles a side, the last ones not full
