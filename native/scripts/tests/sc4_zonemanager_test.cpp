@@ -5,6 +5,7 @@
 #include "rz/cRZString.h"
 #include "sc4/DBSegment.h"
 #include "sc4/SCPropertyHelp.h"
+#include "sc4/ZoneDeveloper.h"
 #include "sc4/cSC4ZoneManager.h"
 
 static int failures = 0;
@@ -41,6 +42,25 @@ public:
     }
     cSCPropertyHolder tunables;
     int alphaCalls = 0;
+};
+class ShorePlacement : public IZonePlacementHost {
+public:
+    std::int64_t Funds() override { return 0; }
+    bool SpendFunds(std::int64_t) override { return true; }
+    int NetworkAt(int, int, std::int64_t&) override { return 0; }
+    bool IsWater(int x, int) override { return x == 1; }
+    float CellDevelopmentCost(int, int) override { return 0.0f; }
+    int LandfillAt(int, int) override { return 0; }
+    cSC4Lot* LotAt(int, int) override { return nullptr; }
+    void LotCells(cSC4Lot*, int&, int&, int&, int&) override {}
+    int LotKind(cSC4Lot*) override { return 0; }
+    bool LotCompatibleWithZone(cSC4Lot*, int) override { return true; }
+    bool LotIsProtected(cSC4Lot*) override { return false; }
+    std::int64_t DemolishCost(const std::vector<cSC4Lot*>&) override { return 0; }
+    void DemolishLots(const std::vector<cSC4Lot*>&) override {}
+    std::int64_t LandfillCost(const SC4CellRegion<int>&) override { return 0; }
+    void ApplyZone(const SC4CellRegion<int>&, int, bool) override {}
+    void PostZoneChanged(const SC4CellRegion<int>&, int, bool) override {}
 };
 }  // namespace
 
@@ -178,6 +198,20 @@ int main() {
         unlink(path2.c_str());
     }
 
+    ShorePlacement shore;
+    zm.SetPlacementHost(&shore);
+    SC4CellRegion<int> residential = SC4CellRegion<int>::Make({0, 0, 1, 0}, true);
+    CHECK(zm.PlaceZone(residential, 1, true, true, false, true, false, nullptr, nullptr, nullptr));
+    CHECK(residential.Test(0, 0) && !residential.Test(1, 0));
+    CHECK(zm.GetZoneType(0, 0) == 1 && zm.GetZoneType(1, 0) == 0);
+    SC4CellRegion<int> water = SC4CellRegion<int>::Make({1, 0, 1, 0}, true);
+    int reason = 0;
+    CHECK(!zm.PlaceZone(water, 14, false, true, false, true, false, nullptr, &reason, nullptr));
+    CHECK(reason == 2);
+    CHECK(zm.PlaceZone(water, 12, true, true, false, true, false, nullptr, nullptr, nullptr));
+    CHECK(zm.GetZoneType(1, 0) == 12);
+    CHECK(zm.PlaceZone(water, 0, true, true, false, true, false, nullptr, nullptr, nullptr));
+    CHECK(zm.GetZoneType(1, 0) == 0);
     CHECK(zm.Shutdown());
     std::printf(failures ? "FAILED (%d)\n" : "PASS sc4_zonemanager\n", failures);
     return failures != 0;

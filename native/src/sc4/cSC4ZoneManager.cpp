@@ -169,6 +169,7 @@ bool cSC4ZoneManager::PlaceZone(SC4CellRegion<int>& region, int zoneType, bool c
             }
             if (host.IsWater(x, z) && type != 0 && type != 12) {
                 if (type == 14) { fail(2); aborted = true; break; }
+                clearCell(x, z);
                 continue;                                         // water cells are skipped
             }
             if (checkTerrain && type != 0 && type != 15) {
