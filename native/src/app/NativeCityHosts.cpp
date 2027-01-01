@@ -93,7 +93,6 @@ void InstallPropManagerStub();
 void InstallPropStub();
 void InstallNativePropController();
 void InstallPropertyViewStub();
-void InstallPylonOccupantStub();
 void InstallPylonOccupantHost();
 void InstallRender3DStub();
 void InstallRewardAdviceStub();
@@ -212,8 +211,7 @@ void InstallStubHosts() {
     InstallPropStub();
     InstallNativePropController();
     InstallPropertyViewStub();
-    InstallPylonOccupantStub();
-    InstallPylonOccupantHost();           // the call boxes' real host replaces the stub
+    InstallPylonOccupantHost();
     InstallRender3DStub();
     InstallRewardAdviceStub();
     InstallSignpostStub();

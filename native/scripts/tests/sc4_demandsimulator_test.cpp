@@ -711,6 +711,14 @@ void TestChangedFigures() {
     bad = good;
     bad[3] = 0x7fc00000u;   // not a number
     CHECK(!cSC4DemandSimulator::ReadCountedRecord(bad, saved));
+    bad = good;             // a building's total twice, and a link's share twice
+    bad.insert(bad.begin() + 2, good.begin() + 2, good.begin() + 5);
+    ++bad[1];
+    CHECK(!cSC4DemandSimulator::ReadCountedRecord(bad, saved));
+    bad = good;
+    bad.insert(bad.end(), good.end() - 4, good.end());
+    ++bad[2 + 3 * good[1]];
+    CHECK(!cSC4DemandSimulator::ReadCountedRecord(bad, saved));
     CHECK(city->Shutdown());
     city->Release();
     SetDemandSimulatorHost(nullptr);

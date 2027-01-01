@@ -1454,10 +1454,12 @@ bool cSC4DemandSimulator::ReadCountedRecord(const std::vector<std::uint32_t>& wo
     std::size_t at = 2;
     const std::size_t buildings = words[1];
     if (buildings > (words.size() - 3) / 3) return false;
-    for (std::size_t i = 0; i < buildings; ++i, at += 3) out.buildings[words[at]] = {BitsFloat(words[at + 1]), BitsFloat(words[at + 2])};
+    for (std::size_t i = 0; i < buildings; ++i, at += 3)   // a key twice: damaged
+        if (!out.buildings.try_emplace(words[at], DemandCounted::Totals{BitsFloat(words[at + 1]), BitsFloat(words[at + 2])}).second) return false;
     const std::size_t links = words[at++];
     if (words.size() - at != links * 4) return false;
-    for (std::size_t i = 0; i < links; ++i, at += 4) out.links[{words[at], words[at + 1], words[at + 2]}] = BitsFloat(words[at + 3]);
+    for (std::size_t i = 0; i < links; ++i, at += 4)
+        if (!out.links.try_emplace({words[at], words[at + 1], words[at + 2]}, BitsFloat(words[at + 3])).second) return false;
     for (const auto& [id, totals] : out.buildings) if (!std::isfinite(totals.supply) || !std::isfinite(totals.demand)) return false;
     for (const auto& [link, share] : out.links) if (!std::isfinite(share)) return false;
     return true;
