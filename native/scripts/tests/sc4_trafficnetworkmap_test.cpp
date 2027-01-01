@@ -858,11 +858,11 @@ int main() {
             if (!(write ? seg->Open(false, true) : seg->Open(true, false))) { seg->Release(); return nullptr; }
             return seg;
         };
-        const auto save = [&open](const cSC4TrafficNetworkMap& map, const std::string& path, const cGZPersistResourceKey& key) {
+        const auto writeRecord = [&open](const std::string& path, const cGZPersistResourceKey& key, const auto& write) {
             sc4::cSC4DBSegment* seg = open(path, true);
             if (!seg) return false;
             sc4::cISC4DBSegmentOStream* os = nullptr;
-            bool ok = seg->OpenOStream(key, &os, true) && map.Write(*os);
+            bool ok = seg->OpenOStream(key, &os, true) && write(*os);
             if (os) {
                 ok = seg->CloseOStream(os) && ok;
                 os->Release();
@@ -870,6 +870,10 @@ int main() {
             seg->Close();
             seg->Release();
             return ok;
+        };
+        const auto save = [&writeRecord](const cSC4TrafficNetworkMap& map, const std::string& path,
+                                         const cGZPersistResourceKey& key) {
+            return writeRecord(path, key, [&map](cIGZOStream& os) { return map.Write(os); });
         };
         const auto bytesOf = [](sc4::cSC4DBSegment* seg, const cGZPersistResourceKey& key) {
             std::vector<std::uint8_t> out;
@@ -997,6 +1001,48 @@ int main() {
             }
             loaded.Shutdown();
             lights.Shutdown();
+        }
+        // Version 7 with the old frequency field order, as written before the traffic figures fix.
+        constexpr std::uint8_t legacyRecord[] = {
+            7, 0, 32, 0, 0, 0, 1, 0, 0, 0,             // version, grid size, one tile
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,        // cell index, null occupant, no lanes
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,   // no automata, flag, masks
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,        // edge occupancy and distribution
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 1, 0, 0, 0,                          // reserved, one frequency
+            1, 0, 0, 0, 0, 0, 0xe0, 0x40, 13, 0,       // key 1, count 7.0f, density 13
+            0, 0, 0, 0, 0, 0, 0, 0,                    // no intersections or unusable roads
+            1, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 3, 0, 0, 0,      // visible rect
+            0, 0, 0, 0, 0, 0, 0, 0x20, 0x40, 1,        // two stoplight phases and groups
+            0, 0, 0, 0,                                // no train junctions
+        };
+        CHECK(writeRecord(path, key, [&legacyRecord](cIGZOStream& os) {
+            return os.SetVoid(legacyRecord, sizeof(legacyRecord));
+        }));
+        if (sc4::cSC4DBSegment* legacy = open(path, false)) {
+            cSC4TrafficNetworkMap loaded(&host, &tuning);
+            sc4::cISC4DBSegmentIStream* is = nullptr;
+            CHECK(legacy->OpenIStream(key, &is));
+            if (is) {
+                const bool read = loaded.Read(*is);
+                CHECK(read);
+                const TrafficTileInfo* tile = read ? loaded.GetTileInfoAtCell(0, 0) : nullptr;
+                // The figures read swapped until new cars set off.
+                CHECK(tile && tile->frequencies.size() == 1 && tile->frequencies[0].key == 1 &&
+                      tile->frequencies[0].autosPerSecond == 7.0f && tile->frequencies[0].automataCount == 13);
+                CHECK(is->GetRecord()->GetPosition() == sizeof(legacyRecord));
+                CHECK(loaded.GetVisibleCellRect().x0 == 1 && loaded.GetVisibleCellRect().z1 == 3);
+                CHECK(loaded.StoplightPhaseB() == 2.5f && loaded.StoplightGroupB());
+                legacy->CloseIStream(is);
+                is->Release();
+            }
+            loaded.Shutdown();
+            legacy->Close();
+            legacy->Release();
+        } else {
+            CHECK(!"the legacy city file opens");
         }
         unlink(path.c_str());
         unlink(again.c_str());

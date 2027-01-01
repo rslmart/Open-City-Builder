@@ -341,6 +341,7 @@ struct FakePathFinder final : cISC4PathFinder {
     SC4RectInt32 startRect{}, endRect{};
     int endCellX = 0, endCellZ = 0;
     int resetCalls = 0;
+    int findCalls = 0;
     bool QueryInterface(std::uint32_t, void**) override { return false; }
     std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
     std::uint32_t Release() override { return static_cast<std::uint32_t>(--refs); }
@@ -380,6 +381,8 @@ struct FakePathFinder final : cISC4PathFinder {
 struct FakeHost final : IMySimDispatchHost {
     FakeMessageServer server;
     FakePathFinder pathFinder;
+    bool separatePathFinders = false;
+    std::deque<FakePathFinder> pathFinders;
     FakeClock clock;
     FakeVehicleView view;
     FakeAutomataManager vehicleManager;
@@ -388,7 +391,7 @@ struct FakeHost final : IMySimDispatchHost {
     std::vector<cIGZUnknown*> written;
     struct ReadEntry { std::uint32_t iid; cIGZUnknown* object; };
     std::deque<ReadEntry> readEntries;
-    bool findPathResult = 1;
+    int findPathResult = 1;
     std::deque<RouteData> findPathRoute;
     bool tileNetwork = true;
     int cityX = 64, cityZ = 64;
@@ -403,11 +406,17 @@ struct FakeHost final : IMySimDispatchHost {
     void RegisterInputControlTarget(cIGZMessageTarget2* target) override { registered.emplace_back(target, 0xff); }
     void UnregisterInputControlTarget(cIGZMessageTarget2* target) override { unregistered.emplace_back(target, 0xff); }
     cISC4PathFinder* CreatePathFinder() override {
+        if (separatePathFinders) {
+            FakePathFinder& finder = pathFinders.emplace_back();
+            finder.AddRef();
+            return &finder;
+        }
         pathFinder.AddRef();
         return &pathFinder;
     }
     int FindPath(cISC4PathFinder* finder) override {
         auto* fake = static_cast<FakePathFinder*>(finder);
+        ++fake->findCalls;
         if (findPathResult == 1 && fake->route) *fake->route = findPathRoute;
         return findPathResult;
     }
@@ -602,6 +611,38 @@ int main() {
         CHECK(dispatch.GetState() == -1);
         CHECK(dispatch.Flags() == 0);
         CHECK(dispatch.Shutdown());   // idempotent
+    }
+
+    // ---- each My Sim searches with and releases its own finder ----
+    {
+        Fixture fixture;
+        auto& host = fixture.host;
+        host.separatePathFinders = true;
+        host.findPathResult = 2;   // both searches remain in progress
+        cSC4MySimDispatch other;
+        CHECK(fixture.dispatch->Init() && other.Init());
+        fixture.dispatch->GoTo(MakeLocation(nullptr, 12, 10, false));
+        other.GoTo(MakeLocation(nullptr, 22, 20, false));
+        fixture.dispatch->updateState();
+        other.updateState();
+        fixture.dispatch->updateState();
+        other.updateState();
+        CHECK(fixture.dispatch->GetState() == 2 && other.GetState() == 2);
+        CHECK(host.pathFinders.size() == 2);
+        if (host.pathFinders.size() == 2) {
+            const auto& first = host.pathFinders[0];
+            const auto& second = host.pathFinders[1];
+            CHECK(first.endRect.x0 == 12 && second.endRect.x0 == 22);
+            CHECK(first.findCalls == 1 && second.findCalls == 1 && first.route && second.route && first.route != second.route);
+            CHECK(first.refs == 1 && second.refs == 1);
+            CHECK(fixture.dispatch->Shutdown());
+            CHECK(first.refs == 0 && second.refs == 1);
+            CHECK(other.Shutdown());
+            CHECK(second.refs == 0);
+        } else {
+            fixture.dispatch->Shutdown();
+            other.Shutdown();
+        }
     }
 
     // ---- cLocation serialization ----
