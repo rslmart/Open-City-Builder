@@ -55,7 +55,7 @@ const sc4::cSC4SimGrid<std::int16_t>* NativeEmptyBuildingMap(bool renew);   // p
 void TractDevelopmentCityClosed();   // the closing city's growth developer views (NativeTractDevelopment.cpp)
 void NativeDeclineReport();   // kit verb "decline": lots by state, abandonments and reoccupations
 void NativeGrowTractReport(std::uint32_t developerType, int cellX, int cellZ);   // kit verb "growtract": Grow on one cell's tract, with the outcome counts
-void NativeWriteDemandCounted(cIGZPersistDBSegment* segment);   // the figures the demand totals were counted with, in the city file
+bool NativeWriteDemandCounted(cIGZPersistDBSegment* segment);   // the figures the demand totals were counted with, in the city file
 void NativeReadDemandCounted(cIGZPersistDBSegment* segment);    // and the correction when those figures changed since
 void NativeDemandTotalsReport();   // kit verb "demandtotals": the demand totals beside what the city's buildings account for
 void NativeLotsRectReport(int x0, int z0, int x1, int z1);   // kit verb "lotsrect": the zoned lots overlapping a cell rectangle

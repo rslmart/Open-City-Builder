@@ -782,8 +782,14 @@ int main() {
         const std::array<std::uint32_t, 3> picture{0x8a2482b9, 0x4a2482bb, 0};
         const Records fresh = autoSave();
         CHECK(fresh.at(picture)[0] == 1 && fresh.at(kUnderTool) == unmarked);   // the mod off: the city is drawn, each time, also one that has no file yet
+        bool ownWritten = true;   // the records of our own
+        hooks.writeOwnRecords = [&](cIGZPersistDBSegment*) { return ownWritten; };
         CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 2);
         const Records full = RecordsOf(host, own);
+        ownWritten = false;       // they could not be written: the save has failed, and the file stays as it was
+        CHECK(!app->SaveCity(cRZString(own.c_str()), false) && RecordsOf(host, own) == full);
+        host.drawn = 2;
+        hooks.writeOwnRecords = nullptr;
         {   // a packed save that fills the disk leaves the file as it was
             const auto bytes = [&] { std::ifstream in(own, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
             const std::string untouched = bytes();

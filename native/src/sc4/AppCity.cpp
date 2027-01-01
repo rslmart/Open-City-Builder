@@ -819,9 +819,10 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
             sendProgress(kSaveStartedMessage);
             sendProgress(kSaveDataWrittenMessage);
             const bool versioned = !cityHooks_.writeLoadSaveVersion || cityHooks_.writeLoadSaveVersion(segment);   // port: without it the file would pass for another kind
+            bool ownWritten = true;
             if (cityHooks_.writeOwnRecords) {
                 platform::PerfScope lapOwn("city: save: own records");
-                cityHooks_.writeOwnRecords(segment);
+                ownWritten = cityHooks_.writeOwnRecords(segment);
             }
             if (pack) rawSegment->PackLists(*pack);
             {
@@ -840,7 +841,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
                         platform::PerfScope lapApp("city: save: app record");
                         written = Write(*stream, segment);
                     }
-                    if (written && versioned) {
+                    if (written && versioned && ownWritten) {
                         sendProgress(kSaveAppRecordMessage);
                         sendProgress(kSaveFinishedMessage);
                         success = true;
