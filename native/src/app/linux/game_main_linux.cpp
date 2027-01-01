@@ -5319,6 +5319,17 @@ void APIENTRY LogGlMessage(GLenum, GLenum type, GLuint id, GLenum severity, GLsi
         std::printf("gl message: more messages follow; not logged\n");
 }
 
+static SDL_GLContext CreateGameGlContext(SDL_Window* window) {
+    // Some drivers return exactly the requested version. Multisample shaders need OpenGL 4.0.
+    const auto create = [window](int major, int minor) {
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, major);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, minor);
+        return SDL_GL_CreateContext(window);
+    };
+    SDL_GLContext context = create(4, 0);
+    return context ? context : create(3, 3);
+}
+
 void EnableGlMessageLog() {
     if (std::getenv("SC4_NOGLMESSAGES") || (epoxy_gl_version() < 43 && !epoxy_has_gl_extension("GL_KHR_debug"))) return;
     glEnable(GL_DEBUG_OUTPUT);
@@ -5433,13 +5444,6 @@ int main(int argc, char** argv) {
                     session ? ", session " : "", session ? session : "", desktop ? ", desktop " : "", desktop ? desktop : "",
                     std::getenv("GAMESCOPE_WAYLAND_DISPLAY") ? ", under gamescope" : "");
     }
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-#if defined(__APPLE__)   // macOS gives a 3.2+ core context only when it is asked forward compatible
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
-#endif
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     // The window's pixel size and the UI scale fix the game's logical resolution (pixels / scale) for the session.
     SDL_Rect usable{0, 0, 1024, 768};
     float contentScale = 1.0f;
@@ -5526,6 +5530,14 @@ int main(int argc, char** argv) {
         return 1;
     };
     const auto openWindow = [&](SDL_WindowFlags api) {
+        if (api == SDL_WINDOW_OPENGL) {
+            // SDL resets GL attributes when the video subsystem is reinitialized.
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+#if defined(__APPLE__)   // macOS gives a 3.2+ core context only when it is asked forward compatible
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+#endif
+            SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+        }
         gWindow = SDL_CreateWindow("Open City Builder", int(windowW / contentScale), int(windowH / contentScale), flags | api);
         if (!gWindow) return false;
         if (displayMode == native::DisplayMode::Fullscreen) SDL_SetWindowFullscreenMode(gWindow, &exclusive);
@@ -5598,7 +5610,7 @@ int main(int argc, char** argv) {
             opened = openWindow(SDL_WINDOW_OPENGL);
         }
         if (!opened) return startFailed(std::string("The game window could not be opened: ") + SDL_GetError());
-        context = SDL_GL_CreateContext(gWindow);
+        context = CreateGameGlContext(gWindow);
         if (!context && softwareWanted) {   // no software rasterizer here: the GPU, and the next save keeps the Hardware choice
             std::fprintf(stderr, "software renderer unavailable (%s): using the GPU\n", SDL_GetError());
             SDL_DestroyWindow(gWindow);
@@ -5608,7 +5620,7 @@ int main(int argc, char** argv) {
             unsetenv("GALLIUM_DRIVER");
             if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) { std::fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
             if (!openWindow(SDL_WINDOW_OPENGL)) { std::fprintf(stderr, "SDL window: %s\n", SDL_GetError()); return 1; }
-            context = SDL_GL_CreateContext(gWindow);
+            context = CreateGameGlContext(gWindow);
         }
         if (!context)
             return startFailed(std::string("Open City Builder needs OpenGL 3.3, and this computer's graphics driver did not provide it (") +
