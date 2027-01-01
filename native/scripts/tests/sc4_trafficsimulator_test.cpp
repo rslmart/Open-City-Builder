@@ -1763,7 +1763,7 @@ void TestShopProbe() {
         CHECK(report.At("run=all", "cellsthere") == 23 && report.At("run=all", "cellsback") == 3 && report.At("run=all", "added") == 130);
         const ShopReport check(city.sim, true);
         CHECK(check.At("check", "trips") == 1 && check.At("check", "legal") == 1 && check.At("check", "sameshop") == 1 &&
-              check.At("check", "sameroad") == 0);
+              check.At("check", "sameroad") == 0 && check.At("check", "tile") == 8);
     }
     {   // the nearest shop and the nearest centre (a block with many more shop workers), and a turn not allowed after the one before
         RouteCity city(false);
@@ -1774,6 +1774,7 @@ void TestShopProbe() {
         Shop(city, 27, 7, 500);
         Drivers(city, 3, 7, 1000, {1, 3, 8, 0x41, 2, 0x0a});
         Drivers(city, 3, 20, 10, {1, 3, 8, 0x41, 2, 0x0a});   // no road at this home: nothing in reach
+        Drivers(city, 19, 7, 0, {1, 19, 8, 0x41, 1, 0x02});   // nobody drives here: its tile uses no route, and the check takes none
         const ShopReport open(city.sim);
         CHECK(open.At("city", "centres") == 1 && open.At("city", "centrejobs") == 500);
         CHECK(open.At("run=all", "cellsthere") == 17.5 && open.At("run=all", "cellsback") == 17.5);   // 10 and 25 cells
@@ -1781,6 +1782,8 @@ void TestShopProbe() {
         const std::vector<std::uint8_t> straight{1, 3, 8, 0x41, 9, 0xaa, 0xaa, 0x02};
         int x = 0, z = 0;
         CHECK(!city.sim.TurnsAgainstRule(straight, x, z));
+        bool unchecked = false;   // a jump from (4,8) to (12,8): the side (12,8) was entered through is not known
+        CHECK(!city.sim.TurnsAgainstRule({1, 3, 8, 0x41, 1, 0x02, 1, 12, 8, 0x41, 2, 0x0a}, x, z, &unchecked) && unchecked);
         city.sim.CellConnections(8, 8).priorCar[0] &= std::uint16_t(~(1u << (4 * 2 + 0)));   // no straight on after straight on
         CHECK(city.sim.ConfirmRoute(straight) && city.sim.TurnsAgainstRule(straight, x, z) && x == 8 && z == 8);
         const ShopReport turned(city.sim);
@@ -1798,7 +1801,9 @@ void TestShopProbe() {
         HighwayCity city(true, {{0, HighwayCity::kWestEast}, {2, HighwayCity::kNorthSouth}});
         city.Start(0);
         Shop(city, 12, 7, 10);
-        Drivers(city, 4, 7, 2000, {1, 8, 7, 0x41, 1, 0x03});   // 4,000 cars southward: a road cell, then the highway's level, which takes as many
+        Drivers(city, 4, 7, 2000, {1, 1, 1, 0x41, 1, 0x02});   // their way to work is off the roads
+        // 4,000 cars southward from a lot north of the bridge, on its cell first: the highway's level, which takes as many, then a road cell
+        Drivers(city, 8, 2, 2000, {1, 8, 8, 0x41, 1, 0x03});
         const ShopReport report(city.sim);
         CHECK(report.At("run=all", "cellsthere") == 9 && report.At("city", "commuterover") == 1);
         CHECK(report.At("run=all", "newover") == 9);   // 1,200 shoppers on a road for 1,000
@@ -1818,7 +1823,7 @@ void TestShopProbe() {
             if (probe) {
                 const std::vector<std::uint8_t> bytes = save();
                 const ShopReport report(city.sim), check(city.sim, true);
-                CHECK(report.At("city", "drivinghomes") > 20 && report.At("run=all", "trips") > 0 && check.At("check", "trips") > 20);
+                CHECK(report.At("city", "drivinghomes") > 20 && report.At("run=all", "trips") > 0 && check.At("check", "trips") > 10);   // one for each tile
                 CHECK(check.At("check", "legal") == check.At("check", "trips") && check.At("check", "sameshop") == check.At("check", "trips"));
                 CHECK(city.Fingerprint() == before && save() == bytes);
             }
