@@ -227,7 +227,7 @@ public:
     virtual bool RouteBatches() { return false; }
     virtual bool CountLowerJobs() { return false; }   // port: the setting realistic.countlower, asked when a city is opened
     virtual bool SecondSearch() { return false; }     // port: realistic.secondsearch, likewise
-    virtual float TruckWeight() { return 2.0f; }   // port: realistic.truckweight, asked when a city is opened
+    virtual float TruckWeight() { return 1.0f; }   // port: realistic.truckweight, asked when a city is opened
     virtual float ParkingMinutes() { return 0.0f; }    // port: realistic.parking=MINUTES, likewise; 0: parking takes no time
     virtual void PrepareLotLookup() {}
     virtual bool LotRectAt(int x, int z, SC4RectInt32& rect, cISCPropertyHolder*& holder) {

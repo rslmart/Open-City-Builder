@@ -1053,14 +1053,14 @@ void TestRouteBatches() {
         city.Round(&perDay);
         CHECK(perDay.size() == 5 && *std::max_element(perDay.begin(), perDay.end()) < 60);   // else one day of 213
     }
-    {   // any number of threads: the same routes, jobs taken, cars, record and days, in mid-round and over the rounds after it
+    for (const bool realistic : {false, true}) {   // any number of threads: the same routes, jobs taken, cars, record and days, in mid-round and over the rounds after it
         std::vector<std::uint64_t> first;
         std::vector<std::uint8_t> firstRecord;
         for (const std::size_t threads : {0, 1, 4, 14}) {
             jobs::JobSystem pool(std::max<std::size_t>(threads, 1));
             jobs::SetParallelPool(threads == 0 ? nullptr : &pool);
             RouteCity city(true);
-            city.Parking(0);
+            if (realistic) city.Parking(0);
             city.Fill(3);
             FakeLot& freightYard = city.AddJobs(6, 5, 10000, 3);
             city.host.lots[1][{6, 5}] = &freightYard;   // the destination iterator renews its capacity each round
@@ -1671,7 +1671,7 @@ void TestHighways() {
         CHECK(off.TripAlongRoad() == one && off.sim.GetVolumeMap(1)->GetGridData() == never.sim.GetVolumeMap(1)->GetGridData());
         for (int x = 0; x < 16; ++x) for (int z = 0; z < 16; ++z) CHECK(off.sim.GetCapacity(1, x, z) == never.sim.GetCapacity(1, x, z));
     }
-    std::vector<float> trips[2];   // a home in a batch: its later cars see its own on the level
+    std::vector<float> trips[2];   // later trips from a source see its own traffic on the level
     for (const bool batches : {false, true}) {
         City city(true, overRoad, batches);
         FakeLot& home = city.lots.emplace_back();
@@ -1688,15 +1688,28 @@ void TestHighways() {
         city.host.lots[0][{12, 7}] = &jobs;
         cSC4TrafficSimulator::SetTripCapacity(&jobs.props, 0, 5000);
         city.sim.DoPostCityInit();
-        city.sim.CellTripFlags().Set(13, 8, 1);
+        cSC4TrafficSimulator::SetTripCapacity(&jobs.props, 3, 5000);
+        city.sim.MutableTunables().travelTypeFlag_e95[4] = true;
+        city.sim.MutableTunables().inverseMaximumSpeed[4].fill(1.0f / 31);
+        for (std::uint8_t index : {0, 1}) {
+            cSC4TripData& truck = home.trips.emplace_front();
+            truck.type = 3;
+            truck.index = index;
+            truck.count = 150;
+        }
+        city.sim.CellTripFlags().Set(13, 8, 9);
         ++city.sim.ConnectionCounts()[0];
+        ++city.sim.ConnectionCounts()[3];
         std::uint32_t was = 0;
         for (int calls = 0; calls < 2000 && !(was == 18 && city.sim.CycleState() != 18); ++calls) was = city.sim.CycleState(), city.sim.DoDailySimulation();
         CHECK(was == 18);
-        for (const cSC4TripData& trip : home.trips) trips[batches].push_back(trip.distance);
+        for (const cSC4TripData& trip : home.trips) {
+            if (trip.type == 3) CHECK(trip.kind == 3 && (trip.extra & 0x10));
+            trips[batches].push_back(trip.distance);
+        }
         for (const float cars : city.Levels()) trips[batches].push_back(cars);
     }
-    CHECK(trips[0] == trips[1] && trips[0].size() == 5 && trips[0][3] >= 450 && trips[0][4] == 0);
+    CHECK(trips[0] == trips[1] && trips[0].size() == 7 && trips[0][5] >= 600 && trips[0][6] == 0);
 }
 
 void TestTruckLoad() {

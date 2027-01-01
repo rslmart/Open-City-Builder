@@ -2970,7 +2970,7 @@ bool ScriptCityVerb(const std::string& command) {
         "mysimtool", "netline", "netlotpothole", "netlotsverify", "netpreview", "open-city", "open-region", "outofwork", "pipeburst", "placelot",
         "plantwear", "polestyle", "powerfunding", "powerline", "puzzle", "querydump", "querymysim", "queryui", "redraw", "redrawcheck",
         "region-click", "regionview", "renderprop", "riot", "simpause", "simresume", "simspeed", "situations", "slua", "snow",
-        "taxes", "terrainedit", "terraingrid", "terraintool", "toxic", "tutorialcheat", "tutorialend", "udi", "viewcmd", "zonealpha",
+        "taxes", "terrainedit", "terraingrid", "terraintool", "toxic", "truckload", "tutorialcheat", "tutorialend", "udi", "viewcmd", "zonealpha",
         "zonerect"};
     return kVerbs.count(command) != 0;
 }
@@ -3909,7 +3909,6 @@ int RunScenario(const std::string& path) {
             words >> label;
             native::NativeParkCountReport(label.c_str());
         } else if (command == "truckload") {
-            const platform::CityExclusive city(platform::CityName("script"));
             std::string label = "-";
             words >> label;
             native::NativeTruckLoadReport(label.c_str());
