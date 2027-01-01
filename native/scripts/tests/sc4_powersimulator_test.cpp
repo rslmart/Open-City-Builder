@@ -8,7 +8,9 @@
 
 #include "rz/PortMemoryStreams.h"
 #include "rz/cRZMessage2Standard.h"
+#include "sc4/NeighborDeal.h"
 #include "sc4/Occupant.h"
+#include "sc4/PlumbingSimulator.h"
 #include "sc4/PowerSimulator.h"
 #include "sc4/SCProperty.h"
 #include "sc4/SCPropertyHelp.h"
@@ -207,6 +209,27 @@ int main() {
     CHECK(power->GetMonthlyProduction() == 100 && power->GetMonthlyConsumption() == 10 && power->GetMonthlyDemand() == 10);
     // The disconnected consumer still counts toward the requirement used for neighbor deals.
     CHECK(power->GetMonthlyRequirement() == 15);
+
+    {
+        cRZMessage2Standard report;
+        report.SetType(kMsgPowerDealsChanged);
+        report.SetData1(0);
+        CHECK(power->DoMessage(&report) && !power->RefreshRequested());
+        RunPass(*power);
+
+        auto* deal = new cSC4NeighborDeal();
+        report.SetIGZUnknown(static_cast<cISC4NeighborDeal*>(deal));
+        deal->SetType(kWaterDealImport);
+        CHECK(power->DoMessage(&report) && !power->RefreshRequested());
+        RunPass(*power);
+
+        deal->SetType(kPowerDealImport);
+        report.SetData1(1);
+        CHECK(power->DoMessage(&report) && !power->RefreshRequested());
+        report.SetData1(0);
+        CHECK(power->DoMessage(&report) && power->RefreshRequested());
+        RunPass(*power);
+    }
     std::int32_t current = -1;
     cSCPropertyHelp::GetPropertyValue(&plant.properties, kPowerPlantCurrentProduced, current);
     CHECK(current == 10);

@@ -235,12 +235,19 @@ bool cSC4PowerSimulator::DoMessage(cIGZMessage2* message) {
         if (host_->LotCentreIfStateOne(standard->GetIGZUnknown(), x, z) && IsPowered(x, z)) host_->SetLotPoweredAt(x, z);
         break;
     }
-    case kMsgPowerDealsChanged:
-        if (standard->GetData1() == 0) {   // a power deal changed: the next pass starts at once
+    case kMsgPowerDealsChanged: {
+        if (standard->GetData1() != 0) break;
+        cIGZUnknown* object = standard->GetIGZUnknown();
+        void* raw = nullptr;
+        if (!object || !object->QueryInterface(kGZIID_cISC4NeighborDeal, &raw) || !raw) break;
+        auto* deal = static_cast<cISC4NeighborDeal*>(raw);
+        if (deal->GetType() == kPowerDealExport || deal->GetType() == kPowerDealImport) {
             state_ = 4;
             refresh_ = true;
         }
+        deal->Release();
         break;
+    }
     default: break;
     }
     return true;
