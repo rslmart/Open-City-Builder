@@ -20,6 +20,7 @@
 #include "sc4/Occupant.h"
 #include "sc4/PathInfo.h"
 #include "sc4/TrafficNetworkMap.h"
+#include "sc4/TrafficAutomataManager.h"
 #include "sc4/Ambulance.h"
 #include "sc4/EmergencyVehicle.h"
 #include "sc4/PatrolCar.h"
@@ -2885,6 +2886,55 @@ void TestPassingCarsSlowDown() {
     info->Release();
 }
 
+// the traffic automata manager takes one car off a crowded road piece: real cars, on a real map tile
+void TestRecallFromACrowdedPiece() {
+    FakeOccupant piece;   // outlives the map, which holds it
+    cSC4PathInfo* info = MakePathInfo();
+    const std::uint32_t key = AddPath(info, 1, 0, 2, {Vec(16, 0, 24), Vec(32, 0, 24)});
+    piece.pathInfo = info;
+    piece.cellX = piece.cellZ = 1;
+    piece.base.cells = SC4CellRect{1, 1, 1, 1};
+    piece.base.position[0] = piece.base.position[2] = 20.0f;
+    World world;
+    world.map->HandleNetworkOccupantUsable(&piece, false);
+    cSC4Vehicle* cars[3];
+    for (cSC4Vehicle*& car : cars) {
+        car = MakeVehicle(world);
+        car->Init();
+        car->SetRadius(1.0f);
+        car->SetAutomataFlag(kAutomataFlagSelfControlling, true);
+        car->SetPopulateLayer(1);
+        CHECK(car->StartTrip(&piece, key, false));
+    }
+    TrafficTileInfo* tile = world.map->GetTileInfoByNetwork(&piece);
+    CHECK(tile && tile->automata.size() == 3);
+    cars[0]->SetAutomataFlag(kAutomataFlagPlayerDrive, true);   // never taken
+    cars[2]->SetOpacity(0.5f, 0.0f);                            // half faded: never taken
+    auto* manager = new cSC4TrafficAutomataManager(nullptr);
+    manager->AddRef();
+    const auto gone = [&] {
+        return (cars[0]->GetMarkedForRemove() ? 1 : 0) + (cars[1]->GetMarkedForRemove() ? 2 : 0) + (cars[2]->GetMarkedForRemove() ? 4 : 0);
+    };
+    if (tile) {
+        manager->RecallAutomatonFromNetwork(tile, 2);   // another path type
+        CHECK(gone() == 0);
+        manager->RecallAutomatonFromNetwork(tile, 1);
+        CHECK(gone() == 2);
+        cars[1]->UpdateOpacity(5.0f);   // still over 95 % opaque: may be taken again
+        CHECK(cars[1]->GetOpacity() < 1.0f && cars[1]->GetOpacity() > 0.95f);
+        manager->RecallAutomatonFromNetwork(tile, 1);
+        CHECK(gone() == 2);
+        cars[1]->UpdateOpacity(197.0f);   // the first fade (200 ms) is over; one started anew would still show
+        CHECK(cars[1]->GetOpacity() == 0.0f);
+    }
+    manager->Release();
+    for (cSC4Vehicle* car : cars) {
+        car->Shutdown();
+        car->Release();
+    }
+    info->Release();
+}
+
 int main() {
     TestConstructionAndQueries();
     TestGeometry();
@@ -2910,6 +2960,7 @@ int main() {
     TestTrainPlayerDrive();
     TestMayorLimo();
     TestPassingCarsSlowDown();
+    TestRecallFromACrowdedPiece();
     for (auto& cleanup : FakeCleanups()) cleanup();
 
     if (failures == 0) {
