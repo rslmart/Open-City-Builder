@@ -640,6 +640,7 @@ public:
     // Main thread, no picture under way: the driver has made the store anew (cHostGDriver::ApplyAntiAliasing), and it is empty. Every kept picture is given up, the
     // second and the far ones with it.
     void StoreIsNew();
+    static void FollowStore();
     // ... without the city, before it draws: true: a step's picture is there, and the next DrawKept takes it. The ground's packet is
     // taken by the caller, before, and only then.
     bool TakesStep();
@@ -1297,6 +1298,7 @@ private:
     static inline void* mpDriverSnapshotExtension = nullptr;
     static inline bool mbStaticInitialized = false;
     static inline std::atomic<bool> mbBackingStoreEnabled = true;   // port: atomic, the simulation thread asks while the kept picture is drawn (DrawKept)
+    static inline std::atomic<bool> storeWanted_ = true, storeMade_ = true;   // port: the switch as it was asked for, and whether there is a store (FollowStore)
     static inline bool mbMacJustZoomed = false;   // the original's _g_MacJustZoomed
     static inline IRender3DHost* host_ = nullptr;
     static inline cSC43DRender* spInstance = nullptr;   // the original's single render object (its FBO is static)

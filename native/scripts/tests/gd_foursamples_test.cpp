@@ -109,7 +109,9 @@ int main() {
     const std::set<GLuint> two = card.framebuffers;
     card.memory = false;
     CHECK(!store.MakeSecond(1, false) && card.error == GL_NO_ERROR && card.framebuffers == two && card.draw == frame && card.read == frame);
+    CHECK(!store.Create(64, 48) && !store.Exists() && card.error == GL_NO_ERROR && card.framebuffers == framebuffers && card.draw == frame);   // nor for the stored one
     card.memory = true;
+    CHECK(store.Create(64, 48) && store.MakeSecond() && card.framebuffers.size() == two.size());
     const auto shown = [&] { return store.RestoreToFrame(0, 0, 64, 48, 0, 0), card.blit[0]; };
     const GLuint stored = shown();
     CHECK(store.MakeSecond(1, false) && store.MakeSecond(4, false) && card.framebuffers.size() == two.size() + 2 && card.draw == frame && shown() == stored);

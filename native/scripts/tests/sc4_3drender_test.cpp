@@ -78,7 +78,7 @@ bool Near(float a, float b) { return std::fabs(a - b) < 1e-5f; }
 int gLiveViewObjects = 0;
 
 struct FakeStore final : gd::IBackingStore {
-    bool exists = false;
+    bool exists = false, none = false;   // none: there is no room for it
     std::uint32_t width = 0, height = 0;
     int creates = 0, destroys = 0;
     int saves = 0, restores = 0;
@@ -96,7 +96,7 @@ struct FakeStore final : gd::IBackingStore {
         exists = false;
         ++destroys;
     }
-    bool Exists() const override { return exists; }
+    bool Exists() const override { return exists && !none; }
     std::function<void(int w, int h)> shifted;   // a restore that is not at its own place
     std::function<void(bool save, bool whole)> copied;
     std::vector<int> frame, stored;           // the pixels, where a test looks at them
@@ -138,6 +138,7 @@ struct FakeStore final : gd::IBackingStore {
             for (int x = 0; x < w * scale; ++x) to[(dstY * scale + y) * int(width) * scale + dstX * scale + x] = from[(srcY * scale + y) * int(width) * scale + srcX * scale + x];
     }
     void SaveFromFrame(int srcX, int srcY, int w, int h, int dstX, int dstY) override {
+        if (none) return;
         Copy(frame, stored, srcX, srcY, w, h, dstX, dstY);
         if (copied) copied(true, w == 640 && h == 480 && srcX == 0 && srcY == 0 && dstX == 0 && dstY == 0);
         ++saves;
@@ -150,6 +151,7 @@ struct FakeStore final : gd::IBackingStore {
     }
     std::vector<std::array<int, 6>> restoreLog;   // every restore: source x, y, width, height, destination x, y
     void RestoreToFrame(int srcX, int srcY, int w, int h, int dstX, int dstY) override {
+        if (none) return;
         Copy(stored, frame, srcX, srcY, w, h, dstX, dstY);
         if (shifted && (srcX != dstX || srcY != dstY)) shifted(w, h);
         if (copied) copied(false, w == 640 && h == 480 && srcX == 0 && srcY == 0 && dstX == 0 && dstY == 0);
@@ -3141,6 +3143,14 @@ std::vector<std::vector<std::string>> KeptPictures(FakeStore& store, bool withSt
             CHECK(whole([&] { uses(!withStore); }, true) == turned);
             CHECK(whole([&] { uses(withStore); }, true) == turned);
             CHECK(whole([] { cSC43DRender::CreateBackingStore(); }, false) == turned);
+            if (withStore) {   // no room for the new store after a change of the anti-aliasing: every picture draws all of the view, until there is one
+                CHECK(whole([&] { store.none = true, render->StoreIsNew(); }, false) == turned && !render->GetBackingStoreEnabled());
+                const int drawn = terrainDraws;
+                CHECK(frame(false) == turned && frame(false) == turned && terrainDraws == drawn + 2);
+                uses(true);   // a zoom asks for the store again
+                CHECK(!render->GetBackingStoreEnabled() && frame(false) == turned && !render->SaveBackingStore());
+                CHECK(whole([&] { store.none = false, render->StoreIsNew(); }, false) == turned && render->GetBackingStoreEnabled());
+            }
             uses(!withStore);   // the switch goes back between the answer's coming and its picture: that is asked for as well
             CHECK(frame(false) == turned);
             step([&] { render->TakeViewMail(); publish(); });

@@ -579,7 +579,9 @@ struct cGLGDriver::Impl {
             fbo = t.fbo;
             color = t.color;
             depth = t.depth;
-            return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) return true;
+            for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; ++i) {}   // no texture made after this is taken for the one that failed
+            return Destroy(), false;   // Exists says so to who did not ask for it (ApplyAntiAliasing)
         }
         bool CanMakeSecond() const override { return Exists() && !m->contextGone; }
         bool MakeSecond(int number, bool copies) override {

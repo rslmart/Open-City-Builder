@@ -344,6 +344,7 @@ bool cSC43DRender::CreateBackingStore() {
     std::uint32_t viewport[4] = {0, 0, 0, 0};
     mpGDriver->GetViewport(viewport);
     const bool ok = mpBackingStoreExtension->Create(viewport[2] - viewport[0], viewport[3] - viewport[1]);
+    FollowStore();
     if (spInstance) {
         spInstance->LoseStore();
         spInstance->backingStoreValid_ = ok;
@@ -358,8 +359,15 @@ void cSC43DRender::LoseStore() {
     FreeFar();
 }
 
+// Port: where there was no room for the store it is as if it were switched off: every picture draws all of the view, also those without the city.
+void cSC43DRender::FollowStore() {
+    storeMade_ = mpBackingStoreExtension->Exists();
+    mbBackingStoreEnabled = storeWanted_ && storeMade_;
+}
+
 void cSC43DRender::StoreIsNew() {
     LoseStore();
+    if (mpBackingStoreExtension) FollowStore();
     backingStoreValid_ = false;
     if (!movers_ || platform::OwnsCityLock()) ForceFullRedraw();   // else the next step is asked for a whole picture (AsksWhole), and what is on the screen stays until then
 }
@@ -2147,8 +2155,8 @@ void cSC43DRender::UpdateBackingStoreForZoom(int zoom) {
 
 void cSC43DRender::SetBackingStoreEnabled(bool enable) {
     // 0x1007699b0: only meaningful when the driver supplied the buffer-region extension.
-    const bool wanted = HasBackingStore() && enable;
-    mbBackingStoreEnabled = wanted;
+    storeWanted_ = HasBackingStore() && enable;
+    mbBackingStoreEnabled = storeWanted_ && storeMade_;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3393,7 +3401,7 @@ bool cSC43DRender::SaveBackingStore(int x, int y, int width, int height) {
     if (copyWidth < 1) return false;
     // A full-frame save always works; a partial one needs the buffer-region extension's partial writes.
     if (!partialWritesAllowed_ && (copyWidth != viewportWidth_ || copyHeight != viewportHeight_)) return false;
-    if (!mpBackingStoreExtension) return false;
+    if (!mpBackingStoreExtension || !mpBackingStoreExtension->Exists()) return false;   // port: there may have been no room for it
     mpBackingStoreExtension->SaveFromFrame(sourceX, sourceY, copyWidth, copyHeight, destinationX, destinationY);
     return true;
 }
