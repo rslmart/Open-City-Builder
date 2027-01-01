@@ -47,7 +47,6 @@ PropManager
 Prop
 PropController
 PropertyView
-PylonOccupant
 Render3D
 RewardAdvice
 Signpost

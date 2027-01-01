@@ -153,13 +153,6 @@ public:
                           std::uint32_t color, std::uint32_t color2, const void* clip, int flags) = 0;
 };
 
-// The 3-D view set whose "contains occupant" test DoMessage runs (the pointer cIGZMessage2Standard::GetVoid2
-// points at).
-class IPylonViewSet : public cIGZUnknown {
-public:
-    virtual bool ContainsOccupant(cISC4Occupant* occupant) = 0;   // [3] 0x18
-};
-
 // The services behind the SL::sp* globals the original reaches and the two unrecovered drawing packages
 // (RZ::WCM()'s font, nsTexUtil). One method per original call.
 class IPylonOccupantHost {

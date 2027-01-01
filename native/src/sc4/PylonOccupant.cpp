@@ -9,6 +9,7 @@
 #include "sc4/GeometryUtilities.h"
 #include "sc4/OccupantManager.h"
 #include "sc4/SLBuffer.h"
+#include "sc4/View3DWin.h"
 #include "sc4/ViewUtilities.h"
 #include "s3d/S3DMath.h"
 
@@ -292,10 +293,10 @@ bool cSC4PylonOccupant::DoMessage(cIGZMessage2* message) {
     } else if (type == kPylonMessageViewChanged) {
         dirty_ = true;
     } else if (type == kPylonMessageViewSet) {
-        auto** slot = static_cast<IPylonViewSet**>(static_cast<cIGZMessage2Standard*>(message)->GetVoid2());
-        IPylonViewSet* view = slot ? *slot : nullptr;
-        if (view == nullptr) return true;   // the original dereferences it; the port skips a null view
-        const bool inView = view->ContainsOccupant(static_cast<cISC4Occupant*>(this));
+        auto* info = static_cast<cSC4ViewFilterInformation*>(static_cast<cIGZMessage2Standard*>(message)->GetVoid2());
+        auto* filter = info ? dynamic_cast<cISC4OccupantFilter*>(info->filter) : nullptr;
+        if (!filter) return true;
+        const bool inView = filter->IsOccupantIncluded(static_cast<cISC4Occupant*>(this));
         const bool shown = (flags_ & 2) != 0;
         if (!inView) {
             if (shown) {

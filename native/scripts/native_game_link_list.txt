@@ -532,7 +532,6 @@ src/app/NativePropController.cpp
 src/app/hosts/StubPropDeveloper.cpp
 src/app/hosts/StubPropManager.cpp
 src/app/hosts/StubPropertyView.cpp
-src/app/hosts/StubPylonOccupant.cpp
 src/app/hosts/StubQuery.cpp
 src/app/NativeRender3DHost.cpp
 src/app/hosts/StubResizableOutline.cpp
