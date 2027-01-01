@@ -1082,7 +1082,7 @@ void cSC4GrowthDeveloper::DoIdle(std::uint32_t budgetMilliseconds) {
             }
         }
         if (total != populationTotal_) {
-            if (sourceDemand_) sourceDemand_->AddToSupply(static_cast<float>(total - populationTotal_));
+            if (sourceDemand_) sourceDemand_->AddToDemand(static_cast<float>(total - populationTotal_));
             populationTotal_ = total;
         }
         mapUpdateStage_ = 20;

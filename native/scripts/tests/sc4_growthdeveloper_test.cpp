@@ -1,3 +1,5 @@
+#include "app/NativeGrowthDemandChannel.h"
+
 // cSC4GrowthDeveloper — unit test. Drives the recovered COM object through a fake IGrowthDeveloperHost:
 // the three views and their shared reference count, Init/Shutdown of every service (and the two message
 // registrations plus the two simulator agents), every tunable of the ini exemplar, the six tract maps and
@@ -225,14 +227,14 @@ struct FakeTraffic final : IGrowthTrafficApi {
 struct FakeDemand final : IGrowthDemandApi {
     int refs = 0;
     float value = 0.0f;
-    float supply = 0.0f;
-    std::vector<float> supplyCalls;
+    cSC4Demand totals;
+    native::DemandChannel channel;
+    FakeDemand() { channel.demand = &totals; }
     void AddRef() override { ++refs; }
     void Release() override { --refs; }
     float GetValue() const override { return value; }
-    void AddToSupply(float amount) override {
-        supplyCalls.push_back(amount);
-        supply += amount;
+    void AddToDemand(float amount) override {
+        channel.AddToDemand(amount);
     }
 };
 
@@ -1026,8 +1028,8 @@ void TestMapUpdate() {
     d->DoIdle(5);                                   // stage 19: the demand contribution
     CHECK(d->MapUpdateStage() == 20);
     CHECK(d->PopulationTotal() == 2);
-    CHECK(fixture.demandSource.supplyCalls.size() == 1);
-    CHECK(fixture.demandSource.supplyCalls[0] == 2.0f);
+    CHECK(fixture.demandSource.totals.QueryNewDemand() == 2.0f);
+    CHECK(fixture.demandSource.totals.QueryNewSupply() == 0.0f);
 
     d->DoIdle(5);                                   // stage 20: lists, styles, demand
     CHECK(d->IsMapUpdateFinished());
