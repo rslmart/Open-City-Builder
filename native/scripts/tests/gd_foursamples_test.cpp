@@ -1,9 +1,12 @@
 // cGLGDriver's target of four samples (BeginFourSamples) over an OpenGL that keeps what is bound, enabled and alive: where the card does not give
 // one, all is as before it was asked for, and the frame is read as ever. And the pictures beside its stored one, where there is no room for one.
+// And its vertex buffer, where that stays mapped: what a draw still reads is not written over.
 #include <epoxy/gl.h>
 
 #include <cstdio>
+#include <memory>
 #include <set>
+#include <string>
 #include <vector>
 
 #include "platform/MainThread.h"
@@ -35,7 +38,6 @@ N(glUniform3fv) N(glUniformMatrix4x3fv) N(glVertexAttribIPointer)
 N(glUniformBlockBinding) N(glFlushMappedBufferRange) N(glUnmapBuffer) N(glUseProgram) N(glVertexAttrib2f) N(glVertexAttrib4f) N(glVertexAttribPointer) N(glViewport)
 N(glBlendFuncSeparate) N(glBlendColor) N(glDeleteSamplers) N(glGetTexLevelParameteriv) N(glTexImage2DMultisample) N(glUniform1f)
 int epoxy_gl_version() { return 41; }
-bool epoxy_has_gl_extension(const char*) { return false; }
 
 namespace {
 struct Card {
@@ -45,6 +47,11 @@ struct Card {
     float least = 0.0f;
     GLenum error = GL_NO_ERROR;
     std::vector<GLuint> blit;   // the last one: read from, drawn to, the two rectangles, what is copied
+    // buffers that stay mapped, and a card that draws only when it is waited for: the draws' bytes of the vertex buffer, and how many are done
+    bool storage = false;
+    std::vector<std::unique_ptr<std::uint8_t[]>> mapped;
+    std::vector<std::pair<std::size_t, std::size_t>> draws;
+    std::size_t done = 0, stride = 0, overwritten = 0;
 } card;
 
 void TakeOver() {
@@ -69,8 +76,22 @@ void TakeOver() {
         card.blit = {card.read, card.draw, GLuint(a), GLuint(b), GLuint(c), GLuint(d), GLuint(e), GLuint(f), GLuint(g), GLuint(h), mask};
     };
     glReadPixels = [](GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*) { card.readFrom = card.read; };
+    glGetProgramiv = [](GLuint, GLenum, GLint* out) { *out = GL_TRUE; };
+    glMapBufferRange = [](GLenum, GLintptr, GLsizeiptr bytes, GLbitfield) -> void* { return card.mapped.emplace_back(new std::uint8_t[std::size_t(bytes)]).get(); };
+    glVertexAttribPointer = [](GLuint, GLint, GLenum, GLboolean, GLsizei stride, const void*) { card.stride = std::size_t(stride); };
+    glDrawArrays = [](GLenum, GLint first, GLsizei count) {
+        const std::size_t from = std::size_t(first) * card.stride, to = from + std::size_t(count) * card.stride;
+        for (std::size_t i = card.done; i < card.draws.size(); ++i) card.overwritten += from < card.draws[i].second && card.draws[i].first < to;
+        card.draws.emplace_back(from, to);
+    };
+    glFenceSync = [](GLenum, GLbitfield) { return reinterpret_cast<GLsync>(card.draws.size() + 1); };   // behind the draws so far
+    glClientWaitSync = [](GLsync fence, GLbitfield, GLuint64) -> GLenum {
+        card.done = std::max(card.done, reinterpret_cast<std::size_t>(fence) - 1);
+        return GL_CONDITION_SATISFIED;
+    };
 }
 }  // namespace
+bool epoxy_has_gl_extension(const char* name) { return card.storage && std::string(name) == "GL_ARB_buffer_storage"; }
 
 int main() {
     platform::MarkMainThread();
@@ -140,6 +161,16 @@ int main() {
     CHECK(driver->ApplyAntiAliasing() && driver->Samples() == 1);
     store.Destroy();
     CHECK(asBefore());
+    // draws of many sizes, three times round the vertex buffer of 64 MB
+    card.storage = true;
+    const std::unique_ptr<gd::cGLGDriver> streams = gd::cGLGDriver::Create(64, 48);
+    CHECK(streams != nullptr && card.mapped.size() == 3);
+    const std::vector<std::uint8_t> vertices(900000 * 16);   // a position and a colour each
+    for (int i = 0; i < 30; ++i) {
+        streams->InterleavedArrays(gd::vf::V3F_C4UB, 0, vertices.data());
+        streams->DrawArrays(gd::prim::Triangles, 0, 150000 + i * 7 % 5 * 150000);
+    }
+    CHECK(card.draws.size() == 30 && card.done > 0 && card.overwritten == 0);
     if (failures == 0) std::puts("gd_foursamples: all passed");
     return failures != 0;
 }
