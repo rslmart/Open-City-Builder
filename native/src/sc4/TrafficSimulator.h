@@ -1109,6 +1109,9 @@ public:
     void ReportParkCount(std::FILE* out, const char* label) const;
     // Kit verb parkprobe: the commuters' jobs searched again without parking and with it (see the definition). The city stays.
     void ReportParkProbe(std::FILE* out, const char* label, bool walkCar, bool exact);
+    // Kit verb shopprobe: shopping trips searched and summed, nothing put on the roads (see the definition). The city stays.
+    void ReportShopProbe(std::FILE* out, const char* label, bool check, int centrePercent);
+    bool TurnsAgainstRule(const std::vector<std::uint8_t>& route, int& x, int& z) const;   // a car route against the search's turn rule
     // port (mod "realistic"): who has no job, from each home's last finished search (sc4/CommuteNote.h); nothing with the mod off.
     // The share's sums are made anew once a month, after a round's searches, or with `renew`.
     const OutOfWork& OutOfWorkShare(bool renew = false);

@@ -916,6 +916,12 @@ void NativeParkProbeReport(const char* label, bool walkCar, bool exact) {
     else std::printf("parkprobe %s: no traffic simulator\n", label);
 }
 
+void NativeShopProbeReport(const char* label, bool check, int centrePercent) {
+    auto* simulator = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator);
+    if (simulator) simulator->ReportShopProbe(stdout, label, check, centrePercent);
+    else std::printf("shopprobe %s: no traffic simulator\n", label);
+}
+
 // Kit command `outofwork [X0 Z0 X1 Z1]` (cSC4TrafficSimulator::ReportOutOfWork). Read-only.
 void NativeOutOfWorkReport(int year, const int* homes) {
     auto* simulator = Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator);

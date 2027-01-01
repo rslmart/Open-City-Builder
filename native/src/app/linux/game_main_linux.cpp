@@ -3917,6 +3917,16 @@ int RunScenario(const std::string& path) {
                 exact = exact || option == "exact";
             }
             native::NativeParkProbeReport(label.c_str(), walkCar, exact);
+        } else if (command == "shopprobe") {   // shopprobe [LABEL] [check] [PERCENT]: shopping trips measured only (read-only)
+            std::string label = "-", option;
+            words >> label;
+            bool check = false;
+            int centrePercent = 10;
+            while (words >> option) {
+                if (option == "check") check = true;
+                else if (const int n = std::atoi(option.c_str()); n > 0) centrePercent = n;
+            }
+            native::NativeShopProbeReport(label.c_str(), check, centrePercent);
         } else if (command == "outofwork") {   // outofwork [X0 Z0 X1 Z1]: Realistic City's workers without a job (read-only)
             int homes[4] = {};
             const bool rect = static_cast<bool>(words >> homes[0] >> homes[1] >> homes[2] >> homes[3]);
