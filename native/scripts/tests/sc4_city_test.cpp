@@ -68,6 +68,13 @@ public:
         s->AddRef();
         return s;
     }
+    void StopListeningToCheats(cSC4City*) override {
+        CHECK(!g_shutdownLog.empty() && g_shutdownLog.back() == GetCityComponentInfo(CityComponent::Simulator).classId);
+        closeSteps.emplace_back("stop listening to cheats");
+    }
+    void UnregisterCityCommands(cSC4City*) override { closeSteps.emplace_back("unregister commands"); }
+    void PumpMessageServer2() override { closeSteps.emplace_back("pump"); }
+    std::vector<std::string> closeSteps;
     std::vector<std::uint32_t> posted, sent;
     std::vector<CityComponent> created;
     std::string loaded;
@@ -172,6 +179,7 @@ int main() {
         seg->Release();
         g_shutdownLog.clear();
         CHECK(city.Shutdown());
+        CHECK((host.closeSteps == std::vector<std::string>{"pump", "stop listening to cheats", "unregister commands", "pump"}));
         CHECK(g_shutdownLog.size() > 50);
         CHECK(g_shutdownLog.back() == GetCityComponentInfo(CityComponent::Simulator).classId);
         CHECK(g_shutdownLog.front() == GetCityComponentInfo(CityComponent::TutorialSystem).classId);

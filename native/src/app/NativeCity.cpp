@@ -229,6 +229,8 @@ struct CityHost final : sc4::ICityHost {
     void StopListeningToCheats(sc4::cSC4City* city) override {
         if (g_cityCheats.city != city) return;
         RemoveGameCheatListener(static_cast<cIGZMessageTarget2*>(&g_cityCheats), 0);
+        UnregisterGameCheat(0xea73fcc2);
+        UnregisterGameCheat(0xea73fcd8);
         g_cityCheats.city = nullptr;
     }
     void RegisterCityCommands(sc4::cSC4City* city) override {

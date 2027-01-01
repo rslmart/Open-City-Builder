@@ -370,7 +370,6 @@ bool cSC4City::Init() {
 
 bool cSC4City::Shutdown() {
     if (!initialized_) return true;
-    host_->StopListeningToCheats(this);
     host_->OnCityShuttingDown();
     for (CityComponent id : kShutdownOrder) {
         auto& slot = components_[static_cast<std::size_t>(id)];
@@ -381,8 +380,10 @@ bool cSC4City::Shutdown() {
         if (id == CityComponent::OccupantManager) host_->PumpMessageServer2();
         slot = nullptr;
     }
+    host_->StopListeningToCheats(this);
     host_->OnCityComponentsShutDown();
     host_->UnregisterCityCommands(this);
+    host_->PumpMessageServer2();   // Windows 0x0045ba56 drains messages queued by the remaining components
     initialized_ = false;
     return true;
 }
