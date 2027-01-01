@@ -93,9 +93,8 @@ ViewEffectParams MakeViewEffectParams(const ViewEffectSettings& s, std::uint32_t
         p.p1[2] = m[14];
         p.p1[3] = m[15];
         p.p2[0] = m[0];
-        // shadows are drawn over the ground with a depth offset of 3 (NativeShadowOverlay.cpp), which SC4DrawContext doubles, in steps
-        // of 1/65536 (cS3DCamera); a tenth more for rounding
-        if (m[10] != 0.0f) p.p3[2] = 6.6f / 65536.0f / std::fabs(m[10]);
+        // SC4DrawContext::SetDepthOffset doubles the offset; cS3DCamera takes it in steps of 1/65536
+        if (m[10] != 0.0f) p.p3[2] = 2.0f / 65536.0f / std::fabs(m[10]);
     }
     p.p2[1] = 9.0f * pixelScale;    // ambient occlusion radius: the same part of the city at every UI scale
     p.p2[2] = 0.7f;                 // its strength

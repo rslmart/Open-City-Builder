@@ -254,6 +254,40 @@ int main() {
         driver.TexStage(1), driver.Disable(gd::state::Texturing), driver.TexStage(0);
     }
 
+    // The frame's alpha, which the ambient occlusion reads: the ground's layers leave the same marks from the card. Draws that differ in nothing but
+    // their layer stay apart.
+    {
+        const auto ground = [&] {
+            const auto at = [&](int offset, float x, float y) { driver.Punt(gd::kDepthOffsetExtension, &offset), lab.Stage(0, pictures[0], false, true, true), lab.Quad(x, y, 90, 0, 1); };
+            driver.Disable(gd::state::Blend), at(-3, 5, 20), at(0, 150, 20);
+            driver.Enable(gd::state::Blend), driver.BlendFunc(4, 5);
+            at(2, 5, 80), at(3, 5, -40), at(0, 60, 20), at(1, 90, 20);   // a decal, a shadow, a street on a slope, something else
+            driver.BlendFunc(8, 1), at(0, 180, 20);                      // a beam of light
+        };
+        const auto marks = [&] {
+            std::vector<std::uint8_t> alpha(std::size_t(kWide * 3 / 2) * (kHigh * 3 / 2)), all(alpha.size() * 4);   // (ReadBack gives an alpha of 255)
+            glReadPixels(0, 0, kWide * 3 / 2, kHigh * 3 / 2, GL_RGBA, GL_UNSIGNED_BYTE, all.data());
+            for (std::size_t i = 0; i < alpha.size(); ++i) alpha[i] = all[i * 4 + 3];
+            return alpha;
+        };
+        driver.Enable(gd::state::DepthTest), driver.DepthFunc(gd::test::LEqual), driver.DepthMask(true);
+        lab.Clear(), ground();
+        const std::vector<std::uint8_t> today = marks();
+        const std::size_t before = lab.tape.states.size();
+        lab.Write(ground);
+        CHECK(lab.tape.refused == 0 && lab.tape.runs.size() == 7);
+        for (std::size_t i = 1; i < lab.tape.runs.size(); ++i) CHECK(lab.tape.runs[i].state != lab.tape.runs[i - 1].state);
+        lab.Clear(), lab.cards.Look({}, {1, 1, 1}), lab.cards.Draw(lab.tape.runs.data(), lab.tape.runs.size(), lab.tape.states);
+        const std::vector<std::uint8_t> card = marks();
+        std::size_t apart = 0, seen[256] = {};
+        for (std::size_t i = 0; i < today.size(); ++i) apart += std::abs(int(today[i]) - int(card[i])) > 1, ++seen[card[i]];
+        std::printf("marks: %zu differ; terrain %zu decal %zu shadow %zu light %zu\n", apart, seen[176], seen[165], seen[157], seen[115]);
+        CHECK(apart * 1000 <= today.size() && seen[176] > 500 && seen[165] > 500 && seen[157] > 500 && seen[115] > 500 && glGetError() == GL_NO_ERROR);
+        lab.tape.states.resize(before);   // (counted below)
+        int none = 0;
+        driver.Punt(gd::kDepthOffsetExtension, &none), driver.Disable(gd::state::DepthTest), driver.Disable(gd::state::Blend);
+    }
+
     // The clamped edge: where the coordinate is 0 and where it is 1, a smooth reading takes half of its colour from beyond the picture, and that is
     // the edge's own again; not the other edge's (repeated), not a neighbour's on the layer.
     std::uint32_t columns[64];

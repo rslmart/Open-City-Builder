@@ -118,7 +118,7 @@ struct PipelineKey {
     std::uint8_t layout;      // 0: V3F_T2F (no colour), 1: colour, then texture coordinates by stride
     std::uint8_t mark;        // DrawMark
     std::uint8_t samples;     // per pixel of the target drawn into
-    std::uint8_t pad;
+    std::uint8_t layer;       // LayerOf
     std::uint32_t stride;
     bool operator<(const PipelineKey& o) const { return std::memcmp(this, &o, sizeof *this) < 0; }
 };
@@ -1059,13 +1059,14 @@ struct cVKGDriver::Impl {
         blend.blendEnable = k.blend;
         blend.srcColorBlendFactor = Factor(k.blendSrc);
         blend.dstColorBlendFactor = Factor(k.blendDst);
-        blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;   // the frame's alpha stays (DrawMark)
-        blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        blend.srcAlphaBlendFactor = k.layer == kLayerStreet ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ZERO;   // the frame's alpha stays (DrawMark), or LayerOf changes it
+        blend.dstAlphaBlendFactor = k.layer != kLayerNone && k.layer != kLayerStreet ? VK_BLEND_FACTOR_CONSTANT_ALPHA : VK_BLEND_FACTOR_ONE;
         blend.colorBlendOp = blend.alphaBlendOp = VK_BLEND_OP_ADD;
         blend.colorWriteMask = 0xf;
         auto blendState = Make<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
         blendState.attachmentCount = 1;
         blendState.pAttachments = &blend;
+        blendState.blendConstants[3] = LayerMark(LayerKind(k.layer));
         const VkDynamicState dynamics[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
         auto dynamic = Make<VkPipelineDynamicStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);
         dynamic.dynamicStateCount = 2;
@@ -2359,6 +2360,7 @@ void cVKGDriver::Encode(VkPrimitiveTopology topology, const std::uint8_t* vertic
     key.stride = std::uint32_t(s.stride);
     key.samples = std::uint8_t(s.At().samples);
     key.mark = MarkOf(mirror_, key.on[0], key.ops[0]);
+    key.layer = LayerOf(mirror_);
     const VkPipeline pipeline = s.Pipeline(key);
     if (!pipeline) return;
 

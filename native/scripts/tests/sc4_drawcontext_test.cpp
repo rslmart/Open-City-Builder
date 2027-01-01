@@ -43,6 +43,10 @@ struct Driver final : gd::cGDriverBase {
         calls.back() += " " + std::string(bytes, static_cast<std::size_t>(stride));
     }
 
+    bool Punt(std::uint32_t code, void* data) override {
+        if (code == gd::kDepthOffsetExtension) calls.push_back("DepthOffset(" + I(*static_cast<const int*>(data)) + ")");
+        return false;
+    }
     void DrawArrays(gd::eGDPrimType primitive, int first, int count) override {
         if (stride) {
             calls.push_back("DrawArrays(" + I(primitive) + "," + I(interleaved.back().format) + ")");
@@ -1187,6 +1191,7 @@ int main() {
         run(a, direct, false);
         run(b, played, true);
         CHECK(direct.calls.size() > 100 && direct.calls == played.calls && direct.matrices == played.matrices);
+        CHECK(played.Has("DepthOffset(3)") && played.Has("DepthOffset(0)"));   // it travels with the draws
         CHECK(a.StateWord() == b.StateWord() && a.GetDepthOffset() == b.GetDepthOffset());
         for (std::size_t i = 0; i < std::min(direct.calls.size(), played.calls.size()); ++i) {
             if (direct.calls[i] == played.calls[i]) continue;
@@ -1413,6 +1418,7 @@ int main() {
         local.Reset();
         dc.SetDepthOffset(3);   // kDepthOffset defaults to 2: the camera is told 3 * 2 / 65536
         CHECK(local.Has("MatrixMode(1)") && local.matrices.size() == 1);
+        CHECK(local.Has("DepthOffset(3)"));   // the ambient occlusion's: not doubled
         const float after = camera.ProjectionMatrix()[11];
         CHECK(std::fabs((after - before) - (-6.0f / 65536.0f)) < 1e-6f);
         bool transposed = true;

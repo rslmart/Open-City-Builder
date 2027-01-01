@@ -934,6 +934,7 @@ void SC4DrawContext::SetDepthOffset(int offset) {
     if (camera_) camera_->SetDepthOffset(static_cast<float>(offset * scale));
     if (tape_) return tape_->Put([=](SC4DrawContext& c, Tape::Data) { c.SetDepthOffset(offset); }, offset);
     if (!camera_ || !driver_) return;
+    driver_->Punt(gd::kDepthOffsetExtension, &offset);   // port: the ambient occlusion allows for it
     LoadProjection();
 }
 
@@ -1128,8 +1129,6 @@ void SC4DrawContext::SubmitModel(const scene::PreparedModel& prepared, const cS3
         shadeOverride_ = true;
     }
 
-    bool model = true;   // port: the ambient occlusion tells models from the ground
-    driver_->Punt(gd::kModelDrawsExtension, &model);
     for (int index = 0; index < count; ++index) {
         s3d::cS3DMaterial material;
         std::memcpy(&material, materials[index].data(), sizeof material);
@@ -1142,8 +1141,6 @@ void SC4DrawContext::SubmitModel(const scene::PreparedModel& prepared, const cS3
             RenderMesh(mesh);
         }
     }
-    model = false;
-    driver_->Punt(gd::kModelDrawsExtension, &model);
     if (shadeOverride_) {
         Multiply(ambientLight_[0], ambientLight_[1], ambientLight_[2], true);
         shadeOverride_ = false;

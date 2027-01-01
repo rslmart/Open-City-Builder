@@ -55,7 +55,7 @@ struct ViewEffectParams {
     float p0[4];   // texel width, texel height, flags, frame width in pixels
     float p1[4];   // projection terms (row-major): m[10], m[11], m[14], m[15] (depth -> view distance)
     float p2[4];   // m[0] (x scale), ambient occlusion radius (pixels), its strength, sharpness
-    float p3[4];   // color grade strength, bloom strength, how far above the ground its shadows are drawn (world units), 0
+    float p3[4];   // color grade strength, bloom strength, the height of one step of depth offset (world units), 0
 };
 // The bloom passes' parameters (bloom.glsl B0, B1): the source's and the quarter-size target's texel sizes, the blur direction,
 // the threshold and its knee.

@@ -35,7 +35,7 @@ struct StateMirror {
     std::uint32_t clearColor = 0;       // packed 0xAARRGGBB
     float clearDepth = 1.0f;
     int clearStencil = 0;
-    bool model = false;                 // the draws are parts of a model (kModelDrawsExtension)
+    int depthOffset = 0;                // how far toward the camera the draws are moved (kDepthOffsetExtension)
 };
 
 // Anti-aliasing (render/shaders/multisample.glsl): whether a draw is an opaque picture cut out by the alpha of its first texture
@@ -51,12 +51,32 @@ int SeparateTriangles(const std::uint8_t* vertices, std::size_t stride, int vert
 // around a sample, so with several samples per pixel the first texture of a depth-tested draw is read that way.
 inline bool ReadsBlended(const StateMirror& m, int stage, int samples) { return stage == 0 && samples > 1 && m.depthTest; }
 // What the shaders are told about a draw (MARK). The frame's alpha is not part of the picture; it says what a pixel shows: 0 a
-// model's cutout, 0.7 a model's solid part (a bridge, a highway), 1 anything else (the ground). A blended draw (a shadow, an overlay) leaves the alpha as it is. The ambient occlusion reads it.
-enum DrawMark : std::uint8_t { kDrawBlended = 0, kDrawCutout = 1, kDrawOpaque = 2, kDrawSolid = 3 };
-// The driver extension that says whether the following draws are parts of a model: Punt(kModelDrawsExtension, &bool).
-constexpr std::uint32_t kModelDrawsExtension = 0x0cb2f0e2;   // a port code (not the original's)
+// model's cutout, 176/255 the bare terrain, 1 anything else. A blended draw leaves the alpha as it is, except for those of LayerOf.
+// The ambient occlusion reads it (view_effects.glsl, layerAt).
+enum DrawMark : std::uint8_t { kDrawBlended = 0, kDrawCutout = 1, kDrawOpaque = 2, kDrawTerrain = 3 };
+// The driver extension that tells the depth offset of the following draws (SC4DrawContext::SetDepthOffset): Punt(kDepthOffsetExtension, &int).
+constexpr std::uint32_t kDepthOffsetExtension = 0x0cb2f0e2;   // a port code (not the original's)
+// What a blended draw does to the mark of the pixels whose depth it replaces. The ground is drawn in layers that differ a little in the depth
+// buffer, so that one shows over the other: the bare terrain (depth offset -3), streets and lots (0), decals (2), shadows (3). Decals and shadows
+// scale the mark below them. A street on a slope is blended over the terrain and becomes a street (1). The beam of a lamp or a headlight
+// writes its depth too, although there is nothing solid: its scale marks the pixel as one to leave out.
+// The marks are chosen so that no average of two of them over four samples is another one.
+enum LayerKind : std::uint8_t { kLayerNone = 0, kLayerLight = 1, kLayerDecal = 2, kLayerShadow = 3, kLayerStreet = 4 };
+inline LayerKind LayerOf(const StateMirror& m) {
+    if (!m.blend || !m.depthTest || !m.depthWrite) return kLayerNone;
+    if (m.depthOffset == 2) return kLayerDecal;
+    if (m.depthOffset == 3) return kLayerShadow;
+    if (m.depthOffset != 0) return kLayerNone;
+    if (m.blendSrc == 8 && m.blendDst == 1) return kLayerLight;    // destination color, one
+    if (m.blendSrc == 4 && m.blendDst == 5) return kLayerStreet;   // source alpha, one minus source alpha
+    return kLayerNone;
+}
+// The factor of the mark below (kLayerStreet adds its own alpha instead).
+inline float LayerMark(LayerKind layer) {
+    return layer == kLayerDecal ? 239.0f / 255.0f : layer == kLayerShadow ? 227.0f / 255.0f : layer == kLayerLight ? 115.0f / 255.0f : 1.0f;
+}
 inline DrawMark MarkOf(const StateMirror& m, bool stageOn, const std::uint8_t ops[6]) {
-    return m.blend ? kDrawBlended : IsCutout(m, stageOn, ops) ? kDrawCutout : m.model ? kDrawSolid : kDrawOpaque;
+    return m.blend ? kDrawBlended : IsCutout(m, stageOn, ops) ? kDrawCutout : m.depthTest && m.depthOffset == -3 ? kDrawTerrain : kDrawOpaque;
 }
 
 class cGDriverBase : public cIGZGDriver {

@@ -59,7 +59,7 @@ private:
 // ---- what is written down ----
 struct CardState {   // what a draw reads of the driver's state besides its corners, nothing that it does not read
     std::uint8_t isSigned = 0, blend = 0, blendSource = 0, blendTarget = 0, alphaTest = 0, alphaFunction = 0, alphaReference = 0, depthTest = 0, depthFunction = 0, depthWrite = 0;
-    std::uint8_t mark = 0;   // DrawMark: what the ambient occlusion is told of it
+    std::uint8_t mark = 0, layer = 0;   // DrawMark, LayerKind: what the ambient occlusion is told of it
     friend bool operator==(const CardState&, const CardState&) = default;
 };
 struct CardRun {

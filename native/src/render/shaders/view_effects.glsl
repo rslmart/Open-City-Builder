@@ -5,7 +5,7 @@
 // directly in both (bottom-up rows with OpenGL's bottom-left origin, top-down rows with Vulkan's top-left one), and every
 // neighborhood below is symmetric, so the one body serves both.
 vec3 sceneAt(vec2 uv) { return texture(uScene, uv).rgb; }
-// What the pixel shows (gd::DrawMark): 0 a model's picture, 0.7 a model's solid part, 1 the ground.
+// What the pixel shows (gd::DrawMark): 0 a model's picture, otherwise the ground or a model's solid part (layerAt).
 float markAt(vec2 uv) {
     ivec2 size = textureSize(uScene, 0);
     return texelFetch(uScene, clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1), 0).a;
@@ -20,6 +20,25 @@ float depthAt(vec2 uv) {
 float depthAt(vec2 uv) { return texture(uDepth, uv).r; }
 #endif
 
+// The depth offset the ground's layer of a pixel was drawn with (gd::DrawMark, gd::LayerOf): -3 the bare terrain, 0 a street or a lot, 2 a decal, 3 a shadow.
+// x: the offset; y: how far off it can be, for a pixel that mixes layers (with anti-aliasing: the average of four samples, the depth of one).
+vec2 layerAt(float mark) {
+    float v = floor(mark * 255.0 + 0.5);
+    if (v == 255.0 || v < 140.0 || v == 191.0) return vec2(0.0);   // 191 and below 140: the edge of a model
+    if (v == 176.0) return vec2(-3.0, 0.0);
+    if (v == 239.0 || v == 165.0) return vec2(2.0, 0.0);
+    if (v == 227.0 || v == 213.0 || v == 157.0 || v == 147.0) return vec2(3.0, 0.0);
+    if (v == 235.0 || v == 215.0 || v == 216.0 || v == 196.0) return vec2(-1.5, 1.5);   // a street or a lot and the bare terrain beside it
+    return v > 213.0 ? vec2(1.5) : vec2(0.0, 3.0);
+}
+// A beam of light (gd::LayerOf): its depth is not that of anything solid. Also the few pixels of a model's edge that average to as little.
+bool isLight(float mark) {
+    float v = floor(mark * 255.0 + 0.5);
+    return (v > 0.0 && v <= 60.0) || v == 115.0 || v == 108.0 || v == 102.0 || v == 96.0 || v == 79.0 || v == 74.0 || v == 71.0 || v == 66.0;
+}
+// 0 a model, 1 the bare terrain and what lies on it (water, shadows), 2 a street, a lot or a model's solid part.
+int kindOf(float mark) { return mark < 0.5 ? 0 : mark < 0.7 ? 1 : 2; }
+
 // The view distance of a depth-buffer value, from the projection's z and w rows (ortho or perspective alike).
 float viewDistance(float depth) {
     float ndc = depth * 2.0 - 1.0;
@@ -32,37 +51,46 @@ float viewDistance(float depth) {
 // the crease against the neighborhood's size in the world. A pair with a neighbor far in front (a tall tree over the ground
 // beside it) does not count, so there is no halo. Background (depth 1) neither shades nor is shaded.
 // A model (the frame's alpha is 0, gd::DrawMark) is a picture on a few plain boxes, and the corners between the boxes are not where
-// the picture has its own: a pair counts only where a model meets something else.
-// The ground's own layers (shadows, overlays) lie a little above it in the depth buffer, P3.z at most. Without an allowance for that, the
-// outline of a shadow would be shaded like a step in the ground, which shows at night, when the shadow itself is barely visible.
+// the picture has its own: a pair counts only where a model meets something else. The same goes for the bare terrain and the water, whose slopes
+// have shading of their own.
+// The ground's layers differ a little in the depth buffer. Each is put back where it belongs first, or the outline of a
+// shadow would be shaded like a step in the ground, which shows at night, when the shadow itself is barely visible.
 float occlusion(vec2 uv, vec2 texel) {
     float d0 = depthAt(uv);
     if (d0 >= 0.99999) return 0.0;
-    float z0 = viewDistance(d0);
+    float mark0 = markAt(uv);
+    if (isLight(mark0)) return 0.0;
+    vec2 layer0 = layerAt(mark0) * P3.z;
+    float z0 = viewDistance(d0) + layer0.x;
     // world size of one pixel at this distance: perspective (w row = -z) scales with the distance, ortho does not
     float worldPerPixel = 2.0 / (abs(P2.x) * P0.w) * (abs(P1.z) > 0.5 ? z0 : 1.0);
-    // the neighborhood is a few times as large as the layers' height, or a corner could not be told from them at the closest zooms
-    float radius = max(P2.y, 3.5 * P3.z / worldPerPixel);
+    float radius = P2.y;
     float range = radius * worldPerPixel;   // the neighborhood's size in the world
-    bool model = markAt(uv) < 0.5;
+    int kind = kindOf(mark0);
     float sum = 0.0;
-    for (int i = 0; i < 12; ++i) {
-        float t = (float(i) + 0.5) / 12.0;
+    for (int i = 0; i < 20; ++i) {
+        float t = (float(i) + 0.5) / 20.0;
         float r = mix(1.5, radius, sqrt(t));
         float a = float(i) * 2.39996323;   // the golden angle
         vec2 o = vec2(cos(a), ROWS_UP * sin(a)) * r * texel;   // the same neighbors whichever way the API counts rows
+        vec2 reach = abs(uv - 0.5) + abs(o);
+        if (max(reach.x, reach.y) > 0.5) continue;   // one of the two lies outside the picture
         float da = depthAt(uv + o), db = depthAt(uv - o);
         if (da >= 0.99999 || db >= 0.99999) continue;
         float markA = markAt(uv + o), markB = markAt(uv - o);
-        if (model && markA < 0.5 && markB < 0.5) continue;
-        float za = viewDistance(da), zb = viewDistance(db);
+        if (isLight(markA) || isLight(markB)) continue;
+        int kindA = kindOf(markA), kindB = kindOf(markB);
+        if (kind < 2 && kindA == kind && kindB == kind) continue;
+        // a model next to the water can be the part of a pier below it, which has the water's depth and its own mark: three steps off
+        float below = kind == 1 || kindA == 1 || kindB == 1 ? 3.0 * P3.z * (float(kind == 0) + 0.5 * (float(kindA == 0) + float(kindB == 0))) : 0.0;
+        vec2 layerA = layerAt(markA) * P3.z, layerB = layerAt(markB) * P3.z;
+        float za = viewDistance(da) + layerA.x, zb = viewDistance(db) + layerB.x;
         float crease = z0 - 0.5 * (za + zb);                 // > 0: the pixel lies behind the surface around it
         float front = max(z0 - za, z0 - zb);                 // the nearer neighbor's lead
-        // what the layers can add to the crease: half their height for each neighbor on the ground
-        float layers = 0.5 * P3.z * (float(markA > 0.75) + float(markB > 0.75));
-        sum += clamp((crease - max(0.1 * range, layers)) / (0.25 * range), 0.0, 1.0) * (1.0 - smoothstep(range, 2.5 * range, front));
+        // a crease shallower than a tenth of the neighborhood is rounding, not a corner
+        sum += clamp((crease - 0.1 * range - below - layer0.y - 0.5 * (layerA.y + layerB.y)) / (0.25 * range), 0.0, 1.0) * (1.0 - smoothstep(range, 2.5 * range, front));
     }
-    return sum / 12.0;
+    return sum / 20.0;
 }
 
 // Contrast-adaptive sharpening: the cross of four neighbors pulled away from the pixel, weighted less where the
