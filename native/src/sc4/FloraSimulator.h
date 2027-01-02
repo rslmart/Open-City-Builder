@@ -195,7 +195,7 @@ public:
     void DoDailySimulation();                                           // 6.8
     void RemoveBurntFlora(std::int32_t count);
     void DoMonthlySimulation();                                         // 6.7
-    bool SimulateExistingFloraOccupant(cISC4FloraOccupant* flora);      // 6.7.2; true: another picture of it, or none
+    void SimulateExistingFloraOccupant(cISC4FloraOccupant* flora);      // 6.7.2
     bool DropSeed(std::uint32_t type, float x, float z);                // 6.6
     void DoOccupantInserted(cISC4Occupant* occupant, std::uint32_t occupantType);   // 6.10.1
     void DoOccupantRemoved(cISC4Occupant* occupant, std::uint32_t occupantType);
