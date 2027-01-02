@@ -37,9 +37,11 @@ static int failures = 0;
 namespace {
 // The region's side of the files: a city is read from its save file, and is not there without one.
 struct RegionFiles final : IRegionHost {
+    int reads = 0;
     static cSC4RegionalCity* Of(const cISC4RegionalCity* c) { return static_cast<cSC4RegionalCity*>(const_cast<cISC4RegionalCity*>(c)); }
     bool ReadRegionalCity(const cIGZString& path, cISC4RegionalCity** out) override {
         if (!std::filesystem::exists(path.ToChar())) return false;
+        ++reads;
         auto* city = new cSC4RegionalCity(nullptr);
         city->SetCitySaveFilePath(path);
         city->AddRef();
@@ -678,7 +680,9 @@ int main() {
                     platform::CityLockData().mode = platform::SimThreadMode::Off;
                     CHECK(rest && rest());
                 }
+                const int reads = regionHost.reads;
                 CHECK(a->CloseCity());
+                CHECK(regionHost.reads > reads);   // else the tile kept the record, and its path says nothing
                 cRZAutoRefCount<cISC4RegionalCity>* tile = region.GetCity(0, 0);
                 CHECK(tile && pathOf(tile->get()) == (renames ? city->path : file));
                 CHECK((city->path != file) == renames);
