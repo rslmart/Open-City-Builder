@@ -449,7 +449,7 @@ void InstallCityServices(cSC4App& app) {
     };
     hooks.readLoadSaveVersion = [](cIGZPersistDBSegment* segment) { return sc4::SC4ReadAppLoadSaveVersion(segment); };
     hooks.writeLoadSaveVersion = [](cIGZPersistDBSegment* segment) { return sc4::SC4WriteAppLoadSaveVersion(segment); };
-    hooks.writeOwnRecords = [](cIGZPersistDBSegment* segment) { NativeWriteDemandCounted(segment); };
+    hooks.writeOwnRecords = [](cIGZPersistDBSegment* segment) { return NativeWriteDemandCounted(segment); };
     hooks.readOwnRecords = [](cIGZPersistDBSegment* segment) { NativeReadDemandCounted(segment); };
     hooks.writeRegionalCity = [](cIGZPersistDBSegment* segment, cISC4RegionalCity* city) { return sc4::SC4WriteRegionalCity(segment, city); };
     // SaveCity's last step (i386 SaveCity: SL::spNeighborsSim vslot 0x50 GetAdjacentCities(list, true), then each city's

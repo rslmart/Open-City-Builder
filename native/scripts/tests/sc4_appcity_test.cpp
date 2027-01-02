@@ -1,9 +1,11 @@
 // cSC4App city life cycle: new city, close with / without saving, the quit requests and the application messages.
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
+#include "rz/cRZFile.h"
 #include "rz/cRZMessage2Standard.h"
 #include "sc4/App.h"
 
@@ -107,6 +109,55 @@ int main() {
     CHECK(app->GetCity() == second && second->shutdowns == 0);
     second->saveDisabled = true;
     CHECK(!app->RequestSaveCity(true, false));
+
+    // a save that cannot write all of the city fails: the new file does not take the old one's place, the player keeps the city,
+    // and the save is reported as over (the model maker waits for that)
+    {
+        cRZString own;
+        CHECK(cRZFile::MakeTempPathName(own, nullptr));
+        const auto contents = [&] { std::ifstream in(own.ToChar(), std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
+        std::ofstream(own.ToChar()) << "the city before";
+        bool versionWritten = true, ownWritten = true, cityWritten = true;
+        hooks.createSavePathForCity = [&](const cRZString&, std::uint32_t, cRZString& out) { out.AssignFromCString(own.ToChar()); };
+        hooks.writeRegionalCity = [&](cIGZPersistDBSegment*, cISC4RegionalCity*) { return cityWritten; };
+        hooks.writeLoadSaveVersion = [&](cIGZPersistDBSegment*) { return versionWritten; };
+        hooks.writeOwnRecords = [&](cIGZPersistDBSegment*) { return ownWritten; };
+        second->path = own.ToChar();
+        second->saveDisabled = false;
+        const auto failed = [&] {
+            g_events.clear();
+            const bool saved = app->SaveCity(own, false);
+            bool over = false;
+            for (const Event& event : g_events) over |= event.type == 0x26c63345;
+            return !saved && over && contents() == "the city before";
+        };
+        ownWritten = false;
+        CHECK(failed());
+        ownWritten = true, versionWritten = false;
+        CHECK(failed());
+        versionWritten = true, cityWritten = false;
+        CHECK(failed());
+
+        // "save" on the way out, and it fails: no quit, no region view
+        modalAnswer = static_cast<int>(0x8a921f5b);
+        g_events.clear();
+        CHECK(!app->RequestQuit(false, true));
+        for (const Event& event : g_events) CHECK(event.type != 0x29a89b05);
+        CHECK(!app->RequestGoToRegionView(true) && app->GetCity() == second && second->shutdowns == 0);
+        second->saveDisabled = true;   // a city that may not be saved (the tutorial) can still be left
+        CHECK(app->RequestQuit(false, true));
+        second->saveDisabled = false, cityWritten = true;
+        CHECK(app->RequestQuit(false, true) && contents() != "the city before");
+
+        hooks.createSavePathForCity = nullptr;
+        hooks.writeRegionalCity = nullptr;
+        hooks.writeLoadSaveVersion = nullptr;
+        hooks.writeOwnRecords = nullptr;
+        second->path.clear();
+        second->saveDisabled = true;
+        modalAnswer = 0;
+        cRZFile::Remove(own);
+    }
 
     // quit requests post the quit message to the application, which quits once
     g_events.clear();

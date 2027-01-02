@@ -246,7 +246,8 @@ bool cSC4App::RequestQuit(bool askPlayer, bool saveFirst) {
             if (answer != kDialogYes) return false;
             RunMessageServerPump(100, 500, 5000);
             RunMessageServer2Pump(100, 500, 5000);
-            RequestSaveCity(false, cRZKeyboard::IsKeyDownNowStatic(kKeyMenu));
+            // port: a failed save keeps the city open (the original leaves all the same, and what was played since the last save is lost)
+            if (!RequestSaveCity(false, cRZKeyboard::IsKeyDownNowStatic(kKeyMenu)) && city_) return false;
         }
     } else if (askPlayer) {
         if (static_cast<std::uint32_t>(scripted(0x4a89b3f2, 0x2a96ed21)) != kDialogOk) return false;
@@ -288,7 +289,7 @@ bool cSC4App::RequestGoToRegionView(bool askPlayer) {
                 if (answer != kDialogYes) return false;
                 RunMessageServerPump(100, 500, 5000);
                 RunMessageServer2Pump(100, 500, 5000);
-                RequestSaveCity(false, cRZKeyboard::IsKeyDownNowStatic(kKeyMenu));
+                if (!RequestSaveCity(false, cRZKeyboard::IsKeyDownNowStatic(kKeyMenu)) && city_) return false;   // port: as in RequestQuit
             }
         } else if (scripted(0x4a89b3f2, 0x2a96ed21) != kDialogOk) {
             return false;
@@ -669,8 +670,8 @@ bool cSC4App::SaveCityTo(const cRZString& path, bool alternate, const cRZString*
         if (segment->Init() && segment->SetPath(*tempCopy) && segment->Open(false, true)) {
             sendProgress(kSaveStartedMessage);
             sendProgress(kSaveDataWrittenMessage);
-            if (cityHooks_.writeLoadSaveVersion) (void)cityHooks_.writeLoadSaveVersion(segment);
-            if (cityHooks_.writeOwnRecords) cityHooks_.writeOwnRecords(segment);
+            const bool versioned = !cityHooks_.writeLoadSaveVersion || cityHooks_.writeLoadSaveVersion(segment);   // port: without it the file would pass for another kind
+            const bool ownWritten = !cityHooks_.writeOwnRecords || cityHooks_.writeOwnRecords(segment);
             {
                 sc4::cSC4AutoSaveStream record(segment, kSaveVersionStream[0], kSaveVersionStream[1], kSaveVersionStream[2], 3);
                 if (sc4::cISC4DBSegmentOStream* stream = record.GetStream()) {
@@ -687,13 +688,14 @@ bool cSC4App::SaveCityTo(const cRZString& path, bool alternate, const cRZString*
                         platform::PerfScope lapApp("city: save: app record");
                         written = Write(*stream, segment);
                     }
-                    if (written) {
+                    if (written && versioned && ownWritten) {
                         sendProgress(kSaveAppRecordMessage);
                         sendProgress(kSaveFinishedMessage);
                         success = true;
                     }
                 }
             }
+            if (!success) sendProgress(kSaveFinishedMessage);   // a failed save is over too: the model maker waits for this
             if (debug) std::printf("save: app record %s\n", success ? "written" : "FAILED");
             if (success) {
                 platform::PerfScope lapObjects("city: save: class objects");

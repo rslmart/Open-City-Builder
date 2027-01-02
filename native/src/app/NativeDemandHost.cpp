@@ -378,17 +378,18 @@ static void KeepPrivateSchoolFunding() {
 }
 
 // The record: the power and water needs of the buildings as a word each, then the demand simulator's figures.
-void NativeWriteDemandCounted(cIGZPersistDBSegment* segment) {
+bool NativeWriteDemandCounted(cIGZPersistDBSegment* segment) {
     KeepPrivateSchoolFunding();
     cSC4DemandSimulator* simulator = DemandSimulator();
     cSC4PowerSimulator* power = NativePowerSimulator();
     cSC4PlumbingSimulator* water = NativePlumbingSimulator();
-    if (!segment || !simulator || !power || !water) return;
+    if (!segment || !simulator || !power || !water) return true;   // nothing to write
     std::vector<std::uint32_t> words{static_cast<std::uint32_t>(power->CountConsumption().total), static_cast<std::uint32_t>(water->CountWaterDemand())};
     const std::vector<std::uint32_t> demand = simulator->CountedRecord();
     words.insert(words.end(), demand.begin(), demand.end());
-    if (!segment->WriteRecord(kDemandCountedKey, words.data(), static_cast<std::uint32_t>(words.size() * 4)))
-        platform::LogStep("city: the record of the job counts could not be written");
+    if (segment->WriteRecord(kDemandCountedKey, words.data(), static_cast<std::uint32_t>(words.size() * 4))) return true;
+    platform::LogStep("city: the record of the job counts could not be written");
+    return false;
 }
 
 void NativeReadDemandCounted(cIGZPersistDBSegment* segment) {
