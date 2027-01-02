@@ -321,6 +321,17 @@ int main() {
         CHECK(FormatChoices(back) == FormatChoices(c));
     }
 
+    // ---- "Faster Far Views": off by default, and a save of the window keeps it (each row's box is taken as it was shown)
+    if (const BuiltinMod* far = FindBuiltinMod("modernbase")) {
+        CHECK(far->code && !ModOnIn(Choices{}, *far, 1024));
+        const Choices saved = ParseChoices("modernbase=1\n");
+        Choices window;
+        for (const BuiltinMod& mod : BuiltinMods()) TakeBox(window, saved, mod, ModOnIn(saved, mod, 256), 256);
+        CHECK(ModOnIn(ParseChoices(FormatChoices(window)), *far, 256));
+    } else {
+        CHECK(false);
+    }
+
     // ---- a mod on by itself in the largest cities: by the city's width and the player's choice, which the window keeps apart
     if (const BuiltinMod* traffic = FindBuiltinMod("routebatches")) {
         const Choices none, on = ParseChoices("routebatches=1\n"), off = ParseChoices("routebatches=0\n");

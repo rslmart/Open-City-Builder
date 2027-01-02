@@ -4127,7 +4127,7 @@ scene::CityBase* cSC43DRender::Base() { return base_ ? &base_->blocks : nullptr;
 void cSC43DRender::EnableBase(IMoverModels& models) {
     if (!initialized_ || base_) return;
     gd::ICityCards* cards = nullptr;
-    if (sceneCheck || !mpGDriver || !mpGDriver->Punt(gd::kCityCardsExtension, &cards)) return void(std::printf("modernbase: off (OpenGL only)\n"));
+    if (sceneCheck || !mpGDriver || !mpGDriver->Punt(gd::kCityCardsExtension, &cards)) return void(std::printf("modernbase: off (needs OpenGL on a graphics card)\n"));
     std::printf("modernbase: on\n");
     base_ = std::make_unique<BaseView>(*cards);
     if (!statics_) {

@@ -1397,7 +1397,7 @@ void InstallModelMakerHosts(sc4::cSC43DRender& render) {
         CalloutView::viewPlace = [] { return g_render ? g_render->ViewPlace() : CalloutView::Place{}; };
         render.EnableMovers(moverModels);
     }
-    if (ModernBaseOn()) render.EnableBase(moverModels);
+    if (BuiltinModOn("modernbase")) render.EnableBase(moverModels);
     if (render.Statics()) s3d::lookListener = [](s3d::cIS3DModelInstance* model) { if (g_render) g_render->SceneModelChanged(model); };
     static ModelInstanceHost instanceHost;
     static PlaceableHost placeableHost;

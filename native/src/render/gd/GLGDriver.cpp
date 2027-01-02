@@ -1710,7 +1710,7 @@ bool cGLGDriver::ApplyAntiAliasing() { GL_ON_MAIN();
 
 std::uint32_t cGLGDriver::DrawCalls() const { GL_ON_MAIN(); return impl_->draws; }
 ICityCards* cGLGDriver::CityCards() { GL_ON_MAIN();
-    if (impl_->contextGone) return nullptr;
+    if (impl_->contextGone || SoftwareRendering()) return nullptr;   // the Software choice: drawn as ever (Vulkan and Metal have none)
     if (!impl_->cards) impl_->cards = std::make_unique<Impl::Cards>(impl_.get());
     return impl_->cards.get();
 }
