@@ -1713,10 +1713,10 @@ bool cSC43DRender::DropParts(const char* by) {
 }
 
 // Where a new view will be drawn in parts the old one's last picture stays, with what moves in it: the next one is written down (KeepPicture), and the
-// step's waits for that.
+// step's waits for that. Not where the card draws the new view at once ("modernbase"): that picture would not be shown.
 bool cSC43DRender::KeepsPictureFirst() {
     if (keepsPicture_ || pictured_ || (farShown_ ? ShowsFar(stepView_->control.Look()) : ShowsOldView()) || !kept_ || !partialWritesAllowed_ || !mpBackingStoreExtension || !platform::CityRunsAlone()) return false;
-    if (!mpBackingStoreExtension->CanMakeSecond() || ExpectedMs(stepView_->control.Look()) <= partsFromMs) return false;
+    if (!mpBackingStoreExtension->CanMakeSecond() || ExpectedMs(stepView_->control.Look()) <= partsFromMs || BaseTakes(stepView_->control.Look().zoom)) return false;
     if (!second_) second_ = MakeSecondStore();
     return keepsPicture_ = second_;
 }
@@ -4140,11 +4140,12 @@ void cSC43DRender::EnableBase(IMoverModels& models) {
 }
 
 // At any daylight: what the corners have in them is without it. Only where one of its colours is as good as none (a tint) nothing could be told from them.
-bool cSC43DRender::BaseDraws() const {
+bool cSC43DRender::BaseDraws() const { return !preview_ && BaseTakes(drawContext_->Zoom()); }
+bool cSC43DRender::BaseTakes(int zoom) const {
     if (!base_) return false;
     constexpr float kLeast = 1.0f / 64.0f;
     const cS3DVector3 day = drawContext_->Daylight();
-    return !base_->off && !baseRests && drawContext_->Zoom() <= 1 && lightingEnabled_ && std::min({day.x, day.y, day.z}) >= kLeast && mbBackingStoreEnabled && !preview_ && !DrawsRegionPicture() &&
+    return !base_->off && !baseRests && zoom <= 1 && lightingEnabled_ && std::min({day.x, day.y, day.z}) >= kLeast && mbBackingStoreEnabled && !DrawsRegionPicture() &&
            !drawContext_->ShowsBoundingBoxes();
 }
 

@@ -989,6 +989,7 @@ private:
     struct BaseView;
     std::unique_ptr<BaseView> base_;              // port: null while the mod "modernbase" is off
     bool BaseDraws() const;                       // the static view, as things are now
+    bool BaseTakes(int zoom) const;               // ... and that of a new view of such a zoom, once it is there
     bool DrawBase(int x0, int z0, int x1, int z1);
     void EndBase(const char* by);                 // what it holds goes back
     std::uint32_t StaticSortValue(std::uint32_t thing) const;
