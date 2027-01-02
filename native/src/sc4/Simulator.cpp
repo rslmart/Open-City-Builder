@@ -399,6 +399,7 @@ void cSC4Simulator::SimulateTimePassage() {
         counters_[3] = 0;
         if (paceInterval_ == 4) paceStart_ = Now();
         pending_[4] = true;
+        if (platform::SimProfileOn()) platform::SimProfileDayEnds(date_.DayNumber());
         date_.Set(date_.DayNumber() + 1);
         counters_[4] = date_.DayOfYear();
         const std::uint32_t day = date_.DayNumber();
@@ -520,6 +521,7 @@ bool cSC4Simulator::OnTick(std::uint32_t) {
     if (started_ && !inTick_) {
         inTick_ = true;
         platform::SimProfileScope profile("simulator tick");
+        if (profile.On()) platform::SimProfileTick(true);
         const double perfStart = platform::PerfLogOn() ? platform::PerfNowMs() : 0.0;
         const std::uint32_t perfDay = date_.DayNumber();
         budgetStart_ = Now();
@@ -543,6 +545,7 @@ bool cSC4Simulator::OnTick(std::uint32_t) {
             report_.end = hiddenPauseCount_ > 0 ? 'h' : platform::CityLockWanted() ? 'w' : 'b';
             gapsOn_ = false;
         }
+        if (profile.On()) platform::SimProfileTick(false);
         inTick_ = false;
         if (platform::PerfLogOn() && platform::PerfNowMs() - perfStart > 4.0)
             platform::PerfNote("simulator: tick %.1f ms (budget %u ms, paused %d, hidden %d, days %u)", platform::PerfNowMs() - perfStart,

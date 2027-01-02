@@ -47,6 +47,8 @@ bool NativeSetOldCity(bool foundedWithoutSlider);
 bool NativeCountLowerOn();   // Realistic City's setting realistic.countlower (sc4/TrafficSimulator.h CountLowerJobs)
 float NativeTruckWeight();   // realistic.truckweight, road load per truck
 float NativeParkingMinutes();   // its setting realistic.parking=MINUTES (sc4/Parking.h); 0: none
+float NativeShoppers();      // realistic.shoppers, shopping trips for ten drivers; 0: none
+int NativeShopGroups();      // realistic.shopgroups; 0: by the city's size
 int NativeSpareLimit();      // Realistic City's setting realistic.sparelimit, percent (sc4/Lot.h ILotHost::SpareLimit)
 float NativeSlowCarFloor();   // its settings realistic.slowcars and realistic.slowfloor: the least share of its speed a car keeps; < 0: not slowed
 // Its further rules for those homes, each on unless its setting is 0, and only with a spare limit above 0

@@ -453,6 +453,7 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "own traffic, for routes and jams; the figures shown there are for both. Roads filled beyond their capacity get much slower, and people look for work up to 15 minutes away instead of 6. The cars you see slow down where a road is full. "
          "A freight truck takes up as much road capacity as two cars. "
          "Where jobs cluster, drivers need time to park, so garages, stations and bus stops nearby help. "
+         "People also drive to shops, so shops near homes save traffic. "
          "An abandoned building makes the blocks around it less wanted, more so the longer it stands empty, until it is used again or demolished. "
          "Crime gathers in hot spots, and a police station helps most when it stands near one. "
          "Pointing at a road names its junction. Schools, "
@@ -656,7 +657,8 @@ namespace {
 // realistic.countlower=1 (NativeCountLowerOn), realistic.sparelimit=PERCENT (NativeSpareLimit), realistic.secondsearch=0,
 // realistic.failedfirst=0 and realistic.unnumbered=0 (NativeSpareRules), realistic.parking=MINUTES (NativeParkingMinutes),
 // realistic.truckweight=N (NativeTruckWeight),
-// realistic.slowcars=0 and realistic.slowfloor=PERCENT (NativeSlowCarFloor).
+// realistic.slowcars=0 and realistic.slowfloor=PERCENT (NativeSlowCarFloor),
+// realistic.shoppers=N (NativeShoppers), realistic.shopgroups=N (NativeShopGroups).
 std::vector<Rule> WithLabSettings(std::vector<Rule> rules, const Choices& choices) {
     const auto setting = [&](const char* name) { const auto it = choices.amounts.find(name); return it == choices.amounts.end() ? 0.0 : it->second; };
     if (setting("realistic.oldcurve") == 1) std::erase_if(rules, [](const Rule& r) { return r.property == kRoadCurve; });

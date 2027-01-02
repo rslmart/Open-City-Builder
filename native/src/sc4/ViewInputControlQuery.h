@@ -528,6 +528,7 @@ public:
     // port (mod "realistic"): how many workers of the home on the cell have no job; "" for no home, and with the mod off
     virtual std::string OutOfWork(int x, int z) { (void)x; (void)z; return {}; }
     virtual std::string Parking(int, int) { return {}; }
+    virtual std::string Shoppers(int, int) { return {}; }   // port (mod "realistic"): of a home or a shop
 };
 
 class IQueryHost {

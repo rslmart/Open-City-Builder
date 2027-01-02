@@ -63,6 +63,10 @@ struct FakeLot : ITrafficLot {
     void RefreshTrafficSource(void*) override { ++refreshes; if (real) real->UpdateTrafficVolume(); }
     bool road = false;
     bool HasRoadAccess() override { return road; }
+    bool livable = true;
+    bool Livable() override { return livable; }
+    std::map<std::uint32_t, std::uint16_t> people;   // occupants by developer type
+    void Populations(std::vector<std::map<std::uint32_t, std::uint16_t>>& out) override { out = {people}; }
     sc4::CommuteNote commute;
     unsigned wealths = 0;   // of its residents
     sc4::CommuteNote* Commute(unsigned& out) override { out = wealths; return real ? &real->Commute() : &commute; }
@@ -174,6 +178,12 @@ struct Host : ITrafficHost {
     float ParkingMinutes() override { return parking; }
     float truckWeight = 2.0f;
     float TruckWeight() override { return truckWeight; }
+    float shoppers = 0;   // the setting realistic.shoppers
+    float Shoppers() override { return shoppers; }
+    int shopGroups = 0;   // realistic.shopgroups
+    int ShopGroups() override { return shopGroups; }
+    bool carpool = false;
+    bool OrdinanceOn(std::uint32_t id) override { return carpool && id == 0xa2bf1ddc; }
     int budgetDay = 0;
     int DayOfMonth() override { return budgetDay; }
     std::int64_t tollIncome = 0;
@@ -305,6 +315,8 @@ struct Host : ITrafficHost {
         void RefreshTrafficSource(void* s) override { lot->RefreshTrafficSource(s); }
         bool IsSameLot(ITrafficLot* other) override { return other == lot; }
         bool HasRoadAccess() override { return lot->road; }
+        bool Livable() override { return lot->Livable(); }
+        void Populations(std::vector<std::map<std::uint32_t, std::uint16_t>>& out) override { lot->Populations(out); }
         sc4::CommuteNote* Commute(unsigned& out) override { return lot->Commute(out); }
     };
     // ferries: marker props by cell, water cells, the type-9 neighbour connection cells, the water path finder's host
@@ -1796,6 +1808,450 @@ void TestTruckLoad() {
     std::fclose(file);
     CHECK(std::strstr(line, "truckload hand: car_cells=10 truck_cells=27 trucks=3"));
     CHECK(std::strstr(line, "freight_minutes=24.000 freight_trips=4"));   // (3 x 2 + 90) / 4
+}
+
+// Kit verb shopprobe: its report, and the value of `key=` on the first line that starts with `line`.
+struct ShopReport {
+    std::string text;
+    ShopReport(cSC4TrafficSimulator& sim, bool check = false, bool kept = false) {
+        std::FILE* file = std::tmpfile();
+        sim.ReportShopProbe(file, "t", check, 10, kept);
+        text.assign(std::size_t(std::ftell(file)), 0);
+        std::rewind(file);
+        CHECK(std::fread(text.data(), 1, text.size(), file) == text.size());
+        std::fclose(file);
+    }
+    double At(const std::string& line, const std::string& key) const {
+        const std::size_t from = text.find("shopprobe t " + line);
+        const std::size_t at = from == std::string::npos ? from : text.find(" " + key + "=", from);
+        if (at == std::string::npos || at > text.find('\n', from)) return -1e9;
+        return std::atof(text.c_str() + at + key.size() + 2);
+    }
+};
+
+// A home or a shop beside a hand-made road, in the city's lot list.
+template <class City> FakeLot& ListedLot(City& city, int x, int z) {
+    city.lots.emplace_back();
+    FakeLot& lot = city.lots.back();
+    lot.rect = {x, z, x, z};
+    lot.road = true;
+    city.host.lots[0][{x, z}] = &lot;
+    city.host.listed.push_back(&lot);
+    return lot;
+}
+template <class City> void Shop(City& city, int x, int z, std::uint16_t workers) { ListedLot(city, x, z).people = {{0x3110, workers}}; }
+// `drivers` who drive to work, along `route` and back the same way.
+template <class City> void Drivers(City& city, int x, int z, std::uint32_t drivers, std::vector<std::uint8_t> route) {
+    cSC4TripData trip;
+    trip.count = drivers;
+    trip.kind = 3;
+    trip.flags = 1;
+    trip.extra = 2;
+    trip.route = std::move(route);
+    ListedLot(city, x, z).trips.push_back(trip);
+}
+
+// Car roads by hand on a RouteCity, in place of its streets.
+struct Lanes {
+    RouteCity& city;
+    std::set<std::tuple<int, int, int>> in{}, out{};
+    void Road(int x0, int z0, int x1, int z1, bool twoWay) {
+        const int dx = (x1 > x0) - (x1 < x0), dz = (z1 > z0) - (z1 < z0);
+        const int side = dx < 0 ? 0 : dz < 0 ? 1 : dx > 0 ? 2 : 3;
+        for (int x = x0, z = z0; x != x1 || z != z1; x += dx, z += dz)
+            for (int back = 0; back < (twoWay ? 2 : 1); ++back) {
+                out.insert({back ? x + dx : x, back ? z + dz : z, back ? side ^ 2 : side});
+                in.insert({back ? x : x + dx, back ? z : z + dz, back ? side : side ^ 2});
+            }
+    }
+    void Build() {
+        for (int x = 0; x < RouteCity::kSize; ++x)
+            for (int z = 0; z < RouteCity::kSize; ++z) {
+                unsigned mask = 0;
+                for (int e = 0; e < 4; ++e)
+                    for (int w = 0; w < 4; ++w)
+                        if (e != w && in.count({x, z, e}) && out.count({x, z, w})) mask |= 1u << (w + 4 * e);
+                city.sim.CellConnections(x, z).masks[1] = std::uint16_t(mask);
+                if (mask) city.sim.AddNetworkInfo(1, x, z)->inverseCapacity = 0.001f;
+            }
+    }
+};
+
+void TestShopProbe() {
+    {   // a one-way ring: a shop just behind the home is all the way round, and the way back from it is another, short one
+        RouteCity city(false);
+        Lanes lanes{city};
+        lanes.Road(4, 4, 10, 4, false), lanes.Road(10, 4, 10, 10, false), lanes.Road(10, 10, 4, 10, false), lanes.Road(4, 10, 4, 4, false);
+        lanes.Build();
+        Shop(city, 6, 3, 10);
+        Drivers(city, 8, 3, 100, {1, 8, 4, 0x41, 2, 0x0a});   // 3 cells to work
+        const ShopReport report(city.sim);
+        CHECK(report.At("city", "commutercells") == 600 && report.At("run=all", "trips") == 30);
+        CHECK(report.At("run=all", "cellsthere") == 23 && report.At("run=all", "cellsback") == 3 && report.At("run=all", "added") == 130);
+        const ShopReport check(city.sim, true);
+        CHECK(check.At("check", "trips") == 1 && check.At("check", "legal") == 1 && check.At("check", "sameshop") == 1 &&
+              check.At("check", "sameroad") == 0 && check.At("check", "tile") == 8);
+    }
+    {   // the nearest shop and the nearest centre (a block with many more shop workers), and a turn not allowed after the one before
+        RouteCity city(false);
+        Lanes lanes{city};
+        lanes.Road(1, 8, 30, 8, true), lanes.Road(6, 8, 6, 10, true), lanes.Road(6, 10, 10, 10, true), lanes.Road(10, 10, 10, 8, true);
+        lanes.Build();
+        Shop(city, 12, 7, 10);
+        Shop(city, 27, 7, 500);
+        Drivers(city, 3, 7, 1000, {1, 3, 8, 0x41, 2, 0x0a});
+        Drivers(city, 3, 20, 10, {1, 3, 8, 0x41, 2, 0x0a});   // no road at this home: nothing in reach
+        Drivers(city, 19, 7, 0, {1, 19, 8, 0x41, 1, 0x02});   // nobody drives here: its tile uses no route, and the check takes none
+        const ShopReport open(city.sim);
+        CHECK(open.At("city", "centres") == 1 && open.At("city", "centrejobs") == 500);
+        CHECK(open.At("run=all", "cellsthere") == 17.5 && open.At("run=all", "cellsback") == 17.5);   // 10 and 25 cells
+        CHECK(open.At("run=all", "noshophomes") == 1 && open.At("run=all", "noshopdrivers") == 10 && open.At("run=all", "nocentrehomes") == 1);
+        const std::vector<std::uint8_t> straight{1, 3, 8, 0x41, 9, 0xaa, 0xaa, 0x02};
+        int x = 0, z = 0;
+        CHECK(!city.sim.TurnsAgainstRule(straight, x, z));
+        bool unchecked = false;   // a jump from (4,8) to (12,8): the side (12,8) was entered through is not known
+        CHECK(!city.sim.TurnsAgainstRule({1, 3, 8, 0x41, 1, 0x02, 1, 12, 8, 0x41, 2, 0x0a}, x, z, &unchecked) && unchecked);
+        city.sim.CellConnections(8, 8).priorCar[0] &= std::uint16_t(~(1u << (4 * 2 + 0)));   // no straight on after straight on
+        CHECK(city.sim.ConfirmRoute(straight) && city.sim.TurnsAgainstRule(straight, x, z) && x == 8 && z == 8);
+        const ShopReport turned(city.sim);
+        CHECK(turned.At("run=all", "cellsthere") == 21.5);   // both round by the side road
+        const ShopReport check(city.sim, true);
+        CHECK(check.At("check", "trips") == 1 && check.At("check", "legal") == 1 && check.At("check", "turnfail") == 0 &&
+              check.At("check", "sameroad") == 1);
+        // the 8x8 tile's one home sends all of its shoppers to one goal, the shop: 14 cells as with every home, 15 empty ones miss
+        CHECK(turned.At("run=8x8", "cellsthere") == 14 && turned.At("compare=8x8", "busycells") == 29 &&
+              turned.At("compare=8x8", "within") == 14 && turned.At("compare=8x8", "worst") == 300 &&
+              turned.At("compare=8x8", "at") == 13 && turned.At("compare=8x8", "sample") == 0);
+        CHECK(turned.At("city", "commuterover") == 3 && turned.At("run=all", "newover") == 0);
+        // by turns: this home takes the shop, the round after the centre (29 cells), and the mean of the two is every home's load
+        CHECK(turned.At("run=turns0", "cellsthere") == 14 && turned.At("run=turns1", "cellsthere") == 29);
+        CHECK(turned.At("compare=turnsmean", "worst") == 0 && turned.At("compare=turnsmean", "weightedshare") == 100);
+        CHECK(turned.At("compare=8x8", "weightedshare") == 65.1 && turned.At("compare=8x8", "heavy") == 0);
+    }
+    {   // a bridge: the shoppers cross it on the road's level, the commuters on the highway's, and neither counts for the other
+        HighwayCity city(true, {{0, HighwayCity::kWestEast}, {2, HighwayCity::kNorthSouth}});
+        city.Start(0);
+        Shop(city, 12, 7, 10);
+        Drivers(city, 4, 7, 2000, {1, 1, 1, 0x41, 1, 0x02});   // their way to work is off the roads
+        // 4,000 cars southward from a lot north of the bridge, on its cell first: the highway's level, which takes as many, then a road cell
+        Drivers(city, 8, 2, 2000, {1, 8, 8, 0x41, 1, 0x03});
+        const ShopReport report(city.sim);
+        CHECK(report.At("run=all", "cellsthere") == 9 && report.At("city", "commuterover") == 1);
+        CHECK(report.At("run=all", "newover") == 9);   // 1,200 shoppers on a road for 1,000
+        CHECK(report.At("compare=turnsmean", "heavy") == 9 && report.At("compare=turnsmean", "heavywithin") == 9);
+    }
+    {   // in the middle of a round: what the city saves and what the search goes on with are as if the probe had not been called
+        std::uint64_t print[2] = {};
+        for (const bool probe : {false, true}) {
+            RouteCity city(false);
+            city.Fill(1);
+            for (int x = 1; x < RouteCity::kSize; x += 6) Shop(city, x, 2, 20);
+            for (FakeLot* home : city.host.listed) home->road = true;
+            city.Round();
+            city.sim.SetUnitsPerSlice(1);
+            city.ToSearches(true);
+            const std::uint64_t before = city.Fingerprint();
+            const auto save = [&] { return ThroughFile([&](auto& os) { return city.sim.Write(os); }); };
+            if (probe) {
+                const std::vector<std::uint8_t> bytes = save();
+                const ShopReport report(city.sim), check(city.sim, true);
+                CHECK(report.At("city", "drivinghomes") > 20 && report.At("run=all", "trips") > 0 && check.At("check", "trips") > 10);   // one for each tile
+                CHECK(check.At("check", "legal") == check.At("check", "trips") && check.At("check", "sameshop") == check.At("check", "trips"));
+                CHECK(city.Fingerprint() == before && save() == bytes);
+            }
+            city.Round();
+            print[probe] = city.Fingerprint();
+        }
+        CHECK(print[0] == print[1]);
+    }
+}
+
+// ---- the shoppers of the mod "realistic" (T1_SHOP3_PLAN.md section 7) ----------------------------------------------------------
+
+// Shoppers on a RouteCity, `perTen` trips for ten who drive to work, and the commuters by car. Before the lots are added.
+void ShoppersOn(RouteCity& city, float perTen, int groups) {
+    city.host.shoppers = perTen;
+    city.host.shopGroups = groups;
+    city.sim.MutableTunables().values_f28[0] = 1000.0f;
+    city.Parking(0);
+    city.sim.AddNetworkInfo(1, 20, 10)->inverseCapacity = 1.0f / 70.0f;   // the toll booth's road, as a city's has one
+}
+// The places of work as a city's are from one round to the next: in its lot list, and with their jobs freed each round.
+void Places(RouteCity& city) {
+    for (FakeLot& lot : city.lots)
+        if (cSC4TrafficSimulator::GetTripCapacity(&lot.props, 0) > 0) city.host.lots[1][{lot.rect.x0, lot.rect.z0}] = &lot;
+}
+// The shops, and the places of work.
+void Shops(RouteCity& city) {
+    Places(city);
+    for (int x = 1; x < RouteCity::kSize; x += 6) Shop(city, x, 2, std::uint16_t(x == 19 ? 500 : 20));
+}
+// From the end of a round's searches through the next step 0.
+void Step0(cSC4TrafficSimulator& sim) {
+    for (int i = 0; i < 2000 && sim.CycleState() != 0; ++i) sim.WorkOnSimCycle(cSC4LimitTimer::Unlimited());
+    CHECK(sim.CycleState() == 0);
+    sim.WorkOnSimCycle(cSC4LimitTimer::Unlimited());
+}
+float RoadCars(cSC4TrafficSimulator& sim) {
+    float cars = 0;
+    for (const auto& column : sim.GetVolumeMap(1)->GetGridData())
+        for (float v : column) cars += v;
+    return cars;
+}
+
+// Three rounds with changing jams: the table is the kept ways put on anew, and the roads carry each shopper once.
+void TestShoppersRounds() {
+    RouteCity city(false);
+    ShoppersOn(city, 3, 2);
+    city.Fill(1);
+    Shops(city);
+    double ways = 0;
+    int changed = 0;
+    for (int round = 0; round < 3; ++round) {
+        city.Round();
+        Step0(city.sim);
+        const ShopReport report(city.sim, false, true);
+        CHECK(report.At("kept", "differing") == 0 && report.At("kept", "cells") > 50 && report.At("kept", "trips") > 100);
+        CHECK(report.At("kept", "carcells") == report.At("kept", "waycells") && double(RoadCars(city.sim)) == report.At("kept", "carcells"));
+        changed += report.At("kept", "ways") != ways;
+        ways = report.At("kept", "ways");
+        int n = 0;
+        for (FakeLot* home : city.host.listed)
+            if (!home->trips.empty() && n++ % 3 == round) home->trips.front().count += 15;
+    }
+    CHECK(changed == 3);
+}
+
+// A road, a shop and a home torn down, and a home abandoned: their cars are gone at the next round, and road and shop are
+// replaced by a new way. The lots leave without a lot message, as one under a new road does.
+void TestShoppersTornDown() {
+    RouteCity city(false);
+    ShoppersOn(city, 100, 1000000);
+    const auto roads = [&](bool whole) {
+        Lanes lanes{city};
+        if (whole) {
+            lanes.Road(1, 8, 30, 8, true);
+        } else {
+            lanes.Road(1, 8, 9, 8, true);
+            lanes.Road(11, 8, 30, 8, true);
+        }
+        lanes.Road(8, 8, 8, 10, true), lanes.Road(8, 10, 16, 10, true), lanes.Road(16, 10, 16, 8, true);
+        lanes.Build();
+    };
+    roads(true);
+    city.AddPlace(29, 7, 1000);
+    Shop(city, 12, 7, 10);
+    Shop(city, 27, 7, 500);
+    city.AddHome(3, 7, 10).road = true;
+    city.AddHome(19, 7, 10).road = true;
+    const auto cars = [&](int x, int z) { return city.sim.GetVolumeMap(1)->GetCellValue(x, z); };
+    const auto next = [&] { city.Round(); Step0(city.sim); };
+    next();
+    // 100 shoppers a home, half to each goal, there and back
+    CHECK(cars(10, 8) == 200 && cars(24, 8) == 200 && cars(8, 9) == 0);
+    city.sim.DoConnectionsChanged(10, 8, 10, 8);
+    roads(false);
+    next();
+    CHECK(cars(5, 8) == 0 && cars(24, 8) == 100);   // the first home's ways led through the gap
+    next();
+    CHECK(cars(8, 9) == 200 && cars(24, 8) == 200);
+    city.Bulldoze(12, 7);
+    next();
+    CHECK(cars(8, 9) == 100 && cars(14, 8) == 0);   // the ways that ended there
+    next();
+    CHECK(cars(8, 9) == 200 && cars(24, 8) == 400);   // the one shop left takes both halves, as a centre
+    city.Bulldoze(3, 7);
+    next();
+    CHECK(cars(8, 9) == 0 && cars(24, 8) == 200);
+    CHECK(ShopReport(city.sim, false, true).At("kept", "differing") == 0);
+    CHECK(city.sim.ShopperLine(27, 7) == "Shoppers by car: about 100" && city.sim.ShopperLine(19, 7).empty());
+    city.host.lots[0][{19, 7}]->livable = false;   // abandoned: it still stands
+    next();
+    CHECK(cars(24, 8) == 0 && city.sim.ShopperLine(27, 7).empty());
+}
+
+// A way over a bridge, one with no known side, one road both ways and two one-way routes: the same volume, level and directions
+// as the same number of commuters on them. The shoppers pay no toll, take no job and are no commuters.
+void TestShoppersRoads() {
+    const std::map<int, std::uint32_t> bridge{{0, HighwayCity::kWestEast}, {2, HighwayCity::kNorthSouth}};
+    const std::vector<std::uint8_t> road{1, 4, 8, 0x41, 8, 0xaa, 0xaa}, jump{1, 4, 8, 0x41, 1, 0x02, 1, 10, 8, 0x41, 2, 0x0a},
+        turning{1, 6, 8, 0x41, 4, 0xfa}, south{1, 8, 4, 0x41, 8, 0xff, 0xff};
+    struct Way { std::vector<std::uint8_t> there, back; SC4RectInt32 home, shop; std::uint32_t trips; };
+    const std::vector<Way> ways{{road, {}, {3, 8, 3, 8}, {13, 8, 13, 8}, 40000},
+                                {jump, {}, {3, 8, 3, 8}, {13, 8, 13, 8}, 40000},
+                                {turning, south, {5, 8, 5, 8}, {8, 11, 8, 11}, 300},
+                                {south, road, {8, 3, 8, 3}, {8, 13, 8, 13}, 70}};
+    HighwayCity shoppers(true, bridge), commuters(true, bridge);
+    shoppers.host.shoppers = 3;
+    std::list<FakeLot> shops;
+    for (const Way& way : ways) {
+        FakeLot& shop = shops.emplace_back();
+        shop.rect = way.shop;
+        shop.people = {{0x3110, 10}};
+        shoppers.host.places.push_back(&shop);
+    }
+    for (HighwayCity* city : {&shoppers, &commuters}) {
+        city->Start(0);
+        city->sim.SetSwitchIdAt(6, 8, 21);
+        city->sim.TransitSwitchEntry(21).toll = 1;
+    }
+    std::uint32_t at = 0;
+    for (const Way& way : ways) {
+        FakeLot& home = shoppers.lots.emplace_back();
+        home.rect = way.home;
+        home.rect.x0 += int(at), home.rect.x1 += int(at);   // one entry for each way
+        shoppers.host.places.push_back(&home);
+        shoppers.sim.SetShopWayForTest(home.rect, way.shop, way.shop.x0, way.shop.z0, way.there, way.back, way.trips);
+        ++at;
+    }
+    Step0(shoppers.sim);
+    Step0(commuters.sim);
+    at = 0;
+    for (const Way& way : ways) {
+        SC4RectInt32 home = way.home;
+        home.x0 += int(at), home.x1 += int(at);
+        commuters.sim.ApplyRoute(way.there, way.trips, home, way.shop.x0, way.shop.z0, way.back.empty() ? 2 : 0, 1);
+        if (!way.back.empty()) commuters.sim.ApplyRoute(way.back, way.trips, home, way.shop.x0, way.shop.z0, 1, 1);
+        ++at;
+    }
+    int differing = 0, stopped = 0;
+    for (int x = 0; x < 16; ++x)
+        for (int z = 0; z < 16; ++z) {
+            differing += shoppers.sim.GetVolumeMap(1)->GetCellValue(x, z) != commuters.sim.GetVolumeMap(1)->GetCellValue(x, z);
+            for (const bool evening : {false, true}) {
+                const auto &a = shoppers.sim.GetTrafficEdgeDensity(x, z, 1, evening), &b = commuters.sim.GetTrafficEdgeDensity(x, z, 1, evening);
+                for (int k = 0; k < 16; ++k) differing += a.current[k] != b.current[k], stopped += a.current[k] == 0xffff;
+            }
+        }
+    CHECK(differing == 0 && stopped > 0 && RoadCars(shoppers.sim) > 400000);
+    CHECK(shoppers.Levels() == commuters.Levels() && shoppers.Levels()[0] > 0 && shoppers.Levels()[1] > 0);
+    // no toll, no job, no commuter: to the round's end and its bill
+    CHECK(commuters.sim.TransitSwitchEntry(21).traffic > 0 && shoppers.sim.TransitSwitchEntry(21).traffic == 0);
+    for (HighwayCity* city : {&shoppers, &commuters}) {
+        for (int i = 0; i < 500 && city->sim.CycleState() != 0; ++i) city->sim.WorkOnSimCycle(cSC4LimitTimer::Unlimited());
+        city->host.budgetDay = 1;
+        city->sim.DoDailySimulation();
+    }
+    CHECK(commuters.host.tollIncome > 0 && shoppers.host.tollIncome == 0);
+    for (std::uint32_t n : shoppers.sim.CommutersAttempted()) CHECK(n == 0);
+    for (FakeLot& shop : shops) CHECK(RouteCity::Used(shop) == 0);
+}
+
+// 100 homes of one to five drivers: 0.3 trips a driver in all. Car pools change the cars on the road and not the table.
+void TestShoppersSmallHomes() {
+    RouteCity city(false);
+    ShoppersOn(city, 3, 1000000);
+    for (int x = 2; x < RouteCity::kSize; x += 8)
+        for (int z = 1; z < RouteCity::kSize; z += 8) city.AddPlace(x, z, 100);
+    Places(city);
+    for (int x = 1; x < RouteCity::kSize; x += 6) Shop(city, x, 2, 20);
+    int homes = 0, drivers = 0;
+    for (int x = 1; x < RouteCity::kSize; x += 2)
+        for (int z = 1; z < RouteCity::kSize && homes < 100; z += 2) {
+            if (x % 4 != z % 4) continue;
+            drivers += 1 + homes % 5;
+            city.AddHome(x, z, std::uint32_t(1 + homes++ % 5));
+        }
+    CHECK(homes == 100 && drivers == 300);
+    city.Round();
+    Step0(city.sim);
+    const ShopReport open(city.sim, false, true);
+    CHECK(std::fabs(open.At("kept", "trips") - 0.3 * drivers) <= 10 && open.At("kept", "noshop") == 0);
+    CHECK(open.At("kept", "carcells") == open.At("kept", "waycells"));
+    for (const bool carpool : {true, false}) {
+        city.host.carpool = carpool;
+        city.Round();
+        Step0(city.sim);
+        const ShopReport report(city.sim, false, true);
+        CHECK(report.At("kept", "counts") == open.At("kept", "counts") && report.At("kept", "ways") == open.At("kept", "ways"));
+        CHECK(report.At("kept", "differing") == 0 && double(RoadCars(city.sim)) == report.At("kept", "carcells"));
+        CHECK(carpool ? report.At("kept", "carcells") < 0.95 * report.At("kept", "waycells")
+                      : report.At("kept", "carcells") == open.At("kept", "carcells"));
+    }
+}
+
+// Saved in the middle of the map pass, and in step 18: load and save at once writes what it writes without shoppers; loaded twice
+// and played for two rounds, both are equal, and no way from the moment of loading is left.
+void TestShoppersSaved() {
+    CountedClock counted;
+    for (const bool mapPass : {true, false}) {
+        RouteCity from(false);
+        ShoppersOn(from, 3, 1000);
+        from.Fill(1);
+        Shops(from);
+        from.Round();
+        Step0(from.sim);
+        from.Round();
+        if (mapPass) {
+            for (int i = 0; i < 100 && from.sim.CycleState() != 2; ++i) from.sim.WorkOnSimCycle(cSC4LimitTimer::Unlimited());
+            const float full = RoadCars(from.sim);
+            counted.clock.readStepNs = 1'000'000;
+            for (int i = 0; i < 5000 && from.sim.CycleState() == 2 && RoadCars(from.sim) == full; ++i)
+                from.sim.WorkOnSimCycle(cSC4LimitTimer(0));
+            counted.clock.readStepNs = counted.wasStep;
+            CHECK(from.sim.CycleState() == 2 && RoadCars(from.sim) > 0 && RoadCars(from.sim) < full);
+        } else {
+            Step0(from.sim);
+            from.sim.SetUnitsPerSlice(1);
+            from.ToSearches(true);
+        }
+        std::vector<std::uint8_t> written[2];
+        std::uint64_t print[2] = {};
+        double ways[2] = {};
+        for (const int copy : {0, 1, 2}) {   // 2: without shoppers
+            RouteCity city(false, &from);
+            ShoppersOn(city, copy == 2 ? 0.0f : 3.0f, 1000);
+            city.Fill(1);
+            Shops(city);
+            city.Load(from);
+            const auto bytes = ThroughFile([&](auto& os) { return city.sim.Write(os); });
+            if (copy == 2) {
+                CHECK(bytes == written[0]);
+                continue;
+            }
+            written[copy] = bytes;
+            counted.clock.readStepNs = 1'000'000;   // a day that ends at once: only the search after loading
+            city.sim.DoDailySimulation();
+            counted.clock.readStepNs = counted.wasStep;
+            const ShopReport loaded(city.sim, false, true);
+            CHECK(loaded.At("kept", "homes") > 50 && loaded.At("kept", "ways") > 0);
+            city.Round();
+            city.Round();
+            const ShopReport report(city.sim, false, true);
+            CHECK(report.At("kept", "differing") == 0 && report.At("kept", "oldest") > loaded.At("kept", "round") && report.At("kept", "homes") > 50);
+            print[copy] = city.Fingerprint();
+            ways[copy] = report.At("kept", "ways");
+        }
+        CHECK(written[0] == written[1] && print[0] == print[1] && ways[0] == ways[1]);
+    }
+}
+
+// Traffic on Several Cores, one core and four: each table is its own ways put on anew; on the same frozen roads, the same ways.
+void TestShoppersCores() {
+    double ways[2] = {};
+    int run = 0;
+    for (const std::size_t threads : {1, 4}) {
+        jobs::JobSystem pool(threads);
+        jobs::SetParallelPool(&pool);
+        RouteCity from(true), city(true);
+        for (RouteCity* c : {&from, &city}) {
+            ShoppersOn(*c, 3, 2);
+            c->Fill(3);
+            Shops(*c);
+        }
+        for (int round = 0; round < 3; ++round) {
+            from.Round();
+            Step0(from.sim);
+            CHECK(ShopReport(from.sim, false, true).At("kept", "differing") == 0);
+        }
+        city.Load(from);
+        city.sim.DoDailySimulation();   // every home searches on the roads as loaded
+        const ShopReport report(city.sim, false, true);
+        CHECK(report.At("kept", "differing") == 0 && report.At("kept", "homes") > 50);
+        ways[run++] = report.At("kept", "ways");
+        jobs::SetParallelPool(nullptr);
+    }
+    CHECK(ways[0] == ways[1]);
 }
 
 int main() {
@@ -3773,6 +4229,13 @@ int main() {
     TestTurningLanes();
     TestRoadCurve();
     TestSecondSearch();   // last: its city teaches the sim's clock-check sites (static), which the slicing tests depend on
+    TestShopProbe();
+    TestShoppersRounds();
+    TestShoppersTornDown();
+    TestShoppersRoads();
+    TestShoppersSmallHomes();
+    TestShoppersSaved();
+    TestShoppersCores();
 
     if (failures) return 1;
     std::printf("sc4_trafficsimulator: all passed\n");
