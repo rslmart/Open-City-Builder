@@ -688,6 +688,30 @@ int main() {
                 CHECK((city->path != file) == renames);
                 if (tile) region.RemoveCity(tile);
             }
+            // a city with no file yet, left after its first save failed: the tile is empty again. With a second save that works
+            // it has that save's file.
+            const std::string kept = city->path, provisional = root + "/save/New City.sc4";
+            for (const bool again : {false, true}) {
+                city->path = provisional;
+                city->name = "no such folder/Twin Peaks";
+                auto* record = new cSC4RegionalCity(nullptr);
+                record->SetCitySaveFilePath(cRZString(provisional.c_str()));
+                region.InsertCity(record);
+                a->SetRegionalCityHolder(region.GetCity(0, 0));
+                a->SetCity(city);
+                CHECK(!a->SaveCity(cRZString(provisional.c_str()), false));
+                if (again) {
+                    city->name = "Second Try";
+                    CHECK(a->SaveCity(cRZString(provisional.c_str()), false));
+                }
+                CHECK(a->CloseCity());
+                cRZAutoRefCount<cISC4RegionalCity>* tile = region.GetCity(0, 0);
+                if (again) CHECK(tile && pathOf(tile->get()) == city->path && std::filesystem::exists(city->path));
+                else CHECK(!tile && !a->GetRegionalCity());
+                CHECK(!std::filesystem::exists(provisional));
+                if (tile) region.RemoveCity(tile);
+            }
+            city->path = kept;
             city->name = name;
             server.onSend = nullptr;
             a->SetRegionalCityHolder(nullptr);

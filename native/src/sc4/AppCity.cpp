@@ -559,8 +559,11 @@ bool cSC4App::CloseCity() {
         if (regional && region) {
             cRZString path;
             regional->GetCitySaveFilePath(path);
-            if (path.Strlen() == 0) {
+            // port: a city that never got its file (left unsaved, or its first save failed) has only the name it was going to
+            // take. Its tile is empty again, as in the original.
+            if (path.Strlen() == 0 || !cRZFile::FileExists(path)) {
                 region->RemoveCity(regionalCity_);
+                regionalCity_ = nullptr;   // freed with the record
             } else {
                 RegionCityList cities;
                 region->GetAllCities(cities);
