@@ -165,10 +165,10 @@ int main() {
     card.storage = true;
     const std::unique_ptr<gd::cGLGDriver> streams = gd::cGLGDriver::Create(64, 48);
     CHECK(streams != nullptr && card.mapped.size() == 3);
-    const std::vector<std::uint8_t> vertices(900000 * 16);   // a position and a colour each
+    const std::vector<std::uint8_t> vertices(500000 * 24);   // a position, a colour and a texture place each: 24 bytes do not divide a quarter
     for (int i = 0; i < 30; ++i) {
-        streams->InterleavedArrays(gd::vf::V3F_C4UB, 0, vertices.data());
-        streams->DrawArrays(gd::prim::Triangles, 0, 150000 + i * 7 % 5 * 150000);
+        streams->InterleavedArrays(gd::vf::V3F_C4UB_T2F, 0, vertices.data());
+        streams->DrawArrays(gd::prim::Triangles, 0, 99999 + i * 7 % 5 * 99999);
     }
     CHECK(card.draws.size() == 30 && card.done > 0 && card.overwritten == 0);
     if (failures == 0) std::puts("gd_foursamples: all passed");
