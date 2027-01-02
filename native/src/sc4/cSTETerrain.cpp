@@ -24,6 +24,7 @@
 #include "sc4/ISC4RegionalCity.h"
 #include "sc4/Region.h"
 #include "sc4/SCProperty.h"
+#include "sc4/SurfaceWater.h"
 
 namespace {
 // SC4_DEBUG: what the flora brush did with the cells of one stroke (printed after the stroke).
@@ -231,13 +232,13 @@ void cSTETerrain::FindMinAndMaxHeights(const TerrainRect& r, float& lo, float& h
 void cSTETerrain::SetAltitude(std::int32_t index, float altitude) {
     Vertex& v = vertices_[static_cast<std::size_t>(index)];
     if (v.flags & kVertexLocked) return;
-    float& depth = waterDepth_[static_cast<std::size_t>(index)];
+    const float depth = waterDepth_[static_cast<std::size_t>(index)];
     float surface = v.altitude + depth;
     v.altitude = altitude;
     if (0.0f < depth || altitude < tuning_.seaLevel) {
         // flooded vertices keep their water surface; dry ones that dip under the sea fill to it
         float reference = 0.0f < depth ? surface : tuning_.seaLevel;
-        depth = reference - altitude;
+        SetWaterDepth(static_cast<std::size_t>(index), reference - altitude);
     }
 }
 
@@ -332,8 +333,14 @@ void cSTETerrain::RecomputeWaterLevel(const TerrainRect& r) {
         for (std::int32_t x = r.left; x <= r.right; ++x) {
             const std::size_t i = static_cast<std::size_t>(z) * vertsX_ + static_cast<std::size_t>(x);
             const float altitude = vertices_[i].altitude;
-            waterDepth_[i] = altitude < tuning_.seaLevel ? tuning_.seaLevel - altitude : 0.0f;
+            SetWaterDepth(i, altitude < tuning_.seaLevel ? tuning_.seaLevel - altitude : 0.0f);
         }
+}
+
+// The sleeping flood paths (start, flow, restore) write only the terrain's copy; no player can start them.
+void cSTETerrain::SetWaterDepth(std::size_t index, float depth) {
+    waterDepth_[index] = depth;
+    if (waterRecord_) (*waterRecord_)[index].depth = depth;
 }
 
 float cSTETerrain::GetWaterDepthAtVertex(std::int32_t index) const {
@@ -2462,7 +2469,7 @@ void cSTETerrain::LowerVertex(std::uint32_t index, float amount) {
     }
     // The original rewrites the surface-water depth unconditionally, so a vertex raised above the sea
     // keeps a negative depth instead of drying out (kept on purpose).
-    waterDepth_[index] = tuning_.seaLevel - altitude;
+    SetWaterDepth(index, tuning_.seaLevel - altitude);
 }
 
 void cSTETerrain::RaiseVertex(std::uint32_t index, float amount) {
@@ -2474,7 +2481,7 @@ void cSTETerrain::RaiseVertex(std::uint32_t index, float amount) {
         v.altitude = Statics().maxTerrainHeight;
         altitude = Statics().maxTerrainHeight;
     }
-    waterDepth_[index] = tuning_.seaLevel - altitude;   // negative above the sea (see LowerVertex)
+    SetWaterDepth(index, tuning_.seaLevel - altitude);   // negative above the sea (see LowerVertex)
 }
 
 void cSTETerrain::SetAltitudeAtVertex(std::int32_t x, std::int32_t z, float altitude) {

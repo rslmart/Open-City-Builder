@@ -81,6 +81,57 @@ struct Host final : ISurfaceWaterHost {
 };
 }  // namespace
 
+// Digging and raising ground reach the surface water's own record: the original keeps a vertex's depth only there.
+static void TestEditsReachTheRecord() {
+    cSTETerrain terrain, reloaded;
+    TerrainTuning tuning;
+    tuning.seaLevel = 20.0f;
+    terrain.Init(4, 4, tuning);
+    reloaded.Init(4, 4, tuning);
+    for (auto& v : terrain.Vertices()) v.altitude = 30.0f;
+    Host host;
+    host.terrain = &terrain;
+    auto* water = new cSTESurfaceWater(&host);
+    water->AddRef();
+    water->Init();
+    const int v = terrain.GetVertIndex(1, 1);
+    const int cell[] = {v, v + 1, v + 5, v + 6};
+    for (int i : cell) terrain.LowerVertex(i, 22.0f);                      // 30 -> 8, 12 under the sea
+    CHECK(water->GetWaterDepthAtVertex(v) == 12.0f && water->GetWaterDepthForCell(1, 1) == 12.0f && water->IsNavigable(1, 1, 0, nullptr));
+    water->SyncTerrain();                                                  // rain and the flood step copy the record back
+    CHECK(terrain.GetWaterDepthAtVertex(v) == 12.0f);
+
+    water->Info()[0].depth = 3.0f;                                         // water above the sea, as rain would leave it
+    PortMemoryOStream record;                                              // the record's form; no city save holds it
+    water->WriteWaterRecord(record);
+    reloaded.Vertices() = terrain.Vertices();
+    host.terrain = &reloaded;
+    auto* loaded = new cSTESurfaceWater(&host);
+    loaded->AddRef();
+    PortMemoryIStream in(record.bytes().data(), record.bytes().size());
+    loaded->ReadWaterRecord(in);                                           // a city reads first and initializes afterwards
+    CHECK(loaded->GetWaterDepthAtVertex(v) == 12.0f && loaded->GetWaterDepthAtVertex(0) == 3.0f);
+    loaded->Init();                                                        // every depth from the ground again
+    CHECK(loaded->GetWaterDepthAtVertex(v) == 12.0f && loaded->GetWaterDepthAtVertex(0) == -10.0f);
+    loaded->Release();
+
+    for (int i : cell) terrain.RaiseVertex(i, 22.0f);                      // dry again: sea - ground, negative
+    CHECK(water->GetWaterDepthAtVertex(v) == -10.0f && !water->IsNavigable(1, 1, 0, nullptr));
+    terrain.SetAltitude(v, 8.0f);                                          // dry ground set under the sea fills to it
+    CHECK(water->GetWaterDepthAtVertex(v) == 12.0f);
+    terrain.SetAltitude(v, 25.0f);                                         // a wet vertex keeps its surface
+    CHECK(water->GetWaterDepthAtVertex(v) == -5.0f);
+    terrain.SetAltitude(TerrainRect{1, 1, 2, 2}, 8.0f, true, 0);           // the level tool: the rect's water is recomputed
+    CHECK(water->GetWaterDepthForCell(1, 1) == 12.0f);
+    terrain.SetAltitude(TerrainRect{1, 1, 2, 2}, 30.0f, true, 0);
+    CHECK(water->GetWaterDepthAtVertex(v) == 0.0f);
+
+    water->Shutdown();                                                     // a terrain that outlives its water writes only its own
+    terrain.LowerVertex(v, 22.0f);
+    CHECK(terrain.GetWaterDepthAtVertex(v) == 12.0f);
+    water->Release();
+}
+
 int main() {
     // 4x4 cells, altitude 40 on the ground and a 2 x 2 hole of altitude 0 in the middle (vertices 1..2): sea level 20
     cSTETerrain terrain;
@@ -332,14 +383,17 @@ int main() {
     PortMemoryOStream o;
     water->WriteWaterRecord(o);
     PortMemoryIStream in(o.bytes().data(), o.bytes().size());
-    host.terrain = &terrain;
+    cSTETerrain other;                                                     // its own terrain: Init takes over the terrain's record
+    other.Init(4, 4, tuning);
+    other.Vertices() = terrain.Vertices();
+    host.terrain = &other;
     auto* copy = new cSTESurfaceWater(&host);
     copy->AddRef();
     copy->Init();
     copy->ReadWaterRecord(in);
     CHECK(copy->Info()[7].depth == 3.5f && copy->Info()[7].flow[1] == 0.25f && copy->Info()[7].velocity.z == 3.0f && copy->Info()[7].sediment == 0.75f);
     CHECK(copy->Info()[0].depth == water->Info()[0].depth);
-    CHECK(terrain.Sediment()[7] == 0.75f && terrain.WaterDepth()[7] == 3.5f);
+    CHECK(other.Sediment()[7] == 0.75f && other.WaterDepth()[7] == 3.5f);
     copy->Release();
 
     // shutdown unhooks the services once
@@ -347,6 +401,8 @@ int main() {
     CHECK(water->Shutdown());
     water->Release();
     message.Release();
+    SetSimGridCity(&gridCity);
+    TestEditsReachTheRecord();
     SetSimGridCity(nullptr);
     std::puts(failures ? "sc4_surfacewater: FAILED" : "sc4_surfacewater ok");
     return failures != 0;

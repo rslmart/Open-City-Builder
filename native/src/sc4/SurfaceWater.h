@@ -8,7 +8,8 @@
 //
 // Port divergences (recorded in the ledger): the terrain model keeps channel 0 (depth) and channel 0x1c (sediment) of every vertex
 // in its own arrays (cSTETerrain::WaterDepth / Sediment); this object keeps the full tWaterInfo vector and copies those two channels
-// into the terrain after every change it makes (SyncTerrain), so the terrain's water queries see the same numbers.
+// into the terrain after every change it makes (SyncTerrain), so the terrain's water queries see the same numbers. The other way,
+// what a terrain edit writes goes into this record too (cSTETerrain::SetWaterRecord).
 //
 // The flood simulation (UpdateFloodWaters), the neighbour-connection scan, FindLocalMinimumOrWater, GetBasinVertices and Rain_Static are
 // recovered from the disassembly; their float order is checked by reading, not by running the retail code (ledger evidence says so).

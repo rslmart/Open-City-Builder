@@ -82,6 +82,7 @@ bool cSTESurfaceWater::Init() {
     host_->RegisterTicks(*this);
     ResetWaterToSeaLevel(TerrainRect{0, 0, static_cast<std::int32_t>(terrain_->VertexCountX()) - 1, static_cast<std::int32_t>(terrain_->VertexCountZ()) - 1});
     SyncTerrain();
+    terrain_->SetWaterRecord(&info_);   // from here the terrain's edits reach this record too
     initialized_ = true;
     return true;
 }
@@ -94,6 +95,7 @@ bool cSTESurfaceWater::Shutdown() {
         host_->UnregisterTicks(*this);
         host_->RemoveNotifications(*this);
     }
+    if (terrain_) terrain_->SetWaterRecord(nullptr);
     info_.clear();
     terrain_ = nullptr;
     if (bodies_) {

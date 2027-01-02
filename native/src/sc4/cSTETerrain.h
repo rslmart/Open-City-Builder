@@ -36,7 +36,8 @@
 // GetTerrainCellFlags packs them as bit0-1 = (flags>>5)&3, bit2 = (flags>>7)&4, bit3 = (flags>>10)&8.
 //
 // Water depth lives in the surface-water object in the original (cSTESurfaceWater, same 36-byte
-// stride); the model keeps the depth array itself and hands it out through WaterDepth(). A vertex
+// stride); the model keeps its own depth array too, hands it out through WaterDepth() and writes what an
+// edit changes into the surface water's record as well (SetWaterRecord). A vertex
 // is "land" when its water depth is <= 0, "water" when > 0 and "sea" when its altitude is below
 // the sea level.
 //
@@ -75,6 +76,7 @@ class cISC4Region;         // src/sc4/Region.h (global scope)
 namespace sc4 {
 
 class cISCPropertyHolder;
+struct tWaterInfo;   // sc4/SurfaceWater.h
 
 struct TerrainRect {                // SC4Rect<int>: inclusive vertex bounds
     std::int32_t left = 0, top = 0, right = 0, bottom = 0;
@@ -1001,6 +1003,8 @@ public:
     bool IsShoreVertex(std::int32_t index) const;
     bool CellHasWater(std::uint32_t cx, std::uint32_t cz) const;
     bool CellHasLand(std::uint32_t cx, std::uint32_t cz) const;
+    // The surface water's record, the only depth the original has ([terrain+0x38]+0x28): null until the surface water is up.
+    void SetWaterRecord(std::vector<tWaterInfo>* record) { waterRecord_ = record; }
     std::vector<float>& WaterDepth() { return waterDepth_; }
     const std::vector<float>& WaterDepth() const { return waterDepth_; }
     // cSTESurfaceWater's sediment channel (vertex +0x1c); the water simulation fills it.
@@ -1076,6 +1080,8 @@ private:
     TerrainRect emptyRect_ = kEmptyTerrainRect;   // +0xcc (kEmptyRect)
     std::vector<Vertex> vertices_;                // +0x88
     std::vector<float> waterDepth_;               // cSTESurfaceWater vertex +0x0 (elided class)
+    std::vector<tWaterInfo>* waterRecord_ = nullptr;   // cSTESurfaceWater's own, not owned
+    void SetWaterDepth(std::size_t index, float depth);
     std::vector<float> sediment_;                 // cSTESurfaceWater vertex +0x1c
     std::vector<float> tempWaterLevels_;          // +0x100 (SaveWaterLevelsInTempArray)
     std::uint32_t waterVertexCount_ = 0;          // +0x108
