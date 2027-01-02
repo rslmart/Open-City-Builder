@@ -459,6 +459,11 @@ int main() {
     epoxy_glMapBufferRange = map;
     CHECK(lab.cards.List(less, {{6, 12}}) == 6 * sizeof less[0] && glGetError() == GL_NO_ERROR);
 
+    // A store that would pass the most the card's part may hold is not asked for, and nothing is taken.
+    const gd::CardBytes had = lab.cards.Bytes();
+    CHECK(!lab.cards.Put(gd::kMostCardBytes / sizeof(gd::CardCorner), lab.tape.corners.data(), 4));
+    CHECK(lab.cards.Bytes().limit && lab.cards.Bytes().corners == had.corners && glGetError() == GL_NO_ERROR);
+
     // The card has no memory for more layers: the pictures that are there stay, what needs another one is drawn as ever, and nothing is asked again.
     lab.cards.Drop();
     lab.Same("few", 0, shown(2));

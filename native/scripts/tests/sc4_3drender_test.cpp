@@ -5338,14 +5338,12 @@ int main() {
             driver.offers = false;
             CHECK(look(true).draws == 0 && driver.plain != 0);          // another driver
             driver.offers = true;
-            // more on the card than it may hold: this city is drawn as ever, all of it in that same picture, and the card's part goes back
+            // the card did not ask for a store that would pass its limit: this city is drawn as ever, all of it in that same picture, and the card's part goes back
             host.lighting->global.y = 0.0f;
             look(true);
             const int all = driver.plain;   // the draws of all of it
             host.lighting->global.y = 1.0f;
-            driver.held = {scene::CityBase::kMostCardBytes / 2, 0, scene::CityBase::kMostCardBytes / 2};
-            CHECK(look(true).card);   // just within it
-            driver.held.indices = 1;
+            driver.held.limit = true;
             put(2, 9.0f);
             CHECK(render->MoveModel(&models[2]));
             const int drops = driver.drops;

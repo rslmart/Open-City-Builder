@@ -61,13 +61,7 @@ public:
     explicit CityBase(gd::ICityCards& cards) : cards_(cards), serial_(cards.Serial()) {}
     bool Has(const gd::ICityCards& cards) const { return &cards == &cards_ && cards.Serial() == serial_; }
 
-    // The most it may hold on the card: corners, list and pictures together. A 1024 city built all over, by calculation from a 512 one: 515 MB of corners
-    // (645 with the room for edits), 110 MB of indices and up to 256 MB of pictures. So that one fits, and a card of 2 GB keeps room for the rest.
-    static constexpr std::size_t kMostCardBytes = std::size_t{1280} << 20;
-    bool Over() const {
-        const gd::CardBytes held = cards_.Bytes();
-        return held.corners + held.indices + held.pictures > kMostCardBytes;
-    }
+    bool Over() const { return cards_.Bytes().limit; }   // it would have taken more than it may on the card (gd::kMostCardBytes)
 
     // ---- what makes a block stale ----
     void ThingChanged(std::uint32_t thing, Stale by = Stale::Record) override {
@@ -116,7 +110,7 @@ public:
 
     // ---- a picture ----
     // Writes down what is stale of the blocks that the quadrants x0..x1, z0..z1 show. record(thing, pass) draws it as ever, while the driver writes; it
-    // gives kAgain and kLate. sortValue(thing) is asked after that. False: the card has no room, or it holds more than it may (Over).
+    // gives kAgain and kLate. sortValue(thing) is asked after that. False: the card has no room, or may not take more (Over).
     template <class Record, class SortValue>
     bool Update(const StaticDrawing& drawing, int x0, int z0, int x1, int z1, const float projection[4], Record&& record, SortValue&& sortValue, double (*now)() = nullptr) {
         UpdateWork work;
@@ -159,7 +153,7 @@ public:
             tape_.takeMs = nullptr;
             written = wanted_.size();
             if (written >= kManyBlocks) perBlock_ = {tape_.corners.size() / written + 1, tape_.indices.size() / written + 1, fresh_.size() / written + 1};
-            if (!cards_.Full() || anew) break;
+            if (!cards_.Full() || anew || Over()) break;
             AllStale();   // the pictures of all that has gone since are among them
         }
         const double layAt = now ? now() : 0.0;

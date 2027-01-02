@@ -97,7 +97,12 @@ inline void CardTape::Ground(std::uint32_t cellX, std::uint32_t cellZ) {
 struct CardBytes {
     std::size_t corners = 0, indices = 0, pictures = 0;
     std::size_t growths = 0, reread = 0;   // ever, for the perf log: the times the corners' store grew, and what was read back and sent again
+    bool limit = false;                    // since the last Drop: a store was not asked for, it would have passed kMostCardBytes
 };
+// The most the card's part may hold: corners, list and pictures together, also while a store and the one that replaces it are both there. A 1024 city built
+// all over, by calculation from a 512 one: 515 MB of corners (645 with the room for edits), 110 MB of indices (twice while the list is replaced) and up to
+// 256 MB of pictures. So that one fits as it is first written, and a card of 2 GB keeps room for the rest; one whose edits pass that room is given up.
+constexpr std::size_t kMostCardBytes = std::size_t{1280} << 20;
 // From a corner's place, as it was written down, to where it is now: what is added to it, by row, of its x, y, z and 1. The numbers are small, so that
 // the sum is as exact as the place. All zero: it has not moved.
 struct CardMove {
@@ -111,8 +116,8 @@ public:
     virtual void Record(CardTape* tape) = 0;            // the draws from here on, in the whole frame whatever is clipped; null: no more
     virtual bool Full() const = 0;                      // pictures were refused for want of room: BeginPictures helps if others left since
     virtual void BeginPictures() = 0;                   // no picture is there any more, nor what names one
-    virtual bool Put(std::size_t at, const CardCorner* corners, std::size_t count) = 0;   // false: no memory
-    // changed: where the indices are not those put before (from, to); a list of another length is all new. The bytes sent; 0: no memory.
+    virtual bool Put(std::size_t at, const CardCorner* corners, std::size_t count) = 0;   // false: no memory, or over the limit
+    // changed: where the indices are not those put before (from, to); a list of another length is all new. The bytes sent; 0: as Put's false.
     virtual std::size_t List(const std::vector<std::uint32_t>& indices, const CardRanges& changed) = 0;
     virtual void Look(const CardMove& moved, const float (&day)[3]) = 0;   // and the daylight now
     virtual void Draw(const CardRun* runs, std::size_t count, const std::vector<CardState>& states) = 0;   // within the driver's clip
