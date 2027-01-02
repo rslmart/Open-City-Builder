@@ -1221,6 +1221,7 @@ struct cGLGDriver::Impl {
         std::uint32_t layerRoom = 0, mostLayers = 0;
         std::size_t cornerRoom = 0, indexBytes = 0;
         std::size_t growths = 0, reread = 0;   // of the corners' store (CardBytes)
+        bool limit = false;                    // CardBytes
         GLsync drawn = nullptr;   // passed when the last Draw has been made; null: none reads the indices, unless `unfenced`
         bool unfenced = false;    // drawn, and no fence to be had: the indices may be read at any time until they have a new store
         std::uint32_t clip[4] = {};         // the driver's, while Record has the whole frame
@@ -1378,18 +1379,25 @@ struct cGLGDriver::Impl {
             full = false;
         }
 
+        // Asked before each new store: may it be taken on top of all that is held (the one that it replaces too)?
+        bool Fits(std::size_t more) {
+            const CardBytes held = Bytes();
+            if (held.corners + held.indices + held.pictures + more <= kMostCardBytes) return true;
+            return limit = true, false;
+        }
         static void NoErrors() { for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; ++i) {} }
         bool Put(std::size_t at, const CardCorner* from, std::size_t count) override {
             if (m->contextGone) return false;
             m->Dirty();
             if (at + count > cornerRoom) {
+                const std::size_t room = at + count + (at + count) / 4;   // what an edit adds finds its place
+                if (!Fits(room * sizeof(CardCorner))) return false;
                 NoErrors();   // the new store's alone is looked at; asking costs, so only here
                 // What is there goes by the process, once in a while: Apple's OpenGL says that it has no copy from buffer to buffer.
                 std::vector<CardCorner> there(std::min(at, cornerRoom));   // the rest is written over
                 if (!corners) glGenBuffers(1, &corners);
                 glBindBuffer(GL_ARRAY_BUFFER, corners);
                 if (!there.empty()) glGetBufferSubData(GL_ARRAY_BUFFER, 0, GLsizeiptr(there.size() * sizeof(CardCorner)), there.data());
-                const std::size_t room = at + count + (at + count) / 4;   // what an edit adds finds its place
                 glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(room * sizeof(CardCorner)), nullptr, GL_STATIC_DRAW);
                 if (glGetError() != GL_NO_ERROR) return false;
                 if (!there.empty()) glBufferSubData(GL_ARRAY_BUFFER, 0, GLsizeiptr(there.size() * sizeof(CardCorner)), there.data());
@@ -1432,7 +1440,7 @@ struct cGLGDriver::Impl {
                     if (glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER) != GL_TRUE || glGetError() != GL_NO_ERROR) sent = 0;   // the store was lost, or a range refused
                 }
             }
-            if (sent == 0) {
+            if (sent == 0 && Fits(bytes)) {
                 NoErrors();   // a failed map's error is not the new store's
                 glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(bytes), list.data(), GL_DYNAMIC_DRAW);
                 if (glGetError() == GL_NO_ERROR) indexBytes = sent = bytes, NotDrawn();   // no draw has read this store
@@ -1460,9 +1468,11 @@ struct cGLGDriver::Impl {
             glDeleteShader(fs);
             return p;
         }
-        // Layers for all the pictures there are, those that are there kept. False: the card has no memory for more, and all is as it was; no more is asked for until Drop.
+        // Layers for all the pictures there are, those that are there kept. False: the card has no memory for more or may not take it, and all is as it was; no
+        // more is asked for until Drop.
         bool MakeLayers() {
             const std::uint32_t room = std::min(std::bit_ceil(std::max(places.Layers(), 16u)), mostLayers);
+            if (!Fits(std::size_t(room) * kCardLayer * kCardLayer * 4)) return false;
             m->Dirty();
             NoErrors();
             glActiveTexture(GL_TEXTURE0);
@@ -1614,8 +1624,9 @@ struct cGLGDriver::Impl {
             copy = vao = corners = indices = layers = table = 0;
             layerRoom = mostLayers = 0;
             cornerRoom = indexBytes = 0;
+            limit = false;
         }
-        CardBytes Bytes() const override { return {cornerRoom * sizeof(CardCorner), indexBytes, std::size_t(layerRoom) * kCardLayer * kCardLayer * 4, growths, reread}; }
+        CardBytes Bytes() const override { return {cornerRoom * sizeof(CardCorner), indexBytes, std::size_t(layerRoom) * kCardLayer * kCardLayer * 4, growths, reread, limit}; }
     };
 };
 
@@ -1710,8 +1721,12 @@ bool cGLGDriver::ApplyAntiAliasing() { GL_ON_MAIN();
 
 std::uint32_t cGLGDriver::DrawCalls() const { GL_ON_MAIN(); return impl_->draws; }
 ICityCards* cGLGDriver::CityCards() { GL_ON_MAIN();
-    if (impl_->contextGone) return nullptr;
-    if (!impl_->cards) impl_->cards = std::make_unique<Impl::Cards>(impl_.get());
+    if (impl_->contextGone || SoftwareRendering()) return nullptr;   // the Software choice: drawn as ever (Vulkan and Metal have none)
+    if (!impl_->cards) {
+        const auto* const card = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+        if (card && std::strstr(card, "llvmpipe")) return nullptr;   // software all the same, chosen from outside (LIBGL_ALWAYS_SOFTWARE)
+        impl_->cards = std::make_unique<Impl::Cards>(impl_.get());
+    }
     return impl_->cards.get();
 }
 void cGLGDriver::DetachContext() { GL_ON_MAIN(); impl_->contextGone = true; }

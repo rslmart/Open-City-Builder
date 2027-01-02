@@ -23,7 +23,6 @@ void RunModsDialog();
 // rather than its exemplars. Read from mods.conf once, again after the Mods window saves. `cells`: the city's width, for a mod
 // that is on by itself in large cities.
 bool BuiltinModOn(const char* key, int cells = 0);
-bool ModernBaseOn();   // "modernbase=1" in mods.conf, as it was at the start: not in the Mods window yet, whose save drops it
 
 // The two cheats the simulation asks about for every lot and cell, kept as flags like the original's own cheat flags. Read again
 // after the Mods window saves.

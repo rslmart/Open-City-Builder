@@ -444,6 +444,11 @@ const std::vector<BuiltinMod>& BuiltinMods() {
          "depend on changed, where the port otherwise works them out for every frame. The picture is the same; large cities "
          "with many buildings in view run a little faster and use some more memory. Takes effect when a city is opened.",
          kCity, {}, {}, nullptr, true},
+        {"modernbase", "Faster Far Views",
+         "Big cities are drawn faster at the two farthest zooms; the picture is the same. It uses more graphics memory, at "
+         "most 1.25 GB: a city that would need more is drawn as without it. Needs the OpenGL renderer, not Vulkan or "
+         "software rendering. Takes effect when a city is opened.",
+         kCity, {}, {}, nullptr, true},
         {"realistic", "Realistic City",
          "The Taxes window shows, for homes, shops and industry, the highest tax rate your city still accepts, and a rate "
          "you chose above it in red. Demand goes by your highest rate of the last months (90 days as shipped), so a lower "
@@ -592,7 +597,7 @@ int ModSlot(const std::string& key) {
                                         "camdemand", "cambudget", "campolice", "camresidential", "camutilities", "camplaystyle",
                                         "fastcheetah", "giantcities", "smoothframes", "moderncamera", "hugegrowth",
                                         "keptshadows", "simthread", "realistic", "busierstreets", "routebatches",
-                                        "lotfill", "mapcolours", "roadstyles", "roadtunnels"};
+                                        "lotfill", "mapcolours", "roadstyles", "roadtunnels", "modernbase"};
     for (int i = 0; i < static_cast<int>(std::size(slots)); ++i)
         if (key == slots[i]) return i;
     return -1;

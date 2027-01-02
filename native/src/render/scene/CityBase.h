@@ -61,6 +61,8 @@ public:
     explicit CityBase(gd::ICityCards& cards) : cards_(cards), serial_(cards.Serial()) {}
     bool Has(const gd::ICityCards& cards) const { return &cards == &cards_ && cards.Serial() == serial_; }
 
+    bool Over() const { return cards_.Bytes().limit; }   // it would have taken more than it may on the card (gd::kMostCardBytes)
+
     // ---- what makes a block stale ----
     void ThingChanged(std::uint32_t thing, Stale by = Stale::Record) override {
         if (thing < owner_.size() && owner_[thing] != 0) Mark(blocks_[owner_[thing] - 1], by);
@@ -108,7 +110,7 @@ public:
 
     // ---- a picture ----
     // Writes down what is stale of the blocks that the quadrants x0..x1, z0..z1 show. record(thing, pass) draws it as ever, while the driver writes; it
-    // gives kAgain and kLate. sortValue(thing) is asked after that. False: the card has no room.
+    // gives kAgain and kLate. sortValue(thing) is asked after that. False: the card has no room, or may not take more (Over).
     template <class Record, class SortValue>
     bool Update(const StaticDrawing& drawing, int x0, int z0, int x1, int z1, const float projection[4], Record&& record, SortValue&& sortValue, double (*now)() = nullptr) {
         UpdateWork work;
@@ -151,7 +153,7 @@ public:
             tape_.takeMs = nullptr;
             written = wanted_.size();
             if (written >= kManyBlocks) perBlock_ = {tape_.corners.size() / written + 1, tape_.indices.size() / written + 1, fresh_.size() / written + 1};
-            if (!cards_.Full() || anew) break;
+            if (!cards_.Full() || anew || Over()) break;
             AllStale();   // the pictures of all that has gone since are among them
         }
         const double layAt = now ? now() : 0.0;
@@ -163,7 +165,7 @@ public:
             work.sortMs = end - layAt - work.uploadMs;
             if (work.totalMs > longestUpdate_.totalMs) longestUpdate_ = work;
         }
-        return room;
+        return room && !Over();
     }
     // moved, day: ICityCards::Look. old(thing, pass) draws what has no corners, as ever.
     template <class Old>

@@ -554,6 +554,7 @@ struct CardDriver final : sc4test::FakeGDriver, gd::ICityCards {
     bool offers = true;
     int asked = 0, plain = 0, cardDraws = 0, drops = 0;   // plain: draws that are not written down
     std::size_t put = 0;
+    gd::CardBytes held;          // what the card says it holds
     float moved[2] = {}, day[3] = {};
     bool Punt(std::uint32_t iid, void* data) override {
         if (iid != gd::kCityCardsExtension) return FakeGDriver::Punt(iid, data);
@@ -579,7 +580,7 @@ struct CardDriver final : sc4test::FakeGDriver, gd::ICityCards {
     void Look(const gd::CardMove& m, const float (&d)[3]) override { moved[0] = m.add[0][3], moved[1] = m.add[1][3], std::copy_n(d, 3, day); }
     void Draw(const gd::CardRun*, std::size_t, const std::vector<gd::CardState>&) override { ++cardDraws; }
     void Drop() override { ++drops; }
-    gd::CardBytes Bytes() const override { return {}; }
+    gd::CardBytes Bytes() const override { return held; }
 };
 struct NoSurfaces final : gd::ITextureBackend {
     bool CreateSurface(std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) override { return true; }
@@ -5337,6 +5338,20 @@ int main() {
             driver.offers = false;
             CHECK(look(true).draws == 0 && driver.plain != 0);          // another driver
             driver.offers = true;
+            // the card did not ask for a store that would pass its limit: this city is drawn as ever, all of it in that same picture, and the card's part goes back
+            host.lighting->global.y = 0.0f;
+            look(true);
+            const int all = driver.plain;   // the draws of all of it
+            host.lighting->global.y = 1.0f;
+            driver.held.limit = true;
+            put(2, 9.0f);
+            CHECK(render->MoveModel(&models[2]));
+            const int drops = driver.drops;
+            Seen over = look(true);
+            CHECK(over.draws == 0 && !over.card && driver.plain == all && all != 0 && driver.drops == drops + 1);
+            driver.held = {};
+            over = look(true);
+            CHECK(over.draws == 0 && over.corners == 0 && !over.card && driver.plain == all);
         }
         CHECK(render->Shutdown());
         CHECK(render->Release() == 0);

@@ -2694,7 +2694,7 @@ bool MoveViewAsAPlayer(std::function<void()> move, std::function<void()> held, i
     return native::MoveScriptView({[] { Frame(true); Nap(); }, free, std::move(move), fetched, waits}, times);
 }
 
-// ---- the lab's words for the built-in mod "modernbase" (OCB-G2 slice A2), behind SC4_G2PROOF ----
+// ---- the lab's words for the built-in mod "modernbase", behind SC4_G2PROOF: pictures compared and times read (g2base, g2wait) ----
 // One picture with all of the static view drawn anew, by the base or as ever.
 double G2Draw(sc4::cSC43DRender& render, bool rests) {
     sc4::cSC43DRender::baseRests = rests;
@@ -2871,13 +2871,6 @@ void G2Base(std::istream& words) {
     held();
     render->ForceFullRedraw();
 }
-// Of the picture under way, for `g2wait days`: the processor's time up to each mark of the renderer.
-struct G2Marks {
-    double at = 0.0;
-    std::vector<std::pair<const char*, double>> parts;
-    void Begin() { parts.clear(), at = platform::PerfNowMs(); }
-    void End(const char* part) { const double now = platform::PerfNowMs(); parts.emplace_back(part, now - std::exchange(at, now)); }
-} g2Marks;
 // Frames of the game, by itself. mark: an edit begins now. until MS: that many, and when the base wrote down something of the edit first and last. days N
 // [rest]: until N days are over, and how long the pictures took; rest: the static view drawn as ever meanwhile. light MS [rest]: the same while the
 // daylight changes, for that long. False: the days did not pass.
@@ -2913,17 +2906,11 @@ bool G2Wait(std::istream& words) {
     const std::uint64_t had = sent();
     sc4::cSC43DRender::baseRests = how == "rest";
     if (what != "until") clearWork();
-    double longest = 0.0;   // picture, and its parts
-    std::vector<std::pair<const char*, double>> longestParts;
-    if (what == "days") sc4::cSC43DRender::pictureMark = [](const char* part) { g2Marks.End(part); };
     while (platform::PerfNowMs() < end && (what != "days" || day() - start < std::uint32_t(amount))) {
-        g2Marks.Begin();
-        const double before = g2Marks.at;
+        const double before = platform::PerfNowMs();
         Frame(true);
-        g2Marks.End("windows");   // and what of the frame follows the renderer's last mark
-        const double now = g2Marks.at;
+        const double now = platform::PerfNowMs();
         pictures.push_back(now - before);
-        if (now - before > longest) longest = now - before, longestParts = g2Marks.parts;
         const auto work = std::exchange(render->baseWork, {});
         if (came < 0.0 && sent() != had) came = now - marked;
         if (const std::array<float, 3> light = daylight(); lights.insert(light), std::exchange(shown, light) != light && work.draws != 0 && work.written == 0) lit.push_back(now - before);
@@ -2932,7 +2919,6 @@ bool G2Wait(std::istream& words) {
         Nap();
     }
     sc4::cSC43DRender::baseRests = false;
-    sc4::cSC43DRender::pictureMark = nullptr;
     const std::uint32_t passed = day() - start;
     for (auto* of : {&pictures, &blockMs, &drawMs, &redrawn, &lit}) std::ranges::sort(*of);
     const auto at = [](const std::vector<double>& of, int percent) { return of.empty() ? 0.0 : of[(of.size() * std::size_t(percent) + 99) / 100 - 1]; };
@@ -2940,13 +2926,9 @@ bool G2Wait(std::istream& words) {
         std::printf("g2base: light %d %s pictures %zu median %.2f p95 %.2f p99 %.2f longest %.2f late %td seconds %.1f lights %zu from %.3f to %.3f still %zu stillmedian %.2f stilllongest %.2f blocks %zu updates %zu updatemedian %.2f updatelongest %.2f withmedian %.2f\n", amount,
                     how == "rest" ? "today" : "base", pictures.size(), at(pictures, 50), at(pictures, 95), at(pictures, 99), at(pictures, 100), std::ranges::count_if(pictures, [](double ms) { return ms > 1000.0 / 60.0; }),
                     (platform::PerfNowMs() - begin) / 1000.0, lights.size(), litFrom, shown[0], lit.size(), at(lit, 50), at(lit, 100), written, updates, at(blockMs, 50), at(blockMs, 100), at(redrawn, 50));
-    else if (what == "days") {
+    else if (what == "days")
         std::printf("g2base: days %u of %d %s pictures %zu median %.2f p95 %.2f p99 %.2f longest %.2f seconds %.1f blocks %zu updates %zu updatemedian %.2f updatelongest %.2f drawmedian %.2f withmedian %.2f\n", passed, amount, how == "rest" ? "today" : "base", pictures.size(),
                     at(pictures, 50), at(pictures, 95), at(pictures, 99), at(pictures, 100), (platform::PerfNowMs() - begin) / 1000.0, written, updates, at(blockMs, 50), at(blockMs, 100), at(drawMs, 50), at(redrawn, 50));
-        std::printf("g2base: longest picture %.2f ms:", at(pictures, 100));
-        for (const auto& [part, took] : longestParts) std::printf(" %s %.2f", part, took);
-        std::printf("\n");
-    }
     else std::printf("g2base: edit blocks %zu updates %zu first %.1f last %.1f ms came %.1f picture %.1f\n", written, updates, first, last, came, firstTook);
     if (auto* base = render->Base(); base && platform::PerfLogOn()) {
         const auto work = base->TakeLongestUpdate();
