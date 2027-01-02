@@ -22,6 +22,15 @@ namespace {
 // names in gz/Bit1.h are the same slots seen from the helper's own decompile.
 inline bool TestBit(const std::uint32_t* bits, int size, int x, int z) { return bits && Bit1_PixelTest(bits, size, x, z); }
 inline cRZRect ToRect(const PowerRect& r) { cRZRect out; out.left = r.left; out.top = r.top; out.right = r.right; out.bottom = r.bottom; return out; }
+PowerRect Intersect(const PowerRect& a, const PowerRect& b) {
+    return {std::max(a.left, b.left), std::max(a.top, b.top),
+            std::min(a.right, b.right), std::min(a.bottom, b.bottom)};
+}
+bool IsEmpty(const PowerRect& rect) { return rect.left > rect.right || rect.top > rect.bottom; }
+std::uint64_t RepairWork(const PowerRect& rect, int radius) {
+    const std::uint64_t padding = 1 + 4ull * radius;
+    return (rect.right - rect.left + padding) * (rect.bottom - rect.top + padding);
+}
 // the original's float -> unsigned conversion (negative and NaN go to 0)
 inline std::uint32_t ToUnsigned(float v) { return v > 0.0f ? static_cast<std::uint32_t>(v) : 0u; }
 
@@ -110,6 +119,8 @@ bool cSC4PowerSimulator::Shutdown() {
     for (cISC4Occupant* pole : poles_) if (pole) pole->Release();
     poles_.clear();
     ShutdownMarkAndWireBits();
+    pendingRects_.clear();
+    pending_ = false;
     consumptionMap_.clear();
     enabled_ = false;
     return true;
@@ -276,6 +287,7 @@ bool cSC4PowerSimulator::Write(cIGZOStream& stream) const {
     stream.SetSint32(last.imported);                                    // +0x58
     stream.SetSint32(last.exported);                                    // +0x5c
     stream.SetSint32(last.demand);                                      // +0x60
+    // Pending repairs are not saved, so an old wire can remain until a nearby repair.
     host_->WriteSupplyGrid(stream);                                     // +0x80
     stream.SetUint32(std::uint32_t(consumptionMap_.size()));            // +0x84 [x][z]
     stream.SetUint32(consumptionMap_.empty() ? 0 : std::uint32_t(consumptionMap_.front().size()));
@@ -382,6 +394,8 @@ bool cSC4PowerSimulator::Read(cIGZIStream& stream) {
     std::uint32_t state = 0;
     stream.GetUint32(state);
     state_ = int(state);
+    pendingRects_.clear();
+    pending_ = false;
     loadedPowered_.assign(poweredBits_, poweredBits_ + bitWords_);   // SC4_POWERDEBUG scores the first pass against it
     return !stream.GetError();
 }
@@ -491,20 +505,34 @@ bool cSC4PowerSimulator::IsMarked(const PowerRect& cells) const {
     return false;
 }
 
-void cSC4PowerSimulator::SetWireBits(const PowerRect& rect) { if (wireBits_) Bit1_RectSet(wireBits_, Size(), ToRect(rect)); }
-void cSC4PowerSimulator::ResetWireBits(const PowerRect& rect) { if (wireBits_) Bit1_RectClear(wireBits_, Size(), ToRect(rect)); }
-
-// @ i386 0x00181436: every occupant around the rectangle wires its cells again (a building its cells, a pole or network piece its
-// cell, each spread over the neighbourhood; a flagged pylon just its cell), then the power line cells, then the supply grid.
-void cSC4PowerSimulator::UpdateWireBits(const PowerRect& rect, cISC4Occupant* ignore) {
+void cSC4PowerSimulator::SetWireBits(const PowerRect& rect) {
     if (!wireBits_) return;
+    const PowerRect clipped = Intersect(rect, CityRect());
+    if (IsEmpty(clipped)) return;
+    const cRZRect cells = ToRect(clipped);
     const int size = Size();
-    PowerRect search{rect.left - neighborhoodRadius_ * 2, rect.top - neighborhoodRadius_ * 2, rect.right + neighborhoodRadius_ * 2,
-                     rect.bottom + neighborhoodRadius_ * 2};
+    Bit1_RectSet(wireBits_, size, cells);
+    // Publish newly wired, unpowered cells without restoring a stale powered value before the flood.
+    for (int x = clipped.left; x <= clipped.right; ++x)
+        for (int z = clipped.top; z <= clipped.bottom; ++z)
+            if (!TestBit(poweredBits_, size, x, z)) host_->SetSupplyValue(x, z, 1);
+}
+
+PowerRect cSC4PowerSimulator::CityRect() const {
+    return {0, 0, host_->CityCellsX() - 1, host_->CityCellsZ() - 1};
+}
+
+void cSC4PowerSimulator::SetWireSources(const PowerRect& rect) {
+    const int size = Size();
+    const PowerRect search{rect.left - neighborhoodRadius_ * 2, rect.top - neighborhoodRadius_ * 2,
+                           rect.right + neighborhoodRadius_ * 2, rect.bottom + neighborhoodRadius_ * 2};
     std::vector<cISC4Occupant*> occupants;
     host_->OccupantsInRect(search, occupants);
+    const auto set = [&](const PowerRect& footprint) {
+        const PowerRect clipped = Intersect(footprint, rect);
+        if (!IsEmpty(clipped)) Bit1_RectSet(wireBits_, size, ToRect(clipped));
+    };
     for (cISC4Occupant* occupant : occupants) {
-        if (occupant == ignore) continue;
         const std::uint32_t type = occupant->GetType();
         if (!SetsWireBits(type)) continue;
         PowerRect footprint;
@@ -519,21 +547,36 @@ void cSC4PowerSimulator::UpdateWireBits(const PowerRect& rect, cISC4Occupant* ig
             footprint = {cells.x0, cells.z0, cells.x1, cells.z1};
             ExpandRectToIncludeNeighborhood(footprint);
         }
-        Bit1_RectSet(wireBits_, size, ToRect(footprint));
+        set(footprint);
     }
-    for (int x = rect.left; x <= rect.right; ++x)
-        for (int z = rect.top; z <= rect.bottom; ++z) {
+    PowerRect zones = rect;
+    ExpandRectToIncludeNeighborhood(zones);
+    for (int x = zones.left; x <= zones.right; ++x)
+        for (int z = zones.top; z <= zones.bottom; ++z) {
             if (!host_->IsZoned(x, z)) continue;
             PowerRect around;
             GetNeighborhoodOfPoint(x, z, around);
-            Bit1_RectSet(wireBits_, size, ToRect(around));
+            set(around);
         }
+}
+
+void cSC4PowerSimulator::WriteRepairSupply(const PowerRect& rect) {
+    const int size = Size();
     for (int x = rect.left; x <= rect.right; ++x)
         for (int z = rect.top; z <= rect.bottom; ++z) {
             const bool wired = TestBit(wireBits_, size, x, z);
             const bool powered = TestBit(poweredBits_, size, x, z);
             host_->SetSupplyValue(x, z, wired ? std::uint8_t(powered + 1) : std::uint8_t(0));
         }
+}
+
+void cSC4PowerSimulator::RepairWireBits(std::span<const PowerRect> rects) {
+    for (const PowerRect& rect : rects) {
+        Bit1_RectClear(wireBits_, Size(), ToRect(rect));
+        // The original searches for zones only inside the rectangle, leaving holes at the edge.
+        SetWireSources(rect);
+        WriteRepairSupply(rect);
+    }
 }
 
 bool cSC4PowerSimulator::CellChanged(unsigned x0, unsigned z0, unsigned x1, unsigned z1) {
@@ -544,15 +587,20 @@ bool cSC4PowerSimulator::CellChanged(unsigned x0, unsigned z0, unsigned x1, unsi
     return true;
 }
 
-void cSC4PowerSimulator::GrowPendingRect(const PowerRect& rect) {
+void cSC4PowerSimulator::GrowPendingRect(const PowerRect& changed) {
+    const PowerRect rect = Intersect(changed, CityRect());
+    if (IsEmpty(rect)) return;
     if (!pending_) {
         pending_ = true;
         pendingRect_ = rect;
+        pendingRects_.push_back(rect);
     } else {
         pendingRect_.left = std::min(pendingRect_.left, rect.left);
         pendingRect_.top = std::min(pendingRect_.top, rect.top);
         pendingRect_.right = std::max(pendingRect_.right, rect.right);
         pendingRect_.bottom = std::max(pendingRect_.bottom, rect.bottom);
+        if (pendingRects_.size() == 256) pendingRects_.clear();
+        else if (!pendingRects_.empty()) pendingRects_.push_back(rect);
     }
     refresh_ = true;
 }
@@ -729,8 +777,15 @@ void cSC4PowerSimulator::UpdatePoweredLots() {
 void cSC4PowerSimulator::DoIdle() {
     if (!enabled_) return;
     if (pending_) {
-        ResetWireBits(pendingRect_);
-        UpdateWireBits(pendingRect_, nullptr);
+        if (wireBits_) {
+            const std::span<const PowerRect> bounds(&pendingRect_, 1);
+            std::uint64_t work = 0;
+            for (const PowerRect& rect : pendingRects_) work += RepairWork(rect, neighborhoodRadius_);
+            const bool useBounds = pendingRects_.empty() || work >= RepairWork(pendingRect_, neighborhoodRadius_);
+            const std::span<const PowerRect> rects = useBounds ? bounds : std::span<const PowerRect>(pendingRects_);
+            RepairWireBits(rects);
+        }
+        pendingRects_.clear();
         pending_ = false;
     }
     switch (state_) {

@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <list>
+#include <span>
 #include <vector>
 
 #include "gz/Bit1.h"
@@ -203,8 +204,6 @@ public:
     bool IsMarked(const PowerRect& cells) const;           // any marked cell of the rectangle
     void SetMarkBit(int x, int z);
     void SetWireBits(const PowerRect& rect);
-    void ResetWireBits(const PowerRect& rect);
-    void UpdateWireBits(const PowerRect& rect, cISC4Occupant* ignore);
     bool CellChanged(unsigned x0, unsigned z0, unsigned x1, unsigned z1);
     std::uint32_t* PoweredBits() { return poweredBits_; }
     std::uint32_t* WireBits() { return wireBits_; }
@@ -308,6 +307,10 @@ public:
 
 private:
     void GrowPendingRect(const PowerRect& rect);   // the pending wire rectangle (+0x336 / +0x338)
+    void RepairWireBits(std::span<const PowerRect> rects);
+    void SetWireSources(const PowerRect& rect);
+    void WriteRepairSupply(const PowerRect& rect);
+    PowerRect CityRect() const;
     int Size() const { return host_->CityCellsX(); }
 
     IPowerHost* host_;
@@ -328,6 +331,7 @@ private:
     bool agePlants_ = false;                   // +0x335
     bool pending_ = false;                     // +0x336
     PowerRect pendingRect_{};                  // +0x338
+    std::vector<PowerRect> pendingRects_;       // empty while pending means use the bounding rectangle
     int state_ = 4;                            // +0x348
     std::list<PowerPlantEntry> plants_;        // +0x298
     std::vector<cISC4Occupant*> poles_;        // +0x2a0 (one reference each)

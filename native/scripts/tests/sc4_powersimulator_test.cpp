@@ -3,8 +3,10 @@
 // plant's share of the output, removal, the five-state pass and the version 6 stream.
 #include <cstdio>
 #include <map>
-#include <set>
 #include <memory>
+#include <optional>
+#include <random>
+#include <set>
 #include <vector>
 
 #include "rz/PortMemoryStreams.h"
@@ -91,7 +93,9 @@ public:
     int CityCellsZ() override { return cells; }
     float CellSizeX() override { return 16.0f; }
     float CellSizeZ() override { return 16.0f; }
+    std::optional<PowerRect> firstOccupantQuery;
     void OccupantsInRect(const PowerRect& rect, std::vector<cISC4Occupant*>& out) override {
+        if (!firstOccupantQuery) firstOccupantQuery = rect;
         for (cISC4Occupant* occupant : occupants) {
             SC4CellRect c;
             occupant->GetBoundingCityCells(c);
@@ -99,7 +103,8 @@ public:
         }
     }
     bool WireCell(cISC4Occupant* o, int& x, int& z) override {
-        if (o->GetType() != kPowerOccupantPylon) return false;
+        if (o->GetType() != kPowerOccupantPylon && o->GetType() != kPowerOccupantNetwork
+            && o->GetType() != kPowerOccupantPole) return false;
         x = static_cast<Building*>(o)->cells.x0;
         z = static_cast<Building*>(o)->cells.z0;
         return true;
@@ -127,8 +132,13 @@ public:
         return true;
     }
     void DisconnectPoles(cIGZUnknown* a, cIGZUnknown* b) override { disconnected.emplace_back(a, b); }
-    bool IsZoned(int, int) override { return false; }
+    std::set<std::pair<int, int>> zones;
+    bool IsZoned(int x, int z) override { return zones.contains({x, z}); }
     void SetSupplyValue(int x, int z, std::uint8_t value) override { supply[{x, z}] = value; }
+    int SupplyValueAt(int x, int z) const {
+        const auto cell = supply.find({x, z});
+        return cell == supply.end() ? 0 : cell->second;
+    }
     float OrdinancePowerFactor() override { return 1.0f; }
     bool explicitFunding = false;
     PowerPlantBudgetEntry GetPlantBudgetEntry(cISC4Occupant*) override {
@@ -199,9 +209,120 @@ void Insert(Host& host, cSC4PowerSimulator& power, Building& b) {
     host.occupants.push_back(&b);
     power.DoOccupantInserted(&b);
 }
+void CheckWireRepairs() {
+    Host host;
+    cRZRandom seed(7);
+    cSC4PowerSimulator power(&host, &seed);
+    CHECK(power.Init());
+    power.SetEnabled(true);
+    const int radius = power.NeighborhoodRadius();
+    using Cells = std::set<std::pair<int, int>>;
+    const auto stamp = [](Cells& map, const SC4CellRect& rect, int r) {
+        for (int x = std::max(0, rect.x0 - r); x <= std::min(kCells - 1, rect.x1 + r); ++x)
+            for (int z = std::max(0, rect.z0 - r); z <= std::min(kCells - 1, rect.z1 + r); ++z)
+                map.emplace(x, z);
+    };
+    const auto point = [](int x, int z) {
+        SC4CellRect cell;
+        cell.x0 = cell.x1 = x;
+        cell.z0 = cell.z1 = z;
+        return cell;
+    };
+    const auto zone = [&](int x, int z) {
+        if (host.zones.erase({x, z}) == 0) host.zones.emplace(x, z);
+        power.CellChanged(unsigned(x), unsigned(z), unsigned(x), unsigned(z));
+    };
+    const auto remove = [&](Building& building) {
+        host.occupants.erase(std::find(host.occupants.begin(), host.occupants.end(), &building));
+        power.DoOccupantRemoved(&building);
+    };
+    const auto compare = [&] {
+        RunPass(power);
+        Cells expected;
+        for (cISC4Occupant* occupant : host.occupants) {
+            const auto& building = *static_cast<Building*>(occupant);
+            stamp(expected, building.cells, building.type == kPowerOccupantPylon ? 0 : radius);
+        }
+        for (auto [x, z] : host.zones) stamp(expected, point(x, z), radius);
+        for (int x = 0; x < kCells; ++x)
+            for (int z = 0; z < kCells; ++z) {
+                const bool wired = expected.contains({x, z});
+                CHECK(power.IsWired(x, z) == wired);
+                CHECK(host.SupplyValueAt(x, z) == (wired ? 1 + power.IsPowered(x, z) : 0));
+            }
+    };
+
+    Building middle(7, 10, 7, 10), west(3, 10, 3, 10), east(17, 10, 17, 10);
+    zone(10, 10);
+    for (Building* b : {&middle, &west, &east}) Insert(host, power, *b);
+    compare();
+    remove(middle);
+    compare();
+    CHECK(power.IsWired(8, 10) && host.supply.at({8, 10}) == 1);
+    remove(west);
+    remove(east);
+    compare();
+
+    Building plant(0, 0, 0, 0);
+    MakePlant(plant, 100);
+    Insert(host, power, plant);
+    zone(0, 0);
+    zone(kCells - 1, kCells - 1);
+    compare();
+    CHECK(power.IsPowered(0, 0));
+    remove(plant);
+    compare();
+    CHECK(!power.IsPowered(0, 0));
+
+    zone(20, 20);
+    zone(21, 20);
+    host.firstOccupantQuery.reset();
+    compare();
+    // The two overlapping repairs must use a single search reaching both outer edges.
+    CHECK(host.firstOccupantQuery && host.firstOccupantQuery->left == 20 - 3 * radius
+          && host.firstOccupantQuery->right == 21 + 3 * radius);
+
+    Insert(host, power, plant);
+    std::mt19937 random(0x534332u);
+    std::vector<std::unique_ptr<Building>> occupants;
+    for (int pass = 0; pass < 60; ++pass) {
+        for (int edit = 0; edit < 12; ++edit) {
+            const int x = int(random() % kCells), z = int(random() % kCells);
+            switch (random() % 3) {
+            case 0:
+                zone(x, z);
+                zone(std::min(x + 1, kCells - 1), z);
+                break;
+            case 1: {
+                if (occupants.empty()) break;
+                const auto it = occupants.begin() + (random() % occupants.size());
+                remove(**it);
+                occupants.erase(it);
+                break;
+            }
+            case 2: {
+                constexpr std::uint32_t types[] = {kPowerOccupantBuilding, kPowerOccupantNetwork,
+                                                   kPowerOccupantPole, kPowerOccupantPylon};
+                const auto type = types[random() % 4];
+                const int right = type == kPowerOccupantBuilding ? std::min(x + int(random() % 4), kCells - 1) : x;
+                occupants.push_back(std::make_unique<Building>(x, z, right, z));
+                occupants.back()->type = type;
+                Insert(host, power, *occupants.back());
+                break;
+            }
+            }
+        }
+        compare();
+    }
+
+    for (int n = 0; n < 257; ++n) zone(n % 2 ? kCells - 1 : 0, n % 2 ? kCells - 1 : 0);
+    compare();
+    power.Shutdown();
+}
 }  // namespace
 
 int main() {
+    CheckWireRepairs();
     Host host;
     cRZRandom random(7);
     auto* power = new cSC4PowerSimulator(&host, &random);
@@ -250,7 +371,7 @@ int main() {
     cSCPropertyHelp::GetPropertyValue(&plant.properties, kPowerPlantCurrentProduced, current);
     CHECK(current == 10);
     CHECK(power->MonthlyPower()[std::size_t(power->CurrentMonth())][1] == 10);
-    CHECK((host.supply[{4, 4}] == 2 && host.supply.count({40, 40}) == 0));   // only the cells that changed are written
+    CHECK((host.supply[{4, 4}] == 2 && host.SupplyValueAt(40, 40) == 1));   // the distant building is wired but unpowered
     CHECK(host.generationCost == 20);                   // booked after the flood: 10 units at 2.0 each
     CHECK(host.history[0xaa11f7ce] == 100 && host.history[0xaa11fb59] == 50);   // produced; half the consumers unpowered
     bool announced = false;
