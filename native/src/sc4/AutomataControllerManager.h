@@ -204,6 +204,9 @@ private:
     void DropControllerEntry(cISC4Occupant* occupant);
     ControllerTime ElapsedSinceLastTick(const ControllerTime& at) const;
     void EraseController(std::list<cSC4AutomataController*>& list, std::list<cSC4AutomataController*>::iterator it);
+    // byTemplate_ follows every place that files, templates or drops a controller of an occupant.
+    void Index(cSC4AutomataController* controller, cISC4Occupant* occupant);
+    void Unindex(cSC4AutomataController* controller);
 
     bool initialized_ = false;                       // +0x20
     bool postCityInitPending_ = false;               // +0x21
@@ -228,6 +231,9 @@ private:
     platform::StableRanks controllerRanks_, queueRanks_;
     std::unordered_map<std::uintptr_t, ControllerEntry, OccupantKeyHash> controllers_{0, OccupantKeyHash{&controllerRanks_}};   // +0x80
     std::unordered_map<std::uintptr_t, QueueEntry, OccupantKeyHash> queues_{0, OccupantKeyHash{&queueRanks_}};                  // +0xa8
+    // port: the controllers filed under an occupant, by their exact template, each with that occupant: what the lot question
+    // of a new controller walks in place of every controller of the city. Its order shows nowhere.
+    std::unordered_map<const tControllerTemplate*, std::unordered_map<const cSC4AutomataController*, cISC4Occupant*>> byTemplate_;
 };
 
 }  // namespace sc4

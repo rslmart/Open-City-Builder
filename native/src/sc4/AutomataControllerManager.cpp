@@ -1,5 +1,7 @@
 #include "sc4/AutomataControllerManager.h"
 
+#include "platform/SimProfile.h"
+
 #include <bit>
 
 #include <algorithm>
@@ -134,6 +136,16 @@ void cSC4AutomataControllerManager::ClearControllers() {
     }
     controllers_.clear();
     controllerRanks_.Clear();
+    byTemplate_.clear();
+}
+
+void cSC4AutomataControllerManager::Index(cSC4AutomataController* controller, cISC4Occupant* occupant) {
+    if (occupant && controller->GetTemplate()) byTemplate_[controller->GetTemplate()][controller] = occupant;
+}
+
+void cSC4AutomataControllerManager::Unindex(cSC4AutomataController* controller) {   // before its template goes
+    const auto same = byTemplate_.find(controller->GetTemplate());
+    if (same != byTemplate_.end()) same->second.erase(controller);
 }
 
 void cSC4AutomataControllerManager::HandlePostCityInit() {
@@ -146,6 +158,7 @@ void cSC4AutomataControllerManager::HandlePostCityInit() {
                 ++it;
                 continue;
             }
+            Unindex(controller);
             const cIGZString& name = controller->GetTemplateName();
             tControllerTemplate* tmpl = script_->FindControllerTemplate(name);
             if (!tmpl) {
@@ -155,6 +168,7 @@ void cSC4AutomataControllerManager::HandlePostCityInit() {
                 controller->Release();
             } else {
                 controller->SetTemplate(tmpl);
+                Index(controller, node.second.occupant);
                 controller->Init();
                 grid_.AddController(controller);
                 ++it;
@@ -231,6 +245,7 @@ void cSC4AutomataControllerManager::DoAnimationTick(std::uint32_t data, float de
                 if (controller->IsTickable()) controller->DoAnimationTick(deltaMilliseconds, data, delta);
                 if (controller->IsExpired() && controller->ReadyToExpire()) {
                     it = list.erase(it);
+                    Unindex(controller);
                     SendControllerMessage(kMessageControllerRemoved, controller);
                     grid_.RemoveController(controller);
                     controller->Shutdown();
@@ -274,6 +289,7 @@ void cSC4AutomataControllerManager::DropControllerEntry(cISC4Occupant* occupant)
 void cSC4AutomataControllerManager::EraseController(std::list<cSC4AutomataController*>& list, std::list<cSC4AutomataController*>::iterator it) {
     cSC4AutomataController* controller = *it;
     list.erase(it);
+    Unindex(controller);
     SendControllerMessage(kMessageControllerRemoved, controller);
     grid_.RemoveController(controller);
     controller->Shutdown();
@@ -307,12 +323,12 @@ cSC4AutomataController* cSC4AutomataControllerManager::AddControllerFromTemplate
         // never two controllers of one template on one lot (unless the template says so, flag 0x40)
         const void* lot = nullptr;
         if (occupant && (tmpl->flags & 0x40) == 0 && (lot = host->LotOf(occupant)) != nullptr) {
-            for (auto& node : controllers_) {
-                if (!node.second.occupant) continue;
-                for (cSC4AutomataController* controller : node.second.controllers) {   // the template first: the lot is the dear question
-                    if (!controller || controller->GetTemplate() != tmpl) continue;
-                    if (host->LotOf(node.second.occupant) == lot) return nullptr;
-                    break;
+            platform::SimProfileScope profile("controllers: lot look");
+            // this template's controllers only, the lot being the dear question; LotOf changes nothing, so their order does not show
+            const auto same = byTemplate_.find(tmpl);
+            if (same != byTemplate_.end()) {
+                for (const auto& other : same->second) {
+                    if (host->LotOf(other.second) == lot) return nullptr;
                 }
             }
         }
@@ -362,6 +378,7 @@ cSC4AutomataController* cSC4AutomataControllerManager::AddControllerFromTemplate
         created->SetOccupant(occupant);
     }
     created->SetTemplate(tmpl);
+    Index(created, occupant);
     created->Init();
     grid_.AddController(created);
     return created;
@@ -428,6 +445,7 @@ bool cSC4AutomataControllerManager::RemoveControllersFromOccupantGroup(IOccupant
         if (remove) {
             cSC4AutomataController* controller = *it;
             it = list.erase(it);
+            Unindex(controller);
             SendControllerMessage(kMessageControllerRemoved, controller);
             grid_.RemoveController(controller);
             controller->Shutdown();
@@ -452,6 +470,7 @@ bool cSC4AutomataControllerManager::RemoveController(cISC4Occupant* occupant, co
         const cIGZString& own = controller->GetTemplateName();
         if (own.Strlen() == name.Strlen() && std::memcmp(own.ToChar(), name.ToChar(), own.Strlen()) == 0) {
             it = list.erase(it);
+            Unindex(controller);
             SendControllerMessage(kMessageControllerRemoved, controller);
             grid_.RemoveController(controller);
             controller->Shutdown();
@@ -472,6 +491,7 @@ bool cSC4AutomataControllerManager::RemoveController(cSC4AutomataController* con
         auto it = std::find(list.begin(), list.end(), controller);
         if (it != list.end()) {
             list.erase(it);
+            Unindex(controller);
             SendControllerMessage(kMessageControllerRemoved, controller);
             grid_.RemoveController(controller);
             controller->Shutdown();
