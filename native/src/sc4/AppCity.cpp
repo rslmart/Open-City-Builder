@@ -848,6 +848,7 @@ bool cSC4App::SaveCityTo(const cRZString& path, sc4::SavePictures pictures, cons
                     }
                 }
             }
+            if (!success) sendProgress(kSaveFinishedMessage);   // a failed save is over too: the model maker waits for this
             if (debug) std::printf("save: app record %s\n", success ? "written" : "FAILED");
             if (success) {
                 platform::PerfScope lapObjects("city: save: class objects");

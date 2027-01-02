@@ -214,6 +214,13 @@ struct SaveTarget final : cIGZMessageTarget2 {
     std::string temporary;   // the last one's file, until it is whole
     std::function<void()> during;   // once, in the middle of a save
 };
+struct SaveOver final : cIGZMessageTarget2 {   // hears that a save is over
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return 1; }
+    std::uint32_t Release() override { return 1; }
+    bool DoMessage(cIGZMessage2*) override { ++count; return true; }
+    int count = 0;
+};
 using Records = std::map<std::array<std::uint32_t, 3>, std::vector<std::uint8_t>>;
 Records RecordsOf(PictureHost& host, const std::string& file) {
     Records out;
@@ -786,8 +793,27 @@ int main() {
         hooks.writeOwnRecords = [&](cIGZPersistDBSegment*) { return ownWritten; };
         CHECK(app->SaveCity(cRZString(own.c_str()), false) && host.drawn == 2);
         const Records full = RecordsOf(host, own);
-        ownWritten = false;       // they could not be written: the save has failed, and the file stays as it was
-        CHECK(!app->SaveCity(cRZString(own.c_str()), false) && RecordsOf(host, own) == full);
+        {   // what of the city cannot be written fails the save: the file stays as it was, and the save is reported as over (the model maker waits for that)
+            SaveOver over;
+            messages->AddNotification(&over, 0x26c63345);
+            bool versionWritten = true, cityWritten = true;
+            const auto regionalCity = hooks.writeRegionalCity;
+            hooks.writeLoadSaveVersion = [&](cIGZPersistDBSegment*) { return versionWritten; };
+            hooks.writeRegionalCity = [&](cIGZPersistDBSegment*, cISC4RegionalCity*) { return cityWritten; };
+            const auto failed = [&] {
+                const int heard = over.count;
+                return !app->SaveCity(cRZString(own.c_str()), false) && over.count == heard + 1 && RecordsOf(host, own) == full;
+            };
+            ownWritten = false;
+            CHECK(failed());
+            ownWritten = true, versionWritten = false;
+            CHECK(failed());
+            versionWritten = true, cityWritten = false;
+            CHECK(failed());
+            messages->RemoveNotification(&over, 0x26c63345);
+            hooks.writeRegionalCity = regionalCity;
+            hooks.writeLoadSaveVersion = nullptr;
+        }
         host.drawn = 2;
         hooks.writeOwnRecords = nullptr;
         {   // a packed save that fills the disk leaves the file as it was
