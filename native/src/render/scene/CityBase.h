@@ -61,6 +61,14 @@ public:
     explicit CityBase(gd::ICityCards& cards) : cards_(cards), serial_(cards.Serial()) {}
     bool Has(const gd::ICityCards& cards) const { return &cards == &cards_ && cards.Serial() == serial_; }
 
+    // The most it may hold on the card: corners, list and pictures together. A 1024 city built all over, by calculation from a 512 one: 515 MB of corners
+    // (645 with the room for edits), 110 MB of indices and up to 256 MB of pictures. So that one fits, and a card of 2 GB keeps room for the rest.
+    static constexpr std::size_t kMostCardBytes = std::size_t{1280} << 20;
+    bool Over() const {
+        const gd::CardBytes held = cards_.Bytes();
+        return held.corners + held.indices + held.pictures > kMostCardBytes;
+    }
+
     // ---- what makes a block stale ----
     void ThingChanged(std::uint32_t thing, Stale by = Stale::Record) override {
         if (thing < owner_.size() && owner_[thing] != 0) Mark(blocks_[owner_[thing] - 1], by);
@@ -108,7 +116,7 @@ public:
 
     // ---- a picture ----
     // Writes down what is stale of the blocks that the quadrants x0..x1, z0..z1 show. record(thing, pass) draws it as ever, while the driver writes; it
-    // gives kAgain and kLate. sortValue(thing) is asked after that. False: the card has no room.
+    // gives kAgain and kLate. sortValue(thing) is asked after that. False: the card has no room, or it holds more than it may (Over).
     template <class Record, class SortValue>
     bool Update(const StaticDrawing& drawing, int x0, int z0, int x1, int z1, const float projection[4], Record&& record, SortValue&& sortValue, double (*now)() = nullptr) {
         UpdateWork work;
@@ -163,7 +171,7 @@ public:
             work.sortMs = end - layAt - work.uploadMs;
             if (work.totalMs > longestUpdate_.totalMs) longestUpdate_ = work;
         }
-        return room;
+        return room && !Over();
     }
     // moved, day: ICityCards::Look. old(thing, pass) draws what has no corners, as ever.
     template <class Old>

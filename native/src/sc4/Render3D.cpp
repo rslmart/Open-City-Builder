@@ -3907,7 +3907,7 @@ struct cSC43DRender::BaseView {
     scene::ViewProjection view;   // ... its view, as the patterns of materials ask for it,
     float projection[4] = {};     // ... and its depth
     bool missed = false;          // a thing without a record was told
-    bool off = false;             // the card has no room: as ever, until there is another
+    bool off = false;             // the card has no room, or it would take too much: as ever, until there is another
 };
 
 void cSC43DRender::SyncStatics() {
@@ -4208,8 +4208,9 @@ bool cSC43DRender::DrawBase(int x0, int z0, int x1, int z1) {
     }
     if (statics_->missing != missing && !std::exchange(base.missed, true)) std::printf("modernbase: a thing without a record is left out\n");
     if (!room) {
-        EndBase("no memory on the card");
-        base.off = true;
+        EndBase(base.blocks.Over() ? "more than its limit of memory on the card" : "no memory on the card");
+        base.off = true;   // this city is drawn as ever from here on
+        drawContext_->SetViewProjection(DrawnView()->Projection());   // not that of what was written down
         drawContext_->SetRenderPass(pass);
         return false;
     }
