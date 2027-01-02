@@ -50,10 +50,9 @@ std::uint32_t GrowthDeveloperSubType(void* developer) {
 bool GrowthDeveloperListsValid(void* developer) {
     return developer && static_cast<sc4::cSC4GrowthDeveloper*>(developer)->GrowthAndDeclineListsAreValid();
 }
-void GrowthDeveloperGrowthList(void* developer, std::vector<std::array<std::int32_t, 3>>& out) {
-    out.clear();
-    if (!developer) return;
-    for (const auto& item : static_cast<sc4::cSC4GrowthDeveloper*>(developer)->GetGrowthList()) out.push_back({item.x, item.z, item.style});
+const std::vector<sc4::GrowthItem>& GrowthDeveloperGrowthList(void* developer) {
+    static const std::vector<sc4::GrowthItem> none;
+    return developer ? static_cast<sc4::cSC4GrowthDeveloper*>(developer)->GetGrowthList() : none;
 }
 std::int32_t GrowthDeveloperPurpose(void* developer) {
     return developer ? static_cast<sc4::cSC4GrowthDeveloper*>(developer)->GetPurpose() : 0;

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <list>
 #include <map>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -631,6 +632,88 @@ void TimeWalks() {   // one pass over 20,000 in a 512 city, with the machine's c
 }
 }  // namespace
 
+// The lot question against the walk it was (every controller of every occupant), with controllers added, removed in every way,
+// expired and re-templated, lots moving, and the city closing, at random.
+void TestLotLook() {
+    CtrlHost ctrl;
+    SetAutomataControllerHost(&ctrl);
+    MgrHost host;
+    SetControllerManagerHost(&host);
+    auto* mgr = new cSC4AutomataControllerManager();
+    mgr->AddRef();
+    // an empty save read before Init: every "post city init" from then on matches the controllers to the scripts again
+    PortMemoryOStream empty;
+    CHECK(mgr->Write(empty));
+    PortMemoryIStream is(empty.bytes().data(), empty.bytes().size());
+    CHECK(mgr->Read(is) && mgr->Init());
+    const char* names[4] = {"a", "b", "c", "own"};
+    tControllerTemplate* templates[4];
+    for (int i = 0; i < 4; ++i) templates[i] = NewTemplate(names[i]);
+    templates[3]->flags = 0x40;   // may stand twice on a lot
+    GroupTemplate group;
+    group.templates = {templates[0], templates[2]};
+    host.script.byId[7] = &group;
+    std::vector<Occ*> occupants;
+    for (int i = 0; i < 10; ++i) occupants.push_back(NewOcc(16.0f + 40.0f * i, 100.0f));
+    static const char lots[3] = {};
+    std::mt19937 random(20270102);
+    int refused = 0, made = 0;
+    bool same = true;
+    for (int step = 0; step < 20000; ++step) {
+        Occ* o = occupants[random() % occupants.size()];
+        const int which = static_cast<int>(random() % 4);
+        const std::uint32_t what = random() % 32;
+        const auto* list = mgr->ControllersOf(o);
+        if (what < 4) {
+            const std::uint32_t lot = random() % 4;
+            host.lots[o] = lot < 3 ? &lots[lot] : nullptr;
+        } else if (what == 4) {
+            mgr->RemoveControllers(o);
+        } else if (what == 5) {
+            mgr->RemoveController(o, cRZString(names[which]));
+        } else if (what == 6 && list && !list->empty()) {
+            mgr->RemoveController(list->front());
+        } else if (what == 7) {
+            mgr->RemoveControllersFromOccupantGroup(7u, o);
+        } else if (what == 8 && list && !list->empty()) {
+            static_cast<Ctl*>(list->back())->expired = true;
+            mgr->DoAnimationTick(0, 16.0f);
+        } else if (what == 9) {   // the scripts changed: a name now means another template, or none
+            host.script.templates.clear();
+            for (int i = 0; i < 4; ++i)
+                if (random() % 5) host.script.templates[names[i]] = templates[random() % 6 ? i : random() % 4];
+            auto* post = Msg(kCtrlMsgPostCityInit);
+            mgr->DoMessage(static_cast<cIGZMessage2*>(post));
+            post->Release();
+        } else if (what == 10 && random() % 8 == 0) {   // the city closes and another opens
+            CHECK(mgr->Shutdown() && mgr->Init());
+        } else {
+            cISC4Occupant* occupant = random() % 16 ? o : nullptr;
+            tControllerTemplate* tmpl = templates[which];
+            const void* lot = occupant && (tmpl->flags & 0x40) == 0 ? host.lots[occupant] : nullptr;
+            bool taken = false;
+            if (lot) {
+                for (Occ* other : occupants) {
+                    const auto* theirs = mgr->ControllersOf(other);
+                    if (!theirs) continue;
+                    for (cSC4AutomataController* controller : *theirs) {
+                        if (controller->GetTemplate() == tmpl && host.lots[other] == lot) taken = true;
+                    }
+                }
+            }
+            const bool added = mgr->AddControllerFromTemplate(occupant, tmpl, nullptr) != nullptr;
+            same = same && added == !taken;
+            refused += taken;
+            made += added;
+        }
+    }
+    CHECK(same && refused > 500 && made > 500);
+    CHECK(mgr->Shutdown());
+    mgr->Release();
+    for (Occ* o : occupants) o->Release();
+    for (tControllerTemplate* t : templates) delete t;
+}
+
 int main() {
     if (std::getenv("SC4_TIMING")) {   // no checks: the walk's cost in a big city
         MgrHost host;
@@ -1110,6 +1193,7 @@ int main() {
     mgr->Release();   // final release
     TestWalk(host, 300, 1024.0f, 30, false);
     TestWalkSkips();
+    TestLotLook();
     for (Occ* o : {b1, b2, b3, shopper, shopOcc, occ1}) o->Release();
     for (tControllerTemplate* t : {templateA, shop, park, lure, static_cast<tControllerTemplate*>(att)}) delete t;   // the controllers only point at them
     std::printf(failures ? "FAILED\n" : "sc4_automatacontrollermanager OK\n");

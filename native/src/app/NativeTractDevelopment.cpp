@@ -529,13 +529,12 @@ void NativeGrowTractReport(std::uint32_t developerType, int cellX, int cellZ) {
     ITractValueMap* map = view->GetDesirabilityMap();
     const int shift = map ? map->GetTractShift() : 0;
     const int tx = cellX >> shift, tz = cellZ >> shift;
-    std::vector<std::array<std::int32_t, 3>> list;
-    GrowthDeveloperGrowthList(developer, list);
+    const auto& list = GrowthDeveloperGrowthList(developer);
     int index = -1, style = 1;
     for (std::size_t i = 0; i < list.size(); ++i)
-        if (list[i][0] == tx && list[i][1] == tz) {
+        if (list[i].x == tx && list[i].z == tz) {
             index = static_cast<int>(i);
-            style = list[i][2];
+            style = list[i].style;
             break;
         }
     std::printf("growtract: developer %x cell %d,%d = tract %d,%d (shift %d): growth list place %d of %zu, style %d, desirability %d (threshold %d), "

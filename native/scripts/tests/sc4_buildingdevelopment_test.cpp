@@ -1,5 +1,7 @@
+#include <algorithm>
 #include <cstdio>
 #include <memory>
+#include <random>
 #include <string>
 #include <unistd.h>
 #include "rz/PortMemoryStreams.h"
@@ -66,7 +68,13 @@ public:
     void ConstructionModShare(float& changed, float& whole) override { changed = modShare; whole = modWhole; }
     IConstructionResources* constructionResources = nullptr;   // what Init gets as its new construction node
     IConstructionResources* CreateConstructionResources() override { return constructionResources; }
-    std::uint32_t RandomBelow(std::uint32_t) override { return 0; }
+    std::mt19937* random = nullptr;               // null: every draw is 0
+    std::vector<std::uint32_t> draws;             // what was asked of it
+    std::uint32_t RandomBelow(std::uint32_t n) override {
+        if (!random) return 0;
+        draws.push_back(n);
+        return static_cast<std::uint32_t>((*random)() % n);
+    }
     std::uint32_t scale = 1, sliceScale = 0;   // the hugegrowth scale GrowthScale hands Init; what Grow asked BeginGrowSlice for
     std::uint32_t GrowthScale() override { return scale; }
     std::uint64_t BeginGrowSlice(std::uint32_t k) override { sliceScale = k; return 0; }
@@ -189,7 +197,8 @@ struct GrowingDeveloper final : IGrowthDeveloperRef {
     void Init(cISCPropertyHolder*) override {}
     std::uint32_t SubType() const override { return type; }
     bool ListsValid() const override { return true; }
-    std::vector<GrowthTract> GrowthList() const override { return {{3, 4, 1}, {7, 8, 2}}; }
+    std::vector<GrowthTract> list{{3, 4, 1}, {7, 8, 2}};
+    const std::vector<GrowthTract>& GrowthList() const override { return list; }
     float ActiveDemand() const override { return demand; }
 };
 struct Filter final : IBuildingTypeFilter { bool Accepts(std::uint32_t t) override { return t == 0x1002; } };
@@ -735,6 +744,99 @@ int main() {
         growth->Grow();
         CHECK(tract.grown.size() == 3);
         growth->SetDeveloperForTest(developer.type, nullptr);
+        growth->Shutdown();
+        growth->SetPlacementServices(nullptr);
+        host.tract = nullptr;
+        growth->Release();
+    }
+    // ---- native: Grow against the search it had (a copy of the list, a set of marks), on random lists, demands and marks
+    {
+        struct Try { std::uint32_t type; int x, z, style; bool operator==(const Try& o) const { return type == o.type && x == o.x && z == o.z && style == o.style; } };
+        struct Recording final : ITractDeveloperRef {
+            std::vector<Try> tries;
+            int ExecuteOutcome(const TractOutcome&) override { return 0; }
+            int Grow(IGrowthDeveloperRef* developer, int x, int z, std::uint8_t style) override {
+                tries.push_back({developer->SubType(), x, z, style});
+                return 0;
+            }
+        } recording;
+        auto* growth = new cSC4BuildingDevelopmentSimulator();
+        growth->AddRef();
+        FakeServices services;
+        growth->SetPlacementServices(&services);
+        host.tract = &recording;
+        CHECK(growth->Init());
+        std::mt19937 input(20270102), drawn(7), oldDrawn(7);
+        host.random = &drawn;
+        host.draws.clear();
+        GrowingDeveloper developers[3];
+        for (int i = 0; i < 3; ++i) {
+            developers[i].type = 0x1010 + static_cast<std::uint32_t>(i);
+            growth->SetDeveloperForTest(developers[i].type, &developers[i]);
+        }
+        std::map<std::uint32_t, std::set<std::pair<int, int>>> marks;   // the old marks
+        std::vector<Try> tries;
+        std::vector<std::uint32_t> draws;
+        bool sameSave = true;
+        for (int day = 0; day < 3000; ++day) {
+            for (GrowingDeveloper& developer : developers) {
+                developer.demand = input() % 8 == 0 ? 5.0f : 6.0f + static_cast<float>(input() % 200);
+                if (day && input() % 16) continue;
+                developer.list.clear();   // a new list: tracts repeat, some outside any city, sometimes none at all
+                for (std::uint32_t n = input() % 12; n; --n) {
+                    const int x = input() % 10 ? static_cast<int>(input() % 4) : (input() % 2 ? -1 : 256);
+                    const int z = input() % 10 ? static_cast<int>(input() % 4) : (input() % 2 ? 255 : 300);
+                    developer.list.push_back({x, z, static_cast<std::int32_t>(input() % 5)});
+                }
+            }
+            growth->Grow();
+            std::vector<GrowingDeveloper*> candidates{&developers[0], &developers[1], &developers[2]};
+            while (!candidates.empty()) {
+                std::uint32_t total = 0;
+                for (GrowingDeveloper* d : candidates) if (d->demand > 5) total += static_cast<std::uint32_t>(d->demand) + 10;   // the weight bonus (+0x1a8)
+                if (total == 0) break;
+                draws.push_back(total);
+                int pick = static_cast<int>(oldDrawn() % total);
+                for (auto it = candidates.begin(); it != candidates.end(); ++it) {
+                    GrowingDeveloper& d = **it;
+                    if (d.demand <= 5) continue;
+                    const bool chosen = pick < static_cast<int>(d.demand) + 10;
+                    pick -= static_cast<int>(d.demand) + 10;
+                    if (!chosen) continue;
+                    const std::vector<GrowthTract> list = d.list;
+                    auto& tried = marks[d.type];
+                    auto tract = std::find_if(list.begin(), list.end(), [&](const GrowthTract& t) { return !tried.count({t.x, t.z}); });
+                    if (tract == list.end()) {
+                        tried.clear();
+                        tract = list.begin();
+                    }
+                    if (tract != list.end()) {
+                        tried.insert({tract->x, tract->z});
+                        tries.push_back({d.type, tract->x, tract->z, tract->style});
+                    }
+                    candidates.erase(it);
+                    break;
+                }
+            }
+            if (day % 97 != 96) continue;
+            PortMemoryOStream os;   // what the save holds of the marks: after the version, each type and its set in order
+            CHECK(growth->Write(os));
+            PortMemoryOStream expected;
+            expected.SetUint16(4);
+            expected.SetUint32(static_cast<std::uint32_t>(marks.size()));
+            for (const auto& mark : marks) {
+                expected.SetUint32(mark.first);
+                expected.SetUint32(static_cast<std::uint32_t>(mark.second.size()));
+                for (const auto& cell : mark.second) { expected.SetSint32(cell.first); expected.SetSint32(cell.second); }
+            }
+            sameSave = sameSave && os.bytes().size() > expected.bytes().size() &&
+                       std::equal(expected.bytes().begin(), expected.bytes().end(), os.bytes().begin());
+            PortMemoryIStream is(os.bytes().data(), os.bytes().size());
+            CHECK(growth->Read(is));   // the marks loaded from a save carry on
+        }
+        CHECK(tries.size() > 5000 && recording.tries == tries && host.draws == draws && sameSave);
+        host.random = nullptr;
+        for (auto& developer : developers) growth->SetDeveloperForTest(developer.type, nullptr);
         growth->Shutdown();
         growth->SetPlacementServices(nullptr);
         host.tract = nullptr;

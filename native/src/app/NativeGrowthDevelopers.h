@@ -8,6 +8,8 @@
 #include <list>
 #include <vector>
 
+#include "sc4/GrowthItem.h"
+
 class cIGZUnknown;
 namespace sc4 { class IQueryGrowthDeveloper; class cISCPropertyHolder; class cSC4LotConfiguration; class cISC4LotConfigurationFilter; template <class T> class cSC4SimGrid; class cSC4GrowthDeveloper; class cSC4Demand; struct TractGrowthRecord; struct TractGrowthAttemptRecord; struct QueryDesirabilityTerms; }
 
@@ -25,7 +27,7 @@ void GrowthDeveloperStartMapUpdate(void* developer);                 // vslot 0x
 bool GrowthDeveloperMapUpdateFinished(void* developer);              // vslot 0xe0
 std::uint32_t GrowthDeveloperSubType(void* developer);               // vslot 0x30
 bool GrowthDeveloperListsValid(void* developer);                     // vslot 0x50
-void GrowthDeveloperGrowthList(void* developer, std::vector<std::array<std::int32_t, 3>>& out);   // vslot 0x58 {x, z, style}
+const std::vector<sc4::GrowthItem>& GrowthDeveloperGrowthList(void* developer);   // vslot 0x58: the developer's own list
 float GrowthDeveloperActiveDemand(void* developer);                  // vslot 0x90 -> demand vslot 0x60
 std::int32_t GrowthDeveloperPurpose(void* developer);                // vslot 0x38
 void GrowthDeveloperDeclineList(void* developer, std::vector<std::array<std::int32_t, 3>>& out);   // vslot 0x60 {x, z, style}
