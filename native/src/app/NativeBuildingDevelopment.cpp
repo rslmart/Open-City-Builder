@@ -138,13 +138,7 @@ public:
     bool IsMapUpdateFinished() const override { return GrowthDeveloperMapUpdateFinished(developer_); }
     std::uint32_t SubType() const override { return GrowthDeveloperSubType(developer_); }
     bool ListsValid() const override { return GrowthDeveloperListsValid(developer_); }
-    std::vector<GrowthTract> GrowthList() const override {
-        std::vector<std::array<std::int32_t, 3>> items;
-        GrowthDeveloperGrowthList(developer_, items);
-        std::vector<GrowthTract> out;
-        for (const auto& i : items) out.push_back(GrowthTract{i[0], i[1], i[2]});
-        return out;
-    }
+    const std::vector<GrowthTract>& GrowthList() const override { return GrowthDeveloperGrowthList(developer_); }
     float ActiveDemand() const override { return GrowthDeveloperActiveDemand(developer_); }
     std::int32_t Purpose() const override { return GrowthDeveloperPurpose(developer_); }
     std::vector<GrowthTract> DeclineList() const override {

@@ -103,6 +103,7 @@
 #include "gz/cIGZSerializable.h"
 #include "rz/cRZAutoRefCount.h"
 #include "sc4/BuildingOccupant.h"
+#include "sc4/GrowthItem.h"
 #include "sc4/Lot.h"
 #include "sc4/Occupant.h"
 #include "sc4/SCPropertyHelp.h"
@@ -119,15 +120,6 @@ class cISC4GrowthDeveloper;
 constexpr std::uint32_t kGrowthDeveloperClassId = 0x0990c138;
 constexpr std::uint32_t kGZIID_cISC4GrowthDeveloper = 0xe7cdd662;
 constexpr std::uint32_t kGZIID_cISC4GrowthDeveloperSerializable = 0xe4fda3d4;
-
-// cISC4GrowthDeveloper::GrowthItem (0xc bytes): one tract of a growth/decline list. `style` is the
-// per-item style index the last map-update stage assigned (see the quirk above).
-struct GrowthItem {
-    std::int32_t x = 0;        // +0x00 tract x
-    std::int32_t z = 0;        // +0x04 tract z
-    std::int32_t style = 1;    // +0x08 style index (starts at 1 in the list-building stage)
-};
-static_assert(sizeof(GrowthItem) == 0xc, "GrowthItem must stay 0xc bytes");
 
 // cISC4BuildingOccupant::DensityType, the key of the abandonment thresholds. The port has no density enum
 // yet, so the class declares the three values the original stores (1, 2, 3).

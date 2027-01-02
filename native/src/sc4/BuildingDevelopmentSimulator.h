@@ -8,6 +8,7 @@
 // +0xe0 construction resource counter, +0x178 stage population multiplier, +0x188 day of last successful
 // build per developer type, +0x1b0 stage multiplier table, +0x1c9..0x1cd cheat bools.
 #pragma once
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -23,6 +24,7 @@
 #include "rz/cRZString.h"
 #include "sc4/RecordTape.h"
 #include "sc4/BuildingOccupant.h"
+#include "sc4/GrowthItem.h"
 #include "sc4/SCProperty.h"
 
 namespace sc4 {
@@ -232,9 +234,26 @@ public:
     virtual void SetPosition(const float position[3]) = 0;                  // vslot 0xe0
     virtual void GetBounds(float minimum[3], float maximum[3]) = 0;         // vslot 0xe8
 };
-struct GrowthTract {                                                        // cISC4GrowthDeveloper::GrowthItem (0xc bytes)
-    std::int32_t x = 0, z = 0;
-    std::int32_t style = 1;                                                 // the byte Grow hands on
+using GrowthTract = GrowthItem;                                             // its style is the byte Grow hands on
+// The tracts one developer type has tried. The set is what a save holds, in its order; the bits answer Grow's search, which
+// walks past every tried tract of the list each time. A tract outside the bits (a save may name any) is asked of the set.
+class TractMarks {
+public:
+    void insert(const std::pair<int, int>& tract) {
+        cells_.insert(tract);
+        if (InBits(tract.first, tract.second)) bits_.set(Bit(tract.first, tract.second));
+    }
+    bool contains(int x, int z) const { return InBits(x, z) ? bits_.test(Bit(x, z)) : cells_.count({x, z}) != 0; }
+    void clear() { cells_.clear(); bits_.reset(); }
+    std::size_t size() const { return cells_.size(); }
+    std::set<std::pair<int, int>>::const_iterator begin() const { return cells_.begin(); }
+    std::set<std::pair<int, int>>::const_iterator end() const { return cells_.end(); }
+private:
+    static constexpr int kSide = 256;   // a 1024 city in tracts of 4 cells
+    static bool InBits(int x, int z) { return x >= 0 && x < kSide && z >= 0 && z < kSide; }
+    static std::size_t Bit(int x, int z) { return static_cast<std::size_t>(x * kSide + z); }
+    std::set<std::pair<int, int>> cells_;
+    std::bitset<kSide * kSide> bits_;
 };
 class IGrowthDeveloperRef {                                                 // cISC4GrowthDeveloper
 public:
@@ -245,7 +264,10 @@ public:
     // what Grow reads (0x10014fb24)
     virtual std::uint32_t SubType() const { return 0; }                    // vslot 0x30
     virtual bool ListsValid() const { return false; }                      // vslot 0x50
-    virtual std::vector<GrowthTract> GrowthList() const { return {}; }     // vslot 0x58
+    virtual const std::vector<GrowthTract>& GrowthList() const {           // vslot 0x58: the developer's own list, no copy
+        static const std::vector<GrowthTract> none;
+        return none;
+    }
     virtual float ActiveDemand() const { return 0.0f; }                    // vslot 0x90 -> demand vslot 0x60
     // what PlanDecline reads (i386 0x000f8f2a)
     virtual std::int32_t Purpose() const { return 0; }                     // vslot 0x38
@@ -500,7 +522,7 @@ private:
     IConstructionSuitabilityHost* suitability_ = nullptr;                      // +0x48..0x60 (zone, lot, land value, power)
     std::vector<float> stageMultipliers_ = std::vector<float>(8, 1.0f);        // +0x1b0
     std::map<std::int32_t, std::int32_t> lastBuildDay_;                         // +0x180
-    std::map<std::uint32_t, std::set<std::pair<int, int>>> growthMarks_;       // mGrowthMarks
+    std::map<std::uint32_t, TractMarks> growthMarks_;                          // mGrowthMarks
     // the city-file record's tables the port does not model (kept as read, saved back around the growth marks)
     bool fromCityFile_ = false;
     bool loadedFromSave_ = false;       // a Read took place: Init keeps the highest-stage map (spec 1.3 step 4)

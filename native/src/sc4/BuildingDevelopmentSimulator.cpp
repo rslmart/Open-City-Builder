@@ -468,7 +468,7 @@ std::int32_t cSC4BuildingDevelopmentSimulator::GetDayOfLastSuccessfulBuild(std::
 
 bool cSC4BuildingDevelopmentSimulator::IsTractUnmarked(std::uint32_t developerType, int x, int z) const {
     auto it = growthMarks_.find(developerType);
-    return it == growthMarks_.end() || it->second.find({x, z}) == it->second.end();
+    return it == growthMarks_.end() || !it->second.contains(x, z);
 }
 
 // ------------------------------------------------------------------------------------- lifecycle
@@ -839,8 +839,10 @@ bool cSC4BuildingDevelopmentSimulator::GrowPass(bool first, std::uint64_t& slice
             const bool listsValid = developer->ListsValid();                                // vslot 0x50
             if (profile) platform::SimProfileAdd(listsValid ? "grow draw" : "grow draw, list invalid", 0.0);
             if (listsValid) {
-                const std::vector<GrowthTract> list = developer->GrowthList();              // vslot 0x58
-                auto tract = std::find_if(list.begin(), list.end(), [&](const GrowthTract& t) { return IsTractUnmarked(type, t.x, t.z); });
+                const std::vector<GrowthTract>& list = developer->GrowthList();             // vslot 0x58
+                const auto marks = growthMarks_.find(type);                                 // looked up once, not per tract
+                auto tract = marks == growthMarks_.end() ? list.begin()
+                    : std::find_if(list.begin(), list.end(), [&](const GrowthTract& t) { return !marks->second.contains(t.x, t.z); });
                 if (tract == list.end()) {                    // every tract tried: forget the marks and start over
                     growthMarks_[type].clear();
                     tract = list.begin();
