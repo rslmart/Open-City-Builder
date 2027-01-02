@@ -26,6 +26,7 @@
 #include "sc4/SCProperty.h"
 #include "sc4/SCPropertyHelp.h"
 #include "sc4/TrafficAutomataManager.h"
+#include "sc4/TrafficAutomaton.h"
 #include "sc4/NetworkTool.h"
 #include "sc4/VehicleManager.h"
 #include "sc4/PedestrianManager.h"
@@ -51,7 +52,7 @@ struct FakeOccupant final : IAutomataOccupant {
     std::uint32_t flags = 4;
     float position[3] = {0, 0, 0};
     std::set<std::uint32_t> groups;
-    cISCPropertyHolder* holder = nullptr;
+    sc4::cISCPropertyHolder* holder = nullptr;
     int releases = 0;
     bool QueryInterface(std::uint32_t iid, void** out) override {
         if (iid == kGZIID_cISC4NetworkOccupant) { *out = static_cast<IAutomataNetworkOccupant*>(nullptr); return false; }
@@ -63,7 +64,7 @@ struct FakeOccupant final : IAutomataOccupant {
     bool Init() override { return true; }
     bool Shutdown() override { return true; }
     bool IsInitialized() override { return true; }
-    cISCPropertyHolder* AsPropertyHolder() override { return holder; }
+    sc4::cISCPropertyHolder* AsPropertyHolder() override { return holder; }
     std::uint32_t GetType() override { return type; }
     void GetPosition(float* xyz) override { std::memcpy(xyz, position, sizeof position); }
     void GetBoundingBox(float* minXyz, float* maxXyz) override { for (int i = 0; i < 3; ++i) { minXyz[i] = position[i] - 1; maxXyz[i] = position[i] + 1; } }
@@ -430,7 +431,7 @@ struct FakeExemplar final : cISCResExemplar {
     bool Write(cIGZOStream&) const override { return true; }
     bool Read(cIGZIStream&) override { return true; }
     std::uint32_t GetGZCLSID() const override { return 0x6534284a; }
-    cISCPropertyHolder* AsISCPropertyHolder() override { return &holder; }
+    sc4::cISCPropertyHolder* AsISCPropertyHolder() override { return &holder; }
     bool IsPropertyLocal(std::uint32_t) override { return true; }
     cISCResExemplarCohort* GetCohort() override { return nullptr; }
     void SetCohort(cISCResExemplarCohort*, bool) override {}
@@ -462,7 +463,7 @@ struct FakeCityOccupant final : cISC4Occupant {
     bool Init() override { return true; }
     bool Shutdown() override { return true; }
     bool IsInitialized() const override { return true; }
-    cISCPropertyHolder* AsPropertyHolder() override { return nullptr; }
+    sc4::cISCPropertyHolder* AsPropertyHolder() override { return nullptr; }
     std::uint32_t GetType() const override { return type; }
     void GetPosition(float* xyz) override { ++positionsRead; xyz[0] = xyz[1] = xyz[2] = 0.0f; }
     void SetPosition(const float*) override {}
@@ -523,7 +524,7 @@ struct FakeTrafficOccupant final : ITrafficNetworkOccupant {
     bool IsUsable() const override { return true; }
 };
 
-struct FakeTileAutomaton final : ITrafficTileAutomaton {
+struct FakeTileAutomaton final : ITrafficAutomatonPeer {   // what every automaton of a tile list is
     int refs = 1;
     std::uint32_t pathKey = 0;
     std::uint32_t flags = 0;
@@ -533,11 +534,16 @@ struct FakeTileAutomaton final : ITrafficTileAutomaton {
     std::uint32_t Release() override { return static_cast<std::uint32_t>(--refs); }
     bool IsRemoved() override { return removed; }
     std::uint32_t GetLane() override { return pathKey; }
-    std::uint32_t PathTypeWord() const override { return 0; }
+    std::uint32_t layer = 0;
+    std::uint32_t PathTypeWord() const override { return layer; }
     std::uint32_t GetPathKey() const override { return pathKey; }
-    bool CheckAutomataFlag(std::uint32_t flag) override { return (flags & flag) != 0; }
+    bool CheckAutomataFlag(std::uint32_t flag) const override { return (flags & flag) != 0; }
     float GetOpacity() const override { return opacity; }
     void Remove(bool fade) override { removed = true; (void)fade; }
+    tAutomataState* FindState(std::uint32_t) override { return nullptr; }
+    std::uint32_t OccupantType() const override { return 0; }
+    void SetOpacity(float value, float) override { opacity = value; }
+    cSC4Automaton* AsAutomaton() override { return nullptr; }
 };
 
 struct FakeTrafficSimulator final : ITrafficSimulatorApi {
@@ -754,7 +760,7 @@ struct FakeTrafficHost final : IVehicleManagerHost {
     bool VehicleManagerPaused() override { return false; }
     bool LandfillDeveloperPresent() override { return true; }
     int LandfillSourceBuildingCount() override { return 42; }
-    bool GetTuningProperties(cISCPropertyHolder** out) override {
+    bool GetTuningProperties(sc4::cISCPropertyHolder** out) override {
         if (!tuningPresent) return false;
         tuningHolder->AddRef();
         *out = tuningHolder;
@@ -1181,6 +1187,15 @@ int main() {
         manager->RecallAutomatonFromNetwork(&tile, 3);
         CHECK(good.removed);
         CHECK(!wrongType.removed && !flagged.removed && !faded.removed);
+
+        // ---- the crime layer's surplus figures leave: none wanted, so one stays
+        TrafficTileInfo crimeTile;
+        FakeTileAutomaton stays, car, surplus;
+        stays.layer = surplus.layer = 8;
+        for (FakeTileAutomaton* there : {&stays, &car, &surplus}) crimeTile.automata.push_back(there);
+        FakeTrafficOccupant crimeRoad;
+        CHECK(!manager->PopulateNetworkOccupantForCrimeLayer(&crimeRoad, &crimeTile, 0.0f, 0, 1));
+        CHECK(!stays.removed && !car.removed && surplus.removed);
 
         // ---- IsOffscreenEntryEdge (0x100114162)
         host.trafficNetwork.rect[0] = 0;

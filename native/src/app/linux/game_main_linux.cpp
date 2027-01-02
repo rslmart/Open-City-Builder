@@ -2969,7 +2969,7 @@ bool ScriptCityVerb(const std::string& command) {
         "funding", "g2base", "globaleffect", "growtract", "hour", "hover", "hovered", "ignite", "levelcells", "lotdev", "lotfill", "lua", "mysimchangehouse", "mysimmovein", "mysimpanel",
         "mysimtool", "netline", "netlotpothole", "netlotsverify", "netpreview", "open-city", "open-region", "outofwork", "pipeburst", "placelot",
         "plantwear", "polestyle", "powerfunding", "powerline", "puzzle", "querydump", "querymysim", "queryui", "redraw", "redrawcheck",
-        "region-click", "regionview", "renderprop", "riot", "simpause", "simresume", "simspeed", "situations", "slua", "snow",
+        "region-click", "regionview", "renderprop", "riot", "simpause", "simresume", "simspeed", "situations", "slowcars", "slua", "snow",
         "taxes", "terrainedit", "terraingrid", "terraintool", "toxic", "truckload", "tutorialcheat", "tutorialend", "udi", "viewcmd", "zonealpha",
         "zonerect"};
     return kVerbs.count(command) != 0;
@@ -3908,6 +3908,10 @@ int RunScenario(const std::string& path) {
             std::string label;
             words >> label;
             native::NativeModeSplitReport(label.c_str());
+        } else if (command == "slowcars") {   // slowcars [LABEL]: passing cars, their steps in jams, new / removed / refused
+            std::string label = "-";
+            words >> label;
+            native::NativeSlowCarsReport(label.c_str());
         } else if (command == "parkcount") {   // parkcount [LABEL]: routed commuters by job density and arrival mode (read-only)
             std::string label = "-";
             words >> label;

@@ -1581,6 +1581,11 @@ void TestRoadCurve() {
         }
         CHECK(maps[arm][6][8] == 157 && maps[arm][8][6] == 1 && maps[arm] == maps[0]);   // heavy and light, in today's colours
         CHECK((city.sim.RoadLoads() == (arm == 0 ? std::array<std::uint32_t, 5>{} : std::array<std::uint32_t, 5>{17, 9, 9, 9, 0})));   // counted with the mod only
+        // what the passing cars go by: the load of the walk (2.5 on the road), none on the bridge, and the trip search's road curve
+        CHECK(near(city.sim.PeakLoad(6, 8), 2.5) && city.sim.PeakLoad(8, 8) == 0 && city.sim.PeakLoad(-1, 0) == 0);
+        for (int load = 0; load < 5; ++load)
+            CHECK(near(city.sim.RoadSpeedShare(std::array{0.5f, 1.0f, 1.5f, 2.0f, 3.0f}[std::size_t(load)], 0.15f),
+                       std::max(0.15, 1 / arms[arm].slower[load])));
     }
 }
 

@@ -116,6 +116,18 @@ constexpr std::uint32_t kAutomataFlagPlayerDrive = 0x2000000;
 constexpr std::uint32_t kAutomataFlagDisabled = 0x8000000;
 constexpr std::uint32_t kAutomataFlagRemoved = 0x10000000;
 
+// port: whether an automaton is road traffic a traffic manager itself put on the road, by marks that are all in a save: a populate layer
+// of the road counts (1, 2, 3 or 7), self controlling, no special route, none of the flags a response, mission or street sim car and the
+// player's car have, and not the top priority (dispatches, the mayor's car). Layer 7 is also what any other automaton starts with, so
+// the flags count with it.
+template <class A>
+bool IsSpawnedRoadTraffic(A& automaton, std::uint32_t layer) {
+    constexpr std::uint32_t kOthers = kAutomataFlagPlayerDrive | kAutomataFlagForceCollision | kAutomataFlagNoCollision |
+                                      kAutomataFlagIgnoreSpeedModifier | kAutomataFlagSpecialRoute;
+    return (layer - 1u <= 2u || layer == 7) && automaton.CheckAutomataFlag(kAutomataFlagSelfControlling) &&
+           !automaton.CheckAutomataFlag(kOthers) && automaton.GetPriority() != 0xff;
+}
+
 // State ids.
 constexpr std::uint32_t kStateIdle = 1, kStateRemoving = 2, kStateQueue = 4, kStateRouteReached = 5, kStateDispatched = 6,
                         kStateIdleTick = 7, kStateScripted = 0xa, kStateRandomWalk = 0xb, kStateEntered = 0xc,

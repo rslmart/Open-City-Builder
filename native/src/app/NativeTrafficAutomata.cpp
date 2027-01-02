@@ -22,6 +22,7 @@
 #include "sc4/DynamicParticleEffect.h"
 #include "sc4/DynamicParticleSystem.h"
 #include "sc4/Pedestrian.h"
+#include "app/NativeMods.h"
 #include "sc4/PedestrianManager.h"
 #include "sc4/TrafficAutomataManager.h"
 #include "sc4/TrafficAutomaton.h"
@@ -529,6 +530,18 @@ public:
     int ZipperPieceType(ITrafficAutomatonOccupant* occupant) override { return NativeZipperPieceType(occupant); }
     bool IsLotAtCell(int cellX, int cellZ) override { return NativeTrafficLotAt(cellX, cellZ) != nullptr; }
     bool IsLotBuildingInGroup(void* lot, std::uint32_t group) override { return NativeLotBuildingInGroup(lot, group); }
+    // port (mod "realistic"): with realistic.slowcars=0 the cars keep their speed, and `slowcars` still counts the jammed cells
+    float PassingCarShare(ITrafficAutomatonOccupant* piece, bool& jammed) override {
+        jammed = false;
+        auto* simulator = BuiltinModOn("realistic") ? Component<cSC4TrafficSimulator>(CityComponent::TrafficSimulator) : nullptr;
+        if (!simulator) return 1.0f;
+        std::uint32_t x = 0, z = 0;
+        piece->GetOccupiedCell(x, z);
+        const float load = simulator->PeakLoad(static_cast<int>(x), static_cast<int>(z));
+        jammed = load > 1.5f;
+        const float floor = NativeSlowCarFloor();
+        return floor < 0.0f ? 1.0f : simulator->RoadSpeedShare(load, floor);
+    }
     float PlayerDriveDisasterDamage(float x, float z) override { return NativeVolcanoLavaAt(x, z); }
     cSC4Automaton* CollidingAutomaton(cSC4Automaton* automaton, float distance) override {
         auto* manager = Component<cSC4TrafficAutomataManager>(CityComponent::VehicleManager);
@@ -711,6 +724,33 @@ void NativeTrainReport(int limit) {
         std::printf("\n");
     }
     std::printf("trains: %d engines (%d mass transit), %d cars in trains, %d cars in the manager, %d buses\n", engines, transit, cars, loose, buses);
+}
+
+// Kit command `slowcars [LABEL]` (mod "realistic"): the passing cars there are now and those in view; what their steps on cells loaded
+// above 1.5 times covered of what their own speed would have (the step asked for, before the path's own interpolation); cars put on the
+// road, taken away from crowded pieces (all, and those in view) and refused at the city's maximum (the refusals count every kind the
+// vehicle manager makes). All but the cars there are now: since the last `slowcars`.
+void NativeSlowCarsReport(const char* label) {
+    auto* manager = Component<cSC4TrafficAutomataManager>(CityComponent::VehicleManager);
+    if (!manager) {
+        std::printf("slowcars %s: no vehicle manager\n", label);
+        return;
+    }
+    int cars = 0, shown = 0;
+    for (IAutomataAutomaton* view : manager->Automata()) {
+        auto* car = view ? dynamic_cast<cSC4Vehicle*>(AutomatonOf(view)) : nullptr;
+        if (!car || car->GetMarkedForRemove() || !car->IsPassingCar()) continue;
+        ++cars;
+        if (manager->IsAutomatonOnscreen(view)) ++shown;
+    }
+    PassingCarSteps& jam = JammedPassingCarSteps();
+    const unsigned spawned = manager->TakeSpawned(), recalled = manager->TakeRecalled(),
+                   seen = manager->TakeRecalledInView(), refused = manager->TakeRefusedAtMaximum();
+    std::printf("slowcars %s: passing cars %d, in view %d | above 1.5: mean step %.1f%% of full speed over %llu steps | new %u, taken away %u (in view %u), "
+                "refused at the maximum %u | floor %.2f\n",
+                label, cars, shown, jam.full > 0.0 ? 100.0 * jam.driven / jam.full : 0.0, static_cast<unsigned long long>(jam.steps),
+                spawned, recalled, seen, refused, static_cast<double>(NativeSlowCarFloor()));
+    jam = {};
 }
 
 // port (mod "realistic"): what kind of junction the road of a cell is, for the road query and netconn: with the mod on only a highway

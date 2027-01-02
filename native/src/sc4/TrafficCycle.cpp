@@ -1086,6 +1086,11 @@ void cSC4TrafficSimulator::InsideRingChanged(int x0, int z0, int x1, int z1) {
 
 constexpr float kShippedHighwayCapacity = 4000.0f, kRampInverseCapacity = 1.0f / 1200.0f;
 
+float cSC4TrafficSimulator::PeakLoad(int x, int z) const {
+    if (!peakRatio_ || x < 0 || z < 0 || x >= cellsX_ || z >= cellsZ_ || BridgeLevels(x, z)) return 0.0f;
+    return peakRatio_->GetTractValue(x, z);
+}
+
 const std::array<BridgeLevel, 2>* cSC4TrafficSimulator::BridgeLevels(int x, int z) const {
     const auto it = bridges_.find(CellKey(x, z));
     return it == bridges_.end() ? nullptr : &it->second;

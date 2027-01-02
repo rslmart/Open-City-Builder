@@ -20,6 +20,7 @@
 #include "sc4/Occupant.h"
 #include "sc4/PathInfo.h"
 #include "sc4/TrafficNetworkMap.h"
+#include "sc4/TrafficAutomataManager.h"
 #include "sc4/Ambulance.h"
 #include "sc4/EmergencyVehicle.h"
 #include "sc4/PatrolCar.h"
@@ -442,6 +443,16 @@ struct FakeVehicleHost final : IVehicleHost {
     bool IsLotAtCell(int cellX, int cellZ) override { return lotAt(cellX, cellZ); }
     bool IsLotBuildingInGroup(void* lot, std::uint32_t group) override { return lot && group == lotGroup; }
     cSC4Automaton* CollidingAutomaton(cSC4Automaton*, float) override { return nullptr; }
+    // the passing cars (mod "realistic"): off, the host's own answer
+    bool slowOn = false, jam = false;
+    float share = 1.0f;
+    int shareAsks = 0;
+    float PassingCarShare(ITrafficAutomatonOccupant* piece, bool& jammed) override {
+        if (!slowOn) return IVehicleHost::PassingCarShare(piece, jammed);
+        ++shareAsks;
+        jammed = jam;
+        return share;
+    }
     void ResetEffects() {
         for (FakeEffect* effect : effects) delete effect;
         effects.clear();
@@ -2718,6 +2729,224 @@ void TestPedestrian() {
     SetAutomatonHost(nullptr);
 }
 
+// ---- passing cars slow down where the road is full (mod "realistic") -------------------------------------------------
+struct ArrivalCounter final : cIGZMessageTarget2 {
+    int arrivals = 0, refs = 1;
+    bool QueryInterface(std::uint32_t, void**) override { return false; }
+    std::uint32_t AddRef() override { return static_cast<std::uint32_t>(++refs); }
+    std::uint32_t Release() override { return static_cast<std::uint32_t>(--refs); }
+    bool DoMessage(cIGZMessage2* message) override {
+        auto* standard = dynamic_cast<cIGZMessage2Standard*>(message);
+        if (standard && standard->GetData2() == kAutomataEventDestinationReached) ++arrivals;
+        return true;
+    }
+};
+
+void TestPassingCarsSlowDown() {
+    World world;
+    world.vehicleHost.tuning.defaultSpeedMin = world.vehicleHost.tuning.defaultSpeedMax = 36;   // the loaded car keeps its speed
+    constexpr float kSpeed = 36.0f / 3600.0f;
+    cSC4PathInfo* info = MakePathInfo();
+    const std::uint32_t key = AddPath(info, 1, 0, 2, {Vec(0, 0, 0), Vec(0, 0, 4)});
+    FakeOccupant* piece = MakeOccupant(info);
+    FakeOccupant* next = MakeOccupant(info);
+    // as the traffic counts put a car on the road: a road layer, self controlling, at the start of a piece
+    const auto put = [&](cSC4Vehicle* car, std::uint32_t layer) {
+        car->Init();
+        car->SetRadius(1.0f);
+        car->SetAutomataFlag(kAutomataFlagSelfControlling, true);
+        car->SetPopulateLayer(layer);
+        car->SetDefaultSpeed(kSpeed);
+        car->SetSpeed(kSpeed, 0.0f);
+        CHECK(car->StartTrip(piece, key, false));
+        car->SetPathPos(Vec(0, 0, 0));
+    };
+    // one step through the virtual call: how far along the path it went
+    const auto drive = [](cSC4TrafficAutomaton* automaton, cSC4Vehicle* car) {
+        const float before = car->GetPathPos().z;
+        automaton->DoPathTick(100.0f);
+        return car->GetPathPos().z - before;
+    };
+    const auto done = [](cSC4Vehicle* car) {
+        car->Shutdown();
+        car->Release();
+    };
+
+    // the mod off: a passing car and a response car take the same step, to the bit
+    cSC4Vehicle* off = MakeVehicle(world);
+    put(off, 1);
+    const float full = drive(off, off);
+    CHECK(full > 0.5f && off->IsPassingCar());
+    cSC4Vehicle* response = MakeVehicle(world);
+    response->SetAutomataFlag(kAutomataFlagPlayerDrive, true);
+    put(response, 7);
+    CHECK(!response->IsPassingCar() && drive(response, response) == full);
+    done(off);
+    done(response);
+
+    // 1. the step is the host's share of the full one, asked once a piece; the saved speed stays
+    world.vehicleHost.slowOn = world.vehicleHost.jam = true;
+    JammedPassingCarSteps() = {};
+    {
+        world.vehicleHost.share = 0.29f;
+        cSC4Vehicle* car = MakeVehicle(world);
+        put(car, 1);
+        const int asks = world.vehicleHost.shareAsks;
+        CHECK_NEAR(drive(car, car), full * 0.29f);
+        CHECK_NEAR(drive(car, car), full * 0.29f);
+        CHECK(world.vehicleHost.shareAsks == asks + 1 && car->GetCurrentSpeed() == kSpeed);
+        done(car);
+    }
+    const PassingCarSteps& counted = JammedPassingCarSteps();
+    CHECK(counted.steps == 2);
+    CHECK_NEAR(counted.driven, full * 2.0f * 0.29f);
+    CHECK_NEAR(counted.full, full * 2.0f);
+
+    // the control arm (realistic.slowcars=0): a full step on a jammed cell, and still counted
+    JammedPassingCarSteps() = {};
+    world.vehicleHost.share = 1.0f;
+    cSC4Vehicle* unslowed = MakeVehicle(world);
+    put(unslowed, 1);
+    CHECK_NEAR(drive(unslowed, unslowed), full);
+    CHECK(counted.steps == 1);
+    CHECK_NEAR(counted.driven, full);
+    done(unslowed);
+
+    // 2. the car behind takes the leader's speed, which is not the slowed one: slowed once
+    world.vehicleHost.share = 0.29f;
+    cSC4Vehicle* leader = MakeVehicle(world);
+    put(leader, 2);
+    const cS3DVector3 ahead = Vec(0, 0, 12), heading = Vec(0, 0, 1);
+    leader->SetPosition(&ahead.x);
+    leader->SetOrientation(&heading.x);
+    cSC4Vehicle* follower = MakeVehicle(world);
+    put(follower, 3);
+    follower->SetLeader(leader);
+    CHECK(follower->GetSafeDistance() < 16.0f);
+    CHECK_NEAR(drive(follower, follower), full * 0.29f);
+    CHECK(follower->GetCurrentSpeed() == kSpeed);
+    follower->SetLeader(nullptr);
+    done(follower);
+    done(leader);
+
+    // 3. a slow car reaches the end of its piece once, moves on by itself and takes the next piece's share
+    ArrivalCounter arrivals;
+    world.vehicleHost.share = 0.57f;
+    cSC4Vehicle* car = MakeVehicle(world);
+    put(car, 7);
+    car->AddCallback(&arrivals);
+    auto& nodes = const_cast<std::deque<tLookaheadNode>&>(car->GetLookaheadDeque());
+    nodes.resize(2);   // this piece and the one ahead
+    nodes[1].occupant = next;
+    nodes[1].key = key;
+    for (int tick = 0; tick < 100 && car->GetNetworkOccupant() == piece; ++tick) car->DoAnimationTick(0, 100.0f);
+    CHECK(car->GetNetworkOccupant() == next && arrivals.arrivals == 1);
+    world.vehicleHost.share = 0.87f;
+    car->SetPathPos(Vec(0, 0, 0));
+    CHECK_NEAR(drive(car, car), full * 0.87f);
+    CHECK(arrivals.arrivals == 1);
+    car->RemoveCallback(&arrivals);
+
+    // 5. saved in a jam: the saved speed is the car's own, so with the mod off it takes a full step; with it on it is told apart
+    // again and slowed
+    world.vehicleHost.share = 0.29f;
+    PortMemoryOStream out;
+    CHECK(car->Write(out));
+    done(car);
+    for (const bool on : {false, true}) {
+        world.vehicleHost.slowOn = on;
+        PortMemoryIStream in(out.bytes().data(), out.bytes().size());
+        cSC4Vehicle* loaded = MakeVehicle(world);
+        CHECK(loaded->Read(in));
+        loaded->Init();
+        CHECK(loaded->IsPassingCar() && loaded->GetCurrentSpeed() == kSpeed);
+        CHECK(loaded->StartTrip(piece, key, false));
+        loaded->SetPathPos(Vec(0, 0, 0));
+        CHECK_NEAR(drive(loaded, loaded), on ? full * 0.29f : full);
+        done(loaded);
+    }
+
+    // 4. at full speed with the mod on: a fire engine and a special route
+    FakeEmergencyHost emergencyHost;
+    FakeFireHost fire;
+    auto* engine = new cSC4FireTruck(&world.host, &world.automatonHost, nullptr, &emergencyHost, &fire);
+    engine->AddRef();
+    put(engine, 1);
+    CHECK_NEAR(drive(engine, engine), full);
+    done(engine);
+    cSC4Vehicle* route = MakeVehicle(world);
+    put(route, 7);
+    route->SetSpecialRouteFlag(true);
+    CHECK_NEAR(drive(route, route), full);
+    done(route);
+    // a bus and a trailer truck are passing traffic
+    for (cSC4Vehicle* other : {static_cast<cSC4Vehicle*>(new cSC4Bus(&world.host, &world.automatonHost)),
+                               static_cast<cSC4Vehicle*>(new cSC4TrailerVehicle(&world.host, &world.automatonHost))}) {
+        other->AddRef();
+        put(other, 1);
+        CHECK_NEAR(drive(other, other), full * 0.29f);
+        done(other);
+    }
+
+    JammedPassingCarSteps() = {};
+    piece->Release();
+    next->Release();
+    delete piece;
+    delete next;
+    info->Release();
+}
+
+// the traffic automata manager takes one car off a crowded road piece: real cars, on a real map tile
+void TestRecallFromACrowdedPiece() {
+    FakeOccupant piece;   // outlives the map, which holds it
+    cSC4PathInfo* info = MakePathInfo();
+    const std::uint32_t key = AddPath(info, 1, 0, 2, {Vec(16, 0, 24), Vec(32, 0, 24)});
+    piece.pathInfo = info;
+    piece.cellX = piece.cellZ = 1;
+    piece.base.cells = SC4CellRect{1, 1, 1, 1};
+    piece.base.position[0] = piece.base.position[2] = 20.0f;
+    World world;
+    world.map->HandleNetworkOccupantUsable(&piece, false);
+    cSC4Vehicle* cars[3];
+    for (cSC4Vehicle*& car : cars) {
+        car = MakeVehicle(world);
+        car->Init();
+        car->SetRadius(1.0f);
+        car->SetAutomataFlag(kAutomataFlagSelfControlling, true);
+        car->SetPopulateLayer(1);
+        CHECK(car->StartTrip(&piece, key, false));
+    }
+    TrafficTileInfo* tile = world.map->GetTileInfoByNetwork(&piece);
+    CHECK(tile && tile->automata.size() == 3);
+    cars[0]->SetAutomataFlag(kAutomataFlagPlayerDrive, true);   // never taken
+    cars[2]->SetOpacity(0.5f, 0.0f);                            // half faded: never taken
+    auto* manager = new cSC4TrafficAutomataManager(nullptr);
+    manager->AddRef();
+    manager->SetDefaultTypes(1, 0);   // cars: what TakeRecalled counts
+    const auto gone = [&] {
+        return (cars[0]->GetMarkedForRemove() ? 1 : 0) + (cars[1]->GetMarkedForRemove() ? 2 : 0) + (cars[2]->GetMarkedForRemove() ? 4 : 0);
+    };
+    if (tile) {
+        manager->RecallAutomatonFromNetwork(tile, 2);   // another path type
+        CHECK(gone() == 0);
+        manager->RecallAutomatonFromNetwork(tile, 1);
+        CHECK(gone() == 2);
+        cars[1]->UpdateOpacity(5.0f);   // still over 95 % opaque: may be taken again
+        CHECK(cars[1]->GetOpacity() < 1.0f && cars[1]->GetOpacity() > 0.95f);
+        manager->RecallAutomatonFromNetwork(tile, 1);
+        CHECK(gone() == 2);
+        cars[1]->UpdateOpacity(197.0f);   // the first fade (200 ms) is over; one started anew would still show
+        CHECK(cars[1]->GetOpacity() == 0.0f);
+        CHECK(manager->TakeRecalled() == 1 && manager->TakeRecalled() == 0);   // taken away once, though picked twice
+    }
+    manager->Release();
+    for (cSC4Vehicle* car : cars) {
+        car->Shutdown();
+        car->Release();
+    }
+    info->Release();
+}
+
 int main() {
     TestConstructionAndQueries();
     TestGeometry();
@@ -2742,6 +2971,8 @@ int main() {
     TestLongTrainShortTrack();
     TestTrainPlayerDrive();
     TestMayorLimo();
+    TestPassingCarsSlowDown();
+    TestRecallFromACrowdedPiece();
     for (auto& cleanup : FakeCleanups()) cleanup();
 
     if (failures == 0) {

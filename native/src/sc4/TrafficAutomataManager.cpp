@@ -5,6 +5,7 @@
 #include "sc4/NetworkTool.h"
 #include "platform/Unwired.h"
 #include "sc4/PathFinder.h"
+#include "sc4/TrafficAutomaton.h"
 
 #include <chrono>
 #include <cstdio>
@@ -872,7 +873,7 @@ void cSC4TrafficAutomataManager::PopulateNetworkOccupant(ITrafficNetworkMapOccup
         if (smoothed <= desired || (flags & 2) != 0) {
             if (!(desired > 0.0f && total > 0.01f && (flags & 1) == 0 && smoothed / desired < params.f4 &&
                   !network->OccupantIsIntersection(occupant) &&
-                  static_cast<float>(Random().RandomDoubleUniform()) < params.f0))
+                  Random().RandomDoubleUniform() < params.f0))
                 continue;
             if (layers.empty()) {
                 // Driving with no layer: the first connected entry / exit pair gets a layer-1 automaton.
@@ -904,7 +905,7 @@ void cSC4TrafficAutomataManager::PopulateNetworkOccupant(ITrafficNetworkMapOccup
                 break;
             }
         } else if ((desired == 0.0f || params.fc + 1.0f < smoothed / desired) &&
-                   static_cast<float>(Random().RandomDoubleUniform()) < params.f8) {
+                   Random().RandomDoubleUniform() < params.f8) {
             RecallAutomatonFromNetwork(tile, pathType);
         }
     }
@@ -1034,6 +1035,7 @@ bool cSC4TrafficAutomataManager::SpawnOnEdge(ITrafficNetworkMapOccupant* occupan
         if (lo <= wanted) cars = hi < wanted ? hi : wanted;
         traffic->SetDesiredNumCars(static_cast<std::uint8_t>(cars));
     }
+    if (pathType == defaultPathType_) ++spawned_;
     return true;
 }
 
@@ -1092,12 +1094,12 @@ ITrafficAutomataAutomaton* cSC4TrafficAutomataManager::SpawnOccupantAutomaton(IT
 }
 
 void cSC4TrafficAutomataManager::RecallAutomatonFromNetwork(TrafficTileInfo* tile, std::uint32_t pathType) {
-    // 0x100114c6e
+    // 0x100114c6e (Windows 0x005539a0): every automaton of the tile list with this path type, self controlling, without the flags
+    // below and more than 95 % opaque; one of them, by the manager's generator, fades out.
     if (!tile) return;
-    std::vector<ITrafficTileAutomaton*> candidates;
+    std::vector<ITrafficAutomatonPeer*> candidates;
     for (ITrafficNetworkMapAutomaton* raw : tile->automata) {
-        auto* automaton = static_cast<ITrafficTileAutomaton*>(raw);
-        if (automaton->IsRemoved()) continue;
+        auto* automaton = static_cast<ITrafficAutomatonPeer*>(raw);   // every automaton in a tile list is one
         if (((automaton->GetPathKey() >> 24) & 0xf) != pathType) continue;
         if (!automaton->CheckAutomataFlag(2)) continue;
         if (automaton->CheckAutomataFlag(0x200000)) continue;
@@ -1108,7 +1110,17 @@ void cSC4TrafficAutomataManager::RecallAutomatonFromNetwork(TrafficTileInfo* til
     }
     if (candidates.empty()) return;
     const std::uint32_t pick = Random().RandomUint32Uniform(static_cast<std::uint32_t>(candidates.size()));
+    // port: for TakeRecalledInView; read before the car goes (the test fakes are no occupant)
+    float at[3] = {0.0f, 0.0f, 0.0f};
+    cISC4Occupant* car = candidates[pick]->MapOccupantOfAutomaton();
+    if (car) car->GetPosition(at);
+    const bool inView = car && IsInView(at);
+    const bool taken = !candidates[pick]->IsRemoved();   // one already fading may be picked again: counted once
     candidates[pick]->Remove(false);
+    if (taken && pathType == defaultPathType_) {
+        ++recalled_;
+        if (inView) ++recalledInView_;
+    }
 }
 
 bool cSC4TrafficAutomataManager::IsOffscreenEntryEdge(TrafficTileInfo* tile, int cellX, int cellZ,
@@ -1186,7 +1198,7 @@ bool cSC4TrafficAutomataManager::PopulateNetworkOccupantForCrimeLayer(ITrafficNe
         have += 1.0f;
         if (limit < have) surplus.push_back(automaton);
     }
-    for (ITrafficNetworkMapAutomaton* automaton : surplus) static_cast<ITrafficTileAutomaton*>(automaton)->Remove(false);
+    for (ITrafficNetworkMapAutomaton* automaton : surplus) static_cast<ITrafficAutomatonPeer*>(automaton)->Remove(false);
     if (!(have < wanted)) return false;
     std::uint32_t key = 0;
     cS3DVector3 start{};
@@ -1244,14 +1256,25 @@ bool cSC4TrafficAutomataManager::RemoveAutomaton(IAutomataAutomaton* automaton, 
     return result;
 }
 
+namespace {
+bool KeepAllAutomata() {
+    static const bool keep = std::getenv("SC4_AUTOMATANOCULL") != nullptr;   // debug: keep every automaton
+    return keep;
+}
+}  // namespace
+
 bool cSC4TrafficAutomataManager::IsAutomatonOnscreen(IAutomataAutomaton* automaton) {
-    // 0x1001159fc: the base's +0x24 view rect expanded by 48. The original compares x and z only.
     if (!automaton) return false;
-    static const bool keepAll = std::getenv("SC4_AUTOMATANOCULL") != nullptr;   // debug: keep every automaton
-    if (keepAll) return true;
-    const float minX = ViewRect(0), minZ = ViewRect(1), maxX = ViewRect(2), maxZ = ViewRect(3);
+    if (KeepAllAutomata()) return true;   // its position is not asked for
     float position[3] = {0.0f, 0.0f, 0.0f};
     automaton->GetPosition(position);
+    return IsInView(position);
+}
+
+bool cSC4TrafficAutomataManager::IsInView(const float* position) {
+    // 0x1001159fc: the base's +0x24 view rect expanded by 48. The original compares x and z only.
+    if (KeepAllAutomata()) return true;
+    const float minX = ViewRect(0), minZ = ViewRect(1), maxX = ViewRect(2), maxZ = ViewRect(3);
     return position[0] <= maxX + 48.0f && position[2] <= maxZ + 48.0f && minZ - 48.0f <= position[2] &&
            minX - 48.0f <= position[0];
 }

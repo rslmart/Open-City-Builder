@@ -17,6 +17,8 @@ void NativeSubwayReport(int limit, bool paths = false);
 void NativeSubwayRouteReport(int x0, int z0, int x1, int z1, std::uint32_t allowed, std::uint32_t start);
 // modesplit [LABEL]: the commute mode split of the traffic simulator's current trips (app/NativeTrafficAutomata.cpp)
 void NativeModeSplitReport(const char* label);
+// slowcars [LABEL]: the passing cars and their steps in jams (mod "realistic"; app/NativeTrafficAutomata.cpp)
+void NativeSlowCarsReport(const char* label);
 void NativeParkCountReport(const char* label);
 // truckload [LABEL]: car_cells counts commuters even with the carpool ordinance. freight_minutes covers the current round so far.
 void NativeTruckLoadReport(const char* label);
